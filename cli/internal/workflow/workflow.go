@@ -556,6 +556,9 @@ func applyAndSync(ctx context.Context, root string, cfg model.VaultConfig, st *s
 	defer dir.Close()
 	applied := 0
 	for _, edit := range edits {
+		if err = ctx.Err(); err != nil {
+			break
+		}
 		if err = edit.apply(dir); err != nil {
 			break
 		}
@@ -758,7 +761,8 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 	policy := cfg.Workflow.AutoApprove
 	if policy.Enabled {
 		// CLI callers may have edited risk tags or added failed evidence since the last sync.
-		if _, err := st.SyncVault(ctx, vaultRoot, cfg, false); err != nil {
+		// Policy reads Markdown metadata. The final sync fills in embeddings.
+		if _, err := st.SyncVault(store.DeferEmbeddings(ctx), vaultRoot, cfg, false); err != nil {
 			return MutationResult{}, err
 		}
 	}

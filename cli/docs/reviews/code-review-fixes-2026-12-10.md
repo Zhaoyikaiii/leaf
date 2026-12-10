@@ -20,7 +20,6 @@ producer: codex
 result: passed
 tags:
     - evidence
-task: DEMO-01
 title: 代码审查修复与验证
 ---
 

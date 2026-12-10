@@ -171,6 +171,14 @@ type boardVersion struct {
 	raw []byte
 }
 
+type deferEmbeddingsKey struct{}
+
+// DeferEmbeddings runs nested syncs as approval preflights: refresh text and
+// graph data and invalidate stale vectors. The final sync backfills new vectors.
+func DeferEmbeddings(ctx context.Context) context.Context {
+	return context.WithValue(ctx, deferEmbeddingsKey{}, true)
+}
+
 // SyncBoard acknowledges the exact bytes applied or rendered, in the same
 // transaction that indexes the board. Other syncs preserve this baseline.
 func (s *Store) SyncBoard(ctx context.Context, vaultRoot string, cfg model.VaultConfig, rel string, raw []byte) (model.SyncReport, error) {
@@ -198,7 +206,7 @@ func (s *Store) syncVault(ctx context.Context, vaultRoot string, cfg model.Vault
 		return model.SyncReport{}, err
 	}
 	e := s.Embedder()
-	if !cfg.Embedding.Enabled || !available(e) {
+	if !cfg.Embedding.Enabled || ctx.Value(deferEmbeddingsKey{}) == true || !available(e) {
 		e = nil
 	}
 	tx, sqlTx, err := s.indexTx(ctx)

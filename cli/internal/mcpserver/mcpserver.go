@@ -50,7 +50,7 @@ func Open(ctx context.Context, vaultRoot string) (*Server, error) {
 		vaultRoot: root, cfg: config.Default(),
 		server: mcp.NewServer(&mcp.Implementation{Name: "leaf", Version: version}, nil),
 	}
-	if err := s.refreshLocked(ctx); err != nil {
+	if err := s.refreshLocked(ctx, false); err != nil {
 		if s.st != nil {
 			err = errors.Join(err, s.st.Close())
 		}
@@ -187,14 +187,19 @@ func addTool[In, Out any](s *Server, name, description string, readOnly bool, ru
 			return nil, zero, err
 		}
 		if name != "vault_sync" && (name != "kanban_apply" || s.snapshot == nil) {
-			if err := s.refreshLocked(ctx); err != nil {
+			if err := s.refreshLocked(ctx, name == "request_approval"); err != nil {
 				return nil, zero, err
 			}
 		}
-		ctx, publish := s.trackIndex(ctx)
+		if err := ctx.Err(); err != nil {
+			return nil, zero, err
+		}
+		ctx, publish := s.trackIndex(ctx, &s.snapshot)
 		out, err := run(ctx, in)
 		if err == nil {
 			publish()
+		} else if errors.Is(err, store.ErrIndexCommitted) {
+			s.snapshot = nil // retry unfinished embeddings even when file stats match
 		}
 		return nil, out, err
 	})

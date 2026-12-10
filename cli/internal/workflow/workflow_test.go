@@ -1,6 +1,7 @@
 package workflow_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -888,15 +889,75 @@ func TestAutoApprovalPolicy(t *testing.T) {
 	}
 }
 
+func TestAutoApprovalDefersInferenceUntilDecisionIsSaved(t *testing.T) {
+	inferenceErr := errors.New("inference failed")
+	for _, tc := range []struct {
+		name, tags, result string
+		decision           model.ApprovalDecision
+	}{
+		{"eligible", "docs", "passed", model.ApprovalApproved},
+		{"denied tag", "docs, security", "passed", model.ApprovalPending},
+		{"failed evidence", "docs", "failed", model.ApprovalPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newVault(t, false, false)
+			v.cfg.Workflow.AutoApprove = model.AutoApproveConfig{
+				Enabled: true, RequirePassedEvidence: true, AllowedTags: []string{"docs"}, DeniedTags: []string{"security"},
+			}
+			// The preflight must index the task and proof before it can apply policy.
+			v.write(t, "spec.md", "---\nkind: task\nid: T\nstatus: todo\ntags: ["+tc.tags+"]\n---\n# Task\n")
+			v.write(t, "proof.md", "---\nkind: evidence\nid: EV\ntask: T\nresult: "+tc.result+"\n---\n# Proof\n")
+			if err := v.st.SetEmbedder(&testutil.StubEmbedder{ID: "test", Err: inferenceErr}); err != nil {
+				t.Fatal(err)
+			}
+			r, err := workflow.RequestApproval(t.Context(), v.root, v.cfg, v.st, workflow.RequestApprovalInput{TaskID: "T"})
+			if !errors.Is(err, inferenceErr) || !errors.Is(err, store.ErrIndexCommitted) {
+				t.Fatalf("expected the inference error after commit, got %v", err)
+			}
+			if r.AutoApproved != (tc.decision == model.ApprovalApproved) || r.NoteID == "" {
+				t.Fatalf("unexpected committed decision result %+v", r)
+			}
+			approval := v.indexed(t, r.NoteID)
+			if approval.Decision == nil || *approval.Decision != tc.decision {
+				t.Fatalf("indexed approval = %+v, want %s", approval, tc.decision)
+			}
+		})
+	}
+}
+
+func TestAutoApprovalCancelledAfterPreflight(t *testing.T) {
+	v := newVault(t, false, false)
+	v.cfg.Workflow.AutoApprove = model.AutoApproveConfig{Enabled: true, AllowedTags: []string{"docs"}, RequirePassedEvidence: true}
+	v.write(t, "spec.md", "---\nkind: task\nid: T\nstatus: todo\ntags: [docs]\n---\n# Task\n")
+	v.write(t, "proof.md", "---\nkind: evidence\nid: EV\ntask: T\nresult: passed\n---\n# Proof\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx = store.OnIndexedFiles(ctx, func(map[string]parser.FileStat) { cancel() })
+	r, err := workflow.RequestApproval(ctx, v.root, v.cfg, v.st, workflow.RequestApprovalInput{TaskID: "T"})
+	if !errors.Is(err, context.Canceled) || r.NoteID != "" {
+		t.Fatalf("cancelled request returned %+v, %v", r, err)
+	}
+	if _, err := os.Stat(filepath.Join(v.root, "approval.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("cancelled preflight created an approval: %v", err)
+	}
+	if v.indexed(t, "T").Frontmatter["status"] != "todo" {
+		t.Fatal("cancelled preflight changed the task")
+	}
+}
+
 func TestAutoApprovalRequiresExistingEvidence(t *testing.T) {
 	v := newVault(t, false, false)
 	v.cfg.Workflow.AutoApprove = model.AutoApproveConfig{Enabled: true, AllowedTags: []string{"docs"}, RequirePassedEvidence: false}
 	v.write(t, "spec.md", "---\nkind: task\nid: T\nstatus: todo\ntags: [docs]\nevidence: [MISSING]\n---\n")
 	v.sync(t)
+	inferenceErr := errors.New("inference failed")
+	if err := v.st.SetEmbedder(&testutil.StubEmbedder{ID: "test", Err: inferenceErr}); err != nil {
+		t.Fatal(err)
+	}
 	before := v.snapshot(t)
 	_, err := workflow.RequestApproval(t.Context(), v.root, v.cfg, v.st, workflow.RequestApprovalInput{TaskID: "T"})
-	if err == nil {
-		t.Fatal("auto-approved without a valid evidence note")
+	if err == nil || !strings.Contains(err.Error(), "approval requires evidence") {
+		t.Fatalf("expected a missing evidence error, got %v", err)
 	}
 	v.requireUnchanged(t, before)
 }

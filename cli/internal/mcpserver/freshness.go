@@ -74,7 +74,7 @@ func (s *Server) ensureFresh(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	return s.refreshLocked(ctx)
+	return s.refreshLocked(ctx, false)
 }
 
 // reloadConfig switches the store as well if the configured database moved.
@@ -111,19 +111,30 @@ func (s *Server) reloadConfig(ctx context.Context) error {
 
 // Called with exclusive ownership of both server state and the vault. A
 // second metadata scan lets concurrent readers share one incremental sync.
-func (s *Server) refreshLocked(ctx context.Context) error {
+func (s *Server) refreshLocked(ctx context.Context, forApproval bool) error {
+	var approvalSnapshot fileSnapshot
 	for attempt := 0; ; attempt++ {
 		if err := s.reloadConfig(ctx); err != nil {
 			return err
 		}
 		before, err := s.scan(ctx)
-		if err != nil || maps.Equal(before, s.snapshot) {
+		deferEmbeddings := forApproval && s.cfg.Workflow.AutoApprove.Enabled
+		if err != nil || maps.Equal(before, s.snapshot) || (deferEmbeddings && maps.Equal(before, approvalSnapshot)) {
 			return err
 		}
 		if attempt == maxRefreshAttempts {
 			return ErrVaultUnstable
 		}
-		indexCtx, publish := s.trackIndex(ctx)
+		target := &s.snapshot
+		indexCtx := ctx
+		if deferEmbeddings {
+			// Policy decisions use current Markdown. Keep this snapshot local
+			// so normal refreshes can still backfill after a failed approval.
+			target = &approvalSnapshot
+			indexCtx = store.DeferEmbeddings(ctx)
+			s.snapshot = nil
+		}
+		indexCtx, publish := s.trackIndex(indexCtx, target)
 		if _, err := workflow.SyncVault(indexCtx, s.vaultRoot, s.cfg, s.st, workflow.SyncOptions{}); err != nil {
 			return err
 		}
@@ -136,7 +147,7 @@ func (s *Server) refreshLocked(ctx context.Context) error {
 // Publish exactly the file set and stats seen by the last committed sync,
 // including nested board renders and reconciliations. A later disk edit
 // stays visible on the next scan, even if it raced a successful write tool.
-func (s *Server) trackIndex(ctx context.Context) (context.Context, func()) {
+func (s *Server) trackIndex(ctx context.Context, target *fileSnapshot) (context.Context, func()) {
 	var latest fileSnapshot
 	ctx = store.OnIndexedFiles(ctx, func(files map[string]parser.FileStat) {
 		files[configRel] = s.cfgStat
@@ -144,7 +155,7 @@ func (s *Server) trackIndex(ctx context.Context) (context.Context, func()) {
 	})
 	return ctx, func() {
 		if latest != nil {
-			s.snapshot = latest
+			*target = latest
 		}
 	}
 }

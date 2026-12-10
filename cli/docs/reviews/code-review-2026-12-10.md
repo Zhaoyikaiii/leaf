@@ -4,13 +4,11 @@ artifacts:
     - cli/internal/workflow/workflow.go:532
     - cli/internal/store/chunks_test.go:112
     - cli/internal/embedding/hugot_test.go:13
-    - /var/folders/9m/xcs2nkvj3f5g1074vh6nt9gm0000gn/T/leaf-review-8sey5sur/workflow_test.go
-    - /var/folders/9m/xcs2nkvj3f5g1074vh6nt9gm0000gn/T/leaf-review-8sey5sur/embedding_test.go
 command: |-
-    cd /Users/yk/work/leaf/cli
+    cd cli
     go test ./internal/embedding ./internal/vaultlock ./internal/mcpserver ./internal/store ./internal/workflow
-    go test -overlay /var/folders/9m/xcs2nkvj3f5g1074vh6nt9gm0000gn/T/leaf-review-8sey5sur/overlay.json ./internal/workflow ./internal/embedding -run '^TestReview' -count=1 -v
-    go test -overlay /var/folders/9m/xcs2nkvj3f5g1074vh6nt9gm0000gn/T/leaf-review-8sey5sur/mask-overlay.json ./internal/embedding -run '^TestPureGoPipelineOffline$' -count=1 -v
+    go test -overlay "${REVIEW_OVERLAY_DIR}"/overlay.json ./internal/workflow ./internal/embedding -run '^TestReview' -count=1 -v
+    go test -overlay "${REVIEW_OVERLAY_DIR}"/mask-overlay.json ./internal/embedding -run '^TestPureGoPipelineOffline$' -count=1 -v
 created_at: "2026-12-10T13:47:49.285305Z"
 id: EV-LEAF-REVIEW-20261210
 kind: evidence
@@ -18,7 +16,6 @@ producer: codex
 result: findings
 tags:
     - evidence
-task: DEMO-01
 title: 当前代码审查建议核验与失败回滚复现
 ---
 
@@ -26,7 +23,7 @@ title: 当前代码审查建议核验与失败回滚复现
 
 ## 执行摘要
 
-对当前提交 864896d 的用户审查意见逐项核实；此次为核查，未修改 Go 业务代码、依赖、配置或示例任务状态。
+对提交 `864896d` 的用户审查意见逐项核实；此次为核查，未修改 Go 业务代码、依赖、配置或示例任务状态。
 
 - refreshLocked 无重试上限属实；已有 ctx 检查，持续编辑且请求未取消时可能长期占锁。接受有界刷新并返回可重试错误，不宜静默视为成功。
 - HugotEmbedder.Embed 先等待互斥锁再检查取消属实；隔离复现确认已取消请求仍等前一个推理。Available 也使用同一锁，修复应覆盖完整调用链及 Close/空闲卸载。
@@ -42,7 +39,7 @@ title: 当前代码审查建议核验与失败回滚复现
 
 本地索引观察：15 个 Markdown 文档，其中普通 note 6 个，note_chunks 为 0。未执行大规模基准，因此未将理论性能风险声称为当前实测瓶颈。
 
-依据：AGENTS.md、RULE-EVIDENCE。关联 DEMO-01 的索引/工作流实现核查；记录不表示示例任务审批通过。
+核查依据见仓库的 `AGENTS.md` 和 `RULE-EVIDENCE`。
 
 
 - 记录时间：2026-12-10T13:47:49.285305Z
@@ -51,10 +48,12 @@ title: 当前代码审查建议核验与失败回滚复现
 
 ## 执行命令
 
-    cd /Users/yk/work/leaf/cli
+下列 overlay 命令仅用于记录当时的实验。`REVIEW_OVERLAY_DIR` 代表当时的临时目录。仓库内可重复运行的回归测试见[修复验证记录](code-review-fixes-2026-12-10.md)。
+
+    cd cli
     go test ./internal/embedding ./internal/vaultlock ./internal/mcpserver ./internal/store ./internal/workflow
-    go test -overlay /var/folders/9m/xcs2nkvj3f5g1074vh6nt9gm0000gn/T/leaf-review-8sey5sur/overlay.json ./internal/workflow ./internal/embedding -run '^TestReview' -count=1 -v
-    go test -overlay /var/folders/9m/xcs2nkvj3f5g1074vh6nt9gm0000gn/T/leaf-review-8sey5sur/mask-overlay.json ./internal/embedding -run '^TestPureGoPipelineOffline$' -count=1 -v
+    go test -overlay "${REVIEW_OVERLAY_DIR}"/overlay.json ./internal/workflow ./internal/embedding -run '^TestReview' -count=1 -v
+    go test -overlay "${REVIEW_OVERLAY_DIR}"/mask-overlay.json ./internal/embedding -run '^TestPureGoPipelineOffline$' -count=1 -v
 
 ## 关键输出
 
@@ -86,5 +85,3 @@ title: 当前代码审查建议核验与失败回滚复现
 - cli/internal/workflow/workflow.go:532
 - cli/internal/store/chunks_test.go:112
 - cli/internal/embedding/hugot_test.go:13
-- /var/folders/9m/xcs2nkvj3f5g1074vh6nt9gm0000gn/T/leaf-review-8sey5sur/workflow_test.go
-- /var/folders/9m/xcs2nkvj3f5g1074vh6nt9gm0000gn/T/leaf-review-8sey5sur/embedding_test.go

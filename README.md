@@ -79,4 +79,4 @@ leaf mcp serve
 - `[index]`：本机 SQLite 数据库路径与忽略目录列表；
 - `[schema]` 与 `[schema.frontmatter]` 设置新建文档的默认目录和 Frontmatter 字段名，包括工作流时间戳、证据结果和审核人。
 - `[kanban]`：看板默认列、审批流转目标状态以及有序 `[[kanban.lanes]]`（列名、规范状态、别名与完成标记）。
-- `[workflow.auto_approve]` 默认关闭。启用后，任务须命中 `allowed_tags` 且避开 `denied_tags`。当 `require_passed_evidence = true` 时，本次审批关联的证据须至少有一条 `passed`，其中出现 `failed`、`fail` 或 `error` 都会转入人工审批。
+- `[workflow.auto_approve]` 默认关闭。启用后，审批会先刷新 Markdown 文本和图关系，再检查任务标签和证据。任务须命中 `allowed_tags` 且避开 `denied_tags`。当 `require_passed_evidence = true` 时，本次审批关联的证据须至少有一条 `passed`，其中出现 `failed`、`fail` 或 `error` 都会转入人工审批。章节向量在审批写入后补齐。
