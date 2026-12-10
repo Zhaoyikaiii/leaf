@@ -1,82 +1,115 @@
-# TheForest
+# Leaf
 
-可复用的个人知识库与项目管理模板，适合在多台物理隔离电脑间通过 Git 同步纯文本 Markdown，并在每台本机通过 Go + Ent + 纯 Go SQLite（零 CGO、秒级编译）完成增量索引、强类型图关系检索、Agent 任务交接与双向看板同步。
+Leaf is a template for a personal knowledge base and project workspace. It stores notes, tasks, rules, and review records as Markdown files that you can sync between machines with Git. On each machine, the `leaf` CLI builds a local index with Go, Ent, and SQLite. You can search the vault, follow links between tasks and their evidence, and hand work from one agent to another. The SQLite driver is pure Go and requires no C compiler.
 
-## 特性
+## Features
 
-- **图谱节点与本地文件一一对应**：所有文档统一索引为 Ent `Note` 节点，节点通过唯一 `rel_path` 记录对应的本地 Markdown 相对路径；节点分类（`note`、`rule`、`project`、`kanban`、`sprint`、`task`、`evidence`、`handoff`、`approval`）与边关系（`links_to`、`belongs_to`、`governed_by`、`evidenced_by`、`depends_on`、`handed_off_by`、`reviewed_by`）均由 Ent Enum 约束。
-- **不绑定目录组织与字段命名**：所有 Frontmatter 字段键名与看板列定义均配置在 [.forest/config.toml](.forest/config.toml) 中；用户可自由调整目录层级与看板列。
-- **完整层级与规则治理**：支持 `project ← kanban ← sprint ← task` 层级归属、`task → evidence / handoff / approval` 证据交接与审批链路，以及按 `scope`（`global`、`project`、`sprint`、`task`）或显式 `rules` 字段自动建立的 `governed_by` 规则关联边。
-- **双向 Obsidian Kanban 跟踪**：`leaf kanban sync` 将任务、证据、交接与审批状态渲染至 [kanban.md](kanban.md)；在 Obsidian 看板中拖动卡片后，执行 `leaf kanban apply` 可将对应列的目标状态写回任务 Frontmatter 并刷新索引。
-- **Git 上游同步与增量索引**：纯文本源文件入 Git，本地 SQLite 索引（`.forest/index.db`）自动忽略；`leaf sync` 拉取配置的上游分支后按文件 SHA-256 增量刷新 Ent 图节点、关系边与 FTS5 全文索引。
-- **任务审批**默认由人工处理。每次申请都需要至少一条有效证据，审批单会关联适用规则。启用自动审批后，审批单还会记录放行原因与通过的证据。
+- **A graph of your Markdown files.** Each file is indexed as an Ent `Note` with a unique vault-relative path (`rel_path`). Node types are `note`, `rule`, `project`, `kanban`, `sprint`, `task`, `evidence`, `handoff`, and `approval`. Ent also defines the relationship types `links_to`, `belongs_to`, `governed_by`, `evidenced_by`, `depends_on`, `handed_off_by`, and `reviewed_by`.
+- **Configurable vault layout.** Choose your own folder structure, frontmatter field names, and board columns in [.forest/config.toml](.forest/config.toml).
+- **Task hierarchy and rules.** Follow a task up to its sprint, board, and project, or out to its evidence, handoffs, and approvals. Leaf links applicable rules through `governed_by` using each rule's `scope` (`global`, `project`, `sprint`, or `task`) or an explicit `rules` field.
+- **Two-way Obsidian Kanban sync.** Run `leaf kanban sync` to render task, evidence, handoff, and approval information in [kanban.md](kanban.md). After dragging a card to another column in Obsidian, run `leaf kanban apply` to write its new status back to the task's frontmatter and refresh the index.
+- **Incremental indexing after Git sync.** Git tracks the source files and ignores the local SQLite database at `.forest/index.db`. The `leaf sync` command can pull the configured upstream branch, then uses SHA-256 file hashes to update changed graph nodes, relationships, and FTS5 full-text entries.
+- **Evidence-based approvals.** Review is manual by default. Each request needs at least one valid piece of evidence and includes links to applicable rules. When automatic approval is enabled and a request qualifies, the approval records the reason and the evidence that passed.
 
-## 快速上手
+## Getting started
 
-### 1. 克隆并绑定你自己的 GitHub 上游
+### 1. Set up your vault and its Git remote
 
-```bash
-git clone <this-template-url> TheForest
-cd TheForest
-just setup
-leaf init --upstream https://github.com/<you>/<your-vault>.git --branch main --install-hook
+Building Leaf from source requires Go 1.27.4 or later. Clone the template and install the CLI. From the repository root, `just setup` runs the same Go installation command if you use `just`.
+
+```sh
+git clone https://github.com/Zhaoyikaiii/leaf.git
+cd leaf
+go -C cli install ./cmd/leaf
 ```
 
-### 2. 在 Obsidian 中打开
+Make sure Go's binary directory is on your `PATH`. To sync your own vault, replace the example URL below with the Git repository where you want to store your notes. The command configures the upstream and installs a post-merge hook that refreshes the local index.
 
-在 Obsidian 选择 **Open folder as vault**，选中本仓库根目录。按需在社区插件中启用 `Kanban`（查看 `kanban.md`）与 `Obsidian Git`。
+```sh
+leaf init --upstream 'https://github.com/<you>/<your-vault>.git' --branch main --install-hook
+```
 
-### 3. 日常同步与检索
+### 2. Open the vault in Obsidian
 
-```bash
-# 拉取上游、按 SHA-256 增量更新本机 SQLite 索引并刷新看板
+In Obsidian, select **Open folder as vault** and choose the repository root. You can enable the **Kanban** community plugin to view `kanban.md` as a board and **Obsidian Git** to manage Git from Obsidian.
+
+### 3. Sync and search
+
+```sh
+# Pull upstream changes, update the local index, and refresh the board.
 leaf sync
 
-# 仅更新本机索引（不执行 git pull）
+# Sync the local files and board without pulling from Git.
 leaf sync --no-pull
 
-# 将 Obsidian 看板中拖动后的卡片状态写回各任务文件并刷新索引
+# Apply card moves from the Obsidian board to task files and refresh the index.
 leaf kanban apply
 
-# 按关键词检索。安装本地向量模型后，同一命令也能命中字面不同的相关章节。
-leaf search --query "图谱"
+# Search by keyword. With a local embedding model, this also finds related sections.
+leaf search --query "graph"
 
-# 列出所有前置任务均已完成的待办任务，未解析的依赖会阻止任务入队
+# List pending tasks whose prerequisites are complete. Unresolved dependencies block a task.
 leaf task list --ready
 
-# 查看任务的受控上下文包（项目、看板、Sprint、适用规则、最新交接、证据、审批与关联知识）
+# Read a task's project, board, sprint, rules, latest handoff, evidence, approvals, and related notes.
 leaf task context DEMO-01
 
-# 查看 Ent 图谱多跳关联关系
+# Follow graph links up to two hops from the task.
 leaf graph DEMO-01 --depth 2
 
-# 直接执行只读 SQLite SQL 查询
+# Run a read-only SQL query against the local index.
 leaf query "SELECT note_id, kind, status, rel_path FROM notes ORDER BY kind, note_id"
 ```
 
-### 4. 接入 AI Agent（MCP）
+### 4. Connect an AI agent through MCP
 
-```bash
-# 打印可直接粘贴到 Codex / Claude Code / Zed / Cursor 的 MCP 配置
+```sh
+# Print client configuration for Codex, Claude Code, Zed, or Cursor.
 leaf mcp config
 
-# 启动标准 stdio MCP Server（暴露 12 个工具，供客户端拉起）
+# Start the MCP server over standard input and output. Clients launch it to access 12 tools.
 leaf mcp serve
 ```
 
-### 可选的本地向量检索
+### 5. Install the Orca plugin
 
-将模型的 ONNX 导出目录填入 `[embedding].model_dir`，其中应包含 `tokenizer.json` 和 `model.onnx` 或 `onnx/model.onnx`。相对路径以 vault 根目录为准。留空时优先读取 `LEAF_MODEL_DIR` 指定的模型目录，再使用 `$XDG_CACHE_HOME/leaf/models/<model>` 或 `~/.cache/leaf/models/<model>`。默认模型为 `BAAI/bge-small-zh-v1.5`。
+The Leaf plugin supports Orca 1.4.276 and later. It lets agents in different code workspaces use one Leaf vault. An agent working in an application repository can look up a task and record test evidence. Another agent can then read the handoff from a different workspace.
 
-模型就位后运行 `leaf sync --no-pull` 即可补建已有文档的章节向量。搜索会融合 FTS5 与章节余弦排名，`leaf task context` 可显示匹配章节，同步结果可提示尚未链接的相似笔记。MCP 默认空闲 300 秒后释放推理会话，`idle_timeout_seconds = 0` 可关闭定时回收。模型文件缺失或 `enabled = false` 时使用原有全文检索和图谱。
+1. On the machine that runs the Orca agent, install Leaf from the root of this source repository and bind the vault to share. The example uses the current checkout as the vault. To use a different vault, replace `.` with the path to the folder containing its `.forest/config.toml`. The `leaf` executable must be on the `PATH` available to Orca.
 
-如果同步提示 `index committed`，文本索引已提交，章节向量仍待补齐。写入证据或审批时，错误信息中的 `saved to` 会标出已保存的文件。修复推理错误后运行 `leaf sync --no-pull` 或调用 MCP 的 `vault_sync`，即可补齐缺失的向量。显式同步会计算相似笔记链接建议，MCP 读取前的自动刷新会跳过这项计算。
+   ```sh
+   go -C cli install ./cmd/leaf
+   leaf --vault-root . mcp bind
+   ```
 
-## 自定义配置
+2. With Orca running, install the plugin from its public release and review the local command Orca displays. For a local source checkout, use `orca plugin install ./cli/plugins/orca --json` instead. [Leaf for Orca](https://github.com/Zhaoyikaiii/leaf-orca-plugin)
 
-编辑 [.forest/config.toml](.forest/config.toml) 可自由修改：
-- `[sync]`：上游 remote 名称、分支、是否自动 pull 与自动刷新看板；
-- `[index]`：本机 SQLite 数据库路径与忽略目录列表；
-- `[schema]` 与 `[schema.frontmatter]` 设置新建文档的默认目录和 Frontmatter 字段名，包括工作流时间戳、证据结果和审核人。
-- `[kanban]`：看板默认列、审批流转目标状态以及有序 `[[kanban.lanes]]`（列名、规范状态、别名与完成标记）。
-- `[workflow.auto_approve]` 默认关闭。启用后，审批会先刷新 Markdown 文本和图关系，再检查任务标签和证据。任务须命中 `allowed_tags` 且避开 `denied_tags`。当 `require_passed_evidence = true` 时，本次审批关联的证据须至少有一条 `passed`，其中出现 `failed`、`fail` 或 `error` 都会转入人工审批。章节向量在审批写入后补齐。
+   ```sh
+   orca plugin install Zhaoyikaiii/leaf-orca-plugin@v0.1.0 --json
+   ```
+
+3. Under **Settings → MCP servers**, find the plugin's `leaf` server and select the workspaces that may access it. Open a new agent session and ask it to call `vault_config`. Check that `vault_root` is the vault you bound, then call `task_context` with an existing task ID. Agents with access can write evidence, handoffs, and approval requests to that vault.
+
+The binding is local to the operating system user on each host. If you move the vault, run `leaf --vault-root . mcp bind` from its new location and restart the affected sessions. To use Leaf on another Orca host, install the CLI and plugin there and bind that host's local vault. [Orca plugin manifest reference](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-manifest.md#mcpservercontribution) · [MCP servers and workspace settings](https://orca.dev/docs/agents/mcp-servers)
+
+## Optional local semantic search
+
+Set `model_dir` in the `[embedding]` section to an ONNX model directory containing `tokenizer.json` and either `model.onnx` or `onnx/model.onnx`. Relative paths resolve from the vault root. When `model_dir` is empty, Leaf checks `LEAF_MODEL_DIR`, then the model cache at `$XDG_CACHE_HOME/leaf/models/<model>` or `~/.cache/leaf/models/<model>`. New vaults default to `BAAI/bge-small-en-v1.5`. Existing vaults can keep their configured model, including `BAAI/bge-small-zh-v1.5`.
+
+Once the model is in place, run `leaf sync --no-pull` to generate embeddings for existing sections. Search combines FTS5 results with sections ranked by cosine similarity. The `leaf task context` command can show matching sections, and sync can suggest similar notes to link. The MCP server releases its inference session after 300 idle seconds by default. Set `idle_timeout_seconds = 0` to disable that timeout. Full-text and graph search remain available if model files are missing or `enabled = false`.
+
+If sync reports `index committed`, the text index has been saved and some section embeddings are still pending. If an error occurs while recording evidence or an approval, the `saved to` message identifies the file already written. After resolving the inference error, run `leaf sync --no-pull` or call the MCP tool `vault_sync` to generate the missing embeddings. Explicit syncs also suggest links between similar notes. The automatic refresh before an MCP read skips that calculation.
+
+## Configuration
+
+Edit [.forest/config.toml](.forest/config.toml) to configure the vault.
+
+- `[sync]` sets the upstream remote and branch and controls automatic pulls and board refreshes.
+- `[index]` sets the local SQLite database path and the directories to exclude.
+- `[schema]` and `[schema.frontmatter]` set default directories for new documents and map field names, including workflow timestamps, evidence outcomes, and reviewers.
+- `[kanban]` sets the default board columns and the task statuses used after approval decisions. The ordered `[[kanban.lanes]]` entries define each column's name, canonical status, aliases, and completion flag.
+- `[workflow.auto_approve]` is disabled by default. When enabled, Leaf refreshes the Markdown text and graph relationships before checking a task's tags and evidence. The task must match `allowed_tags` and avoid `denied_tags`. When `require_passed_evidence = true`, at least one piece of evidence linked to the request must have the result `passed`. Any result of `failed`, `fail`, or `error` sends the request to a human reviewer. Leaf updates section embeddings after it writes the approval.
+
+## License
+
+The Leaf software, Orca plugin, software documentation, and reusable templates use the MIT License. Authors retain their existing rights to personal vault content, including notes, task records, and board content. [License and scope](LICENSE)

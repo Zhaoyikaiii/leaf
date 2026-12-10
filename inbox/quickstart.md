@@ -1,10 +1,10 @@
 ---
 kind: note
 id: inbox-quickstart
-title: 收件箱示例
+title: Sample inbox
 tags: [inbox]
 ---
 
-# 收件箱示例
+# Sample inbox
 
-临时灵感、待整理链接与日常备忘可以先记录在这里，后续移动到任意目录后执行 `leaf sync --no-pull` 即可自动更新索引。
+Use this inbox for ideas, links to sort, and reminders. When you move a note to another folder, run `leaf sync --no-pull` to update the index.

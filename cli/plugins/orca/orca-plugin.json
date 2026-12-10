@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "leaf",
+  "publisher": "zhaoyikaiii",
+  "name": "Leaf",
+  "version": "0.1.0",
+  "description": "Search your Leaf vault, read task context, and record evidence and handoffs from Orca agents.",
+  "repository": "https://github.com/Zhaoyikaiii/leaf-orca-plugin",
+  "homepage": "https://github.com/Zhaoyikaiii/leaf",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.276" },
+  "execution": "declarative",
+  "contributes": {
+    "mcpServers": [
+      {
+        "name": "leaf",
+        "command": "leaf",
+        "args": ["mcp", "serve", "--bound-vault"]
+      }
+    ]
+  }
+}

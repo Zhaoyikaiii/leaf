@@ -1,7 +1,7 @@
 ---
 kind: sprint
 id: SPRINT-01
-title: Sprint 01 · 初始化本地索引与任务流
+title: Sprint 01 · Set up local indexing and the task workflow
 status: active
 project: demo-app
 kanban: KANBAN-DEMO
@@ -10,14 +10,14 @@ end_date: 2026-12-20
 tags: [sprint, demo]
 ---
 
-# Sprint 01 · 初始化本地索引与任务流
+# Sprint 01 · Set up local indexing and the task workflow
 
-## 周期目标
+## Sprint goals
 
-- 验证多端 Git 同步后的增量索引重建流程。
-- 验证 Agent 通过 MCP 接手任务、留存证据、交接与发起人工审批的完整链路。
+- Verify that the local index updates incrementally after Git syncs changes between machines.
+- Verify that an agent can use MCP to pick up a task, record evidence, hand the task over, and request human review.
 
-## 当前任务
+## Current tasks
 
-- [DEMO-01 · 建立增量索引与任务交接](task-01/spec.md)
-- [DEMO-02 · 接入外部知识库自动化测试](task-02/spec.md)
+- [DEMO-01 · Set up incremental indexing and task handoffs](task-01/spec.md)
+- [DEMO-02 · Add automated tests for external vaults](task-02/spec.md)

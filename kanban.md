@@ -3,21 +3,21 @@ kind: kanban
 id: KANBAN-DEMO
 project: demo-app
 kanban-plugin: board
-title: TheForest 任务看板
+title: Leaf Task Board
 ---
 
-# TheForest 任务看板
+# Leaf Task Board
 
-## 阻塞
+## Blocked
 
-## 待处理
+## To Do
 
-- [ ] DEMO-02 接入外部知识库自动化测试 · [任务](projects/demo-app/sprints/sprint-01/task-02/spec.md) · [SPRINT-01](projects/demo-app/sprints/sprint-01/sprint.md)
+- [ ] DEMO-02 Add automated tests for external vaults · [Task](projects/demo-app/sprints/sprint-01/task-02/spec.md) · [SPRINT-01](projects/demo-app/sprints/sprint-01/sprint.md)
 
-## 进行中
+## In Progress
 
-## 待审批
+## Pending Approval
 
-- [ ] DEMO-01 建立增量索引与任务交接 · [任务](projects/demo-app/sprints/sprint-01/task-01/spec.md) · [SPRINT-01](projects/demo-app/sprints/sprint-01/sprint.md) · @codex · [证据(1)](projects/demo-app/sprints/sprint-01/task-01/evidence-01.md) · [交接](projects/demo-app/sprints/sprint-01/task-01/handoff-01.md) · [审批(pending)](projects/demo-app/sprints/sprint-01/task-01/approval.md)
+- [ ] DEMO-01 Set up incremental indexing and task handoffs · [Task](projects/demo-app/sprints/sprint-01/task-01/spec.md) · [SPRINT-01](projects/demo-app/sprints/sprint-01/sprint.md) · @codex · [Evidence(1)](projects/demo-app/sprints/sprint-01/task-01/evidence-01.md) · [Handoff](projects/demo-app/sprints/sprint-01/task-01/handoff-01.md) · [Approval(pending)](projects/demo-app/sprints/sprint-01/task-01/approval.md)
 
-## 已完成
+## Done

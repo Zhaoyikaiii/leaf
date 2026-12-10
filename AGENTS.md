@@ -1,26 +1,17 @@
-# AGENTS.md — TheForest
+# Agent guide for Leaf
 
-本仓库是通过 Git 多端同步的个人知识库与项目管理空间。所有持久化内容保存在纯文本 Markdown 中，本机内嵌 SQLite + Ent（`.forest/index.db`）将每个 Markdown 索引为图节点并记录其仓库相对路径 `rel_path`。
+This repository is a personal knowledge base and project workspace. Git syncs its Markdown source files across machines. Each machine uses Ent and a local SQLite database (`.forest/index.db`) to index each Markdown file as a graph node with a repository-relative path in `rel_path`.
 
-## 图结构与枚举类型
+## Graph structure
 
-- 节点类型（Ent `NodeKind`）：`note`、`rule`、`project`、`kanban`、`sprint`、`task`、`evidence`、`handoff`、`approval`。
-- 关系边（Ent `RelationKind`）：`links_to`、`belongs_to`、`governed_by`、`evidenced_by`、`depends_on`、`handed_off_by`、`reviewed_by`。
-- 典型链路：`project ← kanban ← sprint ← task`，`task → evidence / handoff / approval`，以及 `governed_by → rule`。
+- Ent's `NodeKind` values are `note`, `rule`, `project`, `kanban`, `sprint`, `task`, `evidence`, `handoff`, and `approval`.
+- Ent's `RelationKind` values are `links_to`, `belongs_to`, `governed_by`, `evidenced_by`, `depends_on`, `handed_off_by`, and `reviewed_by`.
+- Tasks belong to sprints, sprints to boards, and boards to projects. A task can link to evidence, handoffs, and approvals. The `governed_by` relationship connects a node to an applicable rule.
 
-## 基本原则
+## Working with the vault
 
-1. **优先通过 `leaf` CLI 或 MCP 控制上下文读取**
-   - 接手任务、Sprint 或看板时，先调用 `task_context` / `leaf task context <id>` 获取所属项目、看板、Sprint、适用 `rule` 列表、最新交接、已有证据、审批状态和 1 跳关联条目。
-   - 检索知识时先调用 `search_notes` 或 `query_graph` 浏览元数据与标题列表，再通过 `get_note`（配合 `section` 参数）按需读取具体章节。
-2. **不假设固定目录与字段名**
-   - 任何节点类型与字段键名均以 [.forest/config.toml](.forest/config.toml) 为准；创建新文件前先通过 `vault_config` 读取配置。
-3. **结论必须有证据与规则支撑**
-   - 禁止凭空宣称任务完成或验证通过。
-   - 执行命令、测试、查询或产出修改后，通过 `record_evidence` / `leaf task evidence` 记录可复核的证据文件。
-   - 请求人工审批时通过 `request_approval` / `leaf task request-approval` 生成审批单，强制校验已关联至少一条有效 `evidence` 并自动关联适用 `rule` 节点。
-4. **规范交接与双向看板**
-   - 暂停或切换 Agent 前调用 `create_handoff` / `leaf task handoff` 写明已完成项、证据引用、阻塞项与下一步文件列表。
-   - 修改任务文件后执行 `leaf sync --no-pull`（或 MCP `vault_sync`）刷新索引与看板；若在 Obsidian 看板中拖动了卡片，执行 `leaf kanban apply`（或 MCP `kanban_apply`）将看板状态同步回各任务文件。
-5. **保持 Git 清洁**
-   - 禁止提交 `.forest/index.db` 等本地索引文件。
+1. **Read the context you need through the Leaf CLI or MCP.** When taking over a task, sprint, or board, start with `task_context` or `leaf task context <id>`. The result includes its project, board, sprint, applicable rules, latest handoff, evidence, approval status, and related items one hop away. For knowledge searches, browse metadata and headings with `search_notes` or `query_graph` first. Then use `get_note` with the `section` argument to read the relevant section.
+2. **Check the vault configuration.** Use [.forest/config.toml](.forest/config.toml) as the reference for node types and field mappings. Call `vault_config` before creating files to find the configured directories and field names.
+3. **Support findings with evidence and applicable rules.** Claim completion or successful verification only when you have supporting evidence. After running a command, test, or query, or making a change, write a verifiable evidence note with `record_evidence` or `leaf task evidence`. To request human review, use `request_approval` or `leaf task request-approval`. These commands require at least one valid evidence link and automatically link applicable rules.
+4. **Leave a handoff and keep the board in sync.** Before pausing or handing work to another agent, call `create_handoff` or `leaf task handoff`. Include completed work, evidence references, blockers, and the files to read next. After editing task files, run `leaf sync --no-pull` or call `vault_sync` to refresh the index and board. After moving cards in Obsidian, run `leaf kanban apply` or call `kanban_apply` to write their new statuses back to the task files.
+5. **Keep local index files out of Git.** Exclude `.forest/index.db` and other local index files from commits.

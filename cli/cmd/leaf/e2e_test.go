@@ -48,6 +48,7 @@ func TestLeafEndToEnd(t *testing.T) {
 	t.Run("MCPStdio", func(t *testing.T) {
 		testMCP(t, binary)
 	})
+	t.Run("MCPBinding", func(t *testing.T) { testMCPBinding(t, binary) })
 	t.Run("ConcurrentCLI", func(t *testing.T) { testConcurrentCLI(t, binary) })
 	t.Run("ReadyAndAutoApprove", func(t *testing.T) { testReadyAndAutoApprove(t, binary) })
 	t.Run("SyncPullWithHook", func(t *testing.T) { testSyncPullWithHook(t, binary) })
@@ -127,7 +128,7 @@ func testReadyAndAutoApprove(t *testing.T, binary string) {
 		bundle.Approvals[0].Decision == nil || *bundle.Approvals[0].Decision != model.ApprovalApproved {
 		t.Fatalf("CLI auto-approval = %+v, task context = %+v", approved, bundle)
 	}
-	cli.checkText(t, []string{"read", approved.RelPath}, "reviewer: cli-reviewer", "## 自动放行", "## 通过的证据", "[OLD]")
+	cli.checkText(t, []string{"read", approved.RelPath}, "reviewer: cli-reviewer", "## Automatic approval", "## Passing evidence", "[OLD]")
 	raw, err := os.ReadFile(filepath.Join(cli.root, taskPath))
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +141,7 @@ func testReadyAndAutoApprove(t *testing.T, binary string) {
 	if manual.AutoApproved || manual.RelPath != approved.RelPath {
 		t.Fatalf("denied tag resubmission = %+v", manual)
 	}
-	cli.checkText(t, []string{"read", manual.RelPath}, "decision: pending", "## 重新提交审批")
+	cli.checkText(t, []string{"read", manual.RelPath}, "decision: pending", "## Approval resubmitted")
 	cli.checkText(t, []string{"read", taskPath}, "status: pending_approval")
 }
 
@@ -361,7 +362,7 @@ func moveCard(t *testing.T, boardPath, taskID, toLane string) {
 func checkApplied(t *testing.T, root string, report kanban.ApplyReport, boardPath, oldStatus string) {
 	t.Helper()
 	want := kanban.AppliedTaskChange{
-		TaskID: "DEMO-01", RelPath: taskPath, OldStatus: oldStatus, NewStatus: "in_progress", Lane: "进行中",
+		TaskID: "DEMO-01", RelPath: taskPath, OldStatus: oldStatus, NewStatus: "in_progress", Lane: "In Progress",
 	}
 	if report.KanbanPath != boardPath || !slices.Equal(report.Updated, []kanban.AppliedTaskChange{want}) {
 		t.Fatalf("kanban apply = %+v, want %s with change %+v", report, boardPath, want)
@@ -473,14 +474,14 @@ func testCLI(t *testing.T, binary string) {
 	}
 	var board kanban.SyncReport
 	cli.run(t, &board, "kanban", "sync", "--output", "kanban.md")
-	if board.TotalTasks != 1 || board.CountsByLane["已完成"] != 1 || board.KanbanPath != "kanban.md" {
+	if board.TotalTasks != 1 || board.CountsByLane["Done"] != 1 || board.KanbanPath != "kanban.md" {
 		t.Fatalf("kanban sync = %+v", board)
 	}
 	markdown, err := os.ReadFile(filepath.Join(cli.root, board.KanbanPath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fragment := range []string{"- [x] DEMO-01", evidence.RelPath, handoff.RelPath, "[审批(approved)](" + approval.RelPath + ")"} {
+	for _, fragment := range []string{"- [x] DEMO-01", evidence.RelPath, handoff.RelPath, "[Approval(approved)](" + approval.RelPath + ")"} {
 		if !strings.Contains(string(markdown), fragment) {
 			t.Errorf("kanban is missing %q:\n%s", fragment, markdown)
 		}
@@ -505,7 +506,7 @@ func testCLI(t *testing.T, binary string) {
 	const secondBoard = "views/completed.md"
 	var snapshot kanban.SyncReport
 	cli.run(t, &snapshot, "kanban", "sync", "--output", secondBoard)
-	moveCard(t, filepath.Join(cli.root, board.KanbanPath), "DEMO-01", "进行中")
+	moveCard(t, filepath.Join(cli.root, board.KanbanPath), "DEMO-01", "In Progress")
 	var applied kanban.ApplyReport
 	cli.run(t, &applied, "kanban", "apply")
 	checkApplied(t, cli.root, applied, board.KanbanPath, "done")
@@ -525,6 +526,96 @@ func testMCP(t *testing.T, binary string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "--vault-root", root, "mcp", "serve")
+	checkMCPVault(t, ctx, root, cmd)
+}
+
+func testMCPBinding(t *testing.T, binary string) {
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, home)
+	}
+	workspace := t.TempDir()
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", workspace, "init", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("initialize workspace: %v\n%s", err, out)
+	}
+	command := func(args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(t.Context(), binary, args...)
+		cmd.Dir = workspace
+		return cmd
+	}
+	wantError := func(fragment string, args ...string) {
+		t.Helper()
+		out, err := command(args...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), fragment) {
+			t.Fatalf("leaf %q: got %q, %v, want error mentioning %q", args, out, err, fragment)
+		}
+	}
+	wantError("leaf mcp bind", "mcp", "serve", "--bound-vault")
+	wantError("config.toml", "mcp", "bind")
+	wantError("cannot be used together", "--vault-root", workspace, "mcp", "serve", "--bound-vault")
+
+	vault := t.TempDir()
+	seedVault(t, vault)
+	if err := config.Save(vault, config.Default()); err != nil {
+		t.Fatal(err)
+	}
+	bind := command("mcp", "bind")
+	bind.Dir = filepath.Join(vault, "fieldwork")
+	if out, err := bind.CombinedOutput(); err != nil {
+		t.Fatalf("discover and bind vault: %v\n%s", err, out)
+	}
+	// Rebinding with an explicit path must also replace an existing binding.
+	if out, err := command("--vault-root", vault, "mcp", "bind").CombinedOutput(); err != nil {
+		t.Fatalf("rebind vault: %v\n%s", err, out)
+	}
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Stat(filepath.Join(cfgDir, "leaf", "mcp-vault.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && file.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("binding is not private: %v", file.Mode())
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	manifest, err := os.ReadFile("../../plugins/orca/orca-plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plugin struct {
+		Contributes struct {
+			MCPServers []struct {
+				Name, Command string
+				Args          []string
+			}
+		}
+	}
+	if err := json.Unmarshal(manifest, &plugin); err != nil {
+		t.Fatal(err)
+	}
+	servers := plugin.Contributes.MCPServers
+	if len(servers) != 1 || servers[0].Name != "leaf" || servers[0].Command != "leaf" {
+		t.Fatalf("unexpected plugin MCP servers: %+v", servers)
+	}
+	t.Setenv("PATH", filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	server := exec.CommandContext(ctx, servers[0].Command, servers[0].Args...)
+	server.Dir = workspace
+	checkMCPVault(t, ctx, vault, server)
+
+	if err := os.Rename(vault, filepath.Join(t.TempDir(), "moved")); err != nil {
+		t.Fatal(err)
+	}
+	wantError("leaf mcp bind", "mcp", "serve", "--bound-vault")
+	if _, err := os.Stat(filepath.Join(workspace, ".forest")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unrelated workspace acquired Leaf state: %v", err)
+	}
+}
+
+func checkMCPVault(t *testing.T, ctx context.Context, root string, cmd *exec.Cmd) {
+	t.Helper()
 	cmd.Stderr = os.Stderr
 	client := mcp.NewClient(&mcp.Implementation{Name: "leaf-e2e", Version: "1"}, nil)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
@@ -624,10 +715,10 @@ func testMCP(t *testing.T, binary string) {
 	const boardPath = "views/review.md"
 	var board kanban.SyncReport
 	call("kanban_sync", map[string]any{"output": boardPath, "project": "demo-app"}, &board)
-	if board.KanbanPath != boardPath || board.CountsByLane["待审批"] != 1 {
+	if board.KanbanPath != boardPath || board.CountsByLane["Pending Approval"] != 1 {
 		t.Fatalf("kanban_sync = %+v", board)
 	}
-	moveCard(t, filepath.Join(root, boardPath), "DEMO-01", "进行中")
+	moveCard(t, filepath.Join(root, boardPath), "DEMO-01", "In Progress")
 	var applied kanban.ApplyReport
 	call("kanban_apply", map[string]any{"board": boardPath}, &applied)
 	checkApplied(t, root, applied, boardPath, "pending_approval")

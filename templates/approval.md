@@ -1,7 +1,7 @@
 ---
 kind: approval
 id: APR-TASK-001
-title: 人工审批单
+title: Human review request
 task: TASK-001
 decision: pending
 reviewer: ""
@@ -10,18 +10,18 @@ updated_at: 2026-01-01T00:00:00Z
 tags: [approval]
 ---
 
-# 人工审批单
+# Human review request
 
-## 变更与结论摘要
+## Changes and findings
 
-- 概述 AI 完成的改动与结论。
+- Summarize the changes the agent made and what it found.
 
-## 关联证据
+## Supporting evidence
 
-- 在此处链接全部可复核证据文档。
+- Link to each piece of evidence the reviewer can verify.
 
-## 人工核查清单
+## Reviewer checklist
 
-- [ ] 所有结论均有对应证据支撑
-- [ ] 验收标准已全部满足
-- [ ] 无未说明的副作用或遗留风险
+- [ ] Each finding has supporting evidence.
+- [ ] All acceptance criteria are met.
+- [ ] All known side effects and remaining risks are documented.

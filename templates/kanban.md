@@ -3,17 +3,17 @@ kind: kanban
 id: KANBAN-001
 project: demo-app
 kanban-plugin: board
-title: 项目任务看板
+title: Project task board
 ---
 
-# 项目任务看板
+# Project task board
 
-## 阻塞
+## Blocked
 
-## 待处理
+## To Do
 
-## 进行中
+## In Progress
 
-## 待审批
+## Pending Approval
 
-## 已完成
+## Done

@@ -1,18 +1,18 @@
 ---
 kind: rule
 id: RULE-001
-title: 规则标题
+title: Rule title
 scope: global
 project: ""
 tags: [rule]
 ---
 
-# 规则标题
+# Rule title
 
-## 适用范围
+## Scope
 
-- 说明本规则是全局生效（`scope: global`）还是作用于特定 `project` / `sprint` / `task`。
+- State whether the rule applies across the vault (`scope: global`) or to a specific `project`, `sprint`, or `task`.
 
-## 具体要求
+## Requirements
 
-- 写明 AI Agent 与人工审阅必须遵守的检查项。
+- List the checks that agents and human reviewers must perform.

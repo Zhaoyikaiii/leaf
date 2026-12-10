@@ -445,7 +445,7 @@ func TestAutoApproveThroughMCP(t *testing.T) {
 	task := invoke[workflow.TaskContextBundle](t, session, "task_context", args{"identifier": "T1"})
 	if !approved.AutoApproved || task.Target.Status == nil || *task.Target.Status != "done" || len(task.Approvals) != 1 ||
 		task.Approvals[0].Decision == nil || *task.Approvals[0].Decision != model.ApprovalApproved || task.Approvals[0].UpdatedAt == nil ||
-		!strings.Contains(readVaultFile(t, root, approved.RelPath), "## 通过的证据\n\n- ["+proof.NoteID+"]") {
+		!strings.Contains(readVaultFile(t, root, approved.RelPath), "## Passing evidence\n\n- ["+proof.NoteID+"]") {
 		t.Fatalf("MCP approval = %+v, task context = %+v", approved, task)
 	}
 	evidence["result"] = "failed"

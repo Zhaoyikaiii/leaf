@@ -1,21 +1,21 @@
 ---
 kind: note
 id: graph-index-notes
-title: 本地嵌入式图谱索引笔记
+title: The local graph index
 tags: [learning, sqlite, ent, knowledge-graph]
 ---
 
-# 本地嵌入式图谱索引笔记
+# The local graph index
 
-## 为什么采用文本源加本地嵌入式索引
+## Why keep a local index of Markdown files?
 
-多台物理隔离电脑通过 Git 同步纯文本 Markdown，每台机器在本地用 Go + Ent + 纯 Go SQLite 建立单文件索引与图关系边，兼顾版本合并安全性、零 CGO 秒级编译与多跳关联检索能力。
+Git syncs plain Markdown files across machines, so changes can be reviewed and merged as text. Each machine builds its own single-file SQLite index using Go and Ent. The pure Go driver builds without cgo, and the index lets you follow relationships across multiple notes.
 
-## 常用关系边
+## Common relationships
 
-- `links_to`：文档之间的 Wikilink 与 Markdown 链接
-- `belongs_to`：任务归属 Sprint、Sprint 归属项目、证据与交接归属任务
-- `evidenced_by`：任务或审批单关联的可复核证据
-- `depends_on`：任务前后依赖关系
-- `handed_off_by`：任务关联的 Agent 交接记录
-- `reviewed_by`：任务关联的人工审批单
+- `links_to` records wikilinks and Markdown links between notes.
+- `belongs_to` links a task to its sprint, a sprint to its project, and evidence or a handoff to its task.
+- `evidenced_by` links a task or approval request to supporting evidence.
+- `depends_on` links a task to its prerequisites.
+- `handed_off_by` links a task to its agent handoff records.
+- `reviewed_by` links a task to its human review request.

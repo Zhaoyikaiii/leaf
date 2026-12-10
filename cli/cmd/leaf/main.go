@@ -501,14 +501,39 @@ func (o *options) kanbanCommand() *cobra.Command {
 
 func (o *options) mcpCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "mcp", Short: "Connect MCP clients to this vault"}
-	cmd.AddCommand(&cobra.Command{
+	var bound bool
+	serve := &cobra.Command{
 		Use: "serve", Short: "Serve MCP over standard input and output", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			var root string
+			var err error
+			if bound {
+				if cmd.Flags().Changed("vault-root") {
+					return errors.New("--vault-root and --bound-vault cannot be used together")
+				}
+				root, err = readMCPVaultBinding()
+			} else {
+				root, err = config.ResolveVaultRoot(o.vaultRoot)
+			}
+			if err != nil {
+				return err
+			}
+			return mcpserver.ServeStdio(cmd.Context(), root)
+		},
+	}
+	serve.Flags().BoolVar(&bound, "bound-vault", false, "Use the vault saved by leaf mcp bind")
+	cmd.AddCommand(serve, &cobra.Command{
+		Use: "bind", Short: "Save this vault for MCP clients launched from other directories", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root, err := config.ResolveVaultRoot(o.vaultRoot)
 			if err != nil {
 				return err
 			}
-			return mcpserver.ServeStdio(cmd.Context(), root)
+			binding := mcpVaultBinding{VaultRoot: root}
+			if err := binding.save(); err != nil {
+				return err
+			}
+			return o.output(cmd, binding)
 		},
 	}, &cobra.Command{
 		Use: "config", Short: "Print MCP client configuration snippets", Args: cobra.NoArgs,

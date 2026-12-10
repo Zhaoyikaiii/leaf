@@ -1,7 +1,7 @@
 ---
 kind: task
 id: DEMO-02
-title: 接入外部知识库自动化测试
+title: Add automated tests for external vaults
 status: todo
 project: demo-app
 kanban: KANBAN-DEMO
@@ -11,13 +11,13 @@ depends_on: [DEMO-01]
 tags: [testing, demo]
 ---
 
-# 接入外部知识库自动化测试
+# Add automated tests for external vaults
 
-## 目标与范围
+## Goal and scope
 
-在 [DEMO-01](../task-01/spec.md) 完成后，补充对自定义目录结构与多端冲突恢复的自动化测试。
+After [DEMO-01](../task-01/spec.md) is complete, add automated tests for custom folder layouts and conflict recovery across machines.
 
-## 验收标准
+## Acceptance criteria
 
-- [ ] 任意调整笔记所在目录层级后，`leaf sync --no-pull` 仍能正确重建所有关系边
-- [ ] 通过 MCP `task_context` 可按任务 ID 精确返回受控上下文
+- [ ] After notes move to different folder levels, `leaf sync --no-pull` rebuilds all expected relationships.
+- [ ] The MCP tool `task_context` returns the requested task’s context when given its ID.

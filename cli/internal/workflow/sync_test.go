@@ -44,12 +44,12 @@ func TestSyncPreservesDraggedCard(t *testing.T) {
 			other := v.indexed(t, "Z")
 			v.write(t, other.RelPath, strings.Replace(other.Content, "status: todo", "status: done", 1))
 			v.sync(t)
-			card := "- [ ] T Ship · [任务](task/spec.md)"
-			if !strings.Contains(board.Content, "## 待处理\n\n"+card) {
+			card := "- [ ] T Ship · [Task](task/spec.md)"
+			if !strings.Contains(board.Content, "## To Do\n\n"+card) {
 				t.Fatalf("missing original card in %s", board.Content)
 			}
 			moved := strings.Replace(board.Content, card+"\n", "", 1)
-			moved = strings.Replace(moved, "## 进行中\n", "## 进行中\n\n"+card+"\n", 1)
+			moved = strings.Replace(moved, "## In Progress\n", "## In Progress\n\n"+card+"\n", 1)
 			v.write(t, board.RelPath, moved)
 			if tc.refresh {
 				if _, err := v.st.SyncVault(t.Context(), v.root, v.cfg, tc.fullRebuild); err != nil {
@@ -68,7 +68,7 @@ func TestSyncPreservesDraggedCard(t *testing.T) {
 			if err != nil || string(raw) != task.Content || task.Frontmatter["status"] != "in_progress" {
 				t.Fatalf("task after drag = %q, %v", raw, err)
 			}
-			if b := v.indexed(t, board.RelPath); !strings.Contains(b.Content, "## 进行中\n\n"+card) || strings.Count(b.Content, card) != 1 {
+			if b := v.indexed(t, board.RelPath); !strings.Contains(b.Content, "## In Progress\n\n"+card) || strings.Count(b.Content, card) != 1 {
 				t.Fatalf("rendered board lost the move:\n%s", b.Content)
 			}
 			if r := syncWithBoard(t, v); r.KanbanApply != nil || r.Kanban.Changed || r.Index.Updated != 0 {
@@ -84,8 +84,8 @@ func TestSyncReconcilesManualApproval(t *testing.T) {
 		status   string
 		lane     string
 	}{
-		{model.ApprovalApproved, "done", "已完成"},
-		{model.ApprovalChangesRequested, "in_progress", "进行中"},
+		{model.ApprovalApproved, "done", "Done"},
+		{model.ApprovalChangesRequested, "in_progress", "In Progress"},
 	} {
 		t.Run(string(tc.decision), func(t *testing.T) {
 			v := newVault(t, false, false)
@@ -96,7 +96,7 @@ func TestSyncReconcilesManualApproval(t *testing.T) {
 			v.write(t, "work/approval.md", pending)
 			// The old approval sorts last by path. Event times choose the latest.
 			v.write(t, "z-archive.md", "---\nkind: approval\nid: OLD\ntask: T\nverdict: changes_requested\n---\n\n## 审批记录 · 2026-12-10T15:00:00+08:00\n")
-			if r := syncWithBoard(t, v); len(r.ReconciledApprovals) != 0 || r.Kanban.CountsByLane["待审批"] != 1 {
+			if r := syncWithBoard(t, v); len(r.ReconciledApprovals) != 0 || r.Kanban.CountsByLane["Pending Approval"] != 1 {
 				t.Fatalf("old decision displaced pending review: %+v", r)
 			}
 			v.write(t, "work/approval.md", strings.Replace(pending, "verdict: pending", "verdict: "+string(tc.decision), 1))
@@ -124,7 +124,7 @@ func TestSyncReconcilesManualApproval(t *testing.T) {
 			// Even an older pending approval holds the task in the request state.
 			v.write(t, "work/spec.md", strings.Replace(task.Content, "state: "+tc.status, "state: pending_approval", 1))
 			v.write(t, "z-archive.md", strings.Replace(v.indexed(t, "OLD").Content, "verdict: changes_requested", "verdict: pending", 1))
-			if r := syncWithBoard(t, v); len(r.ReconciledApprovals) != 0 || r.Kanban.CountsByLane["待审批"] != 1 {
+			if r := syncWithBoard(t, v); len(r.ReconciledApprovals) != 0 || r.Kanban.CountsByLane["Pending Approval"] != 1 {
 				t.Fatalf("advanced task with an open approval: %+v", r)
 			}
 		})
@@ -138,7 +138,7 @@ func TestMutationsRejectDamagedTarget(t *testing.T) {
 	syncWithBoard(t, v)
 	const damaged = "---\nkind: task\nid: T\ndecision: unknown\n---\n# Task\n"
 	v.write(t, rel, damaged)
-	v.write(t, "kanban.md", "## 进行中\n\n- [ ] [Task](work/spec.md)\n")
+	v.write(t, "kanban.md", "## In Progress\n\n- [ ] [Task](work/spec.md)\n")
 	before := v.snapshot(t)
 	if _, err := workflow.RecordEvidence(t.Context(), v.root, v.cfg, v.st, workflow.RecordEvidenceInput{TaskID: "T"}); err == nil {
 		t.Fatal("recorded evidence against a damaged task")

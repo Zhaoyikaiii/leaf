@@ -306,7 +306,7 @@ func TestPullRebaseRejectsInvalidTarget(t *testing.T) {
 	gitCommand(t, root, "remote", "add", "vault", fileRemoteURL(filepath.Join(root, "vault.git")))
 	for _, tc := range []struct{ name, remote, branch, errorText string }{
 		{"missing remote", "unconfigured", "notes", "unconfigured"},
-		{"empty branch", "vault", "", "分支"},
+		{"empty branch", "vault", "", "branch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tracePath := filepath.Join(t.TempDir(), "git-trace.jsonl")

@@ -159,8 +159,6 @@ func firstNote(notes []model.NoteSummary) *model.NoteSummary {
 	return &notes[0]
 }
 
-const handoffTimePrefix = "交接时间 · "
-
 func latestHandoff(ctx context.Context, st *store.Store, handoffs []model.NoteSummary) (*model.NoteDetail, error) {
 	if len(handoffs) == 0 {
 		return nil, nil
@@ -611,7 +609,7 @@ func RecordEvidence(ctx context.Context, vaultRoot string, cfg model.VaultConfig
 	}
 	title := in.Title
 	if title == "" {
-		title = task.NoteID + " 验证证据"
+		title = "Verification evidence for " + task.NoteID
 	}
 	fields := siblingFields(keys, refs[0], model.NodeKindEvidence, id, title)
 	now := timestamp()
@@ -619,20 +617,20 @@ func RecordEvidence(ctx context.Context, vaultRoot string, cfg model.VaultConfig
 	fields[keys.ProducerKey], fields[keys.CommandKey] = in.Producer, in.Command
 	fields[keys.ResultKey], fields[keys.ArtifactsKey] = in.Result, in.Artifacts
 	var body strings.Builder
-	fmt.Fprintf(&body, "\n# %s\n\n## 执行摘要\n\n%s\n", title, in.Summary)
-	fmt.Fprintf(&body, "\n- 记录时间：%s\n- 执行者：%s\n- 结果：%s\n", now, in.Producer, in.Result)
+	fmt.Fprintf(&body, "\n# %s\n\n## Summary\n\n%s\n", title, in.Summary)
+	fmt.Fprintf(&body, "\n- Recorded at: %s\n- Run by: %s\n- Result: %s\n", now, in.Producer, in.Result)
 	if in.Command != "" {
-		fmt.Fprintf(&body, "\n## 执行命令\n\n    %s\n", strings.ReplaceAll(in.Command, "\n", "\n    "))
+		fmt.Fprintf(&body, "\n## Command\n\n    %s\n", strings.ReplaceAll(in.Command, "\n", "\n    "))
 	}
 	if in.Output != "" {
-		body.WriteString("\n## 关键输出\n\n")
+		body.WriteString("\n## Output\n\n")
 		// An indented code block can also contain output with Markdown fences.
 		for line := range strings.SplitSeq(strings.TrimSuffix(in.Output, "\n"), "\n") {
 			fmt.Fprintf(&body, "    %s\n", line)
 		}
 	}
 	if len(in.Artifacts) != 0 {
-		writeList(&body, "关联产物", "- ", in.Artifacts)
+		writeList(&body, "Artifacts", "- ", in.Artifacts)
 	}
 	content, err := newDocument(fields, body.String())
 	if err != nil {
@@ -671,7 +669,7 @@ func CreateHandoff(ctx context.Context, vaultRoot string, cfg model.VaultConfig,
 	}
 	title := in.Title
 	if title == "" {
-		title = task.NoteID + " 任务交接"
+		title = "Handoff for " + task.NoteID
 	}
 	fields := siblingFields(keys, refs[0], model.NodeKindHandoff, id, title)
 	now := timestamp()
@@ -681,16 +679,16 @@ func CreateHandoff(ctx context.Context, vaultRoot string, cfg model.VaultConfig,
 	fields[keys.EvidenceKey], fields[keys.StatusKey] = refs[1:], "ready"
 	var body strings.Builder
 	fmt.Fprintf(&body, "\n# %s\n", title)
-	writeList(&body, "已完成事项", "- ", in.Completed)
-	writeList(&body, "当前阻塞与风险", "- ", in.Blockers)
-	writeList(&body, "下一步行动", "- ", in.NextSteps)
+	writeList(&body, "Completed work", "- ", in.Completed)
+	writeList(&body, "Blockers and risks", "- ", in.Blockers)
+	writeList(&body, "Next steps", "- ", in.NextSteps)
 	if len(in.NextFiles) != 0 {
-		writeList(&body, "优先阅读", "- ", in.NextFiles)
+		writeList(&body, "Files to read first", "- ", in.NextFiles)
 	}
-	if err := writeNoteLinks(&body, "关联证据", rel, evidence.notes); err != nil {
+	if err := writeNoteLinks(&body, "Related evidence", rel, evidence.notes); err != nil {
 		return MutationResult{}, err
 	}
-	fmt.Fprintf(&body, "\n## %s%s\n", handoffTimePrefix, now)
+	fmt.Fprintf(&body, "\n## Handoff time · %s\n", now)
 	content, err := newDocument(fields, body.String())
 	if err != nil {
 		return MutationResult{}, err
@@ -828,15 +826,15 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 			return MutationResult{}, err
 		}
 		edit.relPath = path.Join(path.Dir(task.RelPath), "approval.md")
-		title := task.NoteID + " 人工审批单"
+		title := "Manual approval for " + task.NoteID
 		if autoApproved {
-			title = task.NoteID + " 审批单"
+			title = "Approval for " + task.NoteID
 		}
 		fields[keys.CreatedAtKey] = now
 		for k, v := range siblingFields(keys, refs[0], model.NodeKindApproval, id, title) {
 			fields[k] = v
 		}
-		fmt.Fprintf(&body, "\n# %s\n\n提交时间：%s\n", title, now)
+		fmt.Fprintf(&body, "\n# %s\n\nSubmitted at: %s\n", title, now)
 	} else {
 		id, edit.relPath = approval.NoteID, approval.RelPath
 		before, err := readCurrent(vaultRoot, keys, *approval)
@@ -845,41 +843,41 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 		}
 		edit.before = &before
 		// Keep previous reviews and manually edited checklists in the history.
-		fmt.Fprintf(&body, "\n\n## 重新提交审批 · %s\n", now)
+		fmt.Fprintf(&body, "\n\n## Approval resubmitted · %s\n", now)
 	}
 	taskLink, err := noteLink(edit.relPath, task)
 	if err != nil {
 		return MutationResult{}, err
 	}
-	fmt.Fprintf(&body, "\n任务：%s\n", taskLink)
+	fmt.Fprintf(&body, "\nTask: %s\n", taskLink)
 	if reviewer != "" {
-		fmt.Fprintf(&body, "\n审核人：%s\n", reviewer)
+		fmt.Fprintf(&body, "\nReviewer: %s\n", reviewer)
 	}
-	fmt.Fprintf(&body, "\n## 审批请求摘要\n\n%s\n", in.Summary)
-	if err := writeNoteLinks(&body, "关联证据", edit.relPath, evidence.notes); err != nil {
+	fmt.Fprintf(&body, "\n## Request summary\n\n%s\n", in.Summary)
+	if err := writeNoteLinks(&body, "Related evidence", edit.relPath, evidence.notes); err != nil {
 		return MutationResult{}, err
 	}
 	if len(rules) > 0 {
-		if err := writeNoteLinks(&body, "关联规则", edit.relPath, rules); err != nil {
+		if err := writeNoteLinks(&body, "Applicable rules", edit.relPath, rules); err != nil {
 			return MutationResult{}, err
 		}
 	}
 	checklist := in.Checklist
 	if autoApproved {
-		fmt.Fprintf(&body, "\n## 自动放行\n\n命中允许标签：%s。\n", strings.Join(tags, "、"))
+		fmt.Fprintf(&body, "\n## Automatic approval\n\nMatching allowed tags: %s\n", strings.Join(tags, ", "))
 		if !policy.RequirePassedEvidence {
-			body.WriteString("\n本次按标签授权，策略设置为 `require_passed_evidence = false`。\n")
+			body.WriteString("\nThe tag policy allows approval without passing evidence (`require_passed_evidence = false`).\n")
 		}
 		if len(evidence.passed) > 0 {
-			if err := writeNoteLinks(&body, "通过的证据", edit.relPath, evidence.passed); err != nil {
+			if err := writeNoteLinks(&body, "Passing evidence", edit.relPath, evidence.passed); err != nil {
 				return MutationResult{}, err
 			}
 		}
 	} else if len(checklist) == 0 {
-		checklist = []string{"核对关联证据与任务验收标准。"}
+		checklist = []string{"Check the linked evidence against the task's acceptance criteria."}
 	}
 	if len(checklist) > 0 {
-		writeList(&body, "人工核查清单", "- [ ] ", checklist)
+		writeList(&body, "Review checklist", "- [ ] ", checklist)
 	}
 	if edit.before == nil {
 		edit.after, err = newDocument(fields, body.String())
@@ -948,9 +946,9 @@ func SetApprovalDecision(ctx context.Context, vaultRoot string, cfg model.VaultC
 		return MutationResult{}, err
 	}
 	var review strings.Builder
-	fmt.Fprintf(&review, "\n\n## 审批记录 · %s\n\n%s\n", now, decision)
+	fmt.Fprintf(&review, "\n\n## Approval decision · %s\n\n%s\n", now, decision)
 	if reviewer != "" {
-		fmt.Fprintf(&review, "\n审核人：%s\n", reviewer)
+		fmt.Fprintf(&review, "\nReviewer: %s\n", reviewer)
 	}
 	if in.Comment != "" {
 		fmt.Fprintf(&review, "\n%s\n", in.Comment)

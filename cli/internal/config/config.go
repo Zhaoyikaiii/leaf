@@ -16,8 +16,8 @@ import (
 // Default 返回一份独立的知识库默认配置。
 func Default() model.VaultConfig {
 	return model.VaultConfig{
-		Vault:     model.VaultMeta{Name: "TheForest"},
-		Embedding: model.EmbeddingConfig{Enabled: true, Model: "BAAI/bge-small-zh-v1.5", IdleTimeoutSeconds: 300},
+		Vault:     model.VaultMeta{Name: "Leaf"},
+		Embedding: model.EmbeddingConfig{Enabled: true, Model: "BAAI/bge-small-en-v1.5", IdleTimeoutSeconds: 300},
 		Sync: model.SyncConfig{
 			Remote:     "origin",
 			Branch:     "main",
@@ -69,16 +69,16 @@ func Default() model.VaultConfig {
 			AllowedTags: []string{}, DeniedTags: []string{}, RequirePassedEvidence: true,
 		}},
 		Kanban: model.KanbanConfig{
-			DefaultLane:          "待处理",
+			DefaultLane:          "To Do",
 			ApprovalRequestState: "pending_approval",
 			ApprovedTaskStatus:   "done",
 			RejectedTaskStatus:   "in_progress",
 			Lanes: []model.KanbanLaneConfig{
-				{Name: "阻塞", Status: "blocked", Aliases: []string{"阻塞"}},
-				{Name: "待处理", Status: "todo", Aliases: []string{"backlog", "pending", "待处理"}},
-				{Name: "进行中", Status: "in_progress", Aliases: []string{"in-progress", "doing", "active", "进行中"}},
-				{Name: "待审批", Status: "pending_approval", Aliases: []string{"review", "in_review", "待审批"}},
-				{Name: "已完成", Status: "done", Aliases: []string{"completed", "closed", "已完成"}, Done: true},
+				{Name: "Blocked", Status: "blocked", Aliases: []string{"阻塞"}},
+				{Name: "To Do", Status: "todo", Aliases: []string{"backlog", "pending", "待处理"}},
+				{Name: "In Progress", Status: "in_progress", Aliases: []string{"in-progress", "doing", "active", "进行中"}},
+				{Name: "Pending Approval", Status: "pending_approval", Aliases: []string{"review", "in_review", "待审批"}},
+				{Name: "Done", Status: "done", Aliases: []string{"completed", "closed", "已完成"}, Done: true},
 			},
 		},
 	}
@@ -105,6 +105,18 @@ func Load(vaultRoot string) (model.VaultConfig, error) {
 	}
 	if cfg.Kanban.Lanes == nil {
 		cfg.Kanban.Lanes = defaultLanes
+		// A partial config may name a default lane using its original Chinese heading.
+		if lane, ok := LaneByHeading(cfg.Kanban, cfg.Kanban.DefaultLane); ok {
+			cfg.Kanban.DefaultLane = lane.Name
+		}
+	} else if !meta.IsDefined("kanban", "default_lane") {
+		// Older custom lane lists could inherit the original default lane name.
+		for _, lane := range cfg.Kanban.Lanes {
+			if strings.TrimSpace(lane.Name) == "待处理" {
+				cfg.Kanban.DefaultLane = lane.Name
+				break
+			}
+		}
 	}
 	if err := Validate(cfg); err != nil {
 		return model.VaultConfig{}, fmt.Errorf("load %s: %w", path, err)
@@ -155,6 +167,26 @@ func Validate(cfg model.VaultConfig) error {
 		}
 	}
 	return nil
+}
+
+// LaneByHeading prefers the configured display name and recognizes the original
+// Chinese headings when retained as aliases. Other headings are not task lanes.
+func LaneByHeading(board model.KanbanConfig, heading string) (model.KanbanLaneConfig, bool) {
+	heading = strings.TrimSpace(heading)
+	for _, lane := range board.Lanes {
+		if strings.EqualFold(strings.TrimSpace(lane.Name), heading) {
+			return lane, true
+		}
+	}
+	switch heading {
+	case "阻塞", "待处理", "进行中", "待审批", "已完成":
+		for _, lane := range board.Lanes {
+			if containsFold(lane.Aliases, heading) {
+				return lane, true
+			}
+		}
+	}
+	return model.KanbanLaneConfig{}, false
 }
 
 func containsFold(values []string, target string) bool {

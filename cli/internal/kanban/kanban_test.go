@@ -152,7 +152,7 @@ func TestDemoBoardMatchesTemplateAndIsIdempotent(t *testing.T) {
 	v := newDemoVault(t)
 	v.index(t)
 	r, board := v.board(t, "", "", "")
-	wantCounts := map[string]int{"阻塞": 0, "待处理": 1, "进行中": 0, "待审批": 1, "已完成": 0}
+	wantCounts := map[string]int{"Blocked": 0, "To Do": 1, "In Progress": 0, "Pending Approval": 1, "Done": 0}
 	if r.KanbanPath != "kanban.md" || r.TotalTasks != 2 || !r.Changed || !reflect.DeepEqual(r.CountsByLane, wantCounts) {
 		t.Fatalf("unexpected initial report: %+v", r)
 	}
@@ -162,16 +162,16 @@ func TestDemoBoardMatchesTemplateAndIsIdempotent(t *testing.T) {
 			headings = append(headings, heading)
 		}
 	}
-	if want := []string{"阻塞", "待处理", "进行中", "待审批", "已完成"}; !slices.Equal(headings, want) {
+	if want := []string{"Blocked", "To Do", "In Progress", "Pending Approval", "Done"}; !slices.Equal(headings, want) {
 		t.Errorf("lane headings = %q, want %q", headings, want)
 	}
 	const base = "projects/demo-app/sprints/sprint-01/"
 	const taskOne = base + "task-01/"
 	const sprintLink = " · [SPRINT-01](" + base + "sprint.md)"
-	wantReview := "- [ ] DEMO-01 建立增量索引与任务交接 · [任务](" + taskOne + "spec.md)" + sprintLink + " · @codex · [证据(1)](" +
-		taskOne + "evidence-01.md) · [交接](" + taskOne + "handoff-01.md) · [审批(pending)](" + taskOne + "approval.md)"
-	wantTodo := "- [ ] DEMO-02 接入外部知识库自动化测试 · [任务](" + base + "task-02/spec.md)" + sprintLink
-	for lane, want := range map[string]string{"待审批": wantReview, "待处理": wantTodo} {
+	wantReview := "- [ ] DEMO-01 Set up incremental indexing and task handoffs · [Task](" + taskOne + "spec.md)" + sprintLink + " · @codex · [Evidence(1)](" +
+		taskOne + "evidence-01.md) · [Handoff](" + taskOne + "handoff-01.md) · [Approval(pending)](" + taskOne + "approval.md)"
+	wantTodo := "- [ ] DEMO-02 Add automated tests for external vaults · [Task](" + base + "task-02/spec.md)" + sprintLink
+	for lane, want := range map[string]string{"Pending Approval": wantReview, "To Do": wantTodo} {
 		if got := cards(t, board, lane); !slices.Equal(got, []string{want}) {
 			t.Errorf("cards in %s = %q, want %q", lane, got, want)
 		}
@@ -180,7 +180,7 @@ func TestDemoBoardMatchesTemplateAndIsIdempotent(t *testing.T) {
 	if err != nil || indexed == nil || indexed.Kind != model.NodeKindKanban || indexed.Content != board {
 		t.Fatalf("indexed board = %+v, err = %v", indexed, err)
 	}
-	if indexed.Frontmatter["kanban-plugin"] != "board" || indexed.Title != "TheForest 任务看板" {
+	if indexed.Frontmatter["kanban-plugin"] != "board" || indexed.Title != "Leaf Task Board" {
 		t.Errorf("unexpected board metadata: %+v", indexed.Frontmatter)
 	}
 	path := filepath.Join(v.root, r.KanbanPath)
@@ -203,11 +203,11 @@ func TestDemoBoardMatchesTemplateAndIsIdempotent(t *testing.T) {
 	v.write(t, taskTwo, strings.Replace(source, "status: todo", "status: doing", 1))
 	v.index(t)
 	updated, content := v.board(t, "", "", "")
-	if !updated.Changed || updated.TotalTasks != 2 || updated.CountsByLane["待处理"] != 0 || updated.CountsByLane["进行中"] != 1 {
+	if !updated.Changed || updated.TotalTasks != 2 || updated.CountsByLane["To Do"] != 0 || updated.CountsByLane["In Progress"] != 1 {
 		t.Fatalf("expected an updated board after the task changed: %+v", updated)
 	}
-	if got := cards(t, content, "进行中"); !slices.Equal(got, []string{wantTodo}) || len(cards(t, content, "待处理")) != 0 {
-		t.Errorf("expected DEMO-02 to move from 待处理 to 进行中:\n%s", content)
+	if got := cards(t, content, "In Progress"); !slices.Equal(got, []string{wantTodo}) || len(cards(t, content, "To Do")) != 0 {
+		t.Errorf("expected DEMO-02 to move from To Do to In Progress:\n%s", content)
 	}
 }
 
@@ -232,12 +232,12 @@ func TestApplyDemoBoard(t *testing.T) {
 			}
 
 			one, two := v.indexedNote(t, "DEMO-01"), v.indexedNote(t, "DEMO-02")
-			edited := dragCard(t, board, "DEMO-02", "待处理", "进行中")
+			edited := dragCard(t, board, "DEMO-02", "To Do", "In Progress")
 			if tc.duplicate || tc.breakSync {
-				edited = dragCard(t, edited, "DEMO-01", "待审批", "阻塞")
+				edited = dragCard(t, edited, "DEMO-01", "Pending Approval", "Blocked")
 			}
 			if tc.duplicate {
-				edited = strings.Replace(edited, "## 已完成\n", "## 已完成\n\n"+cards(t, board, "待处理")[0]+"\n", 1)
+				edited = strings.Replace(edited, "## Done\n", "## Done\n\n"+cards(t, board, "To Do")[0]+"\n", 1)
 			}
 			if tc.breakSync {
 				v.write(t, "broken.md", "# Storage failure probe\n")
@@ -289,7 +289,7 @@ func TestApplyDemoBoard(t *testing.T) {
 			}
 			change := applied.Updated[0]
 			if change.TaskID != "DEMO-02" || change.RelPath != two.RelPath || change.OldStatus != "todo" ||
-				change.NewStatus != "in_progress" || change.Lane != "进行中" {
+				change.NewStatus != "in_progress" || change.Lane != "In Progress" {
 				t.Errorf("unexpected drag report: %+v", change)
 			}
 			updated := v.indexedNote(t, "DEMO-02")
@@ -316,7 +316,7 @@ func TestApplyBoardRetainsMoveAfterEmbeddingFailure(t *testing.T) {
 	}
 	v.index(t)
 	r, original := v.board(t, "", "", "")
-	moved := dragCard(t, original, "T", "待处理", "进行中")
+	moved := dragCard(t, original, "T", "To Do", "In Progress")
 	v.write(t, r.KanbanPath, moved)
 	fake.Err = errors.New("inference failed")
 	applied, err := kanban.ApplyBoard(t.Context(), v.root, v.cfg, v.st, r.KanbanPath)
@@ -391,11 +391,11 @@ func TestStatusAliasesAndCustomBadges(t *testing.T) {
 		lane     string
 		statuses []string
 	}{
-		{"阻塞", []string{" BLOCKED ", "阻塞"}},
-		{"待处理", []string{"", "todo", "backlog", "pending", "待处理", "OnHold"}},
-		{"进行中", []string{"in_progress", "in-progress", "Doing", "active", "进行中"}},
-		{"待审批", []string{"pending_approval", "review", "in_review", "待审批"}},
-		{"已完成", []string{"done", "Completed", "closed", "已完成"}},
+		{"Blocked", []string{" BLOCKED ", "阻塞"}},
+		{"To Do", []string{"", "todo", "backlog", "pending", "待处理", "OnHold"}},
+		{"In Progress", []string{"in_progress", "in-progress", "Doing", "active", "进行中"}},
+		{"Pending Approval", []string{"pending_approval", "review", "in_review", "待审批"}},
+		{"Done", []string{"done", "Completed", "closed", "已完成"}},
 	}
 	for i, group := range groups {
 		for j, status := range group.statuses {
@@ -417,11 +417,11 @@ func TestStatusAliasesAndCustomBadges(t *testing.T) {
 		for j, status := range group.statuses {
 			t.Run(group.lane+"/"+status, func(t *testing.T) {
 				check := " "
-				if group.lane == "已完成" {
+				if group.lane == "Done" {
 					check = "x"
 				}
 				id := fmt.Sprintf("T%d-%d", i, j)
-				want := fmt.Sprintf("- [%s] %s Alias · [任务](%s.md)", check, id, id)
+				want := fmt.Sprintf("- [%s] %s Alias · [Task](%s.md)", check, id, id)
 				if status == "OnHold" {
 					want += " · [OnHold]"
 				}
@@ -476,7 +476,7 @@ func TestConfiguredLanesAndFrontmatter(t *testing.T) {
 		t.Run(tc.id, func(t *testing.T) {
 			for _, card := range cards(t, board, tc.lane) {
 				if strings.HasPrefix(card, "- ["+tc.check+"] "+tc.id+" Ticket ") {
-					for _, want := range []string{"[任务](../items/" + tc.id + ".md)", "[S1](../somewhere/iteration.md)", "@dev", tc.badge} {
+					for _, want := range []string{"[Task](../items/" + tc.id + ".md)", "[S1](../somewhere/iteration.md)", "@dev", tc.badge} {
 						if !strings.Contains(card, want) {
 							t.Errorf("card %q missing %q", card, want)
 						}
@@ -495,7 +495,7 @@ func TestConfiguredLanesAndFrontmatter(t *testing.T) {
 	fresh, _ := v.board(t, "demo-app", "", "views/new.md")
 	newFields := v.indexedNote(t, fresh.KanbanPath).Frontmatter
 	wantFields := map[string]any{
-		"entity": string(model.NodeKindKanban), "portfolio": "demo-app", "label": "demo-app 任务看板", "kanban-plugin": "board",
+		"entity": string(model.NodeKindKanban), "portfolio": "demo-app", "label": "demo-app Task Board", "kanban-plugin": "board",
 	}
 	if !reflect.DeepEqual(newFields, wantFields) {
 		t.Errorf("new board frontmatter = %+v, want %+v", newFields, wantFields)
@@ -539,15 +539,15 @@ func TestProjectAndSprintFilters(t *testing.T) {
 	} {
 		t.Run(tc.scope, func(t *testing.T) {
 			r, board := v.board(t, tc.project, tc.sprint, tc.output)
-			if r.KanbanPath != tc.path || r.TotalTasks != len(tc.want) || !strings.Contains(board, "\n# "+tc.scope+" 任务看板\n") {
+			if r.KanbanPath != tc.path || r.TotalTasks != len(tc.want) || !strings.Contains(board, "\n# "+tc.scope+" Task Board\n") {
 				t.Fatalf("scope %q produced %+v\n%s", tc.scope, r, board)
 			}
-			laneCards := cards(t, board, "待处理")
+			laneCards := cards(t, board, "To Do")
 			if len(laneCards) != len(tc.want) {
 				t.Errorf("got cards %v, want IDs %v", laneCards, tc.want)
 			}
 			for _, id := range tc.want {
-				if !strings.Contains(board, "- [ ] "+id+" ") || !strings.Contains(board, "[任务](../tasks/"+id+".md)") {
+				if !strings.Contains(board, "- [ ] "+id+" ") || !strings.Contains(board, "[Task](../tasks/"+id+".md)") {
 					t.Errorf("missing card or relative link for %s in\n%s", id, board)
 				}
 			}
@@ -574,7 +574,7 @@ func TestBoardsScopeTasksThroughSprintMembership(t *testing.T) {
 		id := board.id
 		t.Run("BOARD-"+id, func(t *testing.T) {
 			r, board := v.board(t, "", "", "views/"+id+".md")
-			lane := cards(t, board, "待处理")
+			lane := cards(t, board, "To Do")
 			if r.TotalTasks != 1 || len(lane) != 1 || !strings.HasPrefix(lane[0], "- [ ] TASK-"+id+" ") ||
 				!strings.Contains(lane[0], "[SPRINT-"+id+"](../sprints/"+id+".md)") {
 				t.Fatalf("sprint-scoped board %s has cards %q", id, lane)
@@ -606,7 +606,7 @@ func TestSortedCardsAndWorkflowAttachments(t *testing.T) {
 	}
 	v.index(t)
 	r, board := v.board(t, "", "", "")
-	done := cards(t, board, "已完成")
+	done := cards(t, board, "Done")
 	if r.TotalTasks != 25 || len(done) != 24 {
 		t.Fatalf("got %d tasks and %d completed cards, want 25 and 24", r.TotalTasks, len(done))
 	}
@@ -623,8 +623,8 @@ func TestSortedCardsAndWorkflowAttachments(t *testing.T) {
 			t.Errorf("card %d = %q, want completed task %s", i, done[i], id)
 		}
 	}
-	want := "- [ ] CUSTOM Multi-line title · [任务](special.md) · [Parked] · [证据(2)](a-proof.md) · [交接](a-handoff.md) · [审批(approved)](a-approval.md)"
-	if got := cards(t, board, "待处理"); !slices.Equal(got, []string{want}) {
+	want := "- [ ] CUSTOM Multi-line title · [Task](special.md) · [Parked] · [Evidence(2)](a-proof.md) · [Handoff](a-handoff.md) · [Approval(approved)](a-approval.md)"
+	if got := cards(t, board, "To Do"); !slices.Equal(got, []string{want}) {
 		t.Errorf("attached workflow records: got %q, want %q", got, want)
 	}
 	v.write(t, "z-handoff.md", "---\nkind: handoff\ntask: CUSTOM\ncreated_at: 2027-01-01\nupdated_at: 2020-01-01\n---\n## 交接时间 · 2000-01-01\n")
@@ -632,8 +632,8 @@ func TestSortedCardsAndWorkflowAttachments(t *testing.T) {
 	v.index(t)
 	_, board = v.board(t, "", "", "")
 	want = strings.ReplaceAll(want, "a-handoff.md", "z-handoff.md")
-	want = strings.ReplaceAll(want, "[审批(approved)](a-approval.md)", "[审批(pending)](z-approval.md)")
-	if got := cards(t, board, "待处理"); !slices.Equal(got, []string{want}) {
+	want = strings.ReplaceAll(want, "[Approval(approved)](a-approval.md)", "[Approval(pending)](z-approval.md)")
+	if got := cards(t, board, "To Do"); !slices.Equal(got, []string{want}) {
 		t.Errorf("indexed workflow dates: got %q, want %q", got, want)
 	}
 }
@@ -649,10 +649,10 @@ func TestDuplicateTaskIDsOrderedAndLinkedByPath(t *testing.T) {
 	v.index(t)
 	r, board := v.board(t, "", "", "")
 	want := []string{
-		"- [ ] SHARED Duplicate · [任务](a-task.md)",
-		"- [ ] SHARED Duplicate · [任务](z-task.md) · [交接](history.md)",
+		"- [ ] SHARED Duplicate · [Task](a-task.md)",
+		"- [ ] SHARED Duplicate · [Task](z-task.md) · [Handoff](history.md)",
 	}
-	if got := cards(t, board, "阻塞"); r.TotalTasks != 2 || !slices.Equal(got, want) {
+	if got := cards(t, board, "Blocked"); r.TotalTasks != 2 || !slices.Equal(got, want) {
 		t.Errorf("duplicate-ID cards = %q, want %q", got, want)
 	}
 }

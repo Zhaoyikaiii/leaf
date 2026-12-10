@@ -12,10 +12,10 @@ tags: [sprint]
 
 # Sprint 01
 
-## 目标
+## Sprint goals
 
-- 本周期核心交付目标。
+- Describe the main outcome to deliver this sprint.
 
-## 包含任务
+## Tasks
 
-- 任务通过 Frontmatter 中的 `sprint: SPRINT-01` 自动关联到本 Sprint。
+- Leaf links tasks to this sprint when their frontmatter includes `sprint: SPRINT-01`.

@@ -1,7 +1,7 @@
 ---
 kind: handoff
 id: HO-DEMO-01-01
-title: DEMO-01 交接给人工审批与后续 Agent
+title: DEMO-01 handoff for the reviewer and the next agent
 task: DEMO-01
 from_agent: codex
 to_agent: lead
@@ -14,18 +14,18 @@ created_at: 2026-12-10T06:15:00Z
 tags: [handoff, demo]
 ---
 
-# DEMO-01 交接给人工审批与后续 Agent
+# DEMO-01 handoff for the reviewer and the next agent
 
-## 已完成内容
+## Completed work
 
-- 完成增量同步策略说明并记录验证证据 [EV-DEMO-01-01](evidence-01.md)。
-- 生成待审批单 [APR-DEMO-01](approval.md)。
+- Documented the incremental sync strategy and recorded the results in [EV-DEMO-01-01](evidence-01.md).
+- Created review request [APR-DEMO-01](approval.md).
 
-## 当前阻塞与风险
+## Blockers and risks
 
-- 等待人工确认审批单后将任务状态推进至 `done`。
+- The task is awaiting human approval before it can move to `done`.
 
-## 下一步行动
+## Next steps
 
-1. 打开 [审批单](approval.md) 核查关联证据与验收标准。
-2. 审批通过后执行状态更新并刷新看板。
+1. Open the [review request](approval.md) and check the linked evidence against the acceptance criteria.
+2. After approval, update the task status and refresh the board.

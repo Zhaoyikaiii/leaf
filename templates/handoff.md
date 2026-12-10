@@ -1,7 +1,7 @@
 ---
 kind: handoff
 id: HO-TASK-001-01
-title: 任务交接记录
+title: Task handoff
 task: TASK-001
 from_agent: ""
 to_agent: ""
@@ -12,16 +12,16 @@ created_at: 2026-01-01T00:00:00Z
 tags: [handoff]
 ---
 
-# 任务交接记录
+# Task handoff
 
-## 已完成内容
+## Completed work
 
-- 列出已完成且已验证的步骤。
+- List the steps you completed and verified.
 
-## 当前阻塞与风险
+## Blockers and risks
 
-- 列出待确认决策或已知限制。
+- List decisions still needed and any known limitations.
 
-## 下一步行动
+## Next steps
 
-1. 明确下一位接手 Agent 的第一项动作。
+1. State what the next agent should do first.

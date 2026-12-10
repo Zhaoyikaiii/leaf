@@ -141,7 +141,12 @@ func EvidenceResult(raw, resultKey string) (string, error) {
 			if p == nil || (p.Kind() != ast.KindTextBlock && p.Kind() != ast.KindParagraph) {
 				continue
 			}
-			if result, ok := strings.CutPrefix(plainText(p, source), "结果："); ok {
+			label := plainText(p, source)
+			result, ok := strings.CutPrefix(label, "Result:")
+			if !ok {
+				result, ok = strings.CutPrefix(label, "结果：")
+			}
+			if ok {
 				result = strings.ToLower(strings.TrimSpace(result))
 				switch result {
 				case "failed", "fail", "error":

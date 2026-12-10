@@ -491,7 +491,7 @@ func TestWorkflowLifecycle(t *testing.T) {
 			if e.NoteID != evID || e.Title != "Index verification" {
 				t.Errorf("incorrect evidence Markdown:\n%s", e.Content)
 			}
-			requireDatedBody(t, e.Content, "tester", "go test ./...", "passed", "Verified index counts", "PASS package workflow", task.RelPath)
+			requireDatedBody(t, e.Content, "Run by: tester", "go test ./...", "Result: passed", "Verified index counts", "PASS package workflow", task.RelPath)
 			handoff := workflow.CreateHandoffInput{
 				TaskID: task.NoteID, Title: "Review the index", FromAgent: "tester", ToAgent: "lead",
 				Completed: []string{"Checked row counts"}, Blockers: []string{"Waiting for review"}, NextSteps: []string{"Inspect the output"},
@@ -512,7 +512,7 @@ func TestWorkflowLifecycle(t *testing.T) {
 				!slices.Equal(h.NextFiles, []string{ev.RelPath}) {
 				t.Errorf("incorrect handoff Markdown:\n%s", h.Content)
 			}
-			requireDatedBody(t, h.Content, "Checked row counts", "Waiting for review", "Inspect the output")
+			requireDatedBody(t, h.Content, "## Handoff time · ", "Checked row counts", "Waiting for review", "Inspect the output")
 			ap, err := workflow.RequestApproval(ctx, v.root, v.cfg, v.st, workflow.RequestApprovalInput{
 				TaskID: task.NoteID, Reviewer: "maintainer", Summary: "Review index verification",
 				Checklist: []string{"Confirm row counts"},
@@ -535,8 +535,8 @@ func TestWorkflowLifecycle(t *testing.T) {
 			}
 			v.requireEdge(t, ap.NoteID, model.RelationLinksTo, task.NoteID)
 			v.requireEdge(t, ap.NoteID, model.RelationLinksTo, ev.NoteID)
-			v.requireSectionLinks(t, ap.RelPath, a.Content, "关联证据", ev.NoteID)
-			v.requireSectionLinks(t, ap.RelPath, a.Content, "关联规则", rules...)
+			v.requireSectionLinks(t, ap.RelPath, a.Content, "Related evidence", ev.NoteID)
+			v.requireSectionLinks(t, ap.RelPath, a.Content, "Applicable rules", rules...)
 			for _, id := range rules {
 				v.requireEdge(t, ap.NoteID, model.RelationLinksTo, id)
 				v.requireEdge(t, ap.NoteID, model.RelationGovernedBy, id)
@@ -550,7 +550,7 @@ func TestWorkflowLifecycle(t *testing.T) {
 				!slices.Equal(a.EvidenceRefs, []string{ev.NoteID}) {
 				t.Errorf("incorrect approval Markdown:\n%s", a.Content)
 			}
-			requireDatedBody(t, a.Content, "maintainer", "Review index verification", "Confirm row counts")
+			requireDatedBody(t, a.Content, "Submitted at: ", "Reviewer: maintainer", "Review index verification", "Confirm row counts")
 			v.requireEdge(t, ap.NoteID, model.RelationEvidencedBy, ev.NoteID)
 			pending := v.indexed(t, task.NoteID)
 			if pending.Status == nil || *pending.Status != v.cfg.Kanban.ApprovalRequestState {
@@ -717,8 +717,8 @@ func TestEvidenceAndRuleLinksWithDuplicateIDs(t *testing.T) {
 	if !slices.Equal(approval.RuleRefs, []string{governing}) {
 		t.Errorf("expected unambiguous rule reference %q, got %v", governing, approval.RuleRefs)
 	}
-	v.requireSectionLinks(t, a.RelPath, approval.Content, "关联规则", governing)
-	v.requireSectionLinks(t, a.RelPath, approval.Content, "关联证据", proof)
+	v.requireSectionLinks(t, a.RelPath, approval.Content, "Applicable rules", governing)
+	v.requireSectionLinks(t, a.RelPath, approval.Content, "Related evidence", proof)
 	for _, result := range []workflow.MutationResult{h, a} {
 		n := v.indexed(t, result.RelPath)
 		if !slices.Equal(n.EvidenceRefs, []string{proof}) || !strings.Contains(n.Content, "../results/") {
@@ -826,6 +826,8 @@ func TestAutoApprovalPolicy(t *testing.T) {
 		{name: "mixed", tags: "docs", result: "passed", otherResult: "FAIL"},
 		{name: "error vetoes pass", tags: "docs", result: "ERROR", otherResult: "passed"},
 		{name: "legacy", tags: "docs", body: legacyPass, approve: true},
+		{name: "English result without frontmatter", tags: "docs", body: "- Result: passed\n", approve: true},
+		{name: "legacy pass and English failure", tags: "docs", body: legacyPass + "- Result: error\n"},
 		{name: "legacy failure", tags: "docs", body: "- 结果：failed\n", otherResult: "passed"},
 		{name: "conflicting legacy results", tags: "docs", body: legacyPass + "- 结果：error\n"},
 		{name: "frontmatter takes precedence", tags: "docs", result: "failed", body: legacyPass},
@@ -859,9 +861,9 @@ func TestAutoApprovalPolicy(t *testing.T) {
 			decision, status := model.ApprovalPending, v.cfg.Kanban.ApprovalRequestState
 			if tc.approve {
 				decision, status = model.ApprovalApproved, v.cfg.Kanban.ApprovedTaskStatus
-				if a.Frontmatter["reviewer"] != "auto-approve" || !strings.Contains(a.Content, "## 自动放行") ||
-					!strings.Contains(strings.ToLower(a.Content), "命中允许标签：docs") ||
-					(!tc.skipPassed && !strings.Contains(a.Content, "## 通过的证据\n\n- [EV]")) {
+				if a.Frontmatter["reviewer"] != "auto-approve" || !strings.Contains(a.Content, "## Automatic approval") ||
+					!strings.Contains(strings.ToLower(a.Content), "matching allowed tags: docs") ||
+					(!tc.skipPassed && !strings.Contains(a.Content, "## Passing evidence\n\n- [EV]")) {
 					t.Fatalf("missing audit record in %s", a.Content)
 				}
 			}

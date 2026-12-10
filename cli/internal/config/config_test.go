@@ -42,6 +42,9 @@ func TestLoadRepositoryConfig(t *testing.T) {
 }
 
 func TestLoadOverrides(t *testing.T) {
+	legacy := Default()
+	legacy.Vault.Name = "TheForest"
+	legacy.Embedding.Model = "BAAI/bge-small-zh-v1.5"
 	partial := Default()
 	partial.Sync.AutoPull = false
 	partial.Index.IgnoreDirs = []string{}
@@ -68,7 +71,7 @@ func TestLoadOverrides(t *testing.T) {
 		want    model.VaultConfig
 	}{
 		{"missing file", "", Default()},
-		{"legacy vault", "[vault]\nname = \"TheForest\"\n", Default()},
+		{"legacy vault", "[vault]\nname = 'TheForest'\n[embedding]\nmodel = 'BAAI/bge-small-zh-v1.5'\n[kanban]\ndefault_lane = '待处理'\n", legacy},
 		{"explicit evidence override", "[workflow.auto_approve]\nenabled = true\nallowed_tags = [\"docs\"]\nrequire_passed_evidence = false\n", workflowOverride},
 		{"custom lane without aliases", `[kanban]
 default_lane = "Queue"
@@ -95,6 +98,22 @@ status = "queued"
 				t.Errorf("Load() = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLegacyCustomLanesInheritingDefault(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, ConfigPath(root), `[kanban]
+approval_request_status = "queued"
+approved_task_status = "queued"
+rejected_task_status = "queued"
+[[kanban.lanes]]
+name = "待处理"
+status = "queued"
+`)
+	cfg, err := Load(root)
+	if err != nil || cfg.Kanban.DefaultLane != "待处理" || len(cfg.Kanban.Lanes) != 1 {
+		t.Fatalf("legacy custom lanes = %+v, %v", cfg.Kanban, err)
 	}
 }
 
@@ -363,7 +382,7 @@ func TestLegacyAndDisabledEmbeddingConfig(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, ConfigPath(root), "[vault]\nname = 'old'\n")
 	cfg, err := Load(root)
-	if err != nil || cfg.Embedding != (model.EmbeddingConfig{Enabled: true, Model: "BAAI/bge-small-zh-v1.5", IdleTimeoutSeconds: 300}) {
+	if err != nil || cfg.Embedding != (model.EmbeddingConfig{Enabled: true, Model: "BAAI/bge-small-en-v1.5", IdleTimeoutSeconds: 300}) {
 		t.Fatalf("legacy embedding = %+v, %v", cfg.Embedding, err)
 	}
 	writeTestFile(t, ConfigPath(root), "[embedding]\nenabled = false\nidle_timeout_seconds = 0\n")

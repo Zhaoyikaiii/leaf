@@ -1,7 +1,7 @@
 ---
 kind: task
 id: TASK-001
-title: 任务标题
+title: Task title
 status: todo
 project: demo-app
 kanban: KANBAN-001
@@ -12,16 +12,16 @@ depends_on: []
 related: []
 ---
 
-# 任务标题
+# Task title
 
-## 目标与范围
+## Goal and scope
 
-- 说明要解决的问题与边界。
+- Describe the problem and the scope of the work.
 
-## 验收标准
+## Acceptance criteria
 
-- [ ] 明确可验证的验收条件。
+- [ ] Define a condition a reviewer can verify.
 
-## 关联上下文
+## Related material
 
-- 链接相关设计、概念或外部资料。
+- Link to relevant designs, concepts, or external references.

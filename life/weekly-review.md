@@ -1,13 +1,13 @@
 ---
 kind: note
 id: life-weekly-review
-title: 日常周回顾示例
+title: Sample weekly review
 tags: [life, review]
 ---
 
-# 日常周回顾示例
+# Sample weekly review
 
-## 本周记录
+## This week
 
-- 学习笔记与日常生活条目同样放在本仓库中，通过标签和链接与工作项目自然隔离或互联。
-- 无需遵循固定文件夹层级，随时可按个人偏好整理。
+- I keep learning notes and personal entries in the same vault as my work projects. Tags help me find each kind of note, and links connect them where relevant.
+- I can reorganize folders whenever a different layout works better.

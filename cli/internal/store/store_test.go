@@ -405,18 +405,19 @@ func TestListNotes(t *testing.T) {
 	v := copyVault(t)
 	s := openMemory(t)
 	const literalFields = "---\ntags: [search-fixture]\n---\n"
+	writeFile(t, filepath.Join(v.root, "chinese.md"), "# 图谱索引\n")
 	writeFile(t, filepath.Join(v.root, "literals.md"), literalFields+"# Search\n\n100% k_x green \"cedar\" leaves.")
 	writeFile(t, filepath.Join(v.root, "plain.md"), literalFields+"# Other\n\n100 kax green cedar leaves.")
 	v.sync(t, s, false)
 	for _, tc := range []struct {
 		name  string
 		f     model.SearchFilter
-		want  string // 必须出现的示例 ID，多项以空格分隔。
+		want  string // Required note IDs, separated by spaces.
 		exact bool
 	}{
-		{"Chinese", model.SearchFilter{Query: "图谱"}, "graph-index-notes", false},
-		{"Chinese trigram", model.SearchFilter{Query: "图谱索引"}, "graph-index-notes", false},
-		{"one rune", model.SearchFilter{Query: "图"}, "graph-index-notes", false},
+		{"Chinese", model.SearchFilter{Query: "图谱"}, "chinese", false},
+		{"Chinese trigram", model.SearchFilter{Query: "图谱索引"}, "chinese", false},
+		{"one rune", model.SearchFilter{Query: "图"}, "chinese", false},
 		{"two ASCII runes", model.SearchFilter{Query: "AI"}, "README", false},
 		{"English", model.SearchFilter{Query: "SQLite"}, "DEMO-01 graph-index-notes", false},
 		{"quoted text", model.SearchFilter{Tag: "search-fixture", Query: `"cedar"`}, "literals", true},

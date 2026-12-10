@@ -44,13 +44,13 @@ func gitWithEnv(root string, env []string, args ...string) (string, error) {
 		return string(out), nil
 	}
 	if errors.Is(err, exec.ErrNotFound) {
-		return "", fmt.Errorf("找不到 Git，请安装 Git 并将 git 加入 PATH：%w", err)
+		return "", fmt.Errorf("Git was not found on PATH: %w", err)
 	}
 	var failure *exec.ExitError
 	if errors.As(err, &failure) && len(failure.Stderr) > 0 {
-		return "", fmt.Errorf("在 %q 执行 git %s 失败：%s（%w）", root, args[0], strings.TrimSpace(string(failure.Stderr)), err)
+		return "", fmt.Errorf("in %q, git %s failed: %s (%w)", root, args[0], strings.TrimSpace(string(failure.Stderr)), err)
 	}
-	return "", fmt.Errorf("在 %q 执行 git %s 失败，请检查目录与 Git 配置：%w", root, args[0], err)
+	return "", fmt.Errorf("in %q, git %s failed: %w", root, args[0], err)
 }
 
 func exitedWith(err error, code int) bool {
@@ -71,10 +71,10 @@ func EnsureRepo(vaultRoot string, branch string) (bool, error) {
 		return false, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return false, fmt.Errorf("无法检查 %q，请确认目录可访问：%w", path, err)
+		return false, fmt.Errorf("cannot inspect %q: %w", path, err)
 	}
 	if _, err := git(vaultRoot, "init", "-b", branch); err != nil {
-		return false, fmt.Errorf("无法初始化仓库，请检查目录写权限和分支名 %q：%w", branch, err)
+		return false, fmt.Errorf("cannot initialize repository with branch %q: %w", branch, err)
 	}
 	return true, nil
 }
@@ -82,7 +82,7 @@ func EnsureRepo(vaultRoot string, branch string) (bool, error) {
 // ConfigureRemote adds a named remote or updates its fetch URL.
 func ConfigureRemote(vaultRoot string, remote string, url string) error {
 	if strings.TrimSpace(remote) == "" || strings.TrimSpace(url) == "" {
-		return errors.New("请提供非空的 Git 远端名称和地址")
+		return errors.New("Git remote name and URL must be nonempty")
 	}
 	current, err := RemoteURL(vaultRoot, remote)
 	if err != nil {
@@ -94,7 +94,7 @@ func ConfigureRemote(vaultRoot string, remote string, url string) error {
 	}
 	_, err = git(vaultRoot, "remote", action, "--", remote, url)
 	if err != nil {
-		return fmt.Errorf("无法配置远端 %q，请检查远端名称和 .git/config 写权限：%w", remote, err)
+		return fmt.Errorf("cannot configure remote %q: %w", remote, err)
 	}
 	return nil
 }
@@ -106,7 +106,7 @@ func RemoteURL(vaultRoot string, remote string) (*string, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("无法读取远端 %q，请用 git remote -v 检查仓库配置：%w", remote, err)
+		return nil, fmt.Errorf("cannot read remote %q (check git remote -v): %w", remote, err)
 	}
 	url := gitLine(out)
 	return &url, nil
@@ -134,7 +134,7 @@ func Status(vaultRoot string, remote string) (GitStatus, error) {
 		if errors.As(err, &failure) && strings.HasPrefix(string(failure.Stderr), "fatal: not a git repository (or any") {
 			return status, nil
 		}
-		return GitStatus{}, fmt.Errorf("无法检查工作区，请确认目录和 .git 可访问：%w", err)
+		return GitStatus{}, fmt.Errorf("cannot inspect the working tree: %w", err)
 	}
 	if gitLine(inside) != "true" {
 		return status, nil
@@ -158,7 +158,7 @@ func Status(vaultRoot string, remote string) (GitStatus, error) {
 	for out != "" {
 		entry, rest, ok := strings.Cut(out, "\x00")
 		if !ok || len(entry) < 4 || entry[2] != ' ' {
-			return GitStatus{}, errors.New("无法解析 Git 状态，请运行 git status 检查工作区")
+			return GitStatus{}, errors.New("cannot parse working tree status (check git status)")
 		}
 		status.DirtyFiles = append(status.DirtyFiles, entry[3:])
 		out = rest
@@ -166,7 +166,7 @@ func Status(vaultRoot string, remote string) (GitStatus, error) {
 			// In -z format the source is a separate NUL-terminated field.
 			_, out, ok = strings.Cut(out, "\x00")
 			if !ok {
-				return GitStatus{}, errors.New("Git 状态缺少原路径，请运行 git status 检查工作区")
+				return GitStatus{}, errors.New("original path missing from Git status")
 			}
 		}
 	}
@@ -187,14 +187,14 @@ const CallerWillSync PullOption = 1
 func PullRebase(vaultRoot string, remote string, branch string, autoStash bool, opts ...PullOption) (PullReport, error) {
 	report := PullReport{Remote: remote, Branch: branch}
 	if strings.TrimSpace(branch) == "" || strings.TrimSpace(remote) == "" {
-		return report, errors.New("拉取前请提供非空的 Git 远端名称和分支名")
+		return report, errors.New("Git remote and branch names are required for pull")
 	}
 	url, err := RemoteURL(vaultRoot, remote)
 	if err != nil {
 		return report, err
 	}
 	if url == nil {
-		return report, fmt.Errorf("未配置 Git 远端 %q，请先使用 git remote add 添加远端", remote)
+		return report, fmt.Errorf("Git remote %q is missing (add it with git remote add)", remote)
 	}
 	report.PreviousCommit, err = headCommit(vaultRoot)
 	if err != nil {
@@ -214,12 +214,12 @@ func PullRebase(vaultRoot string, remote string, branch string, autoStash bool, 
 	}
 	out, err := gitWithEnv(vaultRoot, env, append(args, "--", remote, branch)...)
 	if err != nil {
-		return report, fmt.Errorf("拉取 %q 的分支 %q 失败，请检查远端和 git status：%w", remote, branch, err)
+		return report, fmt.Errorf("cannot pull from remote %q, branch %q: %w", remote, branch, err)
 	}
 	report.Pulled = true
 	report.Message = strings.TrimSpace(out)
 	if report.Message == "" {
-		report.Message = fmt.Sprintf("已从远端 %q 拉取分支 %q", remote, branch)
+		report.Message = fmt.Sprintf("pulled from remote %q, branch %q", remote, branch)
 	}
 	report.CurrentCommit, err = headCommit(vaultRoot)
 	return report, err
@@ -261,12 +261,12 @@ func InstallPostMergeHook(vaultRoot string) (string, error) {
 	}
 	dir := filepath.Join(common, "hooks")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("无法创建 Git 钩子目录 %q，请检查目录权限：%w", dir, err)
+		return "", fmt.Errorf("cannot create Git hooks directory %q: %w", dir, err)
 	}
 	path := filepath.Join(dir, "post-merge")
 	old, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("无法读取已有钩子 %q，请检查文件权限：%w", path, err)
+		return "", fmt.Errorf("cannot read existing Git hook %q: %w", path, err)
 	}
 	body := strings.ReplaceAll(string(old), "\r\n", "\n")
 	if body == "" {
@@ -280,11 +280,11 @@ func InstallPostMergeHook(vaultRoot string) (string, error) {
 	}
 	if body != string(old) {
 		if err := writeHook(path, body); err != nil {
-			return "", fmt.Errorf("无法安装钩子 %q，请检查目录权限：%w", path, err)
+			return "", fmt.Errorf("cannot install Git hook %q: %w", path, err)
 		}
 	} else if runtime.GOOS != "windows" {
 		if err := os.Chmod(path, 0o755); err != nil {
-			return "", fmt.Errorf("无法为钩子 %q 设置执行权限：%w", path, err)
+			return "", fmt.Errorf("cannot set executable permissions on Git hook %q: %w", path, err)
 		}
 	}
 	return path, nil

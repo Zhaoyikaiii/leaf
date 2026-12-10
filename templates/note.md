@@ -1,13 +1,13 @@
 ---
 kind: note
 id: ""
-title: 笔记标题
+title: Note title
 tags: []
 related: []
 ---
 
-# 笔记标题
+# Note title
 
-## 核心内容
+## Notes
 
-记录知识点、参考链接或日常想法。
+Record what you learned, links to references, or ideas to revisit.

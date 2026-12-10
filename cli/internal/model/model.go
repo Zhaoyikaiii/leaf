@@ -316,14 +316,21 @@ func WorkflowDate(kind NodeKind, createdAt, updatedAt *time.Time, headings []Hea
 		if h.Level != 2 || !ok {
 			continue
 		}
-		event := kind == NodeKindHandoff && label == "交接时间" ||
-			kind == NodeKindApproval && (label == "审批记录" || label == "重新提交审批")
-		if date := parseWorkflowDate(stamp); event && !date.IsZero() {
+		handoff := kind == NodeKindHandoff && (label == "Handoff time" || label == "交接时间")
+		approval := kind == NodeKindApproval && slices.Contains([]string{"Approval decision", "Approval resubmitted", "审批记录", "重新提交审批"}, label)
+		if !handoff && !approval {
+			continue
+		}
+		if date := parseWorkflowDate(stamp); !date.IsZero() {
 			return date
 		}
 	}
-	if stamp, ok := strings.CutPrefix(summary, "提交时间："); kind == NodeKindApproval && ok {
-		return parseWorkflowDate(stamp)
+	if kind == NodeKindApproval {
+		for _, prefix := range []string{"Submitted at: ", "提交时间："} {
+			if stamp, ok := strings.CutPrefix(summary, prefix); ok {
+				return parseWorkflowDate(stamp)
+			}
+		}
 	}
 	return time.Time{}
 }

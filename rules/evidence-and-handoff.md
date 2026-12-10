@@ -1,15 +1,15 @@
 ---
 kind: rule
 id: RULE-EVIDENCE
-title: 全局证据、交接与人工审批规则
+title: Vault rules for evidence, handoffs, and human review
 scope: global
 tags: [rule, governance]
 ---
 
-# 全局证据、交接与人工审批规则
+# Vault rules for evidence, handoffs, and human review
 
-## 规则约束
+## Requirements
 
-1. 任何 `task` 在进入审批前，必须至少关联一条可复核的 `evidence` 节点（含命令、输出摘要或产出路径）。
-2. Agent 暂停或切换给下一位 Agent 时，必须生成 `handoff` 节点，写明已完成项、阻塞项与下一步需优先阅读的文件。
-3. 所有节点均由本地 Markdown 文件承载，通过 `rel_path` 定位；图关系与看板状态可随时从纯文本重建。
+1. Before a `task` goes to review, link it to at least one verifiable `evidence` node containing a command, a summary of the output, or a path to the resulting artifact.
+2. When an agent pauses or transfers work to another agent, create a `handoff` node listing completed work, blockers, and the files to read first.
+3. Store every node in a local Markdown file identified by `rel_path`. The graph relationships and board state can be rebuilt from these files.

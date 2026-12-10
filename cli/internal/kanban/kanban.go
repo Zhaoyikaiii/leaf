@@ -29,6 +29,7 @@ import (
 	"theforest/cli/ent/note"
 	"theforest/cli/ent/predicate"
 	"theforest/cli/ent/relationedge"
+	"theforest/cli/internal/config"
 	"theforest/cli/internal/model"
 	"theforest/cli/internal/parser"
 	"theforest/cli/internal/store"
@@ -40,16 +41,6 @@ type SyncReport struct {
 	TotalTasks   int            `json:"total_tasks"`
 	CountsByLane map[string]int `json:"counts_by_lane"`
 	Changed      bool           `json:"changed"`
-}
-
-func namedLane(cfg model.KanbanConfig, name string) (model.KanbanLaneConfig, bool) {
-	name = strings.TrimSpace(name)
-	for _, lane := range cfg.Lanes {
-		if strings.EqualFold(strings.TrimSpace(lane.Name), name) {
-			return lane, true
-		}
-	}
-	return model.KanbanLaneConfig{}, false
 }
 
 func laneFor(cfg model.KanbanConfig, status string) (model.KanbanLaneConfig, string) {
@@ -67,7 +58,7 @@ func laneFor(cfg model.KanbanConfig, status string) (model.KanbanLaneConfig, str
 			return lane, ""
 		}
 	}
-	lane, _ := namedLane(cfg, cfg.DefaultLane)
+	lane, _ := config.LaneByHeading(cfg, cfg.DefaultLane)
 	return lane, status
 }
 
@@ -229,7 +220,7 @@ func card(board string, task *ent.Note, a attachments, lane model.KanbanLaneConf
 	}
 	link := func(path string) string { return RelativeMarkdownLink(board, path) }
 	var b strings.Builder
-	fmt.Fprintf(&b, "- [%s] %s %s · [任务](%s)", check, markdownText(task.NoteID), markdownText(task.Title), link(task.RelPath))
+	fmt.Fprintf(&b, "- [%s] %s %s · [Task](%s)", check, markdownText(task.NoteID), markdownText(task.Title), link(task.RelPath))
 	if a.sprint != nil {
 		fmt.Fprintf(&b, " · [%s](%s)", markdownText(a.sprint.NoteID), link(a.sprint.RelPath))
 	} else if sprint := optionalText(task.Sprint); sprint != "" {
@@ -242,17 +233,17 @@ func card(board string, task *ent.Note, a attachments, lane model.KanbanLaneConf
 		fmt.Fprintf(&b, " · @%s", markdownText(assignee))
 	}
 	if a.evidenceCount > 0 {
-		fmt.Fprintf(&b, " · [证据(%d)](%s)", a.evidenceCount, link(a.firstEvidence))
+		fmt.Fprintf(&b, " · [Evidence(%d)](%s)", a.evidenceCount, link(a.firstEvidence))
 	}
 	if n := a.handoff.note; n != nil {
-		fmt.Fprintf(&b, " · [交接](%s)", link(n.RelPath))
+		fmt.Fprintf(&b, " · [Handoff](%s)", link(n.RelPath))
 	}
 	if n := a.approval.note; n != nil {
 		decision := model.ApprovalPending
 		if n.Decision != nil {
 			decision = *n.Decision
 		}
-		fmt.Fprintf(&b, " · [审批(%s)](%s)", markdownText(string(decision)), link(n.RelPath))
+		fmt.Fprintf(&b, " · [Approval(%s)](%s)", markdownText(string(decision)), link(n.RelPath))
 	}
 	return b.String()
 }
@@ -285,7 +276,7 @@ func boardTitle(cfg model.VaultConfig, project, sprint string) string {
 	case sprint != "":
 		scope = sprint
 	}
-	return lineBreaks.Replace(strings.TrimSpace(scope)) + " 任务看板"
+	return lineBreaks.Replace(strings.TrimSpace(scope)) + " Task Board"
 }
 
 func render(cfg model.KanbanConfig, header []byte, title string, report *SyncReport, tasks []*ent.Note, linked map[int]attachments) []byte {
@@ -612,9 +603,9 @@ func boardCards(board string, raw []byte, cfg model.KanbanConfig, refs cardNotes
 			if n.Level == 2 {
 				name := strings.TrimSpace(decodeCardText(n.Text(body)))
 				var found bool
-				lane, found = namedLane(cfg, name)
+				lane, found = config.LaneByHeading(cfg, name)
 				if !found {
-					lane, _ = namedLane(cfg, laneCount.ReplaceAllString(name, ""))
+					lane, _ = config.LaneByHeading(cfg, laneCount.ReplaceAllString(name, ""))
 				}
 			}
 		case *ast.List:
