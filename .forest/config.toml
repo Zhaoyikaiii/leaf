@@ -1,0 +1,44 @@
+[vault]
+name = "TheForest"
+
+[sync]
+remote = "origin"
+branch = "main"
+auto_pull = true
+auto_kanban = true
+
+[index]
+db_path = ".forest/index.db"
+ignore_dirs = [
+    ".git",
+    ".obsidian",
+    ".forest",
+    "cli",
+    "node_modules",
+    ".trash",
+    "templates",
+]
+
+[schema]
+# Default folders are only used when forest creates new files.
+# Indexing discovers notes anywhere in the vault by frontmatter and links,
+# so you can reorganize folders freely at any time.
+default_project_dir = "projects"
+default_knowledge_dir = "knowledge"
+default_life_dir = "life"
+default_inbox_dir = "inbox"
+default_kanban_path = "kanban.md"
+
+[schema.frontmatter]
+kind_key = "kind"
+id_key = "id"
+status_key = "status"
+project_key = "project"
+sprint_key = "sprint"
+task_key = "task"
+tags_key = "tags"
+owner_key = "owner"
+assignee_key = "assignee"
+evidence_key = "evidence"
+depends_on_key = "depends_on"
+related_key = "related"

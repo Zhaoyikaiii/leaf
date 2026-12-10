@@ -1,0 +1,24 @@
+# Local embedded SQLite index and runtime state (never commit to Git)
+.forest/index.db
+.forest/index.db-wal
+.forest/index.db-shm
+.forest/index.db-journal
+.forest/tmp/
+.forest/*.lock
+
+# Local Go build artifacts
+cli/bin/
+cli/target/
+cli/forest
+cli/forest.exe
+
+# Obsidian local workspace state (keeps personal pane layout out of Git)
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/graph.json
+.obsidian/plugins/*/data.json
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
