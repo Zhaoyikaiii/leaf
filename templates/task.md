@@ -4,6 +4,7 @@ id: TASK-001
 title: 任务标题
 status: todo
 project: demo-app
+kanban: KANBAN-001
 sprint: SPRINT-01
 assignee: ""
 tags: []

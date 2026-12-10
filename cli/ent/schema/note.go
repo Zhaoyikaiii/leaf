@@ -11,7 +11,7 @@ import (
 	"theforest/cli/internal/model"
 )
 
-// Note 表示知识库中单个 Markdown 文档的索引节点。
+// Note 表示知识库中单个 Markdown 文件对应的图节点，rel_path 记录本地相对路径。
 type Note struct {
 	ent.Schema
 }
@@ -21,18 +21,21 @@ func (Note) Fields() []ent.Field {
 		field.String("record_key").Unique().Immutable(),
 		field.String("rel_path").Unique(),
 		field.String("note_id"),
-		field.String("kind"),
+		field.Enum("kind").GoType(model.NodeKind("")),
 		field.String("title"),
 		field.String("status").Optional().Nillable(),
 		field.String("project").Optional().Nillable(),
+		field.String("kanban").Optional().Nillable(),
 		field.String("sprint").Optional().Nillable(),
 		field.String("task").Optional().Nillable(),
+		field.Enum("rule_scope").GoType(model.RuleScope("")).Optional().Nillable(),
 		field.String("owner").Optional().Nillable(),
 		field.String("assignee").Optional().Nillable(),
-		field.String("decision").Optional().Nillable(),
+		field.Enum("decision").GoType(model.ApprovalDecision("")).Optional().Nillable(),
 		field.String("from_agent").Optional().Nillable(),
 		field.String("to_agent").Optional().Nillable(),
 		field.JSON("tags", []string{}),
+		field.JSON("rule_refs", []string{}),
 		field.JSON("evidence_refs", []string{}),
 		field.JSON("depends_on", []string{}),
 		field.JSON("related", []string{}),
@@ -59,8 +62,10 @@ func (Note) Indexes() []ent.Index {
 		index.Fields("note_id"),
 		index.Fields("kind"),
 		index.Fields("project"),
+		index.Fields("kanban"),
 		index.Fields("sprint"),
 		index.Fields("task"),
 		index.Fields("status"),
+		index.Fields("rule_scope"),
 	}
 }

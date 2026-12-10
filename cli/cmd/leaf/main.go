@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -60,6 +62,21 @@ func (o *options) output(cmd *cobra.Command, value any) error {
 	enc := json.NewEncoder(out)
 	if !o.json {
 		switch v := value.(type) {
+		case model.IndexStats:
+			var report strings.Builder
+			fmt.Fprintf(&report, "Notes (%d)\n", v.TotalNotes)
+			for _, kind := range slices.Sorted(maps.Keys(v.ByKind)) {
+				fmt.Fprintf(&report, "  %s\t%d\n", kind, v.ByKind[kind])
+			}
+			fmt.Fprintf(&report, "Edges (%d)\n", v.TotalEdges)
+			for _, relation := range slices.Sorted(maps.Keys(v.ByEdge)) {
+				fmt.Fprintf(&report, "  %s\t%d\n", relation, v.ByEdge[relation])
+			}
+			_, err := io.WriteString(out, report.String())
+			return err
+		case workflow.TaskContextBundle:
+			_, err := io.WriteString(out, formatTaskContext(v))
+			return err
 		case workflow.NoteContentResult:
 			_, err := io.WriteString(out, v.Content)
 			return err
@@ -70,6 +87,63 @@ func (o *options) output(cmd *cobra.Command, value any) error {
 		enc.SetIndent("", "  ")
 	}
 	return enc.Encode(value)
+}
+
+func formatTaskContext(bundle workflow.TaskContextBundle) string {
+	var out strings.Builder
+	writeNote := func(n model.NoteSummary) {
+		fmt.Fprintf(&out, "  %s %s  %s  (%s)", n.Kind, n.NoteID, n.Title, n.RelPath)
+		if n.Status != nil {
+			fmt.Fprintf(&out, "  status=%s", *n.Status)
+		}
+		if n.Decision != nil {
+			fmt.Fprintf(&out, "  decision=%s", *n.Decision)
+		}
+		if n.RuleScope != nil {
+			fmt.Fprintf(&out, "  scope=%s", *n.RuleScope)
+		}
+		out.WriteByte('\n')
+	}
+	fmt.Fprintln(&out, "Target")
+	writeNote(bundle.Target)
+	for _, h := range bundle.TargetHeadings {
+		fmt.Fprintf(&out, "    %s (line %d)\n", h.Text, h.Line)
+	}
+	if bundle.Project != nil || bundle.Kanban != nil || bundle.Sprint != nil {
+		fmt.Fprintln(&out, "Scope")
+		for _, n := range []*model.NoteSummary{bundle.Project, bundle.Kanban, bundle.Sprint} {
+			if n != nil {
+				writeNote(*n)
+			}
+		}
+	}
+	for _, group := range []struct {
+		label string
+		notes []model.NoteSummary
+	}{
+		{"Sprints in kanban", bundle.SprintsInKanban}, {"Tasks in sprint", bundle.TasksInSprint},
+		{"Rules", bundle.Rules}, {"Dependencies", bundle.Dependencies}, {"Evidence", bundle.Evidence},
+		{"Approvals", bundle.Approvals}, {"Handoffs", bundle.Handoffs}, {"Related notes", bundle.RelatedNotes},
+	} {
+		if len(group.notes) > 0 {
+			fmt.Fprintln(&out, group.label)
+			for _, n := range group.notes {
+				writeNote(n)
+			}
+		}
+	}
+	if h := bundle.LatestHandoff; h != nil {
+		fmt.Fprintln(&out, "Latest handoff")
+		writeNote(h.NoteSummary)
+		fmt.Fprintln(&out, strings.TrimRight(h.Content, "\r\n"))
+	}
+	if len(bundle.SuggestedNextFiles) > 0 {
+		fmt.Fprintln(&out, "Suggested next files")
+		for _, path := range bundle.SuggestedNextFiles {
+			fmt.Fprintf(&out, "  %s\n", path)
+		}
+	}
+	return out.String()
 }
 
 type vault struct {
@@ -199,17 +273,29 @@ func (o *options) listCommand(tasksOnly bool) *cobra.Command {
 	use, short := "search", "Search note metadata and Markdown text"
 	if tasksOnly {
 		use, short = "list", "List indexed tasks"
-		f.Kind, f.Limit = "task", math.MaxInt
+		f.Kind, f.Limit = model.NodeKindTask, math.MaxInt
 	}
 	cmd := o.indexed(use, short, cobra.NoArgs,
 		func(ctx context.Context, v vault, _ []string) (any, error) { return v.st.ListNotes(ctx, f) })
 	flags := cmd.Flags()
 	flags.StringVar(&f.Project, "project", "", "Filter by project")
+	flags.StringVar(&f.Kanban, "kanban", "", "Filter by kanban")
 	flags.StringVar(&f.Sprint, "sprint", "", "Filter by sprint")
 	flags.StringVar(&f.Status, "status", "", "Filter by status")
 	if !tasksOnly {
 		flags.StringVar(&f.Query, "query", "", "Text to search for")
-		flags.StringVar(&f.Kind, "kind", "", "Filter by note kind")
+		flags.Func("kind", "Filter by note `kind` ("+strings.Join(model.NodeKind("").Values(), ", ")+")", func(raw string) error {
+			if raw == "" {
+				f.Kind = ""
+				return nil
+			}
+			kind, err := model.ParseNodeKind(raw)
+			if err != nil {
+				return err
+			}
+			f.Kind = kind
+			return nil
+		})
 		flags.StringVar(&f.Task, "task", "", "Filter by linked task")
 		flags.StringVar(&f.Tag, "tag", "", "Filter by tag")
 		flags.IntVar(&f.Limit, "limit", 20, "Maximum notes to return")
@@ -250,7 +336,7 @@ func (o *options) queryCommand() *cobra.Command {
 func (o *options) taskCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "task", Short: "Manage task context, evidence, handoffs, and approvals"}
 	cmd.AddCommand(o.listCommand(true), o.evidenceCommand(), o.handoffCommand(), o.requestApprovalCommand(), o.approveCommand())
-	cmd.AddCommand(o.indexed("context <IDENTIFIER>", "Read task scope, related notes, evidence, and approvals", cobra.ExactArgs(1),
+	cmd.AddCommand(o.indexed("context <IDENTIFIER>", "Read the scope, rules, and related work for a task, sprint, or kanban", cobra.ExactArgs(1),
 		func(ctx context.Context, v vault, args []string) (any, error) {
 			return workflow.BuildTaskContext(ctx, v.st, args[0])
 		}))
@@ -350,7 +436,7 @@ func (o *options) approveCommand() *cobra.Command {
 }
 
 func (o *options) kanbanCommand() *cobra.Command {
-	var project, sprint, output string
+	var project, sprint, output, board string
 	sync := o.indexed("sync", "Render the kanban board from indexed tasks", cobra.NoArgs,
 		func(ctx context.Context, v vault, _ []string) (any, error) {
 			return kanban.Sync(ctx, v.root, v.cfg, v.st, project, sprint, output)
@@ -358,8 +444,13 @@ func (o *options) kanbanCommand() *cobra.Command {
 	sync.Flags().StringVar(&project, "project", "", "Filter by project")
 	sync.Flags().StringVar(&sprint, "sprint", "", "Filter by sprint")
 	sync.Flags().StringVar(&output, "output", "", "Vault-relative Markdown output path")
+	apply := o.indexed("apply", "Apply board lane changes to task files and refresh the index", cobra.NoArgs,
+		func(ctx context.Context, v vault, _ []string) (any, error) {
+			return kanban.ApplyBoard(ctx, v.root, v.cfg, v.st, board)
+		})
+	apply.Flags().StringVar(&board, "board", "", "Vault-relative Markdown board path (defaults to the configured board)")
 	cmd := &cobra.Command{Use: "kanban", Short: "Manage the task board"}
-	cmd.AddCommand(sync)
+	cmd.AddCommand(sync, apply)
 	return cmd
 }
 

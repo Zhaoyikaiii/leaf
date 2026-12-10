@@ -5,18 +5,20 @@ import (
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
+
+	"theforest/cli/internal/model"
 )
 
-// RelationEdge 表示两个 Note 节点之间的有向图关系边。
+// RelationEdge 表示两个 Note 节点之间的强类型有向边。
 type RelationEdge struct {
 	ent.Schema
 }
 
 func (RelationEdge) Fields() []ent.Field {
 	return []ent.Field{
-		field.String("relation"),
+		field.Enum("relation").GoType(model.RelationKind("")),
 		field.String("label").Optional().Nillable(),
-		field.String("link_kind").Optional().Nillable(),
+		field.Enum("link_kind").GoType(model.LinkKind("")).Optional().Nillable(),
 	}
 }
 

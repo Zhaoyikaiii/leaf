@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 
@@ -30,20 +32,42 @@ func Default() model.VaultConfig {
 			DefaultKnowledgeDir: "knowledge",
 			DefaultLifeDir:      "life",
 			DefaultInboxDir:     "inbox",
+			DefaultRuleDir:      "rules",
 			DefaultKanbanPath:   "kanban.md",
 			Frontmatter: model.FrontmatterKeys{
 				KindKey:      "kind",
 				IDKey:        "id",
+				TitleKey:     "title",
 				StatusKey:    "status",
 				ProjectKey:   "project",
+				KanbanKey:    "kanban",
 				SprintKey:    "sprint",
 				TaskKey:      "task",
+				RulesKey:     "rules",
+				ScopeKey:     "scope",
 				TagsKey:      "tags",
 				OwnerKey:     "owner",
 				AssigneeKey:  "assignee",
+				DecisionKey:  "decision",
+				FromAgentKey: "from_agent",
+				ToAgentKey:   "to_agent",
 				EvidenceKey:  "evidence",
 				DependsOnKey: "depends_on",
 				RelatedKey:   "related",
+				NextFilesKey: "next_files",
+			},
+		},
+		Kanban: model.KanbanConfig{
+			DefaultLane:          "待处理",
+			ApprovalRequestState: "pending_approval",
+			ApprovedTaskStatus:   "done",
+			RejectedTaskStatus:   "in_progress",
+			Lanes: []model.KanbanLaneConfig{
+				{Name: "阻塞", Status: "blocked", Aliases: []string{"阻塞"}},
+				{Name: "待处理", Status: "todo", Aliases: []string{"backlog", "pending", "待处理"}},
+				{Name: "进行中", Status: "in_progress", Aliases: []string{"in-progress", "doing", "active", "进行中"}},
+				{Name: "待审批", Status: "pending_approval", Aliases: []string{"review", "in_review", "待审批"}},
+				{Name: "已完成", Status: "done", Aliases: []string{"completed", "closed", "已完成"}, Done: true},
 			},
 		},
 	}
@@ -57,23 +81,90 @@ func ConfigPath(vaultRoot string) string {
 // Load 在默认配置上解码 TOML，保留文件中显式设置的 false 和空列表。
 func Load(vaultRoot string) (model.VaultConfig, error) {
 	cfg := Default()
+	// TOML 解码会复用切片元素。单独保留默认泳道，以便自定义泳道整组替换。
+	defaultLanes := cfg.Kanban.Lanes
+	cfg.Kanban.Lanes = nil
 	path := ConfigPath(vaultRoot)
 	meta, err := toml.DecodeFile(path, &cfg)
-	if os.IsNotExist(err) {
-		return cfg, nil
-	}
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return model.VaultConfig{}, fmt.Errorf("load %s: %w", path, err)
 	}
 	if keys := meta.Undecoded(); len(keys) > 0 {
 		return model.VaultConfig{}, fmt.Errorf("load %s: unknown configuration key %s", path, keys[0])
 	}
+	if cfg.Kanban.Lanes == nil {
+		cfg.Kanban.Lanes = defaultLanes
+	}
+	if err := Validate(cfg); err != nil {
+		return model.VaultConfig{}, fmt.Errorf("load %s: %w", path, err)
+	}
 	return cfg, nil
+}
+
+// Validate 校验所有 frontmatter 字段映射以及看板泳道和状态引用。
+func Validate(cfg model.VaultConfig) error {
+	for field, value := range reflect.ValueOf(cfg.Schema.Frontmatter).Fields() {
+		if strings.TrimSpace(value.String()) == "" {
+			return fmt.Errorf("schema.frontmatter.%s must not be empty", field.Tag.Get("toml"))
+		}
+	}
+
+	board := cfg.Kanban
+	if len(board.Lanes) == 0 {
+		return fmt.Errorf("kanban.lanes must contain at least one lane")
+	}
+	var names, statuses, aliases []string
+	for i, lane := range board.Lanes {
+		if strings.TrimSpace(lane.Name) == "" {
+			return fmt.Errorf("kanban.lanes[%d].name must not be empty", i)
+		}
+		if strings.TrimSpace(lane.Status) == "" {
+			return fmt.Errorf("kanban.lanes[%d].status must not be empty", i)
+		}
+		if containsFold(names, lane.Name) {
+			return fmt.Errorf("kanban.lanes[%d].name duplicates lane name %q", i, lane.Name)
+		}
+		if containsFold(statuses, lane.Status) {
+			return fmt.Errorf("kanban.lanes[%d].status duplicates lane status %q", i, lane.Status)
+		}
+		names = append(names, lane.Name)
+		statuses = append(statuses, lane.Status)
+		aliases = append(aliases, lane.Aliases...)
+	}
+	if !containsFold(names, board.DefaultLane) {
+		return fmt.Errorf("kanban.default_lane %q must match a lane name", board.DefaultLane)
+	}
+	for _, field := range []struct{ key, value string }{
+		{"approval_request_status", board.ApprovalRequestState},
+		{"approved_task_status", board.ApprovedTaskStatus},
+		{"rejected_task_status", board.RejectedTaskStatus},
+	} {
+		if !containsFold(statuses, field.value) && !containsFold(aliases, field.value) {
+			return fmt.Errorf("kanban.%s %q must match a lane status or alias", field.key, field.value)
+		}
+	}
+	return nil
+}
+
+func containsFold(values []string, target string) bool {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return false
+	}
+	for _, value := range values {
+		if strings.EqualFold(strings.TrimSpace(value), target) {
+			return true
+		}
+	}
+	return false
 }
 
 // Save 先将完整配置写入同目录的临时文件，关闭成功后再替换目标文件。
 func Save(vaultRoot string, cfg model.VaultConfig) error {
 	path := ConfigPath(vaultRoot)
+	if err := Validate(cfg); err != nil {
+		return fmt.Errorf("save %s: %w", path, err)
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

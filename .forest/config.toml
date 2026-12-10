@@ -20,25 +20,70 @@ ignore_dirs = [
 ]
 
 [schema]
-# Default folders are only used when forest creates new files.
+# Default folders are only used when leaf creates new files.
 # Indexing discovers notes anywhere in the vault by frontmatter and links,
 # so you can reorganize folders freely at any time.
 default_project_dir = "projects"
 default_knowledge_dir = "knowledge"
 default_life_dir = "life"
 default_inbox_dir = "inbox"
+default_rule_dir = "rules"
 default_kanban_path = "kanban.md"
 
 [schema.frontmatter]
 kind_key = "kind"
 id_key = "id"
+title_key = "title"
 status_key = "status"
 project_key = "project"
+kanban_key = "kanban"
 sprint_key = "sprint"
 task_key = "task"
+rules_key = "rules"
+scope_key = "scope"
 tags_key = "tags"
 owner_key = "owner"
 assignee_key = "assignee"
+decision_key = "decision"
+from_agent_key = "from_agent"
+to_agent_key = "to_agent"
 evidence_key = "evidence"
 depends_on_key = "depends_on"
 related_key = "related"
+next_files_key = "next_files"
+
+[kanban]
+default_lane = "待处理"
+approval_request_status = "pending_approval"
+approved_task_status = "done"
+rejected_task_status = "in_progress"
+
+[[kanban.lanes]]
+name = "阻塞"
+status = "blocked"
+aliases = ["阻塞"]
+done = false
+
+[[kanban.lanes]]
+name = "待处理"
+status = "todo"
+aliases = ["backlog", "pending", "待处理"]
+done = false
+
+[[kanban.lanes]]
+name = "进行中"
+status = "in_progress"
+aliases = ["in-progress", "doing", "active", "进行中"]
+done = false
+
+[[kanban.lanes]]
+name = "待审批"
+status = "pending_approval"
+aliases = ["review", "in_review", "待审批"]
+done = false
+
+[[kanban.lanes]]
+name = "已完成"
+status = "done"
+aliases = ["completed", "closed", "已完成"]
+done = true

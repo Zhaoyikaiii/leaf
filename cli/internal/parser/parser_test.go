@@ -14,9 +14,11 @@ import (
 )
 
 var testKeys = model.FrontmatterKeys{
-	KindKey: "kind", IDKey: "id", StatusKey: "status", ProjectKey: "project",
-	SprintKey: "sprint", TaskKey: "task", TagsKey: "tags", OwnerKey: "owner",
-	AssigneeKey: "assignee", EvidenceKey: "evidence", DependsOnKey: "depends_on", RelatedKey: "related",
+	KindKey: "kind", IDKey: "id", TitleKey: "title", StatusKey: "status",
+	ProjectKey: "project", KanbanKey: "kanban", SprintKey: "sprint", TaskKey: "task",
+	RulesKey: "rules", ScopeKey: "scope", TagsKey: "tags", OwnerKey: "owner", AssigneeKey: "assignee",
+	DecisionKey: "decision", FromAgentKey: "from_agent", ToAgentKey: "to_agent",
+	EvidenceKey: "evidence", DependsOnKey: "depends_on", RelatedKey: "related", NextFilesKey: "next_files",
 }
 
 func TestHashAndCanonicalPath(t *testing.T) {
@@ -127,10 +129,92 @@ func TestParseTask(t *testing.T) {
 	}
 }
 
-func checkFields(t *testing.T, note model.ParsedNote, kind, id, title string) {
+func checkFields(t *testing.T, note model.ParsedNote, kind model.NodeKind, id, title string) {
 	t.Helper()
 	if note.Kind != kind || note.NoteID != id || note.Title != title {
 		t.Errorf("kind, id, title = %q, %q, %q; want %q, %q, %q", note.Kind, note.NoteID, note.Title, kind, id, title)
+	}
+}
+
+func checkOptional[T ~string](t *testing.T, name string, got *T, want T) {
+	t.Helper()
+	if got == nil {
+		t.Errorf("%s is nil, want %q", name, want)
+	} else if *got != want {
+		t.Errorf("%s = %q, want %q", name, *got, want)
+	}
+}
+
+func TestParseNodeKinds(t *testing.T) {
+	metadata := map[model.NodeKind]string{
+		model.NodeKindRule:   "scope: global\n",
+		model.NodeKindKanban: "project: demo-app\n",
+	}
+	for _, value := range model.NodeKind("").Values() {
+		t.Run(value, func(t *testing.T) {
+			kind := model.NodeKind(value)
+			raw := "---\nkind: " + value + "\n" + metadata[kind] + "---\n"
+			note, err := ParseMarkdown("entry.md", raw, testKeys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkFields(t, note, kind, "entry", "entry")
+			switch kind {
+			case model.NodeKindRule:
+				checkOptional(t, "scope", note.RuleScope, model.RuleScopeGlobal)
+			case model.NodeKindKanban:
+				checkOptional(t, "project", note.Project, "demo-app")
+			}
+		})
+	}
+}
+
+func TestParseOptionalEnums(t *testing.T) {
+	for _, decision := range model.ApprovalDecision("").Values() {
+		t.Run("decision/"+decision, func(t *testing.T) {
+			raw := "---\nkind: approval\ndecision: ' " + strings.ToUpper(decision) + " '\n---\n"
+			note, err := ParseMarkdown("review.md", raw, testKeys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkOptional(t, "decision", note.Decision, model.ApprovalDecision(decision))
+		})
+	}
+	for _, scope := range model.RuleScope("").Values() {
+		t.Run("scope/"+scope, func(t *testing.T) {
+			raw := "---\nkind: rule\nscope: ' " + strings.ToUpper(scope) + " '\n---\n"
+			note, err := ParseMarkdown("rule.md", raw, testKeys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkOptional(t, "scope", note.RuleScope, model.RuleScope(scope))
+		})
+	}
+	for _, fields := range []string{"", "kind: null\ndecision: null\nscope: null\n", "kind: ''\ndecision: ''\nscope: ''\n"} {
+		note, err := ParseMarkdown("entry.md", "---\n"+fields+"---\n", testKeys)
+		if err != nil {
+			t.Fatalf("fields %q: %v", fields, err)
+		}
+		if note.Kind != model.NodeKindNote || note.RuleScope != nil || note.Decision != nil {
+			t.Errorf("fields %q: got kind %q, scope %v, decision %v", fields, note.Kind, note.RuleScope, note.Decision)
+		}
+	}
+}
+
+func TestRejectInvalidEnums(t *testing.T) {
+	for _, tc := range []struct{ name, fields string }{
+		{"unknown kind", "kind: unknown"},
+		{"unknown decision", "kind: approval\ndecision: rejected"},
+		{"unknown scope", "kind: rule\nscope: local"},
+		{"numeric kind", "kind: 42"},
+		{"boolean decision", "kind: approval\ndecision: false"},
+		{"list scope", "kind: rule\nscope: [global]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseMarkdown("entry.md", "---\n"+tc.fields+"\n---\n", testKeys); err == nil {
+				t.Errorf("accepted invalid frontmatter %q", tc.fields)
+			}
+		})
 	}
 }
 
@@ -151,41 +235,44 @@ func TestParseFallbacks(t *testing.T) {
 
 func TestCustomKeys(t *testing.T) {
 	keys := model.FrontmatterKeys{
-		KindKey: "类型", IDKey: "编号", StatusKey: "状态", ProjectKey: "项目", SprintKey: "迭代",
-		TaskKey: "任务", TagsKey: "标签", OwnerKey: "负责人", AssigneeKey: "执行人",
-		EvidenceKey: "证据", DependsOnKey: "依赖", RelatedKey: "关联",
+		KindKey: "类型", IDKey: "编号", TitleKey: "标题", StatusKey: "状态",
+		ProjectKey: "项目", KanbanKey: "看板", SprintKey: "迭代", TaskKey: "任务",
+		RulesKey: "规则", ScopeKey: "范围", TagsKey: "标签", OwnerKey: "负责人", AssigneeKey: "执行人",
+		DecisionKey: "审批决定", FromAgentKey: "发起者", ToAgentKey: "接收者",
+		EvidenceKey: "证据", DependsOnKey: "依赖", RelatedKey: "关联", NextFilesKey: "优先阅读文件",
 	}
-	// 使用自定义键时，列表字段仍可接收单个字符串，交接与审批的固定字段也应保留。
+	// 所有字段使用自定义键，列表字段也可接收单个字符串。
 	raw := strings.Join([]string{
-		"---", "类型: task", "编号: T1", "状态: active", "项目: P1", "迭代: S1", "任务: T0",
+		"---", "类型: task", "编号: T1", "标题: 自定义标题", "状态: active",
+		"项目: P1", "看板: K1", "迭代: S1", "任务: T0", "规则: R1", "范围: sprint",
 		"标签: tag", "负责人: Li", "执行人: Wu", "证据: E1", "依赖: T2", "关联: N1",
-		"decision: pending", "from_agent: coder", "to_agent: reviewer", "next_files: custom/entry.md",
+		"审批决定: pending", "发起者: coder", "接收者: reviewer", "优先阅读文件: custom/entry.md",
 		"---", "# 标题", "",
 	}, "\n")
 	note, err := ParseMarkdown("任意/路径.md", raw, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkFields(t, note, "task", "T1", "标题")
+	checkFields(t, note, model.NodeKindTask, "T1", "自定义标题")
+	checkOptional(t, "审批决定", note.Decision, model.ApprovalPending)
+	checkOptional(t, "范围", note.RuleScope, model.RuleScopeSprint)
 	for _, tc := range []struct {
 		name string
 		got  *string
 		want string
 	}{
-		{"状态", note.Status, "active"}, {"项目", note.Project, "P1"}, {"迭代", note.Sprint, "S1"},
+		{"状态", note.Status, "active"}, {"项目", note.Project, "P1"}, {"看板", note.Kanban, "K1"}, {"迭代", note.Sprint, "S1"},
 		{"任务", note.Task, "T0"}, {"负责人", note.Owner, "Li"}, {"执行人", note.Assignee, "Wu"},
-		{"审批决定", note.Decision, "pending"}, {"交接发起者", note.FromAgent, "coder"}, {"交接接收者", note.ToAgent, "reviewer"},
+		{"交接发起者", note.FromAgent, "coder"}, {"交接接收者", note.ToAgent, "reviewer"},
 	} {
-		if tc.got == nil || *tc.got != tc.want {
-			t.Errorf("missing %s = %q", tc.name, tc.want)
-		}
+		checkOptional(t, tc.name, tc.got, tc.want)
 	}
 	for _, tc := range []struct {
 		name string
 		got  []string
 		want string
 	}{
-		{"标签", note.Tags, "tag"}, {"证据", note.EvidenceRefs, "E1"},
+		{"标签", note.Tags, "tag"}, {"规则", note.RuleRefs, "R1"}, {"证据", note.EvidenceRefs, "E1"},
 		{"依赖", note.DependsOn, "T2"}, {"关联", note.Related, "N1"},
 		{"优先阅读文件", note.NextFiles, "custom/entry.md"},
 	} {
@@ -193,6 +280,41 @@ func TestCustomKeys(t *testing.T) {
 			t.Errorf("%s = %q, want [%q]", tc.name, tc.got, tc.want)
 		}
 	}
+
+	t.Run("default names are ignored", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"---", "kind: rule", "id: T1", "title: default title", "status: active",
+			"project: P1", "kanban: K1", "sprint: S1", "task: T0", "rules: R1", "scope: global",
+			"tags: tag", "owner: Li", "assignee: Wu", "evidence: E1", "depends_on: T2", "related: N1",
+			"decision: pending", "from_agent: coder", "to_agent: reviewer", "next_files: custom/entry.md",
+			"---", "# Heading", "",
+		}, "\n")
+		note, err := ParseMarkdown("custom/entry.md", raw, keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkFields(t, note, model.NodeKindNote, "custom/entry", "Heading")
+		for field, value := range map[string]*string{
+			"status": note.Status, "project": note.Project, "kanban": note.Kanban, "sprint": note.Sprint,
+			"task": note.Task, "owner": note.Owner, "assignee": note.Assignee,
+			"from_agent": note.FromAgent, "to_agent": note.ToAgent,
+		} {
+			if value != nil {
+				t.Errorf("read default %s = %q", field, *value)
+			}
+		}
+		if note.RuleScope != nil || note.Decision != nil {
+			t.Error("read a default scope or decision")
+		}
+		for field, values := range map[string][]string{
+			"tags": note.Tags, "rules": note.RuleRefs, "evidence": note.EvidenceRefs,
+			"depends_on": note.DependsOn, "related": note.Related, "next_files": note.NextFiles,
+		} {
+			if len(values) != 0 {
+				t.Errorf("read default %s = %q", field, values)
+			}
+		}
+	})
 }
 
 func TestSummary(t *testing.T) {

@@ -26,29 +26,35 @@ type Note struct {
 	// NoteID holds the value of the "note_id" field.
 	NoteID string `json:"note_id,omitempty"`
 	// Kind holds the value of the "kind" field.
-	Kind string `json:"kind,omitempty"`
+	Kind model.NodeKind `json:"kind,omitempty"`
 	// Title holds the value of the "title" field.
 	Title string `json:"title,omitempty"`
 	// Status holds the value of the "status" field.
 	Status *string `json:"status,omitempty"`
 	// Project holds the value of the "project" field.
 	Project *string `json:"project,omitempty"`
+	// Kanban holds the value of the "kanban" field.
+	Kanban *string `json:"kanban,omitempty"`
 	// Sprint holds the value of the "sprint" field.
 	Sprint *string `json:"sprint,omitempty"`
 	// Task holds the value of the "task" field.
 	Task *string `json:"task,omitempty"`
+	// RuleScope holds the value of the "rule_scope" field.
+	RuleScope *model.RuleScope `json:"rule_scope,omitempty"`
 	// Owner holds the value of the "owner" field.
 	Owner *string `json:"owner,omitempty"`
 	// Assignee holds the value of the "assignee" field.
 	Assignee *string `json:"assignee,omitempty"`
 	// Decision holds the value of the "decision" field.
-	Decision *string `json:"decision,omitempty"`
+	Decision *model.ApprovalDecision `json:"decision,omitempty"`
 	// FromAgent holds the value of the "from_agent" field.
 	FromAgent *string `json:"from_agent,omitempty"`
 	// ToAgent holds the value of the "to_agent" field.
 	ToAgent *string `json:"to_agent,omitempty"`
 	// Tags holds the value of the "tags" field.
 	Tags []string `json:"tags,omitempty"`
+	// RuleRefs holds the value of the "rule_refs" field.
+	RuleRefs []string `json:"rule_refs,omitempty"`
 	// EvidenceRefs holds the value of the "evidence_refs" field.
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
 	// DependsOn holds the value of the "depends_on" field.
@@ -111,11 +117,11 @@ func (*Note) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case note.FieldTags, note.FieldEvidenceRefs, note.FieldDependsOn, note.FieldRelated, note.FieldNextFiles, note.FieldHeadings, note.FieldLinks:
+		case note.FieldTags, note.FieldRuleRefs, note.FieldEvidenceRefs, note.FieldDependsOn, note.FieldRelated, note.FieldNextFiles, note.FieldHeadings, note.FieldLinks:
 			values[i] = new([]byte)
 		case note.FieldID:
 			values[i] = new(sql.NullInt64)
-		case note.FieldRecordKey, note.FieldRelPath, note.FieldNoteID, note.FieldKind, note.FieldTitle, note.FieldStatus, note.FieldProject, note.FieldSprint, note.FieldTask, note.FieldOwner, note.FieldAssignee, note.FieldDecision, note.FieldFromAgent, note.FieldToAgent, note.FieldSummary, note.FieldContent, note.FieldContentHash, note.FieldFrontmatterJSON:
+		case note.FieldRecordKey, note.FieldRelPath, note.FieldNoteID, note.FieldKind, note.FieldTitle, note.FieldStatus, note.FieldProject, note.FieldKanban, note.FieldSprint, note.FieldTask, note.FieldRuleScope, note.FieldOwner, note.FieldAssignee, note.FieldDecision, note.FieldFromAgent, note.FieldToAgent, note.FieldSummary, note.FieldContent, note.FieldContentHash, note.FieldFrontmatterJSON:
 			values[i] = new(sql.NullString)
 		case note.FieldIndexedAt:
 			values[i] = new(sql.NullTime)
@@ -162,7 +168,7 @@ func (_m *Note) assignValues(columns []string, values []any) error {
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field kind", values[i])
 			} else if value.Valid {
-				_m.Kind = value.String
+				_m.Kind = model.NodeKind(value.String)
 			}
 		case note.FieldTitle:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -184,6 +190,13 @@ func (_m *Note) assignValues(columns []string, values []any) error {
 				_m.Project = new(string)
 				*_m.Project = value.String
 			}
+		case note.FieldKanban:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field kanban", values[i])
+			} else if value.Valid {
+				_m.Kanban = new(string)
+				*_m.Kanban = value.String
+			}
 		case note.FieldSprint:
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field sprint", values[i])
@@ -197,6 +210,13 @@ func (_m *Note) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Task = new(string)
 				*_m.Task = value.String
+			}
+		case note.FieldRuleScope:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field rule_scope", values[i])
+			} else if value.Valid {
+				_m.RuleScope = new(model.RuleScope)
+				*_m.RuleScope = model.RuleScope(value.String)
 			}
 		case note.FieldOwner:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -216,8 +236,8 @@ func (_m *Note) assignValues(columns []string, values []any) error {
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field decision", values[i])
 			} else if value.Valid {
-				_m.Decision = new(string)
-				*_m.Decision = value.String
+				_m.Decision = new(model.ApprovalDecision)
+				*_m.Decision = model.ApprovalDecision(value.String)
 			}
 		case note.FieldFromAgent:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -239,6 +259,14 @@ func (_m *Note) assignValues(columns []string, values []any) error {
 			} else if value != nil && len(*value) > 0 {
 				if err := json.Unmarshal(*value, &_m.Tags); err != nil {
 					return fmt.Errorf("unmarshal field tags: %w", err)
+				}
+			}
+		case note.FieldRuleRefs:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field rule_refs", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.RuleRefs); err != nil {
+					return fmt.Errorf("unmarshal field rule_refs: %w", err)
 				}
 			}
 		case note.FieldEvidenceRefs:
@@ -375,7 +403,7 @@ func (_m *Note) String() string {
 	builder.WriteString(_m.NoteID)
 	builder.WriteString(", ")
 	builder.WriteString("kind=")
-	builder.WriteString(_m.Kind)
+	builder.WriteString(fmt.Sprintf("%v", _m.Kind))
 	builder.WriteString(", ")
 	builder.WriteString("title=")
 	builder.WriteString(_m.Title)
@@ -390,6 +418,11 @@ func (_m *Note) String() string {
 		builder.WriteString(*v)
 	}
 	builder.WriteString(", ")
+	if v := _m.Kanban; v != nil {
+		builder.WriteString("kanban=")
+		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
 	if v := _m.Sprint; v != nil {
 		builder.WriteString("sprint=")
 		builder.WriteString(*v)
@@ -398,6 +431,11 @@ func (_m *Note) String() string {
 	if v := _m.Task; v != nil {
 		builder.WriteString("task=")
 		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
+	if v := _m.RuleScope; v != nil {
+		builder.WriteString("rule_scope=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
 	builder.WriteString(", ")
 	if v := _m.Owner; v != nil {
@@ -412,7 +450,7 @@ func (_m *Note) String() string {
 	builder.WriteString(", ")
 	if v := _m.Decision; v != nil {
 		builder.WriteString("decision=")
-		builder.WriteString(*v)
+		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
 	builder.WriteString(", ")
 	if v := _m.FromAgent; v != nil {
@@ -427,6 +465,9 @@ func (_m *Note) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("tags=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Tags))
+	builder.WriteString(", ")
+	builder.WriteString("rule_refs=")
+	builder.WriteString(fmt.Sprintf("%v", _m.RuleRefs))
 	builder.WriteString(", ")
 	builder.WriteString("evidence_refs=")
 	builder.WriteString(fmt.Sprintf("%v", _m.EvidenceRefs))

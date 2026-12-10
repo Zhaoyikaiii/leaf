@@ -9,6 +9,7 @@ import (
 	"theforest/cli/ent/note"
 	"theforest/cli/ent/predicate"
 	"theforest/cli/ent/relationedge"
+	"theforest/cli/internal/model"
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
@@ -29,13 +30,13 @@ func (_u *RelationEdgeUpdate) Where(ps ...predicate.RelationEdge) *RelationEdgeU
 }
 
 // SetRelation sets the "relation" field.
-func (_u *RelationEdgeUpdate) SetRelation(v string) *RelationEdgeUpdate {
+func (_u *RelationEdgeUpdate) SetRelation(v model.RelationKind) *RelationEdgeUpdate {
 	_u.mutation.SetRelation(v)
 	return _u
 }
 
 // SetNillableRelation sets the "relation" field if the given value is not nil.
-func (_u *RelationEdgeUpdate) SetNillableRelation(v *string) *RelationEdgeUpdate {
+func (_u *RelationEdgeUpdate) SetNillableRelation(v *model.RelationKind) *RelationEdgeUpdate {
 	if v != nil {
 		_u.SetRelation(*v)
 	}
@@ -63,13 +64,13 @@ func (_u *RelationEdgeUpdate) ClearLabel() *RelationEdgeUpdate {
 }
 
 // SetLinkKind sets the "link_kind" field.
-func (_u *RelationEdgeUpdate) SetLinkKind(v string) *RelationEdgeUpdate {
+func (_u *RelationEdgeUpdate) SetLinkKind(v model.LinkKind) *RelationEdgeUpdate {
 	_u.mutation.SetLinkKind(v)
 	return _u
 }
 
 // SetNillableLinkKind sets the "link_kind" field if the given value is not nil.
-func (_u *RelationEdgeUpdate) SetNillableLinkKind(v *string) *RelationEdgeUpdate {
+func (_u *RelationEdgeUpdate) SetNillableLinkKind(v *model.LinkKind) *RelationEdgeUpdate {
 	if v != nil {
 		_u.SetLinkKind(*v)
 	}
@@ -150,6 +151,16 @@ func (_u *RelationEdgeUpdate) ExecX(ctx context.Context) {
 
 // check runs all checks and user-defined validators on the builder.
 func (_u *RelationEdgeUpdate) check() error {
+	if v, ok := _u.mutation.Relation(); ok {
+		if err := relationedge.RelationValidator(v); err != nil {
+			return &ValidationError{Name: "relation", err: fmt.Errorf(`ent: validator failed for field "RelationEdge.relation": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.LinkKind(); ok {
+		if err := relationedge.LinkKindValidator(v); err != nil {
+			return &ValidationError{Name: "link_kind", err: fmt.Errorf(`ent: validator failed for field "RelationEdge.link_kind": %w`, err)}
+		}
+	}
 	if _u.mutation.FromNoteCleared() && len(_u.mutation.FromNoteIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "RelationEdge.from_note"`)
 	}
@@ -172,7 +183,7 @@ func (_u *RelationEdgeUpdate) sqlSave(ctx context.Context) (_node int, err error
 		}
 	}
 	if value, ok := _u.mutation.Relation(); ok {
-		_spec.SetField(relationedge.FieldRelation, field.TypeString, value)
+		_spec.SetField(relationedge.FieldRelation, field.TypeEnum, value)
 	}
 	if value, ok := _u.mutation.Label(); ok {
 		_spec.SetField(relationedge.FieldLabel, field.TypeString, value)
@@ -181,10 +192,10 @@ func (_u *RelationEdgeUpdate) sqlSave(ctx context.Context) (_node int, err error
 		_spec.ClearField(relationedge.FieldLabel, field.TypeString)
 	}
 	if value, ok := _u.mutation.LinkKind(); ok {
-		_spec.SetField(relationedge.FieldLinkKind, field.TypeString, value)
+		_spec.SetField(relationedge.FieldLinkKind, field.TypeEnum, value)
 	}
 	if _u.mutation.LinkKindCleared() {
-		_spec.ClearField(relationedge.FieldLinkKind, field.TypeString)
+		_spec.ClearField(relationedge.FieldLinkKind, field.TypeEnum)
 	}
 	if _u.mutation.FromNoteCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -265,13 +276,13 @@ type RelationEdgeUpdateOne struct {
 }
 
 // SetRelation sets the "relation" field.
-func (_u *RelationEdgeUpdateOne) SetRelation(v string) *RelationEdgeUpdateOne {
+func (_u *RelationEdgeUpdateOne) SetRelation(v model.RelationKind) *RelationEdgeUpdateOne {
 	_u.mutation.SetRelation(v)
 	return _u
 }
 
 // SetNillableRelation sets the "relation" field if the given value is not nil.
-func (_u *RelationEdgeUpdateOne) SetNillableRelation(v *string) *RelationEdgeUpdateOne {
+func (_u *RelationEdgeUpdateOne) SetNillableRelation(v *model.RelationKind) *RelationEdgeUpdateOne {
 	if v != nil {
 		_u.SetRelation(*v)
 	}
@@ -299,13 +310,13 @@ func (_u *RelationEdgeUpdateOne) ClearLabel() *RelationEdgeUpdateOne {
 }
 
 // SetLinkKind sets the "link_kind" field.
-func (_u *RelationEdgeUpdateOne) SetLinkKind(v string) *RelationEdgeUpdateOne {
+func (_u *RelationEdgeUpdateOne) SetLinkKind(v model.LinkKind) *RelationEdgeUpdateOne {
 	_u.mutation.SetLinkKind(v)
 	return _u
 }
 
 // SetNillableLinkKind sets the "link_kind" field if the given value is not nil.
-func (_u *RelationEdgeUpdateOne) SetNillableLinkKind(v *string) *RelationEdgeUpdateOne {
+func (_u *RelationEdgeUpdateOne) SetNillableLinkKind(v *model.LinkKind) *RelationEdgeUpdateOne {
 	if v != nil {
 		_u.SetLinkKind(*v)
 	}
@@ -399,6 +410,16 @@ func (_u *RelationEdgeUpdateOne) ExecX(ctx context.Context) {
 
 // check runs all checks and user-defined validators on the builder.
 func (_u *RelationEdgeUpdateOne) check() error {
+	if v, ok := _u.mutation.Relation(); ok {
+		if err := relationedge.RelationValidator(v); err != nil {
+			return &ValidationError{Name: "relation", err: fmt.Errorf(`ent: validator failed for field "RelationEdge.relation": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.LinkKind(); ok {
+		if err := relationedge.LinkKindValidator(v); err != nil {
+			return &ValidationError{Name: "link_kind", err: fmt.Errorf(`ent: validator failed for field "RelationEdge.link_kind": %w`, err)}
+		}
+	}
 	if _u.mutation.FromNoteCleared() && len(_u.mutation.FromNoteIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "RelationEdge.from_note"`)
 	}
@@ -438,7 +459,7 @@ func (_u *RelationEdgeUpdateOne) sqlSave(ctx context.Context) (_node *RelationEd
 		}
 	}
 	if value, ok := _u.mutation.Relation(); ok {
-		_spec.SetField(relationedge.FieldRelation, field.TypeString, value)
+		_spec.SetField(relationedge.FieldRelation, field.TypeEnum, value)
 	}
 	if value, ok := _u.mutation.Label(); ok {
 		_spec.SetField(relationedge.FieldLabel, field.TypeString, value)
@@ -447,10 +468,10 @@ func (_u *RelationEdgeUpdateOne) sqlSave(ctx context.Context) (_node *RelationEd
 		_spec.ClearField(relationedge.FieldLabel, field.TypeString)
 	}
 	if value, ok := _u.mutation.LinkKind(); ok {
-		_spec.SetField(relationedge.FieldLinkKind, field.TypeString, value)
+		_spec.SetField(relationedge.FieldLinkKind, field.TypeEnum, value)
 	}
 	if _u.mutation.LinkKindCleared() {
-		_spec.ClearField(relationedge.FieldLinkKind, field.TypeString)
+		_spec.ClearField(relationedge.FieldLinkKind, field.TypeEnum)
 	}
 	if _u.mutation.FromNoteCleared() {
 		edge := &sqlgraph.EdgeSpec{

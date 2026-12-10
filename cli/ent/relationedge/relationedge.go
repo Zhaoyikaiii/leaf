@@ -3,6 +3,9 @@
 package relationedge
 
 import (
+	"fmt"
+	"theforest/cli/internal/model"
+
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 )
@@ -68,6 +71,26 @@ func ValidColumn(column string) bool {
 		}
 	}
 	return false
+}
+
+// RelationValidator is a validator for the "relation" field enum values. It is called by the builders before save.
+func RelationValidator(r model.RelationKind) error {
+	switch r {
+	case "links_to", "belongs_to", "governed_by", "evidenced_by", "depends_on", "handed_off_by", "reviewed_by":
+		return nil
+	default:
+		return fmt.Errorf("relationedge: invalid enum value for relation field: %q", r)
+	}
+}
+
+// LinkKindValidator is a validator for the "link_kind" field enum values. It is called by the builders before save.
+func LinkKindValidator(lk model.LinkKind) error {
+	switch lk {
+	case "wikilink", "markdown", "related":
+		return nil
+	default:
+		return fmt.Errorf("relationedge: invalid enum value for link_kind field: %q", lk)
+	}
 }
 
 // OrderOption defines the ordering options for the RelationEdge queries.

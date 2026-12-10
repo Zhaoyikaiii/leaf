@@ -4,6 +4,7 @@ package note
 
 import (
 	"theforest/cli/ent/predicate"
+	"theforest/cli/internal/model"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -70,11 +71,6 @@ func NoteID(v string) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldNoteID, v))
 }
 
-// Kind applies equality check predicate on the "kind" field. It's identical to KindEQ.
-func Kind(v string) predicate.Note {
-	return predicate.Note(sql.FieldEQ(FieldKind, v))
-}
-
 // Title applies equality check predicate on the "title" field. It's identical to TitleEQ.
 func Title(v string) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldTitle, v))
@@ -88,6 +84,11 @@ func Status(v string) predicate.Note {
 // Project applies equality check predicate on the "project" field. It's identical to ProjectEQ.
 func Project(v string) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldProject, v))
+}
+
+// Kanban applies equality check predicate on the "kanban" field. It's identical to KanbanEQ.
+func Kanban(v string) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldKanban, v))
 }
 
 // Sprint applies equality check predicate on the "sprint" field. It's identical to SprintEQ.
@@ -108,11 +109,6 @@ func Owner(v string) predicate.Note {
 // Assignee applies equality check predicate on the "assignee" field. It's identical to AssigneeEQ.
 func Assignee(v string) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldAssignee, v))
-}
-
-// Decision applies equality check predicate on the "decision" field. It's identical to DecisionEQ.
-func Decision(v string) predicate.Note {
-	return predicate.Note(sql.FieldEQ(FieldDecision, v))
 }
 
 // FromAgent applies equality check predicate on the "from_agent" field. It's identical to FromAgentEQ.
@@ -346,68 +342,33 @@ func NoteIDContainsFold(v string) predicate.Note {
 }
 
 // KindEQ applies the EQ predicate on the "kind" field.
-func KindEQ(v string) predicate.Note {
-	return predicate.Note(sql.FieldEQ(FieldKind, v))
+func KindEQ(v model.NodeKind) predicate.Note {
+	vc := v
+	return predicate.Note(sql.FieldEQ(FieldKind, vc))
 }
 
 // KindNEQ applies the NEQ predicate on the "kind" field.
-func KindNEQ(v string) predicate.Note {
-	return predicate.Note(sql.FieldNEQ(FieldKind, v))
+func KindNEQ(v model.NodeKind) predicate.Note {
+	vc := v
+	return predicate.Note(sql.FieldNEQ(FieldKind, vc))
 }
 
 // KindIn applies the In predicate on the "kind" field.
-func KindIn(vs ...string) predicate.Note {
-	return predicate.Note(sql.FieldIn(FieldKind, vs...))
+func KindIn(vs ...model.NodeKind) predicate.Note {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.Note(sql.FieldIn(FieldKind, v...))
 }
 
 // KindNotIn applies the NotIn predicate on the "kind" field.
-func KindNotIn(vs ...string) predicate.Note {
-	return predicate.Note(sql.FieldNotIn(FieldKind, vs...))
-}
-
-// KindGT applies the GT predicate on the "kind" field.
-func KindGT(v string) predicate.Note {
-	return predicate.Note(sql.FieldGT(FieldKind, v))
-}
-
-// KindGTE applies the GTE predicate on the "kind" field.
-func KindGTE(v string) predicate.Note {
-	return predicate.Note(sql.FieldGTE(FieldKind, v))
-}
-
-// KindLT applies the LT predicate on the "kind" field.
-func KindLT(v string) predicate.Note {
-	return predicate.Note(sql.FieldLT(FieldKind, v))
-}
-
-// KindLTE applies the LTE predicate on the "kind" field.
-func KindLTE(v string) predicate.Note {
-	return predicate.Note(sql.FieldLTE(FieldKind, v))
-}
-
-// KindContains applies the Contains predicate on the "kind" field.
-func KindContains(v string) predicate.Note {
-	return predicate.Note(sql.FieldContains(FieldKind, v))
-}
-
-// KindHasPrefix applies the HasPrefix predicate on the "kind" field.
-func KindHasPrefix(v string) predicate.Note {
-	return predicate.Note(sql.FieldHasPrefix(FieldKind, v))
-}
-
-// KindHasSuffix applies the HasSuffix predicate on the "kind" field.
-func KindHasSuffix(v string) predicate.Note {
-	return predicate.Note(sql.FieldHasSuffix(FieldKind, v))
-}
-
-// KindEqualFold applies the EqualFold predicate on the "kind" field.
-func KindEqualFold(v string) predicate.Note {
-	return predicate.Note(sql.FieldEqualFold(FieldKind, v))
-}
-
-// KindContainsFold applies the ContainsFold predicate on the "kind" field.
-func KindContainsFold(v string) predicate.Note {
-	return predicate.Note(sql.FieldContainsFold(FieldKind, v))
+func KindNotIn(vs ...model.NodeKind) predicate.Note {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.Note(sql.FieldNotIn(FieldKind, v...))
 }
 
 // TitleEQ applies the EQ predicate on the "title" field.
@@ -625,6 +586,81 @@ func ProjectContainsFold(v string) predicate.Note {
 	return predicate.Note(sql.FieldContainsFold(FieldProject, v))
 }
 
+// KanbanEQ applies the EQ predicate on the "kanban" field.
+func KanbanEQ(v string) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldKanban, v))
+}
+
+// KanbanNEQ applies the NEQ predicate on the "kanban" field.
+func KanbanNEQ(v string) predicate.Note {
+	return predicate.Note(sql.FieldNEQ(FieldKanban, v))
+}
+
+// KanbanIn applies the In predicate on the "kanban" field.
+func KanbanIn(vs ...string) predicate.Note {
+	return predicate.Note(sql.FieldIn(FieldKanban, vs...))
+}
+
+// KanbanNotIn applies the NotIn predicate on the "kanban" field.
+func KanbanNotIn(vs ...string) predicate.Note {
+	return predicate.Note(sql.FieldNotIn(FieldKanban, vs...))
+}
+
+// KanbanGT applies the GT predicate on the "kanban" field.
+func KanbanGT(v string) predicate.Note {
+	return predicate.Note(sql.FieldGT(FieldKanban, v))
+}
+
+// KanbanGTE applies the GTE predicate on the "kanban" field.
+func KanbanGTE(v string) predicate.Note {
+	return predicate.Note(sql.FieldGTE(FieldKanban, v))
+}
+
+// KanbanLT applies the LT predicate on the "kanban" field.
+func KanbanLT(v string) predicate.Note {
+	return predicate.Note(sql.FieldLT(FieldKanban, v))
+}
+
+// KanbanLTE applies the LTE predicate on the "kanban" field.
+func KanbanLTE(v string) predicate.Note {
+	return predicate.Note(sql.FieldLTE(FieldKanban, v))
+}
+
+// KanbanContains applies the Contains predicate on the "kanban" field.
+func KanbanContains(v string) predicate.Note {
+	return predicate.Note(sql.FieldContains(FieldKanban, v))
+}
+
+// KanbanHasPrefix applies the HasPrefix predicate on the "kanban" field.
+func KanbanHasPrefix(v string) predicate.Note {
+	return predicate.Note(sql.FieldHasPrefix(FieldKanban, v))
+}
+
+// KanbanHasSuffix applies the HasSuffix predicate on the "kanban" field.
+func KanbanHasSuffix(v string) predicate.Note {
+	return predicate.Note(sql.FieldHasSuffix(FieldKanban, v))
+}
+
+// KanbanIsNil applies the IsNil predicate on the "kanban" field.
+func KanbanIsNil() predicate.Note {
+	return predicate.Note(sql.FieldIsNull(FieldKanban))
+}
+
+// KanbanNotNil applies the NotNil predicate on the "kanban" field.
+func KanbanNotNil() predicate.Note {
+	return predicate.Note(sql.FieldNotNull(FieldKanban))
+}
+
+// KanbanEqualFold applies the EqualFold predicate on the "kanban" field.
+func KanbanEqualFold(v string) predicate.Note {
+	return predicate.Note(sql.FieldEqualFold(FieldKanban, v))
+}
+
+// KanbanContainsFold applies the ContainsFold predicate on the "kanban" field.
+func KanbanContainsFold(v string) predicate.Note {
+	return predicate.Note(sql.FieldContainsFold(FieldKanban, v))
+}
+
 // SprintEQ applies the EQ predicate on the "sprint" field.
 func SprintEQ(v string) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldSprint, v))
@@ -773,6 +809,46 @@ func TaskEqualFold(v string) predicate.Note {
 // TaskContainsFold applies the ContainsFold predicate on the "task" field.
 func TaskContainsFold(v string) predicate.Note {
 	return predicate.Note(sql.FieldContainsFold(FieldTask, v))
+}
+
+// RuleScopeEQ applies the EQ predicate on the "rule_scope" field.
+func RuleScopeEQ(v model.RuleScope) predicate.Note {
+	vc := v
+	return predicate.Note(sql.FieldEQ(FieldRuleScope, vc))
+}
+
+// RuleScopeNEQ applies the NEQ predicate on the "rule_scope" field.
+func RuleScopeNEQ(v model.RuleScope) predicate.Note {
+	vc := v
+	return predicate.Note(sql.FieldNEQ(FieldRuleScope, vc))
+}
+
+// RuleScopeIn applies the In predicate on the "rule_scope" field.
+func RuleScopeIn(vs ...model.RuleScope) predicate.Note {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.Note(sql.FieldIn(FieldRuleScope, v...))
+}
+
+// RuleScopeNotIn applies the NotIn predicate on the "rule_scope" field.
+func RuleScopeNotIn(vs ...model.RuleScope) predicate.Note {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.Note(sql.FieldNotIn(FieldRuleScope, v...))
+}
+
+// RuleScopeIsNil applies the IsNil predicate on the "rule_scope" field.
+func RuleScopeIsNil() predicate.Note {
+	return predicate.Note(sql.FieldIsNull(FieldRuleScope))
+}
+
+// RuleScopeNotNil applies the NotNil predicate on the "rule_scope" field.
+func RuleScopeNotNil() predicate.Note {
+	return predicate.Note(sql.FieldNotNull(FieldRuleScope))
 }
 
 // OwnerEQ applies the EQ predicate on the "owner" field.
@@ -926,58 +1002,33 @@ func AssigneeContainsFold(v string) predicate.Note {
 }
 
 // DecisionEQ applies the EQ predicate on the "decision" field.
-func DecisionEQ(v string) predicate.Note {
-	return predicate.Note(sql.FieldEQ(FieldDecision, v))
+func DecisionEQ(v model.ApprovalDecision) predicate.Note {
+	vc := v
+	return predicate.Note(sql.FieldEQ(FieldDecision, vc))
 }
 
 // DecisionNEQ applies the NEQ predicate on the "decision" field.
-func DecisionNEQ(v string) predicate.Note {
-	return predicate.Note(sql.FieldNEQ(FieldDecision, v))
+func DecisionNEQ(v model.ApprovalDecision) predicate.Note {
+	vc := v
+	return predicate.Note(sql.FieldNEQ(FieldDecision, vc))
 }
 
 // DecisionIn applies the In predicate on the "decision" field.
-func DecisionIn(vs ...string) predicate.Note {
-	return predicate.Note(sql.FieldIn(FieldDecision, vs...))
+func DecisionIn(vs ...model.ApprovalDecision) predicate.Note {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.Note(sql.FieldIn(FieldDecision, v...))
 }
 
 // DecisionNotIn applies the NotIn predicate on the "decision" field.
-func DecisionNotIn(vs ...string) predicate.Note {
-	return predicate.Note(sql.FieldNotIn(FieldDecision, vs...))
-}
-
-// DecisionGT applies the GT predicate on the "decision" field.
-func DecisionGT(v string) predicate.Note {
-	return predicate.Note(sql.FieldGT(FieldDecision, v))
-}
-
-// DecisionGTE applies the GTE predicate on the "decision" field.
-func DecisionGTE(v string) predicate.Note {
-	return predicate.Note(sql.FieldGTE(FieldDecision, v))
-}
-
-// DecisionLT applies the LT predicate on the "decision" field.
-func DecisionLT(v string) predicate.Note {
-	return predicate.Note(sql.FieldLT(FieldDecision, v))
-}
-
-// DecisionLTE applies the LTE predicate on the "decision" field.
-func DecisionLTE(v string) predicate.Note {
-	return predicate.Note(sql.FieldLTE(FieldDecision, v))
-}
-
-// DecisionContains applies the Contains predicate on the "decision" field.
-func DecisionContains(v string) predicate.Note {
-	return predicate.Note(sql.FieldContains(FieldDecision, v))
-}
-
-// DecisionHasPrefix applies the HasPrefix predicate on the "decision" field.
-func DecisionHasPrefix(v string) predicate.Note {
-	return predicate.Note(sql.FieldHasPrefix(FieldDecision, v))
-}
-
-// DecisionHasSuffix applies the HasSuffix predicate on the "decision" field.
-func DecisionHasSuffix(v string) predicate.Note {
-	return predicate.Note(sql.FieldHasSuffix(FieldDecision, v))
+func DecisionNotIn(vs ...model.ApprovalDecision) predicate.Note {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.Note(sql.FieldNotIn(FieldDecision, v...))
 }
 
 // DecisionIsNil applies the IsNil predicate on the "decision" field.
@@ -988,16 +1039,6 @@ func DecisionIsNil() predicate.Note {
 // DecisionNotNil applies the NotNil predicate on the "decision" field.
 func DecisionNotNil() predicate.Note {
 	return predicate.Note(sql.FieldNotNull(FieldDecision))
-}
-
-// DecisionEqualFold applies the EqualFold predicate on the "decision" field.
-func DecisionEqualFold(v string) predicate.Note {
-	return predicate.Note(sql.FieldEqualFold(FieldDecision, v))
-}
-
-// DecisionContainsFold applies the ContainsFold predicate on the "decision" field.
-func DecisionContainsFold(v string) predicate.Note {
-	return predicate.Note(sql.FieldContainsFold(FieldDecision, v))
 }
 
 // FromAgentEQ applies the EQ predicate on the "from_agent" field.

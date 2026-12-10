@@ -60,13 +60,13 @@ func (_u *NoteUpdate) SetNillableNoteID(v *string) *NoteUpdate {
 }
 
 // SetKind sets the "kind" field.
-func (_u *NoteUpdate) SetKind(v string) *NoteUpdate {
+func (_u *NoteUpdate) SetKind(v model.NodeKind) *NoteUpdate {
 	_u.mutation.SetKind(v)
 	return _u
 }
 
 // SetNillableKind sets the "kind" field if the given value is not nil.
-func (_u *NoteUpdate) SetNillableKind(v *string) *NoteUpdate {
+func (_u *NoteUpdate) SetNillableKind(v *model.NodeKind) *NoteUpdate {
 	if v != nil {
 		_u.SetKind(*v)
 	}
@@ -127,6 +127,26 @@ func (_u *NoteUpdate) ClearProject() *NoteUpdate {
 	return _u
 }
 
+// SetKanban sets the "kanban" field.
+func (_u *NoteUpdate) SetKanban(v string) *NoteUpdate {
+	_u.mutation.SetKanban(v)
+	return _u
+}
+
+// SetNillableKanban sets the "kanban" field if the given value is not nil.
+func (_u *NoteUpdate) SetNillableKanban(v *string) *NoteUpdate {
+	if v != nil {
+		_u.SetKanban(*v)
+	}
+	return _u
+}
+
+// ClearKanban clears the value of the "kanban" field.
+func (_u *NoteUpdate) ClearKanban() *NoteUpdate {
+	_u.mutation.ClearKanban()
+	return _u
+}
+
 // SetSprint sets the "sprint" field.
 func (_u *NoteUpdate) SetSprint(v string) *NoteUpdate {
 	_u.mutation.SetSprint(v)
@@ -164,6 +184,26 @@ func (_u *NoteUpdate) SetNillableTask(v *string) *NoteUpdate {
 // ClearTask clears the value of the "task" field.
 func (_u *NoteUpdate) ClearTask() *NoteUpdate {
 	_u.mutation.ClearTask()
+	return _u
+}
+
+// SetRuleScope sets the "rule_scope" field.
+func (_u *NoteUpdate) SetRuleScope(v model.RuleScope) *NoteUpdate {
+	_u.mutation.SetRuleScope(v)
+	return _u
+}
+
+// SetNillableRuleScope sets the "rule_scope" field if the given value is not nil.
+func (_u *NoteUpdate) SetNillableRuleScope(v *model.RuleScope) *NoteUpdate {
+	if v != nil {
+		_u.SetRuleScope(*v)
+	}
+	return _u
+}
+
+// ClearRuleScope clears the value of the "rule_scope" field.
+func (_u *NoteUpdate) ClearRuleScope() *NoteUpdate {
+	_u.mutation.ClearRuleScope()
 	return _u
 }
 
@@ -208,13 +248,13 @@ func (_u *NoteUpdate) ClearAssignee() *NoteUpdate {
 }
 
 // SetDecision sets the "decision" field.
-func (_u *NoteUpdate) SetDecision(v string) *NoteUpdate {
+func (_u *NoteUpdate) SetDecision(v model.ApprovalDecision) *NoteUpdate {
 	_u.mutation.SetDecision(v)
 	return _u
 }
 
 // SetNillableDecision sets the "decision" field if the given value is not nil.
-func (_u *NoteUpdate) SetNillableDecision(v *string) *NoteUpdate {
+func (_u *NoteUpdate) SetNillableDecision(v *model.ApprovalDecision) *NoteUpdate {
 	if v != nil {
 		_u.SetDecision(*v)
 	}
@@ -276,6 +316,18 @@ func (_u *NoteUpdate) SetTags(v []string) *NoteUpdate {
 // AppendTags appends value to the "tags" field.
 func (_u *NoteUpdate) AppendTags(v []string) *NoteUpdate {
 	_u.mutation.AppendTags(v)
+	return _u
+}
+
+// SetRuleRefs sets the "rule_refs" field.
+func (_u *NoteUpdate) SetRuleRefs(v []string) *NoteUpdate {
+	_u.mutation.SetRuleRefs(v)
+	return _u
+}
+
+// AppendRuleRefs appends value to the "rule_refs" field.
+func (_u *NoteUpdate) AppendRuleRefs(v []string) *NoteUpdate {
+	_u.mutation.AppendRuleRefs(v)
 	return _u
 }
 
@@ -525,7 +577,30 @@ func (_u *NoteUpdate) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *NoteUpdate) check() error {
+	if v, ok := _u.mutation.Kind(); ok {
+		if err := note.KindValidator(v); err != nil {
+			return &ValidationError{Name: "kind", err: fmt.Errorf(`ent: validator failed for field "Note.kind": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RuleScope(); ok {
+		if err := note.RuleScopeValidator(v); err != nil {
+			return &ValidationError{Name: "rule_scope", err: fmt.Errorf(`ent: validator failed for field "Note.rule_scope": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.Decision(); ok {
+		if err := note.DecisionValidator(v); err != nil {
+			return &ValidationError{Name: "decision", err: fmt.Errorf(`ent: validator failed for field "Note.decision": %w`, err)}
+		}
+	}
+	return nil
+}
+
 func (_u *NoteUpdate) sqlSave(ctx context.Context) (_node int, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(note.Table, note.Columns, sqlgraph.NewFieldSpec(note.FieldID, field.TypeInt))
 	if ps := _u.mutation.predicates; len(ps) > 0 {
 		_spec.Predicate = func(selector *sql.Selector) {
@@ -541,7 +616,7 @@ func (_u *NoteUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 		_spec.SetField(note.FieldNoteID, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.Kind(); ok {
-		_spec.SetField(note.FieldKind, field.TypeString, value)
+		_spec.SetField(note.FieldKind, field.TypeEnum, value)
 	}
 	if value, ok := _u.mutation.Title(); ok {
 		_spec.SetField(note.FieldTitle, field.TypeString, value)
@@ -558,6 +633,12 @@ func (_u *NoteUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.ProjectCleared() {
 		_spec.ClearField(note.FieldProject, field.TypeString)
 	}
+	if value, ok := _u.mutation.Kanban(); ok {
+		_spec.SetField(note.FieldKanban, field.TypeString, value)
+	}
+	if _u.mutation.KanbanCleared() {
+		_spec.ClearField(note.FieldKanban, field.TypeString)
+	}
 	if value, ok := _u.mutation.Sprint(); ok {
 		_spec.SetField(note.FieldSprint, field.TypeString, value)
 	}
@@ -569,6 +650,12 @@ func (_u *NoteUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.TaskCleared() {
 		_spec.ClearField(note.FieldTask, field.TypeString)
+	}
+	if value, ok := _u.mutation.RuleScope(); ok {
+		_spec.SetField(note.FieldRuleScope, field.TypeEnum, value)
+	}
+	if _u.mutation.RuleScopeCleared() {
+		_spec.ClearField(note.FieldRuleScope, field.TypeEnum)
 	}
 	if value, ok := _u.mutation.Owner(); ok {
 		_spec.SetField(note.FieldOwner, field.TypeString, value)
@@ -583,10 +670,10 @@ func (_u *NoteUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 		_spec.ClearField(note.FieldAssignee, field.TypeString)
 	}
 	if value, ok := _u.mutation.Decision(); ok {
-		_spec.SetField(note.FieldDecision, field.TypeString, value)
+		_spec.SetField(note.FieldDecision, field.TypeEnum, value)
 	}
 	if _u.mutation.DecisionCleared() {
-		_spec.ClearField(note.FieldDecision, field.TypeString)
+		_spec.ClearField(note.FieldDecision, field.TypeEnum)
 	}
 	if value, ok := _u.mutation.FromAgent(); ok {
 		_spec.SetField(note.FieldFromAgent, field.TypeString, value)
@@ -606,6 +693,14 @@ func (_u *NoteUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.AppendedTags(); ok {
 		_spec.AddModifier(func(u *sql.UpdateBuilder) {
 			sqljson.Append(u, note.FieldTags, value)
+		})
+	}
+	if value, ok := _u.mutation.RuleRefs(); ok {
+		_spec.SetField(note.FieldRuleRefs, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedRuleRefs(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, note.FieldRuleRefs, value)
 		})
 	}
 	if value, ok := _u.mutation.EvidenceRefs(); ok {
@@ -810,13 +905,13 @@ func (_u *NoteUpdateOne) SetNillableNoteID(v *string) *NoteUpdateOne {
 }
 
 // SetKind sets the "kind" field.
-func (_u *NoteUpdateOne) SetKind(v string) *NoteUpdateOne {
+func (_u *NoteUpdateOne) SetKind(v model.NodeKind) *NoteUpdateOne {
 	_u.mutation.SetKind(v)
 	return _u
 }
 
 // SetNillableKind sets the "kind" field if the given value is not nil.
-func (_u *NoteUpdateOne) SetNillableKind(v *string) *NoteUpdateOne {
+func (_u *NoteUpdateOne) SetNillableKind(v *model.NodeKind) *NoteUpdateOne {
 	if v != nil {
 		_u.SetKind(*v)
 	}
@@ -877,6 +972,26 @@ func (_u *NoteUpdateOne) ClearProject() *NoteUpdateOne {
 	return _u
 }
 
+// SetKanban sets the "kanban" field.
+func (_u *NoteUpdateOne) SetKanban(v string) *NoteUpdateOne {
+	_u.mutation.SetKanban(v)
+	return _u
+}
+
+// SetNillableKanban sets the "kanban" field if the given value is not nil.
+func (_u *NoteUpdateOne) SetNillableKanban(v *string) *NoteUpdateOne {
+	if v != nil {
+		_u.SetKanban(*v)
+	}
+	return _u
+}
+
+// ClearKanban clears the value of the "kanban" field.
+func (_u *NoteUpdateOne) ClearKanban() *NoteUpdateOne {
+	_u.mutation.ClearKanban()
+	return _u
+}
+
 // SetSprint sets the "sprint" field.
 func (_u *NoteUpdateOne) SetSprint(v string) *NoteUpdateOne {
 	_u.mutation.SetSprint(v)
@@ -914,6 +1029,26 @@ func (_u *NoteUpdateOne) SetNillableTask(v *string) *NoteUpdateOne {
 // ClearTask clears the value of the "task" field.
 func (_u *NoteUpdateOne) ClearTask() *NoteUpdateOne {
 	_u.mutation.ClearTask()
+	return _u
+}
+
+// SetRuleScope sets the "rule_scope" field.
+func (_u *NoteUpdateOne) SetRuleScope(v model.RuleScope) *NoteUpdateOne {
+	_u.mutation.SetRuleScope(v)
+	return _u
+}
+
+// SetNillableRuleScope sets the "rule_scope" field if the given value is not nil.
+func (_u *NoteUpdateOne) SetNillableRuleScope(v *model.RuleScope) *NoteUpdateOne {
+	if v != nil {
+		_u.SetRuleScope(*v)
+	}
+	return _u
+}
+
+// ClearRuleScope clears the value of the "rule_scope" field.
+func (_u *NoteUpdateOne) ClearRuleScope() *NoteUpdateOne {
+	_u.mutation.ClearRuleScope()
 	return _u
 }
 
@@ -958,13 +1093,13 @@ func (_u *NoteUpdateOne) ClearAssignee() *NoteUpdateOne {
 }
 
 // SetDecision sets the "decision" field.
-func (_u *NoteUpdateOne) SetDecision(v string) *NoteUpdateOne {
+func (_u *NoteUpdateOne) SetDecision(v model.ApprovalDecision) *NoteUpdateOne {
 	_u.mutation.SetDecision(v)
 	return _u
 }
 
 // SetNillableDecision sets the "decision" field if the given value is not nil.
-func (_u *NoteUpdateOne) SetNillableDecision(v *string) *NoteUpdateOne {
+func (_u *NoteUpdateOne) SetNillableDecision(v *model.ApprovalDecision) *NoteUpdateOne {
 	if v != nil {
 		_u.SetDecision(*v)
 	}
@@ -1026,6 +1161,18 @@ func (_u *NoteUpdateOne) SetTags(v []string) *NoteUpdateOne {
 // AppendTags appends value to the "tags" field.
 func (_u *NoteUpdateOne) AppendTags(v []string) *NoteUpdateOne {
 	_u.mutation.AppendTags(v)
+	return _u
+}
+
+// SetRuleRefs sets the "rule_refs" field.
+func (_u *NoteUpdateOne) SetRuleRefs(v []string) *NoteUpdateOne {
+	_u.mutation.SetRuleRefs(v)
+	return _u
+}
+
+// AppendRuleRefs appends value to the "rule_refs" field.
+func (_u *NoteUpdateOne) AppendRuleRefs(v []string) *NoteUpdateOne {
+	_u.mutation.AppendRuleRefs(v)
 	return _u
 }
 
@@ -1288,7 +1435,30 @@ func (_u *NoteUpdateOne) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *NoteUpdateOne) check() error {
+	if v, ok := _u.mutation.Kind(); ok {
+		if err := note.KindValidator(v); err != nil {
+			return &ValidationError{Name: "kind", err: fmt.Errorf(`ent: validator failed for field "Note.kind": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.RuleScope(); ok {
+		if err := note.RuleScopeValidator(v); err != nil {
+			return &ValidationError{Name: "rule_scope", err: fmt.Errorf(`ent: validator failed for field "Note.rule_scope": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.Decision(); ok {
+		if err := note.DecisionValidator(v); err != nil {
+			return &ValidationError{Name: "decision", err: fmt.Errorf(`ent: validator failed for field "Note.decision": %w`, err)}
+		}
+	}
+	return nil
+}
+
 func (_u *NoteUpdateOne) sqlSave(ctx context.Context) (_node *Note, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(note.Table, note.Columns, sqlgraph.NewFieldSpec(note.FieldID, field.TypeInt))
 	id, ok := _u.mutation.ID()
 	if !ok {
@@ -1321,7 +1491,7 @@ func (_u *NoteUpdateOne) sqlSave(ctx context.Context) (_node *Note, err error) {
 		_spec.SetField(note.FieldNoteID, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.Kind(); ok {
-		_spec.SetField(note.FieldKind, field.TypeString, value)
+		_spec.SetField(note.FieldKind, field.TypeEnum, value)
 	}
 	if value, ok := _u.mutation.Title(); ok {
 		_spec.SetField(note.FieldTitle, field.TypeString, value)
@@ -1338,6 +1508,12 @@ func (_u *NoteUpdateOne) sqlSave(ctx context.Context) (_node *Note, err error) {
 	if _u.mutation.ProjectCleared() {
 		_spec.ClearField(note.FieldProject, field.TypeString)
 	}
+	if value, ok := _u.mutation.Kanban(); ok {
+		_spec.SetField(note.FieldKanban, field.TypeString, value)
+	}
+	if _u.mutation.KanbanCleared() {
+		_spec.ClearField(note.FieldKanban, field.TypeString)
+	}
 	if value, ok := _u.mutation.Sprint(); ok {
 		_spec.SetField(note.FieldSprint, field.TypeString, value)
 	}
@@ -1349,6 +1525,12 @@ func (_u *NoteUpdateOne) sqlSave(ctx context.Context) (_node *Note, err error) {
 	}
 	if _u.mutation.TaskCleared() {
 		_spec.ClearField(note.FieldTask, field.TypeString)
+	}
+	if value, ok := _u.mutation.RuleScope(); ok {
+		_spec.SetField(note.FieldRuleScope, field.TypeEnum, value)
+	}
+	if _u.mutation.RuleScopeCleared() {
+		_spec.ClearField(note.FieldRuleScope, field.TypeEnum)
 	}
 	if value, ok := _u.mutation.Owner(); ok {
 		_spec.SetField(note.FieldOwner, field.TypeString, value)
@@ -1363,10 +1545,10 @@ func (_u *NoteUpdateOne) sqlSave(ctx context.Context) (_node *Note, err error) {
 		_spec.ClearField(note.FieldAssignee, field.TypeString)
 	}
 	if value, ok := _u.mutation.Decision(); ok {
-		_spec.SetField(note.FieldDecision, field.TypeString, value)
+		_spec.SetField(note.FieldDecision, field.TypeEnum, value)
 	}
 	if _u.mutation.DecisionCleared() {
-		_spec.ClearField(note.FieldDecision, field.TypeString)
+		_spec.ClearField(note.FieldDecision, field.TypeEnum)
 	}
 	if value, ok := _u.mutation.FromAgent(); ok {
 		_spec.SetField(note.FieldFromAgent, field.TypeString, value)
@@ -1386,6 +1568,14 @@ func (_u *NoteUpdateOne) sqlSave(ctx context.Context) (_node *Note, err error) {
 	if value, ok := _u.mutation.AppendedTags(); ok {
 		_spec.AddModifier(func(u *sql.UpdateBuilder) {
 			sqljson.Append(u, note.FieldTags, value)
+		})
+	}
+	if value, ok := _u.mutation.RuleRefs(); ok {
+		_spec.SetField(note.FieldRuleRefs, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedRuleRefs(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, note.FieldRuleRefs, value)
 		})
 	}
 	if value, ok := _u.mutation.EvidenceRefs(); ok {

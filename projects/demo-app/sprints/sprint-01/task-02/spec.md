@@ -4,6 +4,7 @@ id: DEMO-02
 title: 接入外部知识库自动化测试
 status: todo
 project: demo-app
+kanban: KANBAN-DEMO
 sprint: SPRINT-01
 assignee: ""
 depends_on: [DEMO-01]

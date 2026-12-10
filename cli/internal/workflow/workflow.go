@@ -3,7 +3,6 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,8 +27,11 @@ type TaskContextBundle struct {
 	Target             model.NoteSummary      `json:"target"`
 	TargetHeadings     []model.HeadingSummary `json:"target_headings"`
 	Project            *model.NoteSummary     `json:"project"`
+	Kanban             *model.NoteSummary     `json:"kanban"`
 	Sprint             *model.NoteSummary     `json:"sprint"`
+	SprintsInKanban    []model.NoteSummary    `json:"sprints_in_kanban"`
 	TasksInSprint      []model.NoteSummary    `json:"tasks_in_sprint"`
+	Rules              []model.NoteSummary    `json:"rules"`
 	LatestHandoff      *model.NoteDetail      `json:"latest_handoff"`
 	Handoffs           []model.NoteSummary    `json:"handoffs"`
 	Evidence           []model.NoteSummary    `json:"evidence"`
@@ -83,7 +85,7 @@ type ApprovalDecisionInput struct {
 type MutationResult struct {
 	NoteID  string           `json:"note_id"`
 	RelPath string           `json:"rel_path"`
-	Kind    string           `json:"kind"`
+	Kind    model.NodeKind   `json:"kind"`
 	Sync    model.SyncReport `json:"sync"`
 }
 
@@ -127,7 +129,7 @@ func ReadNoteContent(ctx context.Context, vaultRoot string, st *store.Store, ide
 
 // linkedNotes selects actual edge endpoints by record key. Display IDs can be duplicated.
 // Iterating the graph's nodes retains path order and deduplicates parallel edges.
-func linkedNotes(g model.GraphResult, relation, kind string, outgoing bool) []model.NoteSummary {
+func linkedNotes(g model.GraphResult, relation model.RelationKind, kind model.NodeKind, outgoing bool) []model.NoteSummary {
 	keys := make(map[string]bool)
 	for _, edge := range g.Edges {
 		from, to := edge.FromKey, edge.ToKey
@@ -154,10 +156,18 @@ func firstNote(notes []model.NoteSummary) *model.NoteSummary {
 	return &notes[0]
 }
 
-func handoffDate(value string) (time.Time, bool) {
-	for _, layout := range []string{time.RFC3339, time.DateOnly} {
-		if t, err := time.Parse(layout, value); err == nil {
-			return t, true
+const handoffTimePrefix = "交接时间 · "
+
+func handoffDate(headings []model.HeadingSummary) (time.Time, bool) {
+	for _, h := range slices.Backward(headings) {
+		value, found := strings.CutPrefix(h.Text, handoffTimePrefix)
+		if h.Level != 2 || !found {
+			continue
+		}
+		for _, layout := range []string{time.RFC3339, time.DateOnly} {
+			if t, err := time.Parse(layout, value); err == nil {
+				return t, true
+			}
 		}
 	}
 	return time.Time{}, false
@@ -167,75 +177,63 @@ func latestHandoff(ctx context.Context, st *store.Store, handoffs []model.NoteSu
 	if len(handoffs) == 0 {
 		return nil, nil
 	}
-	if len(handoffs) == 1 {
-		return getNote(ctx, st, handoffs[0].RelPath)
-	}
-	// Compare only metadata; load the full body once the winner is known.
-	keys := make([]string, len(handoffs))
-	for i, h := range handoffs {
-		keys[i] = h.RecordKey
-	}
-	rows, err := st.Ent().Note.Query().Where(note.RecordKeyIn(keys...)).Order(note.ByRelPath()).
-		Select(note.FieldRelPath, note.FieldFrontmatterJSON).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) != len(keys) {
-		return nil, errors.New("handoffs changed during context lookup")
-	}
+	// Compare indexed headings and load only the selected handoff's body.
 	var latest time.Time
 	var winner string
 	var dated bool
-	for _, row := range rows {
-		var fields map[string]any
-		if err := json.Unmarshal([]byte(row.FrontmatterJSON), &fields); err != nil {
-			return nil, err
-		}
-		value, _ := fields["created_at"].(string)
-		date, valid := handoffDate(value)
+	for _, h := range handoffs {
+		date, valid := handoffDate(h.Headings)
 		if dated && (!valid || date.Before(latest)) {
 			continue
 		}
-		// Rows arrive in path order, so the later path wins a tie.
-		latest, dated, winner = date, valid, row.RelPath
+		// Summaries arrive in path order, so the later path wins a tie.
+		latest, dated, winner = date, valid, h.RelPath
 	}
 	return getNote(ctx, st, winner)
 }
 
-// BuildTaskContext gathers a task or sprint's immediate neighbors and its latest handoff.
+// BuildTaskContext gathers a task, sprint or kanban's immediate neighbors and latest handoff.
 func BuildTaskContext(ctx context.Context, st *store.Store, identifier string) (TaskContextBundle, error) {
 	g, err := st.GraphNeighbors(ctx, identifier, 1)
 	if err != nil {
 		return TaskContextBundle{}, err
 	}
-	if g.Root.Kind != "task" && g.Root.Kind != "sprint" {
-		return TaskContextBundle{}, fmt.Errorf("expected a task or sprint, %q is %s", identifier, g.Root.Kind)
+	switch g.Root.Kind {
+	case model.NodeKindTask, model.NodeKindSprint, model.NodeKindKanban:
+	default:
+		return TaskContextBundle{}, fmt.Errorf("expected a task, sprint or kanban, %q is %s", identifier, g.Root.Kind)
 	}
 	b := TaskContextBundle{
 		Target: g.Root, TargetHeadings: g.Root.Headings,
-		Project:       firstNote(linkedNotes(g, "belongs_to", "project", true)),
-		Sprint:        firstNote(linkedNotes(g, "belongs_to", "sprint", true)),
-		TasksInSprint: []model.NoteSummary{},
-		Handoffs:      linkedNotes(g, "handed_off_by", "handoff", true),
-		Evidence:      linkedNotes(g, "evidenced_by", "evidence", true),
-		Approvals:     linkedNotes(g, "reviewed_by", "approval", true),
-		Dependencies:  linkedNotes(g, "depends_on", "task", true),
-		RelatedNotes:  []model.NoteSummary{},
+		Project:         firstNote(linkedNotes(g, model.RelationBelongsTo, model.NodeKindProject, true)),
+		Kanban:          firstNote(linkedNotes(g, model.RelationBelongsTo, model.NodeKindKanban, true)),
+		Sprint:          firstNote(linkedNotes(g, model.RelationBelongsTo, model.NodeKindSprint, true)),
+		SprintsInKanban: []model.NoteSummary{},
+		TasksInSprint:   []model.NoteSummary{},
+		Rules:           linkedNotes(g, model.RelationGovernedBy, model.NodeKindRule, true),
+		Handoffs:        linkedNotes(g, model.RelationHandedOffBy, model.NodeKindHandoff, true),
+		Evidence:        linkedNotes(g, model.RelationEvidencedBy, model.NodeKindEvidence, true),
+		Approvals:       linkedNotes(g, model.RelationReviewedBy, model.NodeKindApproval, true),
+		Dependencies:    linkedNotes(g, model.RelationDependsOn, model.NodeKindTask, true),
+		RelatedNotes:    []model.NoteSummary{},
 	}
-	if g.Root.Kind == "sprint" {
-		b.TasksInSprint = linkedNotes(g, "belongs_to", "task", false)
+	switch g.Root.Kind {
+	case model.NodeKindKanban:
+		b.SprintsInKanban = linkedNotes(g, model.RelationBelongsTo, model.NodeKindSprint, false)
+	case model.NodeKindSprint:
+		b.TasksInSprint = linkedNotes(g, model.RelationBelongsTo, model.NodeKindTask, false)
 	}
 	b.LatestHandoff, err = latestHandoff(ctx, st, b.Handoffs)
 	if err != nil {
 		return TaskContextBundle{}, err
 	}
 	listed := map[string]bool{g.Root.RecordKey: true}
-	for _, n := range []*model.NoteSummary{b.Project, b.Sprint} {
+	for _, n := range []*model.NoteSummary{b.Project, b.Kanban, b.Sprint} {
 		if n != nil {
 			listed[n.RecordKey] = true
 		}
 	}
-	for _, group := range [][]model.NoteSummary{b.TasksInSprint, b.Handoffs, b.Evidence, b.Approvals, b.Dependencies} {
+	for _, group := range [][]model.NoteSummary{b.SprintsInKanban, b.TasksInSprint, b.Rules, b.Handoffs, b.Evidence, b.Approvals, b.Dependencies} {
 		for _, n := range group {
 			listed[n.RecordKey] = true
 		}
@@ -257,12 +255,12 @@ func BuildTaskContext(ctx context.Context, st *store.Store, identifier string) (
 			suggest(p)
 		}
 	}
-	suggest(g.Root.RelPath)
 	for _, n := range b.Approvals {
-		if n.Decision != nil && *n.Decision == "pending" {
+		if n.Decision != nil && *n.Decision == model.ApprovalPending {
 			suggest(n.RelPath)
 		}
 	}
+	suggest(g.Root.RelPath)
 	return b, nil
 }
 
@@ -271,7 +269,7 @@ var writer sync.Mutex
 
 func taskGraph(ctx context.Context, st *store.Store, identifier string) (model.GraphResult, error) {
 	g, err := st.GraphNeighbors(ctx, identifier, 1)
-	if err == nil && g.Root.Kind != "task" {
+	if err == nil && g.Root.Kind != model.NodeKindTask {
 		err = fmt.Errorf("%q is not a task", identifier)
 	}
 	return g, err
@@ -303,7 +301,7 @@ func sameString(a, b *string) bool {
 func resolveEvidence(ctx context.Context, root string, keys model.FrontmatterKeys, st *store.Store, g model.GraphResult, ids []string) ([]model.NoteSummary, error) {
 	var evidence []model.NoteSummary
 	if len(ids) == 0 {
-		evidence = linkedNotes(g, "evidenced_by", "evidence", true)
+		evidence = linkedNotes(g, model.RelationEvidencedBy, model.NodeKindEvidence, true)
 	} else {
 		seen := make(map[string]bool)
 		for _, id := range ids {
@@ -311,7 +309,7 @@ func resolveEvidence(ctx context.Context, root string, keys model.FrontmatterKey
 			if err != nil {
 				return nil, fmt.Errorf("resolve evidence: %w", err)
 			}
-			if n.Kind != "evidence" {
+			if n.Kind != model.NodeKindEvidence {
 				return nil, fmt.Errorf("%q is %s, expected evidence", id, n.Kind)
 			}
 			if !seen[n.RecordKey] {
@@ -330,8 +328,7 @@ func resolveEvidence(ctx context.Context, root string, keys model.FrontmatterKey
 
 // IDs make portable frontmatter references. If an ID has multiple owners or is
 // interpreted as another note's path by the index, use the specific vault path.
-func workflowRefs(ctx context.Context, st *store.Store, task model.NoteSummary, evidence []model.NoteSummary) (string, []string, error) {
-	notes := append([]model.NoteSummary{task}, evidence...)
+func workflowRefs(ctx context.Context, st *store.Store, notes []model.NoteSummary) ([]string, error) {
 	ids := make([]string, len(notes))
 	paths := make([]string, len(notes))
 	for i, n := range notes {
@@ -340,7 +337,7 @@ func workflowRefs(ctx context.Context, st *store.Store, task model.NoteSummary, 
 	rows, err := st.Ent().Note.Query().Where(note.Or(note.NoteIDIn(ids...), note.RelPathIn(paths...))).
 		Select(note.FieldNoteID, note.FieldRelPath).All(ctx)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	counts := make(map[string]int)
 	occupied := make(map[string]bool)
@@ -354,10 +351,10 @@ func workflowRefs(ctx context.Context, st *store.Store, task model.NoteSummary, 
 			ids[i] = notes[i].RelPath
 		}
 	}
-	return ids[0], ids[1:], nil
+	return ids, nil
 }
 
-func numberedSibling(ctx context.Context, root string, st *store.Store, task model.NoteSummary, kind, prefix, id string) (string, string, error) {
+func numberedSibling(ctx context.Context, root string, st *store.Store, task model.NoteSummary, kind model.NodeKind, prefix, id string) (string, string, error) {
 	if id != "" {
 		id = strings.TrimSpace(id)
 		if id == "" {
@@ -394,9 +391,9 @@ func numberedSibling(ctx context.Context, root string, st *store.Store, task mod
 	}
 }
 
-func siblingFields(keys model.FrontmatterKeys, taskRef, kind, id, title string) map[string]any {
+func siblingFields(keys model.FrontmatterKeys, taskRef string, kind model.NodeKind, id, title string) map[string]any {
 	return map[string]any{
-		keys.KindKey: kind, keys.IDKey: id, keys.TaskKey: taskRef, keys.TagsKey: []string{kind}, "title": title,
+		keys.KindKey: kind, keys.IDKey: id, keys.TaskKey: taskRef, keys.TagsKey: []string{string(kind)}, keys.TitleKey: title,
 	}
 }
 
@@ -432,16 +429,16 @@ func noteLink(from string, to model.NoteSummary) (string, error) {
 	return fmt.Sprintf("[%s](%s)", label, strings.Join(parts, "/")), nil
 }
 
-func writeEvidenceLinks(body *strings.Builder, from string, evidence []model.NoteSummary) error {
-	links := make([]string, 0, len(evidence))
-	for _, n := range evidence {
+func writeNoteLinks(body *strings.Builder, heading, from string, notes []model.NoteSummary) error {
+	links := make([]string, 0, len(notes))
+	for _, n := range notes {
 		link, err := noteLink(from, n)
 		if err != nil {
 			return err
 		}
 		links = append(links, link)
 	}
-	writeList(body, "关联证据", "- ", links)
+	writeList(body, heading, "- ", links)
 	return nil
 }
 
@@ -516,7 +513,7 @@ func (edit fileEdit) restore(root string) error {
 	return os.Remove(filename)
 }
 
-func saveAndSync(ctx context.Context, root string, cfg model.VaultConfig, st *store.Store, id, kind string, edits ...fileEdit) (MutationResult, error) {
+func saveAndSync(ctx context.Context, root string, cfg model.VaultConfig, st *store.Store, id string, kind model.NodeKind, edits ...fileEdit) (MutationResult, error) {
 	var err error
 	applied := 0
 	for _, edit := range edits {
@@ -559,11 +556,11 @@ func RecordEvidence(ctx context.Context, vaultRoot string, cfg model.VaultConfig
 	if _, err := readCurrent(vaultRoot, keys, task); err != nil {
 		return MutationResult{}, err
 	}
-	id, rel, err := numberedSibling(ctx, vaultRoot, st, task, "evidence", "EV", in.ID)
+	id, rel, err := numberedSibling(ctx, vaultRoot, st, task, model.NodeKindEvidence, "EV", in.ID)
 	if err != nil {
 		return MutationResult{}, err
 	}
-	taskRef, _, err := workflowRefs(ctx, st, task, nil)
+	refs, err := workflowRefs(ctx, st, []model.NoteSummary{task})
 	if err != nil {
 		return MutationResult{}, err
 	}
@@ -571,14 +568,13 @@ func RecordEvidence(ctx context.Context, vaultRoot string, cfg model.VaultConfig
 	if title == "" {
 		title = task.NoteID + " 验证证据"
 	}
-	fields := siblingFields(keys, taskRef, "evidence", id, title)
-	fields["producer"], fields["result"] = in.Producer, in.Result
-	fields["artifacts"], fields["created_at"] = in.Artifacts, timestamp()
-	if in.Command != "" {
-		fields["command"] = in.Command
-	}
+	fields := siblingFields(keys, refs[0], model.NodeKindEvidence, id, title)
 	var body strings.Builder
 	fmt.Fprintf(&body, "\n# %s\n\n## 执行摘要\n\n%s\n", title, in.Summary)
+	fmt.Fprintf(&body, "\n- 记录时间：%s\n- 执行者：%s\n- 结果：%s\n", timestamp(), in.Producer, in.Result)
+	if in.Command != "" {
+		fmt.Fprintf(&body, "\n## 执行命令\n\n    %s\n", strings.ReplaceAll(in.Command, "\n", "\n    "))
+	}
 	if in.Output != "" {
 		body.WriteString("\n## 关键输出\n\n")
 		// An indented code block can also contain output with Markdown fences.
@@ -593,7 +589,7 @@ func RecordEvidence(ctx context.Context, vaultRoot string, cfg model.VaultConfig
 	if err != nil {
 		return MutationResult{}, err
 	}
-	return saveAndSync(ctx, vaultRoot, cfg, st, id, "evidence", fileEdit{relPath: rel, after: content})
+	return saveAndSync(ctx, vaultRoot, cfg, st, id, model.NodeKindEvidence, fileEdit{relPath: rel, after: content})
 }
 
 // CreateHandoff records the task's progress and links to the evidence available to the next agent.
@@ -613,11 +609,11 @@ func CreateHandoff(ctx context.Context, vaultRoot string, cfg model.VaultConfig,
 	if err != nil {
 		return MutationResult{}, err
 	}
-	id, rel, err := numberedSibling(ctx, vaultRoot, st, task, "handoff", "HO", in.ID)
+	id, rel, err := numberedSibling(ctx, vaultRoot, st, task, model.NodeKindHandoff, "HO", in.ID)
 	if err != nil {
 		return MutationResult{}, err
 	}
-	taskRef, refs, err := workflowRefs(ctx, st, task, evidence)
+	refs, err := workflowRefs(ctx, st, append([]model.NoteSummary{task}, evidence...))
 	if err != nil {
 		return MutationResult{}, err
 	}
@@ -625,10 +621,10 @@ func CreateHandoff(ctx context.Context, vaultRoot string, cfg model.VaultConfig,
 	if title == "" {
 		title = task.NoteID + " 任务交接"
 	}
-	fields := siblingFields(keys, taskRef, "handoff", id, title)
-	fields["from_agent"], fields["to_agent"] = in.FromAgent, in.ToAgent
-	fields["next_files"], fields["created_at"] = in.NextFiles, timestamp()
-	fields[keys.EvidenceKey], fields[keys.StatusKey] = refs, "ready"
+	fields := siblingFields(keys, refs[0], model.NodeKindHandoff, id, title)
+	fields[keys.FromAgentKey], fields[keys.ToAgentKey] = in.FromAgent, in.ToAgent
+	fields[keys.NextFilesKey] = in.NextFiles
+	fields[keys.EvidenceKey], fields[keys.StatusKey] = refs[1:], "ready"
 	var body strings.Builder
 	fmt.Fprintf(&body, "\n# %s\n", title)
 	writeList(&body, "已完成事项", "- ", in.Completed)
@@ -637,18 +633,19 @@ func CreateHandoff(ctx context.Context, vaultRoot string, cfg model.VaultConfig,
 	if len(in.NextFiles) != 0 {
 		writeList(&body, "优先阅读", "- ", in.NextFiles)
 	}
-	if err := writeEvidenceLinks(&body, rel, evidence); err != nil {
+	if err := writeNoteLinks(&body, "关联证据", rel, evidence); err != nil {
 		return MutationResult{}, err
 	}
+	fmt.Fprintf(&body, "\n## %s%s\n", handoffTimePrefix, timestamp())
 	content, err := newDocument(fields, body.String())
 	if err != nil {
 		return MutationResult{}, err
 	}
-	return saveAndSync(ctx, vaultRoot, cfg, st, id, "handoff", fileEdit{relPath: rel, after: content})
+	return saveAndSync(ctx, vaultRoot, cfg, st, id, model.NodeKindHandoff, fileEdit{relPath: rel, after: content})
 }
 
 func approvalForTask(g model.GraphResult) (*model.NoteSummary, error) {
-	approvals := linkedNotes(g, "reviewed_by", "approval", true)
+	approvals := linkedNotes(g, model.RelationReviewedBy, model.NodeKindApproval, true)
 	if len(approvals) <= 1 {
 		return firstNote(approvals), nil
 	}
@@ -699,11 +696,11 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 	if len(evidence) == 0 {
 		return MutationResult{}, fmt.Errorf("approval requires evidence for task %q", task.NoteID)
 	}
-	taskEdit, err := taskStatusEdit(vaultRoot, keys, task, "pending_approval")
+	taskEdit, err := taskStatusEdit(vaultRoot, keys, task, cfg.Kanban.ApprovalRequestState)
 	if err != nil {
 		return MutationResult{}, err
 	}
-	taskRef, refs, err := workflowRefs(ctx, st, task, evidence)
+	refs, err := workflowRefs(ctx, st, append([]model.NoteSummary{task}, evidence...))
 	if err != nil {
 		return MutationResult{}, err
 	}
@@ -715,9 +712,17 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 	var id string
 	var edit fileEdit
 	var body strings.Builder
-	fields := map[string]any{"decision": "pending", "updated_at": now, keys.EvidenceKey: refs}
-	if in.Reviewer != "" {
-		fields["reviewer"] = in.Reviewer
+	fields := map[string]any{keys.DecisionKey: model.ApprovalPending, keys.EvidenceKey: refs[1:]}
+	rules := linkedNotes(g, model.RelationGovernedBy, model.NodeKindRule, true)
+	if len(rules) > 0 {
+		ruleRefs, err := workflowRefs(ctx, st, rules)
+		if err != nil {
+			return MutationResult{}, err
+		}
+		fields[keys.RulesKey] = ruleRefs
+	} else if approval != nil {
+		// A resubmission replaces any rules attached to the previous request.
+		fields[keys.RulesKey] = []string{}
 	}
 	if approval == nil {
 		id, err = availableApprovalID(ctx, st, task.NoteID)
@@ -726,10 +731,10 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 		}
 		edit.relPath = path.Join(path.Dir(task.RelPath), "approval.md")
 		title := task.NoteID + " 人工审批单"
-		for k, v := range siblingFields(keys, taskRef, "approval", id, title) {
+		for k, v := range siblingFields(keys, refs[0], model.NodeKindApproval, id, title) {
 			fields[k] = v
 		}
-		fmt.Fprintf(&body, "\n# %s\n", title)
+		fmt.Fprintf(&body, "\n# %s\n\n提交时间：%s\n", title, now)
 	} else {
 		id, edit.relPath = approval.NoteID, approval.RelPath
 		before, err := readCurrent(vaultRoot, keys, *approval)
@@ -744,9 +749,18 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 	if err != nil {
 		return MutationResult{}, err
 	}
-	fmt.Fprintf(&body, "\n任务：%s\n\n## 审批请求摘要\n\n%s\n", taskLink, in.Summary)
-	if err := writeEvidenceLinks(&body, edit.relPath, evidence); err != nil {
+	fmt.Fprintf(&body, "\n任务：%s\n", taskLink)
+	if in.Reviewer != "" {
+		fmt.Fprintf(&body, "\n审核人：%s\n", in.Reviewer)
+	}
+	fmt.Fprintf(&body, "\n## 审批请求摘要\n\n%s\n", in.Summary)
+	if err := writeNoteLinks(&body, "关联证据", edit.relPath, evidence); err != nil {
 		return MutationResult{}, err
+	}
+	if len(rules) > 0 {
+		if err := writeNoteLinks(&body, "关联规则", edit.relPath, rules); err != nil {
+			return MutationResult{}, err
+		}
 	}
 	checklist := in.Checklist
 	if len(checklist) == 0 {
@@ -762,19 +776,17 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 	if err != nil {
 		return MutationResult{}, err
 	}
-	return saveAndSync(ctx, vaultRoot, cfg, st, id, "approval", edit, taskEdit)
+	return saveAndSync(ctx, vaultRoot, cfg, st, id, model.NodeKindApproval, edit, taskEdit)
 }
 
 // SetApprovalDecision records a review and optionally advances the related task.
 func SetApprovalDecision(ctx context.Context, vaultRoot string, cfg model.VaultConfig, st *store.Store, in ApprovalDecisionInput) (MutationResult, error) {
-	var status string
-	switch in.Decision {
-	case "approved":
-		status = "done"
-	case "changes_requested":
-		status = "in_progress"
-	default:
-		return MutationResult{}, fmt.Errorf("invalid approval decision %q", in.Decision)
+	decision, err := model.ParseApprovalDecision(in.Decision)
+	if err != nil {
+		return MutationResult{}, err
+	}
+	if decision == model.ApprovalPending {
+		return MutationResult{}, fmt.Errorf("a review decision must be %q or %q", model.ApprovalApproved, model.ApprovalChangesRequested)
 	}
 	writer.Lock()
 	defer writer.Unlock()
@@ -784,7 +796,7 @@ func SetApprovalDecision(ctx context.Context, vaultRoot string, cfg model.VaultC
 	}
 	var approval, task *model.NoteSummary
 	switch g.Root.Kind {
-	case "task":
+	case model.NodeKindTask:
 		task = &g.Root
 		approval, err = approvalForTask(g)
 		if err != nil {
@@ -793,9 +805,9 @@ func SetApprovalDecision(ctx context.Context, vaultRoot string, cfg model.VaultC
 		if approval == nil {
 			return MutationResult{}, fmt.Errorf("no approval for task %q", task.NoteID)
 		}
-	case "approval":
+	case model.NodeKindApproval:
 		approval = &g.Root
-		task = firstNote(linkedNotes(g, "belongs_to", "task", true))
+		task = firstNote(linkedNotes(g, model.RelationBelongsTo, model.NodeKindTask, true))
 	default:
 		return MutationResult{}, fmt.Errorf("expected a task or approval, %q is %s", in.TaskOrApprovalID, g.Root.Kind)
 	}
@@ -804,22 +816,26 @@ func SetApprovalDecision(ctx context.Context, vaultRoot string, cfg model.VaultC
 	if err != nil {
 		return MutationResult{}, err
 	}
-	now := timestamp()
-	fields := map[string]any{"decision": in.Decision, "updated_at": now}
-	if in.Reviewer != "" {
-		fields["reviewer"] = in.Reviewer
-	}
-	after, err := parser.UpdateFrontmatterFields(before, fields)
+	after, err := parser.UpdateFrontmatterFields(before, map[string]any{keys.DecisionKey: decision})
 	if err != nil {
 		return MutationResult{}, err
 	}
-	if in.Comment != "" {
-		after += fmt.Sprintf("\n\n## 审批记录 · %s\n\n%s\n\n%s\n", now, in.Decision, in.Comment)
+	var review strings.Builder
+	fmt.Fprintf(&review, "\n\n## 审批记录 · %s\n\n%s\n", timestamp(), decision)
+	if in.Reviewer != "" {
+		fmt.Fprintf(&review, "\n审核人：%s\n", in.Reviewer)
 	}
-	edits := []fileEdit{{relPath: approval.RelPath, before: &before, after: after}}
+	if in.Comment != "" {
+		fmt.Fprintf(&review, "\n%s\n", in.Comment)
+	}
+	edits := []fileEdit{{relPath: approval.RelPath, before: &before, after: after + review.String()}}
 	if in.UpdateTaskStatus {
 		if task == nil {
 			return MutationResult{}, fmt.Errorf("approval %q has no indexed task", approval.NoteID)
+		}
+		status := cfg.Kanban.ApprovedTaskStatus
+		if decision == model.ApprovalChangesRequested {
+			status = cfg.Kanban.RejectedTaskStatus
 		}
 		taskEdit, err := taskStatusEdit(vaultRoot, keys, *task, status)
 		if err != nil {
@@ -827,5 +843,5 @@ func SetApprovalDecision(ctx context.Context, vaultRoot string, cfg model.VaultC
 		}
 		edits = append(edits, taskEdit)
 	}
-	return saveAndSync(ctx, vaultRoot, cfg, st, approval.NoteID, "approval", edits...)
+	return saveAndSync(ctx, vaultRoot, cfg, st, approval.NoteID, model.NodeKindApproval, edits...)
 }

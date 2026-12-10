@@ -15,19 +15,19 @@ func init() {
 	noteFields := schema.Note{}.Fields()
 	_ = noteFields
 	// noteDescSummary is the schema descriptor for summary field.
-	noteDescSummary := noteFields[21].Descriptor()
+	noteDescSummary := noteFields[24].Descriptor()
 	// note.DefaultSummary holds the default value on creation for the summary field.
 	note.DefaultSummary = noteDescSummary.Default.(string)
 	// noteDescContent is the schema descriptor for content field.
-	noteDescContent := noteFields[22].Descriptor()
+	noteDescContent := noteFields[25].Descriptor()
 	// note.DefaultContent holds the default value on creation for the content field.
 	note.DefaultContent = noteDescContent.Default.(string)
 	// noteDescFrontmatterJSON is the schema descriptor for frontmatter_json field.
-	noteDescFrontmatterJSON := noteFields[24].Descriptor()
+	noteDescFrontmatterJSON := noteFields[27].Descriptor()
 	// note.DefaultFrontmatterJSON holds the default value on creation for the frontmatter_json field.
 	note.DefaultFrontmatterJSON = noteDescFrontmatterJSON.Default.(string)
 	// noteDescIndexedAt is the schema descriptor for indexed_at field.
-	noteDescIndexedAt := noteFields[25].Descriptor()
+	noteDescIndexedAt := noteFields[28].Descriptor()
 	// note.DefaultIndexedAt holds the default value on creation for the indexed_at field.
 	note.DefaultIndexedAt = noteDescIndexedAt.Default.(func() time.Time)
 }

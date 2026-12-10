@@ -59,6 +59,12 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+func (v testVault) writeNote(t *testing.T, id string, kind model.NodeKind, fields string) {
+	t.Helper()
+	content := fmt.Sprintf("---\nid: %s\nkind: %s\n%s\n---\n", id, kind, fields)
+	writeFile(t, filepath.Join(v.root, id+".md"), content)
+}
+
 func openMemory(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := store.OpenMemory(t.Context())
@@ -107,6 +113,15 @@ func query(t *testing.T, s *store.Store, sql string) []map[string]any {
 	return rows
 }
 
+func neighbors(t *testing.T, s *store.Store, id string, depth int) model.GraphResult {
+	t.Helper()
+	g, err := s.GraphNeighbors(t.Context(), id, depth)
+	if err != nil {
+		t.Fatalf("GraphNeighbors(%q, %d): %v", id, depth, err)
+	}
+	return g
+}
+
 func assertCounts(t *testing.T, report model.SyncReport, added, updated, deleted, unchanged int) {
 	t.Helper()
 	if report.Added != added || report.Updated != updated || report.Deleted != deleted ||
@@ -128,8 +143,10 @@ func TestIncrementalSyncAndMove(t *testing.T) {
 	if stats.TotalNotes != v.count || stats.TotalEdges == 0 || first.EdgesWritten != stats.TotalEdges {
 		t.Fatalf("initial report %+v, stats %+v", first, stats)
 	}
-	if stats.ByKind["task"] != 2 || stats.ByEdge["depends_on"] != 1 {
-		t.Errorf("unexpected task/dependency breakdown: %+v", stats)
+	if stats.ByKind[model.NodeKindTask] != 2 || stats.ByKind[model.NodeKindKanban] != 1 ||
+		stats.ByKind[model.NodeKindRule] != 1 || stats.ByEdge[model.RelationDependsOn] != 1 ||
+		stats.ByEdge[model.RelationGovernedBy] == 0 {
+		t.Errorf("unexpected node or relation counts: %+v", stats)
 	}
 	if n, err := s.Ent().Note.Query().Count(t.Context()); err != nil || n != v.count {
 		t.Fatalf("Ent note count = %d, %v; want %d", n, err, v.count)
@@ -188,11 +205,7 @@ func TestIncrementalSyncAndMove(t *testing.T) {
 	if rows := query(t, s, "SELECT record_key FROM note_fts WHERE note_fts MATCH 'EditedForIndexTest'"); len(rows) != 1 || rows[0]["record_key"] != n.RecordKey {
 		t.Fatalf("FTS keys after move = %v, want %s", rows, n.RecordKey)
 	}
-	g, err := s.GraphNeighbors(t.Context(), task.NoteID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertTaskEdges(t, g)
+	assertTaskEdges(t, neighbors(t, s, task.NoteID, 1))
 	rebuilt := v.sync(t, s, true)
 	assertCounts(t, rebuilt, v.count-1, 0, 0, 0)
 	if !rebuilt.FullRebuild || rebuilt.EdgesWritten == 0 {
@@ -235,17 +248,21 @@ func TestDiskPersistenceAndMemoryIsolation(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("Stats after reopen = (%+v, %v), want %+v", after, err, before)
 	}
-	if task.Kind != "task" || len(task.Content) == 0 {
+	if task.Kind != model.NodeKindTask || len(task.Content) == 0 || task.Kanban == nil || *task.Kanban != "KANBAN-DEMO" {
 		t.Fatalf("incomplete persisted task %s", task.NoteID)
+	}
+	rule := getNote(t, reopened, "RULE-EVIDENCE")
+	if rule.Kind != model.NodeKindRule || rule.RuleScope == nil || *rule.RuleScope != model.RuleScopeGlobal {
+		t.Errorf("persisted rule kind %q, scope %v", rule.Kind, rule.RuleScope)
+	}
+	approval := getNote(t, reopened, "APR-DEMO-01")
+	if approval.Decision == nil || *approval.Decision != model.ApprovalPending {
+		t.Errorf("persisted approval decision = %v", approval.Decision)
 	}
 	if rows := query(t, reopened, "SELECT note_id FROM note_fts WHERE note_fts MATCH 'SQLite' AND note_id='DEMO-01'"); len(rows) != 1 {
 		t.Fatalf("persisted FTS search = %v", rows)
 	}
-	g, err := reopened.GraphNeighbors(t.Context(), task.NoteID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertTaskEdges(t, g)
+	assertTaskEdges(t, neighbors(t, reopened, task.NoteID, 1))
 	populated, empty := openMemory(t), openMemory(t)
 	for _, tc := range []struct {
 		s      *store.Store
@@ -317,8 +334,9 @@ func TestSyncRollback(t *testing.T) {
 func TestListNotes(t *testing.T) {
 	v := copyVault(t)
 	s := openMemory(t)
-	writeFile(t, filepath.Join(v.root, "literals.md"), "---\nkind: literal\n---\n# Search\n\n100% k_x green \"cedar\" leaves.")
-	writeFile(t, filepath.Join(v.root, "plain.md"), "---\nkind: literal\n---\n# Other\n\n100 kax green cedar leaves.")
+	const literalFields = "---\ntags: [search-fixture]\n---\n"
+	writeFile(t, filepath.Join(v.root, "literals.md"), literalFields+"# Search\n\n100% k_x green \"cedar\" leaves.")
+	writeFile(t, filepath.Join(v.root, "plain.md"), literalFields+"# Other\n\n100 kax green cedar leaves.")
 	v.sync(t, s, false)
 	for _, tc := range []struct {
 		name  string
@@ -331,19 +349,22 @@ func TestListNotes(t *testing.T) {
 		{"one rune", model.SearchFilter{Query: "图"}, "graph-index-notes", false},
 		{"two ASCII runes", model.SearchFilter{Query: "AI"}, "README", false},
 		{"English", model.SearchFilter{Query: "SQLite"}, "DEMO-01 graph-index-notes", false},
-		{"quoted text", model.SearchFilter{Kind: "literal", Query: `"cedar"`}, "literals", true},
-		{"literal percent", model.SearchFilter{Kind: "literal", Query: "%"}, "literals", true},
-		{"literal underscore", model.SearchFilter{Kind: "literal", Query: "_"}, "literals", true},
-		{"kind", model.SearchFilter{Kind: "task"}, "DEMO-01 DEMO-02", true},
-		{"project", model.SearchFilter{Project: "demo-app"}, "SPRINT-01 DEMO-01 DEMO-02", true},
+		{"quoted text", model.SearchFilter{Tag: "search-fixture", Query: `"cedar"`}, "literals", true},
+		{"literal percent", model.SearchFilter{Tag: "search-fixture", Query: "%"}, "literals", true},
+		{"literal underscore", model.SearchFilter{Tag: "search-fixture", Query: "_"}, "literals", true},
+		{"kind", model.SearchFilter{Kind: model.NodeKindTask}, "DEMO-01 DEMO-02", true},
+		{"rules", model.SearchFilter{Kind: model.NodeKindRule}, "RULE-EVIDENCE", true},
+		{"boards", model.SearchFilter{Kind: model.NodeKindKanban}, "KANBAN-DEMO", true},
+		{"project", model.SearchFilter{Project: "demo-app"}, "KANBAN-DEMO SPRINT-01 DEMO-01 DEMO-02", true},
+		{"kanban", model.SearchFilter{Kanban: "KANBAN-DEMO"}, "SPRINT-01 DEMO-01 DEMO-02", true},
 		{"sprint", model.SearchFilter{Sprint: "SPRINT-01"}, "DEMO-01 DEMO-02", true},
 		{"task", model.SearchFilter{Task: "DEMO-01"}, "EV-DEMO-01-01 HO-DEMO-01-01 APR-DEMO-01", true},
 		{"status", model.SearchFilter{Status: "todo"}, "DEMO-02", true},
 		{"tag", model.SearchFilter{Tag: "mcp"}, "DEMO-01", true},
 		{"tag prefix", model.SearchFilter{Tag: "indexin"}, "", true},
-		{"combined", model.SearchFilter{Query: "SQLite", Kind: "task", Project: "demo-app", Sprint: "SPRINT-01", Status: "pending_approval", Tag: "indexing"}, "DEMO-01", true},
-		{"conflicting filters", model.SearchFilter{Kind: "evidence", Status: "todo"}, "", true},
-		{"limit", model.SearchFilter{Kind: "task", Limit: 1}, "DEMO-01", true},
+		{"combined", model.SearchFilter{Query: "SQLite", Kind: model.NodeKindTask, Project: "demo-app", Kanban: "KANBAN-DEMO", Sprint: "SPRINT-01", Status: "pending_approval", Tag: "indexing"}, "DEMO-01", true},
+		{"conflicting filters", model.SearchFilter{Kind: model.NodeKindEvidence, Status: "todo"}, "", true},
+		{"limit", model.SearchFilter{Kind: model.NodeKindTask, Limit: 1}, "DEMO-01", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := s.ListNotes(t.Context(), tc.f)
@@ -353,6 +374,12 @@ func TestListNotes(t *testing.T) {
 			var ids, paths []string
 			for _, n := range got {
 				ids, paths = append(ids, n.NoteID), append(paths, n.RelPath)
+				if tc.f.Kanban != "" && (n.Kanban == nil || *n.Kanban != tc.f.Kanban) {
+					t.Errorf("summary %s has kanban %v", n.NoteID, n.Kanban)
+				}
+				if n.NoteID == "RULE-EVIDENCE" && (n.RuleScope == nil || *n.RuleScope != model.RuleScopeGlobal) {
+					t.Errorf("rule summary has scope %v", n.RuleScope)
+				}
 			}
 			if !slices.IsSorted(paths) {
 				t.Errorf("paths out of order: %v", paths)
@@ -370,11 +397,11 @@ func TestListNotes(t *testing.T) {
 	}
 	t.Run("default limit", func(t *testing.T) {
 		for i := range 21 {
-			writeFile(t, filepath.Join(v.root, fmt.Sprintf("batch/%02d.md", i)), "---\nkind: batch\n---\n")
+			writeFile(t, filepath.Join(v.root, fmt.Sprintf("batch/%02d.md", i)), "---\ntags: [batch]\n---\n")
 		}
 		v.sync(t, s, false)
 		for _, tc := range []struct{ limit, count int }{{0, 20}, {-1, 20}, {10000, 21}} {
-			notes, err := s.ListNotes(t.Context(), model.SearchFilter{Kind: "batch", Limit: tc.limit})
+			notes, err := s.ListNotes(t.Context(), model.SearchFilter{Tag: "batch", Limit: tc.limit})
 			if err != nil || len(notes) != tc.count {
 				t.Errorf("limit %d returned %d rows, %v; want %d", tc.limit, len(notes), err, tc.count)
 			}
@@ -382,7 +409,10 @@ func TestListNotes(t *testing.T) {
 	})
 }
 
-type expectedEdge struct{ relation, from, to, direction string }
+type expectedEdge struct {
+	relation            model.RelationKind
+	from, to, direction string
+}
 
 func assertEdge(t *testing.T, g model.GraphResult, want expectedEdge) {
 	t.Helper()
@@ -397,13 +427,18 @@ func assertEdge(t *testing.T, g model.GraphResult, want expectedEdge) {
 func assertTaskEdges(t *testing.T, g model.GraphResult) {
 	t.Helper()
 	for _, want := range []expectedEdge{
-		{"belongs_to", "DEMO-01", "SPRINT-01", "out"},
-		{"belongs_to", "DEMO-01", "demo-app", "out"},
-		{"evidenced_by", "DEMO-01", "EV-DEMO-01-01", "out"},
-		{"handed_off_by", "DEMO-01", "HO-DEMO-01-01", "out"},
-		{"reviewed_by", "DEMO-01", "APR-DEMO-01", "out"},
-		{"links_to", "DEMO-01", "graph-index-notes", "out"},
-		{"depends_on", "DEMO-02", "DEMO-01", "in"},
+		{model.RelationBelongsTo, "DEMO-01", "SPRINT-01", "out"},
+		{model.RelationBelongsTo, "DEMO-01", "KANBAN-DEMO", "out"},
+		{model.RelationBelongsTo, "DEMO-01", "demo-app", "out"},
+		{model.RelationBelongsTo, "EV-DEMO-01-01", "DEMO-01", "in"},
+		{model.RelationBelongsTo, "HO-DEMO-01-01", "DEMO-01", "in"},
+		{model.RelationBelongsTo, "APR-DEMO-01", "DEMO-01", "in"},
+		{model.RelationGovernedBy, "DEMO-01", "RULE-EVIDENCE", "out"},
+		{model.RelationEvidencedBy, "DEMO-01", "EV-DEMO-01-01", "out"},
+		{model.RelationHandedOffBy, "DEMO-01", "HO-DEMO-01-01", "out"},
+		{model.RelationReviewedBy, "DEMO-01", "APR-DEMO-01", "out"},
+		{model.RelationLinksTo, "DEMO-01", "graph-index-notes", "out"},
+		{model.RelationDependsOn, "DEMO-02", "DEMO-01", "in"},
 	} {
 		assertEdge(t, g, want)
 	}
@@ -417,10 +452,7 @@ func TestGraphNeighbors(t *testing.T) {
 	v.sync(t, s, false)
 	for _, depth := range []int{1, 2} {
 		t.Run(fmt.Sprintf("depth=%d", depth), func(t *testing.T) {
-			g, err := s.GraphNeighbors(t.Context(), "DEMO-01", depth)
-			if err != nil {
-				t.Fatal(err)
-			}
+			g := neighbors(t, s, "DEMO-01", depth)
 			if g.Root.NoteID != "DEMO-01" || g.Depth != depth {
 				t.Fatalf("got root %s depth %d", g.Root.NoteID, g.Depth)
 			}
@@ -431,7 +463,7 @@ func TestGraphNeighbors(t *testing.T) {
 			if !slices.IsSorted(paths) || len(slices.Compact(slices.Clone(paths))) != len(paths) {
 				t.Errorf("expected sorted, unique node paths; got %v", paths)
 			}
-			for _, id := range []string{"DEMO-01", "SPRINT-01", "demo-app", "EV-DEMO-01-01", "HO-DEMO-01-01", "APR-DEMO-01", "graph-index-notes", "DEMO-02"} {
+			for _, id := range []string{"DEMO-01", "SPRINT-01", "KANBAN-DEMO", "demo-app", "RULE-EVIDENCE", "EV-DEMO-01-01", "HO-DEMO-01-01", "APR-DEMO-01", "graph-index-notes", "DEMO-02"} {
 				if !slices.Contains(ids, id) {
 					t.Errorf("nodes missing %s", id)
 				}
@@ -441,9 +473,146 @@ func TestGraphNeighbors(t *testing.T) {
 				t.Errorf("unexpected two-hop reachability at depth %d", depth)
 			}
 			if depth == 2 {
-				assertEdge(t, g, expectedEdge{"links_to", "two-hop", "graph-index-notes", "in"})
+				assertEdge(t, g, expectedEdge{model.RelationLinksTo, "two-hop", "graph-index-notes", "in"})
 			}
 		})
+	}
+	approval := neighbors(t, s, "APR-DEMO-01", 1)
+	assertEdge(t, approval, expectedEdge{model.RelationEvidencedBy, "APR-DEMO-01", "EV-DEMO-01-01", "out"})
+}
+
+func TestHierarchyNeighbors(t *testing.T) {
+	v := copyVault(t)
+	s := openMemory(t)
+	v.sync(t, s, false)
+	for _, root := range []string{"DEMO-01", "SPRINT-01", "KANBAN-DEMO", "demo-app"} {
+		t.Run(root, func(t *testing.T) {
+			g := neighbors(t, s, root, 1)
+			assertEdge(t, g, expectedEdge{model.RelationGovernedBy, root, "RULE-EVIDENCE", "out"})
+			for _, pair := range [][2]string{
+				{"DEMO-01", "SPRINT-01"}, {"SPRINT-01", "KANBAN-DEMO"}, {"KANBAN-DEMO", "demo-app"},
+				{"DEMO-01", "KANBAN-DEMO"}, {"DEMO-01", "demo-app"}, {"SPRINT-01", "demo-app"},
+			} {
+				switch root {
+				case pair[0]:
+					assertEdge(t, g, expectedEdge{model.RelationBelongsTo, pair[0], pair[1], "out"})
+				case pair[1]:
+					assertEdge(t, g, expectedEdge{model.RelationBelongsTo, pair[0], pair[1], "in"})
+				}
+			}
+		})
+	}
+}
+
+func TestRuleBindings(t *testing.T) {
+	v := copyVault(t)
+	s := openMemory(t)
+	for _, n := range []struct {
+		id     string
+		kind   model.NodeKind
+		fields string
+	}{
+		{"R-P", model.NodeKindRule, fmt.Sprintf("scope: %s\nproject: demo-app", model.RuleScopeProject)},
+		{"R-MISSING-P", model.NodeKindRule, fmt.Sprintf("scope: %s\nproject: missing-project", model.RuleScopeProject)},
+		{"R-S", model.NodeKindRule, fmt.Sprintf("scope: %s\nsprint: SPRINT-01", model.RuleScopeSprint)},
+		{"R-T", model.NodeKindRule, fmt.Sprintf("scope: %s\ntask: DEMO-01", model.RuleScopeTask)},
+		{"R-EXPLICIT", model.NodeKindRule, ""},
+		{"A-DIRECT", model.NodeKindApproval, "project: demo-app\nsprint: SPRINT-01\nrules: [R-P]"},
+		{"EXPLICIT-NOTE", model.NodeKindNote, "rules: [R-T, R-EXPLICIT, R-EXPLICIT]"},
+		{"OTHER", model.NodeKindProject, ""},
+		{"OTHER-TASK", model.NodeKindTask, "project: OTHER"},
+		{"ORPHAN-TASK", model.NodeKindTask, "project: missing-project"},
+	} {
+		v.writeNote(t, n.id, n.kind, n.fields)
+	}
+	v.sync(t, s, false)
+	for _, tc := range []struct{ id, sources string }{
+		{"RULE-EVIDENCE", "demo-app KANBAN-DEMO SPRINT-01 DEMO-01 DEMO-02 APR-DEMO-01 A-DIRECT OTHER OTHER-TASK ORPHAN-TASK"},
+		{"R-P", "demo-app KANBAN-DEMO SPRINT-01 DEMO-01 DEMO-02 A-DIRECT"},
+		{"R-MISSING-P", "ORPHAN-TASK"},
+		{"R-S", "SPRINT-01 DEMO-01 DEMO-02 APR-DEMO-01 A-DIRECT"},
+		{"R-T", "DEMO-01 APR-DEMO-01 EXPLICIT-NOTE"},
+		{"R-EXPLICIT", "EXPLICIT-NOTE"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			var sources []string
+			for _, e := range neighbors(t, s, tc.id, 1).Edges {
+				if e.Relation != model.RelationGovernedBy {
+					continue
+				}
+				if e.ToID != tc.id || e.Direction != "in" {
+					t.Errorf("unexpected rule edge %+v", e)
+				}
+				sources = append(sources, e.FromID)
+			}
+			want := strings.Fields(tc.sources)
+			slices.Sort(want)
+			slices.Sort(sources)
+			if !slices.Equal(sources, want) {
+				t.Errorf("governed nodes = %v, want %v", sources, want)
+			}
+		})
+	}
+}
+
+func TestIncrementalMetadataUpdateAndClear(t *testing.T) {
+	v := testVault{root: t.TempDir(), cfg: config.Default()}
+	s := openMemory(t)
+	v.writeNote(t, "B", model.NodeKindKanban, "")
+	update := func(taskFields, ruleFields, approvalFields string) {
+		t.Helper()
+		v.writeNote(t, "T", model.NodeKindTask, taskFields)
+		v.writeNote(t, "R", model.NodeKindRule, ruleFields)
+		v.writeNote(t, "A", model.NodeKindApproval, approvalFields)
+		v.sync(t, s, false)
+	}
+	update("", "", "")
+	update("kanban: B\nrules: [R]", fmt.Sprintf("scope: %s\ntask: T", model.RuleScopeTask), fmt.Sprintf("decision: %s", model.ApprovalApproved))
+	task := getNote(t, s, "T")
+	rule := getNote(t, s, "R")
+	approval := getNote(t, s, "A")
+	if task.Kanban == nil || *task.Kanban != "B" || !slices.Equal(task.RuleRefs, []string{"R"}) ||
+		rule.RuleScope == nil || *rule.RuleScope != model.RuleScopeTask ||
+		approval.Decision == nil || *approval.Decision != model.ApprovalApproved {
+		t.Fatalf("updated kanban=%v rules=%v scope=%v decision=%v", task.Kanban, task.RuleRefs, rule.RuleScope, approval.Decision)
+	}
+	g := neighbors(t, s, "T", 1)
+	assertEdge(t, g, expectedEdge{model.RelationBelongsTo, "T", "B", "out"})
+	assertEdge(t, g, expectedEdge{model.RelationGovernedBy, "T", "R", "out"})
+	update("", "", "")
+	task = getNote(t, s, "T")
+	rule = getNote(t, s, "R")
+	approval = getNote(t, s, "A")
+	if task.Kanban != nil || len(task.RuleRefs) != 0 || rule.RuleScope != nil || approval.Decision != nil {
+		t.Errorf("cleared kanban=%v rules=%v scope=%v decision=%v", task.Kanban, task.RuleRefs, rule.RuleScope, approval.Decision)
+	}
+	if edges := neighbors(t, s, "T", 1).Edges; len(edges) != 0 {
+		t.Errorf("stale edges after metadata was cleared: %v", edges)
+	}
+}
+
+func TestLinkKinds(t *testing.T) {
+	v := testVault{root: t.TempDir(), cfg: config.Default()}
+	s := openMemory(t)
+	v.writeNote(t, "Target", model.NodeKindNote, "")
+	const links = "[[Target|Target]] [Target](Target.md)"
+	writeFile(t, filepath.Join(v.root, "source.md"), "---\nrelated: [Target, Target]\n---\n"+links+"\n\n"+links)
+	v.sync(t, s, false)
+	edges, err := s.Ent().RelationEdge.Query().WithFromNote().WithToNote().All(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[model.LinkKind]int{}
+	for _, edge := range edges {
+		if edge.Relation != model.RelationLinksTo || edge.Edges.FromNote.NoteID != "source" || edge.Edges.ToNote.NoteID != "Target" ||
+			edge.Label == nil || *edge.Label != "Target" || edge.LinkKind == nil {
+			t.Fatalf("unexpected link edge %v", edge)
+		}
+		got[*edge.LinkKind]++
+	}
+	want := map[model.LinkKind]int{model.LinkKindRelated: 1, model.LinkKindMarkdown: 1, model.LinkKindWikilink: 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("link counts by kind = %v, want %v", got, want)
 	}
 }
 
@@ -478,10 +647,7 @@ func TestLinkResolution(t *testing.T) {
 	if r.UnresolvedLinks != baseline.UnresolvedLinks+3 {
 		t.Errorf("expected three additional unresolved links, got %d", r.UnresolvedLinks-baseline.UnresolvedLinks)
 	}
-	g, err := s.GraphNeighbors(t.Context(), "references", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	g := neighbors(t, s, "references", 1)
 	want := map[string]string{
 		"path": "selected-path", "exact id": "resolve/a", "folded id": "selected-path",
 		"extensionless": "resolve/a.md", "stem": "resolve/a", "title": "selected-path", "exact case": "Twin",
@@ -491,7 +657,7 @@ func TestLinkResolution(t *testing.T) {
 	}
 	got := map[string]string{}
 	for _, e := range g.Edges {
-		if e.Label == nil || e.Direction != "out" || e.Relation != "links_to" {
+		if e.Label == nil || e.Direction != "out" || e.Relation != model.RelationLinksTo {
 			t.Fatalf("unexpected link edge %+v", e)
 		}
 		got[*e.Label] = e.ToID

@@ -334,7 +334,7 @@ func (_q *RelationEdgeQuery) WithToNote(opts ...func(*NoteQuery)) *RelationEdgeQ
 // Example:
 //
 //	var v []struct {
-//		Relation string `json:"relation,omitempty"`
+//		Relation model.RelationKind `json:"relation,omitempty"`
 //		Count int `json:"count,omitempty"`
 //	}
 //
@@ -357,7 +357,7 @@ func (_q *RelationEdgeQuery) GroupBy(field string, fields ...string) *RelationEd
 // Example:
 //
 //	var v []struct {
-//		Relation string `json:"relation,omitempty"`
+//		Relation model.RelationKind `json:"relation,omitempty"`
 //	}
 //
 //	client.RelationEdge.Query().

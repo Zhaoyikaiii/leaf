@@ -34,13 +34,16 @@ func newVaultSession(t *testing.T) (string, *mcp.ClientSession) {
 		t.Fatal(err)
 	}
 	for path, content := range map[string]string{
-		"portfolio.md": "---\nkind: project\nid: P1\n---\n# Portfolio\n",
-		"release.md":   "---\nkind: sprint\nid: S1\nproject: P1\n---\n# Release\n",
-		"another.md":   "---\nkind: task\nid: T2\nstatus: todo\n---\n# Other project\n",
+		"portfolio.md":   "---\nkind: project\nid: P1\n---\n# Portfolio\n",
+		"boards/demo.md": "---\nkind: kanban\nid: KANBAN-DEMO\nproject: P1\n---\n# Demo board\n\n## 进行中\n\n- [ ] [Ship client](../delivery/scope.md)\n",
+		"rule.md":        "---\nkind: rule\nid: RULE-EVIDENCE\nscope: project\nproject: P1\n---\n# Record evidence\n",
+		"release.md":     "---\nkind: sprint\nid: S1\nproject: P1\nkanban: KANBAN-DEMO\n---\n# Release\n",
+		"another.md":     "---\nkind: task\nid: T2\nstatus: todo\n---\n# Other project\n",
 		taskPath: `---
 kind: task
 id: T1
 project: P1
+kanban: KANBAN-DEMO
 sprint: S1
 status: todo
 tags: [transport]
@@ -133,6 +136,7 @@ func TestVaultToolsThroughMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	required := map[string][]string{
+		"kanban_apply":     {"board"},
 		"record_evidence":  {"summary", "task_id", "title"},
 		"create_handoff":   {"from_agent", "task_id", "to_agent"},
 		"request_approval": {"summary", "task_id"},
@@ -157,7 +161,7 @@ func TestVaultToolsThroughMCP(t *testing.T) {
 	}
 	slices.Sort(names)
 	wantNames := []string{
-		"create_handoff", "get_note", "kanban_sync", "query_graph", "query_sql", "record_evidence",
+		"create_handoff", "get_note", "kanban_apply", "kanban_sync", "query_graph", "query_sql", "record_evidence",
 		"request_approval", "search_notes", "task_context", "vault_config", "vault_sync",
 	}
 	if !slices.Equal(names, wantNames) {
@@ -175,7 +179,7 @@ func TestVaultToolsThroughMCP(t *testing.T) {
 		t.Fatalf("initial index lookup returned %+v", indexed)
 	}
 	sync := invoke[workflow.VaultSyncResult](t, session, "vault_sync", args{"pull": false, "full_rebuild": true, "sync_kanban": true})
-	if sync.Pull != nil || !sync.Index.FullRebuild || sync.Index.TotalNotes != 4 ||
+	if sync.Pull != nil || !sync.Index.FullRebuild || sync.Index.TotalNotes != 6 ||
 		sync.Kanban == nil || sync.Kanban.KanbanPath != "boards/all.md" || sync.Kanban.TotalTasks != 2 {
 		t.Fatalf("vault_sync = %+v", sync)
 	}
@@ -183,11 +187,18 @@ func TestVaultToolsThroughMCP(t *testing.T) {
 		t.Fatalf("disk index: %v", err)
 	}
 	found := invoke[struct{ Notes []model.NoteSummary }](t, session, "search_notes", args{
-		"query": "wire", "kind": "task", "project": "P1", "sprint": "S1",
+		"query": "wire", "kind": " TASK ", "project": "P1", "kanban": "KANBAN-DEMO", "sprint": "S1",
 		"status": "todo", "tag": "transport", "limit": 1,
 	})
 	if len(found.Notes) != 1 || found.Notes[0].NoteID != "T1" || found.Notes[0].RelPath != taskPath {
 		t.Fatalf("search_notes = %+v", found)
+	}
+	members := invoke[struct{ Notes []model.NoteSummary }](t, session, "search_notes", args{"kanban": "KANBAN-DEMO"})
+	if len(members.Notes) != 2 || members.Notes[0].NoteID != "T1" || members.Notes[1].NoteID != "S1" {
+		t.Fatalf("search_notes by kanban = %+v", members.Notes)
+	}
+	if r := call(t, session, "search_notes", args{"kind": "unknown"}); !r.IsError {
+		t.Fatal("search_notes accepted an unknown node kind")
 	}
 	section := invoke[workflow.NoteContentResult](t, session, "get_note", args{"identifier": "T1", "section": "Scope"})
 	if section.Section == nil || *section.Section != "Scope" || strings.TrimSpace(section.Content) != "## Scope\n\nRead the wire." {
@@ -195,7 +206,7 @@ func TestVaultToolsThroughMCP(t *testing.T) {
 	}
 	graph := invoke[model.GraphResult](t, session, "query_graph", args{"identifier": taskPath})
 	if graph.Root.NoteID != "T1" || graph.Depth != 1 || !slices.ContainsFunc(graph.Edges, func(e model.GraphEdgeView) bool {
-		return e.Relation == "belongs_to" && e.FromID == "T1" && e.ToID == "S1"
+		return e.Relation == model.RelationBelongsTo && e.FromID == "T1" && e.ToID == "S1"
 	}) {
 		t.Fatalf("query_graph = %+v", graph)
 	}
@@ -236,7 +247,7 @@ func TestTaskWorkflowThroughMCP(t *testing.T) {
 		"command": "go test ./...", "result": "passed", "summary": "All checks passed",
 		"output": "PASS transport", "artifacts": []string{taskPath},
 	})
-	if evidence.NoteID != "EV1" || evidence.Kind != "evidence" || !strings.Contains(readVaultFile(t, root, evidence.RelPath), "PASS transport") {
+	if evidence.NoteID != "EV1" || evidence.Kind != model.NodeKindEvidence || !strings.Contains(readVaultFile(t, root, evidence.RelPath), "PASS transport") {
 		t.Fatalf("record_evidence = %+v", evidence)
 	}
 	results := invoke[struct{ Notes []model.NoteSummary }](t, session, "search_notes", args{"task": "T1", "kind": "evidence"})
@@ -248,12 +259,12 @@ func TestTaskWorkflowThroughMCP(t *testing.T) {
 		"completed": []string{"Ran suite"}, "blockers": []string{}, "next_steps": []string{"Inspect changes"},
 		"next_files": []string{taskPath}, "evidence_ids": []string{"EV1"},
 	})
-	if handoff.NoteID != "HO1" || handoff.Kind != "handoff" || !strings.Contains(readVaultFile(t, root, handoff.RelPath), "Inspect changes") {
+	if handoff.NoteID != "HO1" || handoff.Kind != model.NodeKindHandoff || !strings.Contains(readVaultFile(t, root, handoff.RelPath), "Inspect changes") {
 		t.Fatalf("create_handoff = %+v", handoff)
 	}
 	approvalArgs["evidence_ids"] = []string{"EV1"}
 	approval := invoke[workflow.MutationResult](t, session, "request_approval", approvalArgs)
-	if approval.Kind != "approval" || !strings.Contains(readVaultFile(t, root, approval.RelPath), "- [ ] Inspect the transcript") {
+	if approval.Kind != model.NodeKindApproval || !strings.Contains(readVaultFile(t, root, approval.RelPath), "- [ ] Inspect the transcript") {
 		t.Fatalf("request_approval = %+v", approval)
 	}
 	bundle := invoke[workflow.TaskContextBundle](t, session, "task_context", args{"identifier": "T1"})
@@ -263,10 +274,15 @@ func TestTaskWorkflowThroughMCP(t *testing.T) {
 	if bundle.Project == nil || bundle.Project.NoteID != "P1" || bundle.Sprint == nil || bundle.Sprint.NoteID != "S1" {
 		t.Errorf("task_context project=%+v sprint=%+v", bundle.Project, bundle.Sprint)
 	}
+	if bundle.Kanban == nil || bundle.Kanban.NoteID != "KANBAN-DEMO" ||
+		len(bundle.Rules) != 1 || bundle.Rules[0].NoteID != "RULE-EVIDENCE" {
+		t.Errorf("task_context kanban=%+v rules=%+v", bundle.Kanban, bundle.Rules)
+	}
 	if bundle.LatestHandoff == nil || bundle.LatestHandoff.NoteID != "HO1" || !slices.Equal(bundle.LatestHandoff.EvidenceRefs, []string{"EV1"}) {
 		t.Errorf("task_context latest handoff=%+v", bundle.LatestHandoff)
 	}
-	if len(bundle.Evidence) != 1 || bundle.Evidence[0].NoteID != "EV1" || len(bundle.Approvals) != 1 || bundle.Approvals[0].NoteID != approval.NoteID {
+	if len(bundle.Evidence) != 1 || bundle.Evidence[0].NoteID != "EV1" || len(bundle.Approvals) != 1 ||
+		bundle.Approvals[0].NoteID != approval.NoteID || bundle.Approvals[0].Decision == nil || *bundle.Approvals[0].Decision != model.ApprovalPending {
 		t.Errorf("task_context evidence=%+v approvals=%+v", bundle.Evidence, bundle.Approvals)
 	}
 	board := invoke[kanban.SyncReport](t, session, "kanban_sync", args{"project": "P1", "sprint": "S1", "output": "views/release.md"})
@@ -276,6 +292,30 @@ func TestTaskWorkflowThroughMCP(t *testing.T) {
 	contents := readVaultFile(t, root, board.KanbanPath)
 	if !strings.Contains(contents, "T1 Ship client") || !strings.Contains(contents, "../delivery/approval.md") || strings.Contains(contents, "T2") {
 		t.Fatalf("unexpected filtered board:\n%s", contents)
+	}
+}
+
+func TestKanbanApplyThroughMCP(t *testing.T) {
+	root, session := newVaultSession(t)
+	input := args{"board": "boards/demo.md"}
+	report := invoke[kanban.ApplyReport](t, session, "kanban_apply", input)
+	if report.KanbanPath != "boards/demo.md" || len(report.Updated) != 1 {
+		t.Fatalf("kanban_apply = %+v", report)
+	}
+	change := report.Updated[0]
+	if change.TaskID != "T1" || change.RelPath != taskPath || change.OldStatus != "todo" || change.NewStatus != "in_progress" {
+		t.Fatalf("updated task = %+v", change)
+	}
+	task := invoke[workflow.NoteContentResult](t, session, "get_note", args{"identifier": "T1"})
+	if task.Note.Status == nil || *task.Note.Status != change.NewStatus || !strings.Contains(readVaultFile(t, root, taskPath), "status: in_progress") {
+		t.Fatalf("task after kanban_apply = %+v", task)
+	}
+	retry := invoke[kanban.ApplyReport](t, session, "kanban_apply", input)
+	if len(retry.Updated) != 0 || retry.Unchanged != 1 {
+		t.Fatalf("repeat kanban_apply = %+v", retry)
+	}
+	if r := call(t, session, "kanban_apply", args{"board": "missing.md"}); !r.IsError {
+		t.Fatal("kanban_apply accepted a missing board")
 	}
 }
 

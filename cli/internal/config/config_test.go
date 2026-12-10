@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -45,6 +46,16 @@ func TestLoadOverrides(t *testing.T) {
 	partial.Sync.AutoPull = false
 	partial.Index.IgnoreDirs = []string{}
 	partial.Schema.Frontmatter.IDKey = "编号"
+	partialKanban := Default()
+	partialKanban.Kanban.ApprovalRequestState = "review"
+	singleLane := Default()
+	singleLane.Kanban = model.KanbanConfig{
+		DefaultLane:          "Queue",
+		ApprovalRequestState: "queued",
+		ApprovedTaskStatus:   "queued",
+		RejectedTaskStatus:   "queued",
+		Lanes:                []model.KanbanLaneConfig{{Name: "Queue", Status: "queued"}},
+	}
 
 	// 显式给出 false 或空列表都应该覆盖默认值，同级缺失字段则应保留。
 	for _, tc := range []struct {
@@ -53,6 +64,16 @@ func TestLoadOverrides(t *testing.T) {
 		want    model.VaultConfig
 	}{
 		{"missing file", "", Default()},
+		{"custom lane without aliases", `[kanban]
+default_lane = "Queue"
+approval_request_status = "queued"
+approved_task_status = "queued"
+rejected_task_status = "queued"
+[[kanban.lanes]]
+name = "Queue"
+status = "queued"
+`, singleLane},
+		{"partial kanban", "[kanban]\napproval_request_status = \"review\"\n", partialKanban},
 		{"partial config", "[sync]\nauto_pull = false\n[index]\nignore_dirs = []\n[schema.frontmatter]\nid_key = \"编号\"\n", partial},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,6 +105,119 @@ func TestLoadErrors(t *testing.T) {
 				t.Fatalf("Load() accepted %q", tc.content)
 			}
 		})
+	}
+}
+
+func customKanban() model.KanbanConfig {
+	return model.KanbanConfig{
+		DefaultLane:          "Intake",
+		ApprovalRequestState: "checking",
+		ApprovedTaskStatus:   "released",
+		RejectedTaskStatus:   "queued",
+		Lanes: []model.KanbanLaneConfig{
+			{Name: "Intake", Status: "queued", Aliases: []string{"retry"}},
+			{Name: "Inspection", Status: "checking", Aliases: []string{"inspect"}},
+			{Name: "Archive", Status: "released", Aliases: []string{"ship"}, Done: true},
+		},
+	}
+}
+
+func TestCustomKanbanRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ name, request, approved, rejected string }{
+		{"lane statuses", "checking", "released", "queued"},
+		{"lane aliases", "inspect", "ship", "retry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			want := Default()
+			want.Kanban = customKanban()
+			want.Kanban.ApprovalRequestState = tc.request
+			want.Kanban.ApprovedTaskStatus = tc.approved
+			want.Kanban.RejectedTaskStatus = tc.rejected
+			if err := Save(root, want); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Kanban, want.Kanban) {
+				t.Errorf("Load() kanban = %+v, want %+v", got.Kanban, want.Kanban)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsInvalidKanban(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*model.KanbanConfig)
+	}{
+		{"empty lanes", func(k *model.KanbanConfig) { k.Lanes = []model.KanbanLaneConfig{} }},
+		{"blank lane name", func(k *model.KanbanConfig) { k.Lanes[1].Name = " \t " }},
+		{"blank lane status", func(k *model.KanbanConfig) {
+			k.Lanes[1].Status = " \t "
+			k.ApprovalRequestState = "inspect"
+		}},
+		{"duplicate lane name", func(k *model.KanbanConfig) { k.Lanes[1].Name = "INTAKE" }},
+		{"duplicate lane status", func(k *model.KanbanConfig) {
+			k.Lanes[1].Status = "QUEUED"
+			k.ApprovalRequestState = "inspect"
+		}},
+		{"unknown default lane", func(k *model.KanbanConfig) { k.DefaultLane = "missing" }},
+		{"status as default lane", func(k *model.KanbanConfig) { k.DefaultLane = "queued" }},
+		{"alias as default lane", func(k *model.KanbanConfig) { k.DefaultLane = "retry" }},
+		{"blank default lane", func(k *model.KanbanConfig) { k.DefaultLane = " \t " }},
+		{"lane name as workflow status", func(k *model.KanbanConfig) { k.ApprovalRequestState = "Inspection" }},
+		{"unknown approval request status", func(k *model.KanbanConfig) { k.ApprovalRequestState = "missing" }},
+		{"unknown approved task status", func(k *model.KanbanConfig) { k.ApprovedTaskStatus = "missing" }},
+		{"unknown rejected task status", func(k *model.KanbanConfig) { k.RejectedTaskStatus = "missing" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default()
+			cfg.Kanban = customKanban()
+			tc.change(&cfg.Kanban)
+			if err := Validate(cfg); err == nil {
+				t.Errorf("Validate() accepted %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsBlankFrontmatterKeys(t *testing.T) {
+	for _, field := range reflect.VisibleFields(reflect.TypeOf(model.FrontmatterKeys{})) {
+		key := field.Tag.Get("toml")
+		t.Run(key, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, ConfigPath(root), fmt.Sprintf("[schema.frontmatter]\n%s = \" \\t \"\n", key))
+			if _, err := Load(root); err == nil {
+				t.Errorf("Load() accepted blank frontmatter key %s", key)
+			}
+		})
+	}
+}
+
+func TestEmptyLanesRejectedOnLoadAndSave(t *testing.T) {
+	root := t.TempDir()
+	path := ConfigPath(root)
+	writeTestFile(t, path, "[kanban]\nlanes = []\n")
+	if _, err := Load(root); err == nil {
+		t.Error("Load() accepted an explicitly empty lanes array")
+	}
+
+	const original = "[vault]\nname = \"original\"\n"
+	writeTestFile(t, path, original)
+	invalid := Default()
+	invalid.Kanban.Lanes = nil
+	if err := Save(root, invalid); err == nil {
+		t.Error("Save() accepted a config with no lanes")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != original {
+		t.Errorf("Save() overwrote the existing config with %q", got)
 	}
 }
 

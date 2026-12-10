@@ -7,6 +7,7 @@ import (
 	"strings"
 	"theforest/cli/ent/note"
 	"theforest/cli/ent/relationedge"
+	"theforest/cli/internal/model"
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
@@ -18,11 +19,11 @@ type RelationEdge struct {
 	// ID of the ent.
 	ID int `json:"id,omitempty"`
 	// Relation holds the value of the "relation" field.
-	Relation string `json:"relation,omitempty"`
+	Relation model.RelationKind `json:"relation,omitempty"`
 	// Label holds the value of the "label" field.
 	Label *string `json:"label,omitempty"`
 	// LinkKind holds the value of the "link_kind" field.
-	LinkKind *string `json:"link_kind,omitempty"`
+	LinkKind *model.LinkKind `json:"link_kind,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the RelationEdgeQuery when eager-loading is set.
 	Edges               RelationEdgeEdges `json:"edges"`
@@ -102,7 +103,7 @@ func (_m *RelationEdge) assignValues(columns []string, values []any) error {
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field relation", values[i])
 			} else if value.Valid {
-				_m.Relation = value.String
+				_m.Relation = model.RelationKind(value.String)
 			}
 		case relationedge.FieldLabel:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -115,8 +116,8 @@ func (_m *RelationEdge) assignValues(columns []string, values []any) error {
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field link_kind", values[i])
 			} else if value.Valid {
-				_m.LinkKind = new(string)
-				*_m.LinkKind = value.String
+				_m.LinkKind = new(model.LinkKind)
+				*_m.LinkKind = model.LinkKind(value.String)
 			}
 		case relationedge.ForeignKeys[0]:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -179,7 +180,7 @@ func (_m *RelationEdge) String() string {
 	builder.WriteString("RelationEdge(")
 	builder.WriteString(fmt.Sprintf("id=%v, ", _m.ID))
 	builder.WriteString("relation=")
-	builder.WriteString(_m.Relation)
+	builder.WriteString(fmt.Sprintf("%v", _m.Relation))
 	builder.WriteString(", ")
 	if v := _m.Label; v != nil {
 		builder.WriteString("label=")
@@ -188,7 +189,7 @@ func (_m *RelationEdge) String() string {
 	builder.WriteString(", ")
 	if v := _m.LinkKind; v != nil {
 		builder.WriteString("link_kind=")
-		builder.WriteString(*v)
+		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
 	builder.WriteByte(')')
 	return builder.String()

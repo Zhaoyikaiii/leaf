@@ -240,6 +240,7 @@ func saveNote(ctx context.Context, tx *ent.Tx, key string, old *ent.Note, n mode
 	m.SetTitle(n.Title)
 	m.SetKind(n.Kind)
 	m.SetTags(n.Tags)
+	m.SetRuleRefs(n.RuleRefs)
 	m.SetEvidenceRefs(n.EvidenceRefs)
 	m.SetDependsOn(n.DependsOn)
 	m.SetRelated(n.Related)
@@ -251,27 +252,17 @@ func saveNote(ctx context.Context, tx *ent.Tx, key string, old *ent.Note, n mode
 	m.SetContentHash(n.ContentHash)
 	m.SetFrontmatterJSON(string(frontmatter))
 	m.SetIndexedAt(time.Now().UTC())
-	for _, field := range []struct {
-		value *string
-		set   func(string)
-		clear func()
-	}{
-		{n.Status, m.SetStatus, m.ClearStatus},
-		{n.Project, m.SetProject, m.ClearProject},
-		{n.Sprint, m.SetSprint, m.ClearSprint},
-		{n.Task, m.SetTask, m.ClearTask},
-		{n.Owner, m.SetOwner, m.ClearOwner},
-		{n.Assignee, m.SetAssignee, m.ClearAssignee},
-		{n.Decision, m.SetDecision, m.ClearDecision},
-		{n.FromAgent, m.SetFromAgent, m.ClearFromAgent},
-		{n.ToAgent, m.SetToAgent, m.ClearToAgent},
-	} {
-		if field.value != nil {
-			field.set(*field.value)
-		} else if old != nil {
-			field.clear()
-		}
-	}
+	setOptional(n.Status, m.SetStatus, m.ClearStatus)
+	setOptional(n.Project, m.SetProject, m.ClearProject)
+	setOptional(n.Kanban, m.SetKanban, m.ClearKanban)
+	setOptional(n.Sprint, m.SetSprint, m.ClearSprint)
+	setOptional(n.Task, m.SetTask, m.ClearTask)
+	setOptional(n.RuleScope, m.SetRuleScope, m.ClearRuleScope)
+	setOptional(n.Owner, m.SetOwner, m.ClearOwner)
+	setOptional(n.Assignee, m.SetAssignee, m.ClearAssignee)
+	setOptional(n.Decision, m.SetDecision, m.ClearDecision)
+	setOptional(n.FromAgent, m.SetFromAgent, m.ClearFromAgent)
+	setOptional(n.ToAgent, m.SetToAgent, m.ClearToAgent)
 	row, err := save(ctx)
 	if err != nil {
 		return 0, err
@@ -279,27 +270,36 @@ func saveNote(ctx context.Context, tx *ent.Tx, key string, old *ent.Note, n mode
 	return row.ID, nil
 }
 
+func setOptional[T ~string](value *T, set func(T), clear func()) {
+	if value == nil || *value == "" {
+		clear()
+		return
+	}
+	set(*value)
+}
+
 // Stats counts notes and edges in a single SQLite snapshot.
 func (s *Store) Stats(ctx context.Context) (model.IndexStats, error) {
-	const counts = `SELECT 'note', kind, COUNT(*) FROM notes GROUP BY kind
-		UNION ALL SELECT 'edge', relation, COUNT(*) FROM relation_edges GROUP BY relation`
+	const counts = `SELECT kind, NULL AS relation, COUNT(*) FROM notes GROUP BY kind
+		UNION ALL SELECT NULL, relation, COUNT(*) FROM relation_edges GROUP BY relation`
 	rows, err := s.db.QueryContext(ctx, counts)
 	if err != nil {
 		return model.IndexStats{}, err
 	}
 	defer rows.Close()
-	stats := model.IndexStats{ByKind: make(map[string]int), ByEdge: make(map[string]int)}
+	stats := model.IndexStats{ByKind: make(map[model.NodeKind]int), ByEdge: make(map[model.RelationKind]int)}
 	for rows.Next() {
-		var group, name string
+		var kind sql.Null[model.NodeKind]
+		var relation sql.Null[model.RelationKind]
 		var count int
-		if err := rows.Scan(&group, &name, &count); err != nil {
+		if err := rows.Scan(&kind, &relation, &count); err != nil {
 			return model.IndexStats{}, err
 		}
-		if group == "note" {
-			stats.ByKind[name] = count
+		if kind.Valid {
+			stats.ByKind[kind.V] = count
 			stats.TotalNotes += count
 		} else {
-			stats.ByEdge[name] = count
+			stats.ByEdge[relation.V] = count
 			stats.TotalEdges += count
 		}
 	}
@@ -308,15 +308,16 @@ func (s *Store) Stats(ctx context.Context) (model.IndexStats, error) {
 
 var summaryFields = []string{
 	note.FieldID, note.FieldRecordKey, note.FieldRelPath, note.FieldNoteID, note.FieldKind, note.FieldTitle,
-	note.FieldStatus, note.FieldProject, note.FieldSprint, note.FieldTask, note.FieldAssignee,
-	note.FieldDecision, note.FieldFromAgent, note.FieldToAgent, note.FieldTags, note.FieldHeadings,
-	note.FieldSummary, note.FieldContentHash,
+	note.FieldStatus, note.FieldProject, note.FieldKanban, note.FieldSprint, note.FieldTask, note.FieldRuleScope,
+	note.FieldAssignee, note.FieldDecision, note.FieldFromAgent, note.FieldToAgent, note.FieldTags,
+	note.FieldHeadings, note.FieldSummary, note.FieldContentHash,
 }
 
 func noteSummary(n *ent.Note) model.NoteSummary {
 	return model.NoteSummary{
 		RecordKey: n.RecordKey, RelPath: n.RelPath, NoteID: n.NoteID, Kind: n.Kind, Title: n.Title,
-		Status: n.Status, Project: n.Project, Sprint: n.Sprint, Task: n.Task, Assignee: n.Assignee,
+		Status: n.Status, Project: n.Project, Kanban: n.Kanban, Sprint: n.Sprint, Task: n.Task,
+		RuleScope: n.RuleScope, Assignee: n.Assignee,
 		Decision: n.Decision, FromAgent: n.FromAgent, ToAgent: n.ToAgent, Tags: n.Tags,
 		Headings: n.Headings, Summary: n.Summary, ContentHash: n.ContentHash,
 	}
@@ -350,8 +351,8 @@ func (s *Store) GetNote(ctx context.Context, identifier string) (*model.NoteDeta
 		return nil, err
 	}
 	detail := &model.NoteDetail{
-		NoteSummary: noteSummary(n), Owner: n.Owner, EvidenceRefs: n.EvidenceRefs, DependsOn: n.DependsOn,
-		Related: n.Related, NextFiles: n.NextFiles, Content: n.Content,
+		NoteSummary: noteSummary(n), Owner: n.Owner, RuleRefs: n.RuleRefs, EvidenceRefs: n.EvidenceRefs,
+		DependsOn: n.DependsOn, Related: n.Related, NextFiles: n.NextFiles, Content: n.Content,
 	}
 	if err := json.Unmarshal([]byte(n.FrontmatterJSON), &detail.Frontmatter); err != nil {
 		return nil, fmt.Errorf("decode frontmatter of %s: %w", n.RelPath, err)
@@ -361,11 +362,14 @@ func (s *Store) GetNote(ctx context.Context, identifier string) (*model.NoteDeta
 
 func (s *Store) ListNotes(ctx context.Context, filter model.SearchFilter) ([]model.NoteSummary, error) {
 	q := s.client.Note.Query()
+	if filter.Kind != "" {
+		q.Where(note.KindEQ(filter.Kind))
+	}
 	for _, f := range []struct {
 		value string
 		equal func(string) predicate.Note
 	}{
-		{filter.Kind, note.KindEQ}, {filter.Project, note.ProjectEQ}, {filter.Sprint, note.SprintEQ},
+		{filter.Project, note.ProjectEQ}, {filter.Kanban, note.KanbanEQ}, {filter.Sprint, note.SprintEQ},
 		{filter.Task, note.TaskEQ}, {filter.Status, note.StatusEQ},
 	} {
 		if f.value != "" {
@@ -448,7 +452,7 @@ func newReferenceIndex(notes []*ent.Note) referenceIndex {
 	return idx
 }
 
-func (idx referenceIndex) resolve(sourcePath, raw string) *ent.Note {
+func (idx referenceIndex) lookup(sourcePath, raw string) *ent.Note {
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "[[") && strings.HasSuffix(raw, "]]") {
 		raw = raw[2 : len(raw)-2]
@@ -488,11 +492,85 @@ func (idx referenceIndex) resolve(sourcePath, raw string) *ent.Note {
 	return idx.titles[folded]
 }
 
+func (idx referenceIndex) resolve(source *ent.Note, raw string, kind model.NodeKind) *ent.Note {
+	target := idx.lookup(source.RelPath, raw)
+	if target != nil && kind != "" && target.Kind != kind {
+		return nil
+	}
+	return target
+}
+
+func addScopedRuleEdges(notes []*ent.Note, idx referenceIndex, govern func(subject, rule *ent.Note)) {
+	ownerOf := func(n *ent.Note, ref *string, kind model.NodeKind) *ent.Note {
+		if ref == nil {
+			return nil
+		}
+		return idx.resolve(n, *ref, kind)
+	}
+	var global []*ent.Note
+	byOwner := make(map[*ent.Note][]*ent.Note)
+	// A project name can group documents even before the project note exists.
+	byProjectName := make(map[string][]*ent.Note)
+	for _, rule := range notes {
+		if rule.Kind != model.NodeKindRule || rule.RuleScope == nil {
+			continue
+		}
+		var owner *ent.Note
+		switch *rule.RuleScope {
+		case model.RuleScopeGlobal:
+			global = append(global, rule)
+		case model.RuleScopeProject:
+			owner = ownerOf(rule, rule.Project, model.NodeKindProject)
+			if owner == nil && rule.Project != nil {
+				byProjectName[*rule.Project] = append(byProjectName[*rule.Project], rule)
+			}
+		case model.RuleScopeSprint:
+			owner = ownerOf(rule, rule.Sprint, model.NodeKindSprint)
+		case model.RuleScopeTask:
+			owner = ownerOf(rule, rule.Task, model.NodeKindTask)
+		}
+		if owner != nil {
+			byOwner[owner] = append(byOwner[owner], rule)
+		}
+	}
+	for _, n := range notes {
+		switch n.Kind {
+		case model.NodeKindProject, model.NodeKindKanban, model.NodeKindSprint, model.NodeKindTask, model.NodeKindApproval:
+		default:
+			continue
+		}
+		apply := func(rules []*ent.Note) {
+			for _, rule := range rules {
+				govern(n, rule)
+			}
+		}
+		apply(global)
+		apply(byOwner[n])
+		if n.Project != nil {
+			if project := ownerOf(n, n.Project, model.NodeKindProject); project != nil {
+				apply(byOwner[project])
+			} else {
+				apply(byProjectName[*n.Project])
+			}
+		}
+		if n.Kind == model.NodeKindTask || n.Kind == model.NodeKindApproval {
+			apply(byOwner[ownerOf(n, n.Sprint, model.NodeKindSprint)])
+		}
+		if n.Kind == model.NodeKindApproval {
+			if task := ownerOf(n, n.Task, model.NodeKindTask); task != nil {
+				apply(byOwner[task])
+				apply(byOwner[ownerOf(task, task.Sprint, model.NodeKindSprint)])
+			}
+		}
+	}
+}
+
 // rebuildEdges runs after the caller clears the old edges in the same transaction.
 func rebuildEdges(ctx context.Context, tx *ent.Tx, report *model.SyncReport) error {
 	notes, err := tx.Note.Query().Order(note.ByRelPath()).Select(
 		note.FieldID, note.FieldRelPath, note.FieldNoteID, note.FieldTitle, note.FieldKind,
-		note.FieldProject, note.FieldSprint, note.FieldTask, note.FieldRelated,
+		note.FieldProject, note.FieldKanban, note.FieldSprint, note.FieldTask, note.FieldRelated,
+		note.FieldRuleScope, note.FieldRuleRefs,
 		note.FieldDependsOn, note.FieldEvidenceRefs, note.FieldLinks,
 	).All(ctx)
 	if err != nil {
@@ -500,17 +578,18 @@ func rebuildEdges(ctx context.Context, tx *ent.Tx, report *model.SyncReport) err
 	}
 	idx := newReferenceIndex(notes)
 	type edgeKey struct {
-		relation string
+		relation model.RelationKind
 		from, to int
 		label    string
+		linkKind model.LinkKind
 	}
 	seen := make(map[edgeKey]bool)
 	var writes []*ent.RelationEdgeCreate
-	add := func(relation string, from, to *ent.Note, label, linkKind string) {
+	add := func(relation model.RelationKind, from, to *ent.Note, label string, linkKind model.LinkKind) {
 		if from == nil || to == nil {
 			return
 		}
-		k := edgeKey{relation: relation, from: from.ID, to: to.ID, label: label}
+		k := edgeKey{relation: relation, from: from.ID, to: to.ID, label: label, linkKind: linkKind}
 		if seen[k] {
 			return
 		}
@@ -524,53 +603,58 @@ func rebuildEdges(ctx context.Context, tx *ent.Tx, report *model.SyncReport) err
 
 	unresolved := 0
 	for _, n := range notes {
-		resolve := func(raw, expectedKind string) *ent.Note {
-			target := idx.resolve(n.RelPath, raw)
-			if target == nil || expectedKind != "" && target.Kind != expectedKind {
+		resolve := func(raw string, expectedKind model.NodeKind) *ent.Note {
+			target := idx.resolve(n, raw, expectedKind)
+			if target == nil {
 				unresolved++
-				return nil
 			}
 			return target
 		}
 		for _, link := range n.Links {
-			add("links_to", n, resolve(link.Target, ""), link.Display, string(link.Kind))
+			add(model.RelationLinksTo, n, resolve(link.Target, ""), link.Display, link.Kind)
 		}
 		for _, ref := range n.Related {
-			add("links_to", n, resolve(ref, ""), ref, "related")
+			add(model.RelationLinksTo, n, resolve(ref, ""), ref, model.LinkKindRelated)
 		}
-		if (n.Kind == "sprint" || n.Kind == "task") && n.Project != nil {
-			add("belongs_to", n, resolve(*n.Project, "project"), "", "")
+		for _, ref := range n.RuleRefs {
+			add(model.RelationGovernedBy, n, resolve(ref, model.NodeKindRule), "", "")
 		}
-		if n.Kind == "task" {
-			if n.Sprint != nil {
-				add("belongs_to", n, resolve(*n.Sprint, "sprint"), "", "")
+		belongsTo := func(ref *string, kind model.NodeKind) *ent.Note {
+			if ref == nil {
+				return nil
 			}
+			parent := resolve(*ref, kind)
+			add(model.RelationBelongsTo, n, parent, "", "")
+			return parent
+		}
+		switch n.Kind {
+		case model.NodeKindTask:
+			belongsTo(n.Sprint, model.NodeKindSprint)
 			for _, ref := range n.DependsOn {
-				add("depends_on", n, resolve(ref, "task"), "", "")
+				add(model.RelationDependsOn, n, resolve(ref, model.NodeKindTask), "", "")
 			}
+			fallthrough
+		case model.NodeKindSprint:
+			belongsTo(n.Kanban, model.NodeKindKanban)
+			fallthrough
+		case model.NodeKindKanban:
+			belongsTo(n.Project, model.NodeKindProject)
+		case model.NodeKindEvidence:
+			add(model.RelationEvidencedBy, belongsTo(n.Task, model.NodeKindTask), n, "", "")
+		case model.NodeKindHandoff:
+			add(model.RelationHandedOffBy, belongsTo(n.Task, model.NodeKindTask), n, "", "")
+		case model.NodeKindApproval:
+			add(model.RelationReviewedBy, belongsTo(n.Task, model.NodeKindTask), n, "", "")
 		}
-		if n.Kind == "task" || n.Kind == "approval" {
+		if n.Kind == model.NodeKindTask || n.Kind == model.NodeKindApproval {
 			for _, ref := range n.EvidenceRefs {
-				add("evidenced_by", n, resolve(ref, "evidence"), "", "")
+				add(model.RelationEvidencedBy, n, resolve(ref, model.NodeKindEvidence), "", "")
 			}
-		}
-		if n.Task != nil {
-			var relation string
-			switch n.Kind {
-			case "evidence":
-				relation = "evidenced_by"
-			case "handoff":
-				relation = "handed_off_by"
-			case "approval":
-				relation = "reviewed_by"
-			default:
-				continue
-			}
-			parent := resolve(*n.Task, "task")
-			add("belongs_to", n, parent, "", "")
-			add(relation, parent, n, "", "")
 		}
 	}
+	addScopedRuleEdges(notes, idx, func(subject, rule *ent.Note) {
+		add(model.RelationGovernedBy, subject, rule, "", "")
+	})
 	// Each edge binds up to five values. Keep bulk inserts below SQLite's variable limit.
 	for batch := range slices.Chunk(writes, 150) {
 		if err := tx.RelationEdge.CreateBulk(batch...).Exec(ctx); err != nil {
@@ -675,7 +759,7 @@ func (s *Store) GraphNeighbors(ctx context.Context, identifier string, depth int
 		return strings.Compare(a.RelPath, b.RelPath)
 	})
 	slices.SortFunc(graph.Edges, func(a, b model.GraphEdgeView) int {
-		if order := cmp.Or(strings.Compare(a.Relation, b.Relation),
+		if order := cmp.Or(cmp.Compare(a.Relation, b.Relation),
 			strings.Compare(a.FromKey, b.FromKey), strings.Compare(a.ToKey, b.ToKey)); order != 0 {
 			return order
 		}

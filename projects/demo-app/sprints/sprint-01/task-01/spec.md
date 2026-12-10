@@ -4,6 +4,7 @@ id: DEMO-01
 title: 建立增量索引与任务交接
 status: pending_approval
 project: demo-app
+kanban: KANBAN-DEMO
 sprint: SPRINT-01
 assignee: codex
 tags: [indexing, mcp, demo]

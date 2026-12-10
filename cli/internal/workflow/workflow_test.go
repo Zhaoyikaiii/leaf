@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"theforest/cli/internal/config"
 	"theforest/cli/internal/model"
@@ -28,11 +30,17 @@ func newVault(t *testing.T, demo, onDisk bool) testVault {
 	v := testVault{root: t.TempDir(), cfg: config.Default()}
 	if demo {
 		repo := filepath.Join("..", "..", "..")
-		for _, group := range []string{"projects", "knowledge"} {
+		schema := v.cfg.Schema
+		for _, group := range []string{schema.DefaultProjectDir, schema.DefaultKnowledgeDir, schema.DefaultRuleDir} {
 			if err := os.CopyFS(filepath.Join(v.root, group), os.DirFS(filepath.Join(repo, group))); err != nil {
 				t.Fatal(err)
 			}
 		}
+		board, err := os.ReadFile(filepath.Join(repo, schema.DefaultKanbanPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.write(t, schema.DefaultKanbanPath, string(board))
 	}
 	var err error
 	if onDisk {
@@ -81,8 +89,11 @@ func (v testVault) indexed(t *testing.T, id string) *model.NoteDetail {
 func TestBuildTaskContext(t *testing.T) {
 	v := newVault(t, true, false)
 	v.sync(t)
-	for _, tc := range []struct{ id, kind string }{
-		{"DEMO-01", "task"}, {"SPRINT-01", "sprint"},
+	for _, tc := range []struct {
+		id   string
+		kind model.NodeKind
+	}{
+		{"DEMO-01", model.NodeKindTask}, {"SPRINT-01", model.NodeKindSprint}, {"KANBAN-DEMO", model.NodeKindKanban},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			b, err := workflow.BuildTaskContext(t.Context(), v.st, tc.id)
@@ -96,15 +107,29 @@ func TestBuildTaskContext(t *testing.T) {
 			if b.Project == nil || b.Project.NoteID != "demo-app" {
 				t.Errorf("project = %+v", b.Project)
 			}
-			if tc.kind == "sprint" {
-				var ids []string
-				for _, n := range b.TasksInSprint {
-					ids = append(ids, n.NoteID)
+			if !slices.ContainsFunc(b.Rules, func(n model.NoteSummary) bool {
+				return n.Kind == model.NodeKindRule && n.NoteID == "RULE-EVIDENCE"
+			}) {
+				t.Errorf("missing RULE-EVIDENCE in rules: %+v", b.Rules)
+			}
+			categorized := append(slices.Clone(b.Rules), b.SprintsInKanban...)
+			if b.Kanban != nil {
+				categorized = append(categorized, *b.Kanban)
+			}
+			for _, n := range categorized {
+				if slices.ContainsFunc(b.RelatedNotes, func(r model.NoteSummary) bool { return r.RecordKey == n.RecordKey }) {
+					t.Errorf("%s appears both in its context category and in RelatedNotes", n.NoteID)
 				}
-				slices.Sort(ids)
-				if !slices.Equal(ids, []string{"DEMO-01", "DEMO-02"}) {
-					t.Errorf("sprint tasks = %v", ids)
-				}
+			}
+			if tc.kind == model.NodeKindKanban {
+				requireNoteIDs(t, b.SprintsInKanban, "SPRINT-01")
+				return
+			}
+			if b.Kanban == nil || b.Kanban.NoteID != "KANBAN-DEMO" {
+				t.Errorf("kanban = %+v", b.Kanban)
+			}
+			if tc.kind == model.NodeKindSprint {
+				requireNoteIDs(t, b.TasksInSprint, "DEMO-01", "DEMO-02")
 				return
 			}
 			if b.Sprint == nil || b.Sprint.NoteID != "SPRINT-01" {
@@ -136,6 +161,19 @@ func TestBuildTaskContext(t *testing.T) {
 	}
 }
 
+func requireNoteIDs(t *testing.T, notes []model.NoteSummary, want ...string) {
+	t.Helper()
+	var got []string
+	for _, n := range notes {
+		got = append(got, n.NoteID)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("note IDs = %v, want %v", got, want)
+	}
+}
+
 func TestLatestHandoffSortsByInstantThenPath(t *testing.T) {
 	v := newVault(t, true, false)
 	for _, tc := range []struct{ path, created, wantPath string }{
@@ -145,7 +183,9 @@ func TestLatestHandoffSortsByInstantThenPath(t *testing.T) {
 		{"c.md", "2027-01-02", "c.md"},
 		{"d.md", "undated", "c.md"},
 	} {
-		raw := fmt.Sprintf("---\nkind: handoff\nid: HO-%s\ntask: DEMO-02\ncreated_at: %q\n---\n# Handoff %s", tc.path, tc.created, tc.path)
+		keys := v.cfg.Schema.Frontmatter
+		raw := fmt.Sprintf("---\n%s: %s\n%s: HO-%s\n%s: DEMO-02\n---\n# Handoff %s\n\n## 交接时间 · %s\n",
+			keys.KindKey, model.NodeKindHandoff, keys.IDKey, tc.path, keys.TaskKey, tc.path, tc.created)
 		v.write(t, tc.path, raw)
 		v.sync(t)
 		b, err := workflow.BuildTaskContext(t.Context(), v.st, "DEMO-02")
@@ -163,8 +203,8 @@ func TestReadNoteContent(t *testing.T) {
 	v := newVault(t, false, false)
 	const rel = "nested/guide.md"
 	const section = "## Scope\r\nline one\r\n### Detail\r\nmore\r\n"
-	const raw = "---\r\nid: GUIDE\r\n---\r\n# Guide\r\n" + section + "## Finish\r\nlast line"
-	v.write(t, rel, "---\nid: GUIDE\n---\n# Guide\nIndexed copy")
+	raw := fmt.Sprintf("---\r\n%s: GUIDE\r\n---\r\n# Guide\r\n", v.cfg.Schema.Frontmatter.IDKey) + section + "## Finish\r\nlast line"
+	v.write(t, rel, fmt.Sprintf("---\n%s: GUIDE\n---\n# Guide\nIndexed copy", v.cfg.Schema.Frontmatter.IDKey))
 	v.sync(t)
 	v.write(t, rel, raw)
 	for _, tc := range []struct {
@@ -274,10 +314,10 @@ func TestApprovalRequiresEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.requireEdge(t, a.NoteID, "evidenced_by", "EV-DEMO-01-01")
+	v.requireEdge(t, a.NoteID, model.RelationEvidencedBy, "EV-DEMO-01-01")
 }
 
-func (v testVault) requireEdge(t *testing.T, from, relation, to string) {
+func (v testVault) requireEdge(t *testing.T, from string, relation model.RelationKind, to string) {
 	t.Helper()
 	g, err := v.st.GraphNeighbors(t.Context(), from, 1)
 	if err != nil {
@@ -290,7 +330,7 @@ func (v testVault) requireEdge(t *testing.T, from, relation, to string) {
 	}
 }
 
-func (v testVault) requireChild(t *testing.T, result workflow.MutationResult, task *model.NoteDetail, kind, relation string) model.ParsedNote {
+func (v testVault) requireChild(t *testing.T, result workflow.MutationResult, task *model.NoteDetail, kind model.NodeKind, relation model.RelationKind) model.ParsedNote {
 	t.Helper()
 	if result.Kind != kind || result.NoteID == "" || result.Sync.TotalNotes == 0 || result.Sync.FullRebuild ||
 		filepath.Dir(result.RelPath) != filepath.Dir(task.RelPath) {
@@ -304,16 +344,71 @@ func (v testVault) requireChild(t *testing.T, result workflow.MutationResult, ta
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Kind != kind || n.NoteID != result.NoteID || n.Task == nil || *n.Task != task.NoteID {
+	keys := v.cfg.Schema.Frontmatter
+	if n.Kind != kind || n.NoteID != result.NoteID || n.Task == nil || *n.Task != task.NoteID ||
+		n.Frontmatter[keys.TitleKey] != n.Title || !slices.Equal(n.Tags, []string{string(kind)}) {
 		t.Errorf("incorrect %s frontmatter: %v", kind, n.Frontmatter)
+	}
+	allowed := map[string]bool{}
+	for _, key := range reflect.ValueOf(keys).Fields() {
+		allowed[key.String()] = true
+	}
+	for key := range n.Frontmatter {
+		if !allowed[key] {
+			t.Errorf("%s wrote unmapped frontmatter key %q", result.RelPath, key)
+		}
 	}
 	indexed := v.indexed(t, result.NoteID)
 	if indexed.RelPath != result.RelPath || indexed.Content != string(data) {
 		t.Errorf("index and disk differ for %s", result.NoteID)
 	}
 	v.requireEdge(t, task.NoteID, relation, n.NoteID)
-	v.requireEdge(t, n.NoteID, "belongs_to", task.NoteID)
+	v.requireEdge(t, n.NoteID, model.RelationBelongsTo, task.NoteID)
 	return n
+}
+
+var timestampPattern = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})`)
+
+func requireDatedBody(t *testing.T, raw string, values ...string) {
+	t.Helper()
+	_, body, ok := strings.Cut(strings.ReplaceAll(raw, "\r\n", "\n"), "\n---\n")
+	if !ok {
+		t.Fatalf("missing closing frontmatter fence in:\n%s", raw)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, timestampPattern.FindString(body)); err != nil {
+		t.Errorf("missing a valid timestamp in Markdown body:\n%s", body)
+	}
+	for _, value := range values {
+		if !strings.Contains(body, value) {
+			t.Errorf("missing %q in Markdown body:\n%s", value, body)
+		}
+	}
+}
+
+func (v testVault) requireSectionLinks(t *testing.T, rel, raw, heading string, targets ...string) {
+	t.Helper()
+	section, found, err := parser.ExtractSection(raw, heading)
+	if err != nil || !found {
+		t.Fatalf("section %q in %s: found=%v, err=%v", heading, rel, found, err)
+	}
+	parsed, err := parser.ParseMarkdown(rel, section, v.cfg.Schema.Frontmatter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths, want []string
+	for _, link := range parsed.Links {
+		if link.Kind == model.LinkKindMarkdown {
+			paths = append(paths, link.Target)
+		}
+	}
+	for _, target := range targets {
+		want = append(want, v.indexed(t, target).RelPath)
+	}
+	slices.Sort(paths)
+	slices.Sort(want)
+	if !slices.Equal(paths, want) {
+		t.Errorf("%s section %q links to %v, want %v", rel, heading, paths, want)
+	}
 }
 
 func TestWorkflowLifecycle(t *testing.T) {
@@ -324,14 +419,33 @@ func TestWorkflowLifecycle(t *testing.T) {
 			demo := tc.taskID == "DEMO-02"
 			v := newVault(t, demo, true)
 			evID, hoID := "", ""
+			rules := []string{"RULE-EVIDENCE"}
 			if !demo {
 				evID, hoID = "PROOF-01", "HANDOFF-01"
 				v.cfg.Schema.Frontmatter = model.FrontmatterKeys{
-					KindKey: "type", IDKey: "uid", StatusKey: "stage", ProjectKey: "initiative",
-					SprintKey: "iteration", TaskKey: "work_item", TagsKey: "labels", OwnerKey: "creator",
-					AssigneeKey: "handler", EvidenceKey: "proof", DependsOnKey: "prerequisites", RelatedKey: "references",
+					KindKey: "type", IDKey: "uid", TitleKey: "caption", StatusKey: "stage", ProjectKey: "initiative",
+					KanbanKey: "board", SprintKey: "iteration", TaskKey: "work_item", RulesKey: "policy", ScopeKey: "reach",
+					TagsKey: "labels", OwnerKey: "creator", AssigneeKey: "handler", DecisionKey: "verdict",
+					FromAgentKey: "sender", ToAgentKey: "recipient", NextFilesKey: "read_first",
+					EvidenceKey: "proof", DependsOnKey: "prerequisites", RelatedKey: "references",
 				}
-				v.write(t, "custom/foo/bar/my-task.md", "---\r\ntype: task\r\nuid: CUSTOM-42\r\nstage: todo\r\nextra: preserve\r\n---\r\n# A custom task  \r\n\r\nKeep this paragraph.")
+				v.cfg.Kanban = model.KanbanConfig{
+					DefaultLane: "Develop", ApprovalRequestState: "awaiting_signoff", ApprovedTaskStatus: "shipped", RejectedTaskStatus: "revise",
+					Lanes: []model.KanbanLaneConfig{
+						{Name: "Develop", Status: "revise"}, {Name: "Review", Status: "awaiting_signoff"}, {Name: "Complete", Status: "shipped", Done: true},
+					},
+				}
+				if err := config.Validate(v.cfg); err != nil {
+					t.Fatal(err)
+				}
+				rules = []string{"RULE-EXPLICIT", "RULE-GLOBAL"}
+				keys := v.cfg.Schema.Frontmatter
+				v.write(t, "policies/local.md", fmt.Sprintf("---\n%s: %s\n%s: RULE-EXPLICIT\n---\n# Review tests",
+					keys.KindKey, model.NodeKindRule, keys.IDKey))
+				v.write(t, "policies/global.md", fmt.Sprintf("---\n%s: %s\n%s: RULE-GLOBAL\n%s: %s\n---\n# Record verification",
+					keys.KindKey, model.NodeKindRule, keys.IDKey, keys.ScopeKey, model.RuleScopeGlobal))
+				v.write(t, "custom/foo/bar/my-task.md", fmt.Sprintf("---\r\n%s: %s\r\n%s: CUSTOM-42\r\n%s: %s\r\n%s: [RULE-EXPLICIT]\r\nextra: preserve\r\n---\r\n# A custom task  \r\n\r\nKeep this paragraph.",
+					keys.KindKey, model.NodeKindTask, keys.IDKey, keys.StatusKey, v.cfg.Kanban.RejectedTaskStatus, keys.RulesKey))
 			}
 			v.sync(t)
 			ctx := t.Context()
@@ -344,16 +458,14 @@ func TestWorkflowLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e := v.requireChild(t, ev, task, "evidence", "evidenced_by")
+			e := v.requireChild(t, ev, task, model.NodeKindEvidence, model.RelationEvidencedBy)
 			if demo {
 				evID, hoID = "EV-DEMO-02-01", "HO-DEMO-02-01"
 			}
-			if e.NoteID != evID || e.Title != "Index verification" || e.Frontmatter["producer"] != "tester" ||
-				e.Frontmatter["command"] != "go test ./..." || e.Frontmatter["result"] != "passed" ||
-				!strings.Contains(e.Content, "Verified index counts") || !strings.Contains(e.Content, "PASS package workflow") ||
-				!strings.Contains(e.Content, task.RelPath) {
+			if e.NoteID != evID || e.Title != "Index verification" {
 				t.Errorf("incorrect evidence Markdown:\n%s", e.Content)
 			}
+			requireDatedBody(t, e.Content, "tester", "go test ./...", "passed", "Verified index counts", "PASS package workflow", task.RelPath)
 			handoff := workflow.CreateHandoffInput{
 				TaskID: task.NoteID, Title: "Review the index", FromAgent: "tester", ToAgent: "lead",
 				Completed: []string{"Checked row counts"}, Blockers: []string{"Waiting for review"}, NextSteps: []string{"Inspect the output"},
@@ -366,14 +478,14 @@ func TestWorkflowLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h := v.requireChild(t, ho, task, "handoff", "handed_off_by")
-			v.requireEdge(t, ho.NoteID, "links_to", ev.NoteID)
+			h := v.requireChild(t, ho, task, model.NodeKindHandoff, model.RelationHandedOffBy)
+			v.requireEdge(t, ho.NoteID, model.RelationLinksTo, ev.NoteID)
 			if h.NoteID != hoID || h.FromAgent == nil || *h.FromAgent != "tester" ||
 				h.ToAgent == nil || *h.ToAgent != "lead" || !slices.Equal(h.EvidenceRefs, []string{ev.NoteID}) ||
-				!slices.Equal(h.NextFiles, []string{ev.RelPath}) || !strings.Contains(h.Content, "Checked row counts") ||
-				!strings.Contains(h.Content, "Waiting for review") || !strings.Contains(h.Content, "Inspect the output") {
+				!slices.Equal(h.NextFiles, []string{ev.RelPath}) {
 				t.Errorf("incorrect handoff Markdown:\n%s", h.Content)
 			}
+			requireDatedBody(t, h.Content, "Checked row counts", "Waiting for review", "Inspect the output")
 			ap, err := workflow.RequestApproval(ctx, v.root, v.cfg, v.st, workflow.RequestApprovalInput{
 				TaskID: task.NoteID, Reviewer: "maintainer", Summary: "Review index verification",
 				Checklist: []string{"Confirm row counts"},
@@ -381,7 +493,7 @@ func TestWorkflowLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a := v.requireChild(t, ap, task, "approval", "reviewed_by")
+			a := v.requireChild(t, ap, task, model.NodeKindApproval, model.RelationReviewedBy)
 			for _, child := range []struct{ rel, filename string }{
 				{ev.RelPath, "evidence-01.md"}, {ho.RelPath, "handoff-01.md"}, {ap.RelPath, "approval.md"},
 			} {
@@ -389,41 +501,69 @@ func TestWorkflowLifecycle(t *testing.T) {
 					t.Errorf("expected sibling filename %q, got %q", child.filename, child.rel)
 				}
 			}
-			v.requireEdge(t, ap.NoteID, "links_to", task.NoteID)
-			v.requireEdge(t, ap.NoteID, "links_to", ev.NoteID)
-			if ap.NoteID != "APR-"+tc.taskID || a.Decision == nil || *a.Decision != "pending" || a.Frontmatter["reviewer"] != "maintainer" ||
-				!slices.Equal(a.EvidenceRefs, []string{ev.NoteID}) || !strings.Contains(a.Content, "Review index verification") ||
-				!strings.Contains(a.Content, "Confirm row counts") {
+			v.requireEdge(t, ap.NoteID, model.RelationLinksTo, task.NoteID)
+			v.requireEdge(t, ap.NoteID, model.RelationLinksTo, ev.NoteID)
+			v.requireSectionLinks(t, ap.RelPath, a.Content, "关联证据", ev.NoteID)
+			v.requireSectionLinks(t, ap.RelPath, a.Content, "关联规则", rules...)
+			for _, id := range rules {
+				v.requireEdge(t, ap.NoteID, model.RelationLinksTo, id)
+				v.requireEdge(t, ap.NoteID, model.RelationGovernedBy, id)
+			}
+			gotRules := slices.Clone(a.RuleRefs)
+			slices.Sort(gotRules)
+			if !slices.Equal(gotRules, rules) {
+				t.Errorf("approval rule references = %v, want %v", a.RuleRefs, rules)
+			}
+			if ap.NoteID != "APR-"+tc.taskID || a.Decision == nil || *a.Decision != model.ApprovalPending ||
+				!slices.Equal(a.EvidenceRefs, []string{ev.NoteID}) {
 				t.Errorf("incorrect approval Markdown:\n%s", a.Content)
 			}
-			v.requireEdge(t, ap.NoteID, "evidenced_by", ev.NoteID)
+			requireDatedBody(t, a.Content, "maintainer", "Review index verification", "Confirm row counts")
+			v.requireEdge(t, ap.NoteID, model.RelationEvidencedBy, ev.NoteID)
 			pending := v.indexed(t, task.NoteID)
-			if pending.Status == nil || *pending.Status != "pending_approval" {
-				t.Errorf("approval request did not put task into pending_approval: %+v", pending.Status)
+			if pending.Status == nil || *pending.Status != v.cfg.Kanban.ApprovalRequestState {
+				t.Errorf("approval request did not put task into %q: %+v", v.cfg.Kanban.ApprovalRequestState, pending.Status)
+			}
+			bundle, err := workflow.BuildTaskContext(ctx, v.st, task.NoteID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{ev.RelPath, ap.RelPath, task.RelPath}; !slices.Equal(bundle.SuggestedNextFiles, want) {
+				t.Errorf("suggested files = %v, want %v", bundle.SuggestedNextFiles, want)
 			}
 			d, err := workflow.SetApprovalDecision(ctx, v.root, v.cfg, v.st, workflow.ApprovalDecisionInput{
-				TaskOrApprovalID: ap.NoteID, Decision: "approved", Reviewer: "maintainer", Comment: "Counts confirmed", UpdateTaskStatus: true,
+				TaskOrApprovalID: ap.NoteID, Decision: "  APPROVED ", Reviewer: "audit lead", Comment: "Counts confirmed", UpdateTaskStatus: true,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			a = v.requireChild(t, d, task, "approval", "reviewed_by")
-			if d.RelPath != ap.RelPath || d.NoteID != ap.NoteID || a.Decision == nil || *a.Decision != "approved" ||
-				!strings.Contains(a.Content, "Counts confirmed") || !slices.Equal(a.EvidenceRefs, []string{ev.NoteID}) {
+			a = v.requireChild(t, d, task, model.NodeKindApproval, model.RelationReviewedBy)
+			if d.RelPath != ap.RelPath || d.NoteID != ap.NoteID || a.Decision == nil || *a.Decision != model.ApprovalApproved ||
+				!slices.Equal(a.EvidenceRefs, []string{ev.NoteID}) {
 				t.Errorf("incorrect approval decision:\n%s", a.Content)
 			}
-			v.requireEdge(t, ap.NoteID, "evidenced_by", ev.NoteID)
+			requireDatedBody(t, a.Content, "audit lead", "Counts confirmed")
+			v.requireEdge(t, ap.NoteID, model.RelationEvidencedBy, ev.NoteID)
 			final := v.indexed(t, task.NoteID)
 			raw, err := os.ReadFile(filepath.Join(v.root, task.RelPath))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if final.Status == nil || *final.Status != "done" || final.Content != string(raw) {
-				t.Errorf("expected done in the task file and index:\n%s", raw)
+			if final.Status == nil || *final.Status != v.cfg.Kanban.ApprovedTaskStatus || final.Content != string(raw) {
+				t.Errorf("expected %q in the task file and index:\n%s", v.cfg.Kanban.ApprovedTaskStatus, raw)
 			}
-			if !demo && (final.Frontmatter["stage"] != "done" || final.Frontmatter["extra"] != "preserve" ||
+			if !demo && (final.Frontmatter[v.cfg.Schema.Frontmatter.StatusKey] != v.cfg.Kanban.ApprovedTaskStatus || final.Frontmatter["extra"] != "preserve" ||
 				!strings.HasSuffix(final.Content, "# A custom task  \r\n\r\nKeep this paragraph.")) {
 				t.Errorf("custom task fields or body lost:\n%s", raw)
+			}
+			_, err = workflow.SetApprovalDecision(ctx, v.root, v.cfg, v.st, workflow.ApprovalDecisionInput{
+				TaskOrApprovalID: task.RelPath, Decision: string(model.ApprovalChangesRequested), UpdateTaskStatus: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status := v.indexed(t, task.NoteID).Status; status == nil || *status != v.cfg.Kanban.RejectedTaskStatus {
+				t.Errorf("expected %q after changes were requested, got %v", v.cfg.Kanban.RejectedTaskStatus, status)
 			}
 		})
 	}
@@ -434,7 +574,7 @@ func TestSyncFailureRestoresMarkdownAndIndex(t *testing.T) {
 	v.sync(t)
 	// It sorts after the modified demo files, so their pending index writes
 	// have to roll back when parsing this unrelated document fails.
-	v.write(t, "zzz-malformed.md", "---\ntitle: [unterminated\n---\n")
+	v.write(t, "zzz-malformed.md", fmt.Sprintf("---\n%s: [unterminated\n---\n", v.cfg.Schema.Frontmatter.TitleKey))
 	before := v.snapshot(t)
 	for _, tc := range []struct {
 		name string
@@ -448,7 +588,7 @@ func TestSyncFailureRestoresMarkdownAndIndex(t *testing.T) {
 		}},
 		{"existing approval and task", func() error {
 			_, err := workflow.SetApprovalDecision(t.Context(), v.root, v.cfg, v.st, workflow.ApprovalDecisionInput{
-				TaskOrApprovalID: "DEMO-01", Decision: "approved", Reviewer: "maintainer", Comment: "Checked tests", UpdateTaskStatus: true,
+				TaskOrApprovalID: "DEMO-01", Decision: string(model.ApprovalApproved), Reviewer: "maintainer", Comment: "Checked tests", UpdateTaskStatus: true,
 			})
 			return err
 		}},
@@ -469,12 +609,18 @@ func TestSyncFailureRestoresMarkdownAndIndex(t *testing.T) {
 	}
 }
 
-func TestEvidenceLinksWithDuplicateIDs(t *testing.T) {
+func TestEvidenceAndRuleLinksWithDuplicateIDs(t *testing.T) {
 	v := newVault(t, false, false)
 	const proof = "results/check (final) #1%.md"
-	v.write(t, "work/t.md", "---\nkind: task\nid: T\nevidence: ['"+proof+"']\n---\n# Task\n\n[Background](../other.md)\n")
+	const governing = "policies/review (final) #1%.md"
+	keys := v.cfg.Schema.Frontmatter
+	v.write(t, "work/t.md", fmt.Sprintf("---\n%s: %s\n%s: T\n%s: [%q]\n%s: [%q]\n---\n# Task\n\n[Background](../other.md)\n",
+		keys.KindKey, model.NodeKindTask, keys.IDKey, keys.EvidenceKey, proof, keys.RulesKey, governing))
 	for _, rel := range []string{proof, "other.md"} {
-		v.write(t, rel, "---\nkind: evidence\nid: SHARED\n---\n# Evidence\n")
+		v.write(t, rel, fmt.Sprintf("---\n%s: %s\n%s: SHARED\n---\n# Evidence\n", keys.KindKey, model.NodeKindEvidence, keys.IDKey))
+	}
+	for _, rel := range []string{governing, "archive/other-rule.md"} {
+		v.write(t, rel, fmt.Sprintf("---\n%s: %s\n%s: RULE-SHARED\n---\n# Review requirements\n", keys.KindKey, model.NodeKindRule, keys.IDKey))
 	}
 	v.sync(t)
 	ctx := t.Context()
@@ -484,6 +630,9 @@ func TestEvidenceLinksWithDuplicateIDs(t *testing.T) {
 	}
 	if len(b.Evidence) != 1 || b.Evidence[0].RelPath != proof || len(b.RelatedNotes) != 1 || b.RelatedNotes[0].RelPath != "other.md" {
 		t.Fatalf("evidence = %+v, related = %+v", b.Evidence, b.RelatedNotes)
+	}
+	if len(b.Rules) != 1 || b.Rules[0].RelPath != governing {
+		t.Fatalf("unexpected governing rules: %+v", b.Rules)
 	}
 	before := v.snapshot(t)
 	if _, err := workflow.CreateHandoff(ctx, v.root, v.cfg, v.st, workflow.CreateHandoffInput{
@@ -500,6 +649,12 @@ func TestEvidenceLinksWithDuplicateIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	approval := v.indexed(t, a.RelPath)
+	if !slices.Equal(approval.RuleRefs, []string{governing}) {
+		t.Errorf("expected unambiguous rule reference %q, got %v", governing, approval.RuleRefs)
+	}
+	v.requireSectionLinks(t, a.RelPath, approval.Content, "关联规则", governing)
+	v.requireSectionLinks(t, a.RelPath, approval.Content, "关联证据", proof)
 	for _, result := range []workflow.MutationResult{h, a} {
 		n := v.indexed(t, result.RelPath)
 		if !slices.Equal(n.EvidenceRefs, []string{proof}) || !strings.Contains(n.Content, "../results/") {
@@ -509,8 +664,21 @@ func TestEvidenceLinksWithDuplicateIDs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if result.Kind == model.NodeKindApproval {
+			for _, relation := range []model.RelationKind{model.RelationLinksTo, model.RelationGovernedBy} {
+				var ruleKeys []string
+				for _, edge := range g.Edges {
+					if edge.FromKey == n.RecordKey && edge.ToID == "RULE-SHARED" && edge.Relation == relation {
+						ruleKeys = append(ruleKeys, edge.ToKey)
+					}
+				}
+				if !slices.Equal(ruleKeys, []string{parser.RecordKey(governing)}) {
+					t.Errorf("%s rule endpoints = %v, want only %s", relation, ruleKeys, governing)
+				}
+			}
+		}
 		if !slices.ContainsFunc(g.Edges, func(e model.GraphEdgeView) bool {
-			return e.Relation == "links_to" && e.FromKey == n.RecordKey && e.ToKey == parser.RecordKey(proof)
+			return e.Relation == model.RelationLinksTo && e.FromKey == n.RecordKey && e.ToKey == parser.RecordKey(proof)
 		}) {
 			t.Errorf("Markdown link in %s failed to resolve to %s", result.RelPath, proof)
 		}
@@ -523,7 +691,7 @@ func TestApprovalReviewHistory(t *testing.T) {
 	ctx := t.Context()
 	task := v.indexed(t, "DEMO-01")
 	a, err := workflow.SetApprovalDecision(ctx, v.root, v.cfg, v.st, workflow.ApprovalDecisionInput{
-		TaskOrApprovalID: task.NoteID, Decision: "approved", Reviewer: "first reviewer", Comment: "Initial review",
+		TaskOrApprovalID: task.NoteID, Decision: string(model.ApprovalApproved), Reviewer: "first reviewer", Comment: "Initial review",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -538,29 +706,37 @@ func TestApprovalReviewHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	resubmitted := v.indexed(t, request.RelPath)
-	if request.RelPath != a.RelPath || resubmitted.Decision == nil || *resubmitted.Decision != "pending" ||
+	if request.RelPath != a.RelPath || resubmitted.Decision == nil || *resubmitted.Decision != model.ApprovalPending ||
 		!strings.Contains(resubmitted.Content, "Initial review") || !strings.Contains(resubmitted.Content, "Updated verification") {
 		t.Fatalf("incorrect re-submission:\n%s", resubmitted.Content)
 	}
+	v.requireEdge(t, request.NoteID, model.RelationLinksTo, "RULE-EVIDENCE")
+	if !slices.Contains(resubmitted.RuleRefs, "RULE-EVIDENCE") {
+		t.Errorf("re-submitted approval does not reference the governing rule: %v", resubmitted.RuleRefs)
+	}
 	decision := workflow.ApprovalDecisionInput{
-		TaskOrApprovalID: a.RelPath, Decision: "changes_requested", Reviewer: "second reviewer",
+		TaskOrApprovalID: a.RelPath, Decision: string(model.ApprovalChangesRequested), Reviewer: "second reviewer",
 		Comment: "Recheck the evidence", UpdateTaskStatus: true,
 	}
 	if _, err := workflow.SetApprovalDecision(ctx, v.root, v.cfg, v.st, decision); err != nil {
 		t.Fatal(err)
 	}
 	reviewed := v.indexed(t, a.RelPath)
-	if reviewed.Decision == nil || *reviewed.Decision != decision.Decision || reviewed.Frontmatter["reviewer"] != decision.Reviewer ||
-		!strings.Contains(reviewed.Content, decision.Comment) {
+	if reviewed.Decision == nil || *reviewed.Decision != model.ApprovalChangesRequested {
 		t.Errorf("unexpected decision:\n%s", reviewed.Content)
 	}
-	if got := v.indexed(t, task.RelPath).Status; got == nil || *got != "in_progress" {
-		t.Errorf("expected task in_progress, got %v", got)
+	requireDatedBody(t, reviewed.Content, "first reviewer", "Initial review", decision.Reviewer, decision.Comment)
+	if got := v.indexed(t, task.RelPath).Status; got == nil || *got != v.cfg.Kanban.RejectedTaskStatus {
+		t.Errorf("expected task status %q, got %v", v.cfg.Kanban.RejectedTaskStatus, got)
 	}
 	before := v.snapshot(t)
-	decision.Decision = "invalid"
-	if _, err := workflow.SetApprovalDecision(ctx, v.root, v.cfg, v.st, decision); err == nil {
-		t.Fatal("accepted an invalid decision")
+	for _, raw := range []string{"invalid", string(model.ApprovalPending)} {
+		t.Run(raw, func(t *testing.T) {
+			decision.Decision = raw
+			if _, err := workflow.SetApprovalDecision(t.Context(), v.root, v.cfg, v.st, decision); err == nil {
+				t.Fatalf("SetApprovalDecision accepted %q", raw)
+			}
+			v.requireUnchanged(t, before)
+		})
 	}
-	v.requireUnchanged(t, before)
 }

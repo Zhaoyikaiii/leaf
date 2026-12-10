@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"theforest/cli/ent/note"
 	"theforest/cli/ent/relationedge"
+	"theforest/cli/internal/model"
 
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
@@ -21,7 +22,7 @@ type RelationEdgeCreate struct {
 }
 
 // SetRelation sets the "relation" field.
-func (_c *RelationEdgeCreate) SetRelation(v string) *RelationEdgeCreate {
+func (_c *RelationEdgeCreate) SetRelation(v model.RelationKind) *RelationEdgeCreate {
 	_c.mutation.SetRelation(v)
 	return _c
 }
@@ -41,13 +42,13 @@ func (_c *RelationEdgeCreate) SetNillableLabel(v *string) *RelationEdgeCreate {
 }
 
 // SetLinkKind sets the "link_kind" field.
-func (_c *RelationEdgeCreate) SetLinkKind(v string) *RelationEdgeCreate {
+func (_c *RelationEdgeCreate) SetLinkKind(v model.LinkKind) *RelationEdgeCreate {
 	_c.mutation.SetLinkKind(v)
 	return _c
 }
 
 // SetNillableLinkKind sets the "link_kind" field if the given value is not nil.
-func (_c *RelationEdgeCreate) SetNillableLinkKind(v *string) *RelationEdgeCreate {
+func (_c *RelationEdgeCreate) SetNillableLinkKind(v *model.LinkKind) *RelationEdgeCreate {
 	if v != nil {
 		_c.SetLinkKind(*v)
 	}
@@ -113,6 +114,16 @@ func (_c *RelationEdgeCreate) check() error {
 	if _, ok := _c.mutation.Relation(); !ok {
 		return &ValidationError{Name: "relation", err: errors.New(`ent: missing required field "RelationEdge.relation"`)}
 	}
+	if v, ok := _c.mutation.Relation(); ok {
+		if err := relationedge.RelationValidator(v); err != nil {
+			return &ValidationError{Name: "relation", err: fmt.Errorf(`ent: validator failed for field "RelationEdge.relation": %w`, err)}
+		}
+	}
+	if v, ok := _c.mutation.LinkKind(); ok {
+		if err := relationedge.LinkKindValidator(v); err != nil {
+			return &ValidationError{Name: "link_kind", err: fmt.Errorf(`ent: validator failed for field "RelationEdge.link_kind": %w`, err)}
+		}
+	}
 	if len(_c.mutation.FromNoteIDs()) == 0 {
 		return &ValidationError{Name: "from_note", err: errors.New(`ent: missing required edge "RelationEdge.from_note"`)}
 	}
@@ -146,7 +157,7 @@ func (_c *RelationEdgeCreate) createSpec() (*RelationEdge, *sqlgraph.CreateSpec)
 		_spec = sqlgraph.NewCreateSpec(relationedge.Table, sqlgraph.NewFieldSpec(relationedge.FieldID, field.TypeInt))
 	)
 	if value, ok := _c.mutation.Relation(); ok {
-		_spec.SetField(relationedge.FieldRelation, field.TypeString, value)
+		_spec.SetField(relationedge.FieldRelation, field.TypeEnum, value)
 		_node.Relation = value
 	}
 	if value, ok := _c.mutation.Label(); ok {
@@ -154,7 +165,7 @@ func (_c *RelationEdgeCreate) createSpec() (*RelationEdge, *sqlgraph.CreateSpec)
 		_node.Label = &value
 	}
 	if value, ok := _c.mutation.LinkKind(); ok {
-		_spec.SetField(relationedge.FieldLinkKind, field.TypeString, value)
+		_spec.SetField(relationedge.FieldLinkKind, field.TypeEnum, value)
 		_node.LinkKind = &value
 	}
 	if nodes := _c.mutation.FromNoteIDs(); len(nodes) > 0 {

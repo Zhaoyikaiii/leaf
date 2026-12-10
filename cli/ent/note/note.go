@@ -3,6 +3,8 @@
 package note
 
 import (
+	"fmt"
+	"theforest/cli/internal/model"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -28,10 +30,14 @@ const (
 	FieldStatus = "status"
 	// FieldProject holds the string denoting the project field in the database.
 	FieldProject = "project"
+	// FieldKanban holds the string denoting the kanban field in the database.
+	FieldKanban = "kanban"
 	// FieldSprint holds the string denoting the sprint field in the database.
 	FieldSprint = "sprint"
 	// FieldTask holds the string denoting the task field in the database.
 	FieldTask = "task"
+	// FieldRuleScope holds the string denoting the rule_scope field in the database.
+	FieldRuleScope = "rule_scope"
 	// FieldOwner holds the string denoting the owner field in the database.
 	FieldOwner = "owner"
 	// FieldAssignee holds the string denoting the assignee field in the database.
@@ -44,6 +50,8 @@ const (
 	FieldToAgent = "to_agent"
 	// FieldTags holds the string denoting the tags field in the database.
 	FieldTags = "tags"
+	// FieldRuleRefs holds the string denoting the rule_refs field in the database.
+	FieldRuleRefs = "rule_refs"
 	// FieldEvidenceRefs holds the string denoting the evidence_refs field in the database.
 	FieldEvidenceRefs = "evidence_refs"
 	// FieldDependsOn holds the string denoting the depends_on field in the database.
@@ -98,14 +106,17 @@ var Columns = []string{
 	FieldTitle,
 	FieldStatus,
 	FieldProject,
+	FieldKanban,
 	FieldSprint,
 	FieldTask,
+	FieldRuleScope,
 	FieldOwner,
 	FieldAssignee,
 	FieldDecision,
 	FieldFromAgent,
 	FieldToAgent,
 	FieldTags,
+	FieldRuleRefs,
 	FieldEvidenceRefs,
 	FieldDependsOn,
 	FieldRelated,
@@ -139,6 +150,36 @@ var (
 	// DefaultIndexedAt holds the default value on creation for the "indexed_at" field.
 	DefaultIndexedAt func() time.Time
 )
+
+// KindValidator is a validator for the "kind" field enum values. It is called by the builders before save.
+func KindValidator(k model.NodeKind) error {
+	switch k {
+	case "note", "rule", "project", "kanban", "sprint", "task", "evidence", "handoff", "approval":
+		return nil
+	default:
+		return fmt.Errorf("note: invalid enum value for kind field: %q", k)
+	}
+}
+
+// RuleScopeValidator is a validator for the "rule_scope" field enum values. It is called by the builders before save.
+func RuleScopeValidator(rs model.RuleScope) error {
+	switch rs {
+	case "global", "project", "sprint", "task":
+		return nil
+	default:
+		return fmt.Errorf("note: invalid enum value for rule_scope field: %q", rs)
+	}
+}
+
+// DecisionValidator is a validator for the "decision" field enum values. It is called by the builders before save.
+func DecisionValidator(d model.ApprovalDecision) error {
+	switch d {
+	case "pending", "approved", "changes_requested":
+		return nil
+	default:
+		return fmt.Errorf("note: invalid enum value for decision field: %q", d)
+	}
+}
 
 // OrderOption defines the ordering options for the Note queries.
 type OrderOption func(*sql.Selector)
@@ -183,6 +224,11 @@ func ByProject(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldProject, opts...).ToFunc()
 }
 
+// ByKanban orders the results by the kanban field.
+func ByKanban(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldKanban, opts...).ToFunc()
+}
+
 // BySprint orders the results by the sprint field.
 func BySprint(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldSprint, opts...).ToFunc()
@@ -191,6 +237,11 @@ func BySprint(opts ...sql.OrderTermOption) OrderOption {
 // ByTask orders the results by the task field.
 func ByTask(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldTask, opts...).ToFunc()
+}
+
+// ByRuleScope orders the results by the rule_scope field.
+func ByRuleScope(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRuleScope, opts...).ToFunc()
 }
 
 // ByOwner orders the results by the owner field.

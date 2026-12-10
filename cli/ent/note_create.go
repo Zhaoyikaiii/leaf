@@ -41,7 +41,7 @@ func (_c *NoteCreate) SetNoteID(v string) *NoteCreate {
 }
 
 // SetKind sets the "kind" field.
-func (_c *NoteCreate) SetKind(v string) *NoteCreate {
+func (_c *NoteCreate) SetKind(v model.NodeKind) *NoteCreate {
 	_c.mutation.SetKind(v)
 	return _c
 }
@@ -80,6 +80,20 @@ func (_c *NoteCreate) SetNillableProject(v *string) *NoteCreate {
 	return _c
 }
 
+// SetKanban sets the "kanban" field.
+func (_c *NoteCreate) SetKanban(v string) *NoteCreate {
+	_c.mutation.SetKanban(v)
+	return _c
+}
+
+// SetNillableKanban sets the "kanban" field if the given value is not nil.
+func (_c *NoteCreate) SetNillableKanban(v *string) *NoteCreate {
+	if v != nil {
+		_c.SetKanban(*v)
+	}
+	return _c
+}
+
 // SetSprint sets the "sprint" field.
 func (_c *NoteCreate) SetSprint(v string) *NoteCreate {
 	_c.mutation.SetSprint(v)
@@ -104,6 +118,20 @@ func (_c *NoteCreate) SetTask(v string) *NoteCreate {
 func (_c *NoteCreate) SetNillableTask(v *string) *NoteCreate {
 	if v != nil {
 		_c.SetTask(*v)
+	}
+	return _c
+}
+
+// SetRuleScope sets the "rule_scope" field.
+func (_c *NoteCreate) SetRuleScope(v model.RuleScope) *NoteCreate {
+	_c.mutation.SetRuleScope(v)
+	return _c
+}
+
+// SetNillableRuleScope sets the "rule_scope" field if the given value is not nil.
+func (_c *NoteCreate) SetNillableRuleScope(v *model.RuleScope) *NoteCreate {
+	if v != nil {
+		_c.SetRuleScope(*v)
 	}
 	return _c
 }
@@ -137,13 +165,13 @@ func (_c *NoteCreate) SetNillableAssignee(v *string) *NoteCreate {
 }
 
 // SetDecision sets the "decision" field.
-func (_c *NoteCreate) SetDecision(v string) *NoteCreate {
+func (_c *NoteCreate) SetDecision(v model.ApprovalDecision) *NoteCreate {
 	_c.mutation.SetDecision(v)
 	return _c
 }
 
 // SetNillableDecision sets the "decision" field if the given value is not nil.
-func (_c *NoteCreate) SetNillableDecision(v *string) *NoteCreate {
+func (_c *NoteCreate) SetNillableDecision(v *model.ApprovalDecision) *NoteCreate {
 	if v != nil {
 		_c.SetDecision(*v)
 	}
@@ -181,6 +209,12 @@ func (_c *NoteCreate) SetNillableToAgent(v *string) *NoteCreate {
 // SetTags sets the "tags" field.
 func (_c *NoteCreate) SetTags(v []string) *NoteCreate {
 	_c.mutation.SetTags(v)
+	return _c
+}
+
+// SetRuleRefs sets the "rule_refs" field.
+func (_c *NoteCreate) SetRuleRefs(v []string) *NoteCreate {
+	_c.mutation.SetRuleRefs(v)
 	return _c
 }
 
@@ -379,11 +413,29 @@ func (_c *NoteCreate) check() error {
 	if _, ok := _c.mutation.Kind(); !ok {
 		return &ValidationError{Name: "kind", err: errors.New(`ent: missing required field "Note.kind"`)}
 	}
+	if v, ok := _c.mutation.Kind(); ok {
+		if err := note.KindValidator(v); err != nil {
+			return &ValidationError{Name: "kind", err: fmt.Errorf(`ent: validator failed for field "Note.kind": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.Title(); !ok {
 		return &ValidationError{Name: "title", err: errors.New(`ent: missing required field "Note.title"`)}
 	}
+	if v, ok := _c.mutation.RuleScope(); ok {
+		if err := note.RuleScopeValidator(v); err != nil {
+			return &ValidationError{Name: "rule_scope", err: fmt.Errorf(`ent: validator failed for field "Note.rule_scope": %w`, err)}
+		}
+	}
+	if v, ok := _c.mutation.Decision(); ok {
+		if err := note.DecisionValidator(v); err != nil {
+			return &ValidationError{Name: "decision", err: fmt.Errorf(`ent: validator failed for field "Note.decision": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.Tags(); !ok {
 		return &ValidationError{Name: "tags", err: errors.New(`ent: missing required field "Note.tags"`)}
+	}
+	if _, ok := _c.mutation.RuleRefs(); !ok {
+		return &ValidationError{Name: "rule_refs", err: errors.New(`ent: missing required field "Note.rule_refs"`)}
 	}
 	if _, ok := _c.mutation.EvidenceRefs(); !ok {
 		return &ValidationError{Name: "evidence_refs", err: errors.New(`ent: missing required field "Note.evidence_refs"`)}
@@ -457,7 +509,7 @@ func (_c *NoteCreate) createSpec() (*Note, *sqlgraph.CreateSpec) {
 		_node.NoteID = value
 	}
 	if value, ok := _c.mutation.Kind(); ok {
-		_spec.SetField(note.FieldKind, field.TypeString, value)
+		_spec.SetField(note.FieldKind, field.TypeEnum, value)
 		_node.Kind = value
 	}
 	if value, ok := _c.mutation.Title(); ok {
@@ -472,6 +524,10 @@ func (_c *NoteCreate) createSpec() (*Note, *sqlgraph.CreateSpec) {
 		_spec.SetField(note.FieldProject, field.TypeString, value)
 		_node.Project = &value
 	}
+	if value, ok := _c.mutation.Kanban(); ok {
+		_spec.SetField(note.FieldKanban, field.TypeString, value)
+		_node.Kanban = &value
+	}
 	if value, ok := _c.mutation.Sprint(); ok {
 		_spec.SetField(note.FieldSprint, field.TypeString, value)
 		_node.Sprint = &value
@@ -479,6 +535,10 @@ func (_c *NoteCreate) createSpec() (*Note, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Task(); ok {
 		_spec.SetField(note.FieldTask, field.TypeString, value)
 		_node.Task = &value
+	}
+	if value, ok := _c.mutation.RuleScope(); ok {
+		_spec.SetField(note.FieldRuleScope, field.TypeEnum, value)
+		_node.RuleScope = &value
 	}
 	if value, ok := _c.mutation.Owner(); ok {
 		_spec.SetField(note.FieldOwner, field.TypeString, value)
@@ -489,7 +549,7 @@ func (_c *NoteCreate) createSpec() (*Note, *sqlgraph.CreateSpec) {
 		_node.Assignee = &value
 	}
 	if value, ok := _c.mutation.Decision(); ok {
-		_spec.SetField(note.FieldDecision, field.TypeString, value)
+		_spec.SetField(note.FieldDecision, field.TypeEnum, value)
 		_node.Decision = &value
 	}
 	if value, ok := _c.mutation.FromAgent(); ok {
@@ -503,6 +563,10 @@ func (_c *NoteCreate) createSpec() (*Note, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Tags(); ok {
 		_spec.SetField(note.FieldTags, field.TypeJSON, value)
 		_node.Tags = value
+	}
+	if value, ok := _c.mutation.RuleRefs(); ok {
+		_spec.SetField(note.FieldRuleRefs, field.TypeJSON, value)
+		_node.RuleRefs = value
 	}
 	if value, ok := _c.mutation.EvidenceRefs(); ok {
 		_spec.SetField(note.FieldEvidenceRefs, field.TypeJSON, value)

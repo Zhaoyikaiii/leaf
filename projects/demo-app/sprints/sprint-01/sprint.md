@@ -4,6 +4,7 @@ id: SPRINT-01
 title: Sprint 01 · 初始化本地索引与任务流
 status: active
 project: demo-app
+kanban: KANBAN-DEMO
 start_date: 2026-12-07
 end_date: 2026-12-20
 tags: [sprint, demo]

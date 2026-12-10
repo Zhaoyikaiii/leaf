@@ -89,6 +89,17 @@ func optionalField(fields map[string]any, key string) *string {
 	return nil
 }
 
+func optionalEnum[T ~string](raw string, parse func(string) (T, error)) (*T, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	value, err := parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &value, nil
+}
+
 func stringList(value any) []string {
 	result := []string{}
 	switch v := value.(type) {
@@ -292,6 +303,26 @@ func ParseMarkdown(relPath string, raw string, keys model.FrontmatterKeys) (mode
 	if err != nil {
 		return model.ParsedNote{}, fmt.Errorf("parse %s: %w", relPath, err)
 	}
+	// Distinguish missing or null enums from values that fieldString cannot read.
+	for _, key := range []string{keys.KindKey, keys.DecisionKey, keys.ScopeKey} {
+		if value := fields[key]; value != nil {
+			if _, ok := value.(string); !ok {
+				return model.ParsedNote{}, fmt.Errorf("parse %s: frontmatter field %q must be a string", relPath, key)
+			}
+		}
+	}
+	kind, err := model.ParseNodeKind(fieldString(fields, keys.KindKey))
+	if err != nil {
+		return model.ParsedNote{}, fmt.Errorf("parse %s: %w", relPath, err)
+	}
+	decision, err := optionalEnum(fieldString(fields, keys.DecisionKey), model.ParseApprovalDecision)
+	if err != nil {
+		return model.ParsedNote{}, fmt.Errorf("parse %s: %w", relPath, err)
+	}
+	scope, err := optionalEnum(fieldString(fields, keys.ScopeKey), model.ParseRuleScope)
+	if err != nil {
+		return model.ParsedNote{}, fmt.Errorf("parse %s: %w", relPath, err)
+	}
 	source := []byte(raw[base:])
 	doc := markdown.Parser().Parse(text.NewReader(source))
 	note := model.ParsedNote{
@@ -300,22 +331,25 @@ func ParseMarkdown(relPath string, raw string, keys model.FrontmatterKeys) (mode
 		ContentHash:  SHA256Hex([]byte(raw)),
 		Frontmatter:  fields,
 		NoteID:       fieldString(fields, keys.IDKey),
-		Kind:         fieldString(fields, keys.KindKey),
-		Title:        fieldString(fields, "title"),
+		Kind:         kind,
+		Title:        fieldString(fields, keys.TitleKey),
 		Status:       optionalField(fields, keys.StatusKey),
 		Project:      optionalField(fields, keys.ProjectKey),
+		Kanban:       optionalField(fields, keys.KanbanKey),
 		Sprint:       optionalField(fields, keys.SprintKey),
 		Task:         optionalField(fields, keys.TaskKey),
+		RuleScope:    scope,
 		Owner:        optionalField(fields, keys.OwnerKey),
 		Assignee:     optionalField(fields, keys.AssigneeKey),
-		Decision:     optionalField(fields, "decision"),
-		FromAgent:    optionalField(fields, "from_agent"),
-		ToAgent:      optionalField(fields, "to_agent"),
+		Decision:     decision,
+		FromAgent:    optionalField(fields, keys.FromAgentKey),
+		ToAgent:      optionalField(fields, keys.ToAgentKey),
 		Tags:         stringList(fields[keys.TagsKey]),
+		RuleRefs:     stringList(fields[keys.RulesKey]),
 		EvidenceRefs: stringList(fields[keys.EvidenceKey]),
 		DependsOn:    stringList(fields[keys.DependsOnKey]),
 		Related:      stringList(fields[keys.RelatedKey]),
-		NextFiles:    stringList(fields["next_files"]),
+		NextFiles:    stringList(fields[keys.NextFilesKey]),
 		Headings:     collectHeadings(doc, source, base, 1+strings.Count(raw[:base], "\n")),
 		Links:        []model.LinkRef{},
 	}
@@ -324,9 +358,6 @@ func ParseMarkdown(relPath string, raw string, keys model.FrontmatterKeys) (mode
 		if ext := path.Ext(relPath); strings.EqualFold(ext, ".md") {
 			note.NoteID = strings.TrimSuffix(relPath, ext)
 		}
-	}
-	if note.Kind == "" {
-		note.Kind = "note"
 	}
 	if note.Title == "" {
 		note.Title = strings.TrimSuffix(path.Base(relPath), path.Ext(relPath))

@@ -110,7 +110,7 @@ type sqlResult struct {
 }
 
 type contextInput struct {
-	Identifier string `json:"identifier" jsonschema:"Task or sprint ID, vault-relative path, or record key."`
+	Identifier string `json:"identifier" jsonschema:"Task, sprint, or kanban ID, vault-relative path, or record key."`
 }
 
 // The MCP schemas distinguish optional fields from required fields. The
@@ -154,6 +154,10 @@ type kanbanInput struct {
 	Output  string `json:"output,omitempty" jsonschema:"Vault-relative Markdown output path. Defaults to the configured board."`
 }
 
+type kanbanApplyInput struct {
+	Board string `json:"board" jsonschema:"Vault-relative Markdown board path. An empty string selects the configured board."`
+}
+
 // Hold the vault lock across the whole operation, including both the Markdown
 // edit and the index refresh, so readers observe a consistent workflow state.
 func addTool[In, Out any](s *Server, name, description string, readOnly bool, run func(context.Context, In) (Out, error)) {
@@ -189,8 +193,15 @@ func (s *Server) registerTools() {
 				Pull: in.Pull, FullRebuild: in.FullRebuild, SyncKanban: board,
 			})
 		})
-	addTool(s, "search_notes", "Find matching notes by full text and metadata. Returns summaries and headings, with a default limit of 20.", true,
+	addTool(s, "search_notes", "Find notes by full text or metadata, including kind, project, kanban, and sprint. Returns summaries and headings, with a default limit of 20.", true,
 		func(ctx context.Context, in model.SearchFilter) (searchResult, error) {
+			if in.Kind != "" {
+				kind, err := model.ParseNodeKind(string(in.Kind))
+				if err != nil {
+					return searchResult{}, err
+				}
+				in.Kind = kind
+			}
 			notes, err := s.st.ListNotes(ctx, in)
 			return searchResult{Notes: notes}, err
 		})
@@ -214,7 +225,7 @@ func (s *Server) registerTools() {
 			rows, err := s.st.QueryReadOnly(ctx, in.Query)
 			return sqlResult{Rows: rows}, err
 		})
-	addTool(s, "task_context", "Get the task or sprint's scope, latest handoff, evidence, approvals, dependencies, and suggested reading.", true,
+	addTool(s, "task_context", "Get the context of a task, sprint, or kanban board, including its project, kanban, sprint, applicable rules, handoffs, evidence, approvals, dependencies, and related notes one hop away.", true,
 		func(ctx context.Context, in contextInput) (workflow.TaskContextBundle, error) {
 			return workflow.BuildTaskContext(ctx, s.st, in.Identifier)
 		})
@@ -233,6 +244,10 @@ func (s *Server) registerTools() {
 	addTool(s, "kanban_sync", "Render and index the Obsidian Kanban board, optionally filtered by project or sprint.", false,
 		func(ctx context.Context, in kanbanInput) (kanban.SyncReport, error) {
 			return kanban.Sync(ctx, s.vaultRoot, s.cfg, s.st, in.Project, in.Sprint, in.Output)
+		})
+	addTool(s, "kanban_apply", "Update task statuses from the board's lanes and refresh the index.", false,
+		func(ctx context.Context, in kanbanApplyInput) (kanban.ApplyReport, error) {
+			return kanban.ApplyBoard(ctx, s.vaultRoot, s.cfg, s.st, in.Board)
 		})
 }
 

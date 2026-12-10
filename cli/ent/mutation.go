@@ -39,19 +39,23 @@ type NoteMutation struct {
 	record_key            *string
 	rel_path              *string
 	note_id               *string
-	kind                  *string
+	kind                  *model.NodeKind
 	title                 *string
 	status                *string
 	project               *string
+	kanban                *string
 	sprint                *string
 	task                  *string
+	rule_scope            *model.RuleScope
 	owner                 *string
 	assignee              *string
-	decision              *string
+	decision              *model.ApprovalDecision
 	from_agent            *string
 	to_agent              *string
 	tags                  *[]string
 	appendtags            []string
+	rule_refs             *[]string
+	appendrule_refs       []string
 	evidence_refs         *[]string
 	appendevidence_refs   []string
 	depends_on            *[]string
@@ -288,12 +292,12 @@ func (m *NoteMutation) ResetNoteID() {
 }
 
 // SetKind sets the "kind" field.
-func (m *NoteMutation) SetKind(s string) {
-	m.kind = &s
+func (m *NoteMutation) SetKind(mk model.NodeKind) {
+	m.kind = &mk
 }
 
 // Kind returns the value of the "kind" field in the mutation.
-func (m *NoteMutation) Kind() (r string, exists bool) {
+func (m *NoteMutation) Kind() (r model.NodeKind, exists bool) {
 	v := m.kind
 	if v == nil {
 		return
@@ -304,7 +308,7 @@ func (m *NoteMutation) Kind() (r string, exists bool) {
 // OldKind returns the old "kind" field's value of the Note entity.
 // If the Note object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *NoteMutation) OldKind(ctx context.Context) (v string, err error) {
+func (m *NoteMutation) OldKind(ctx context.Context) (v model.NodeKind, err error) {
 	if !m.op.Is(OpUpdateOne) {
 		return v, errors.New("OldKind is only allowed on UpdateOne operations")
 	}
@@ -457,6 +461,55 @@ func (m *NoteMutation) ResetProject() {
 	delete(m.clearedFields, note.FieldProject)
 }
 
+// SetKanban sets the "kanban" field.
+func (m *NoteMutation) SetKanban(s string) {
+	m.kanban = &s
+}
+
+// Kanban returns the value of the "kanban" field in the mutation.
+func (m *NoteMutation) Kanban() (r string, exists bool) {
+	v := m.kanban
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKanban returns the old "kanban" field's value of the Note entity.
+// If the Note object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NoteMutation) OldKanban(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKanban is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKanban requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKanban: %w", err)
+	}
+	return oldValue.Kanban, nil
+}
+
+// ClearKanban clears the value of the "kanban" field.
+func (m *NoteMutation) ClearKanban() {
+	m.kanban = nil
+	m.clearedFields[note.FieldKanban] = struct{}{}
+}
+
+// KanbanCleared returns if the "kanban" field was cleared in this mutation.
+func (m *NoteMutation) KanbanCleared() bool {
+	_, ok := m.clearedFields[note.FieldKanban]
+	return ok
+}
+
+// ResetKanban resets all changes to the "kanban" field.
+func (m *NoteMutation) ResetKanban() {
+	m.kanban = nil
+	delete(m.clearedFields, note.FieldKanban)
+}
+
 // SetSprint sets the "sprint" field.
 func (m *NoteMutation) SetSprint(s string) {
 	m.sprint = &s
@@ -553,6 +606,55 @@ func (m *NoteMutation) TaskCleared() bool {
 func (m *NoteMutation) ResetTask() {
 	m.task = nil
 	delete(m.clearedFields, note.FieldTask)
+}
+
+// SetRuleScope sets the "rule_scope" field.
+func (m *NoteMutation) SetRuleScope(ms model.RuleScope) {
+	m.rule_scope = &ms
+}
+
+// RuleScope returns the value of the "rule_scope" field in the mutation.
+func (m *NoteMutation) RuleScope() (r model.RuleScope, exists bool) {
+	v := m.rule_scope
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRuleScope returns the old "rule_scope" field's value of the Note entity.
+// If the Note object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NoteMutation) OldRuleScope(ctx context.Context) (v *model.RuleScope, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRuleScope is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRuleScope requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRuleScope: %w", err)
+	}
+	return oldValue.RuleScope, nil
+}
+
+// ClearRuleScope clears the value of the "rule_scope" field.
+func (m *NoteMutation) ClearRuleScope() {
+	m.rule_scope = nil
+	m.clearedFields[note.FieldRuleScope] = struct{}{}
+}
+
+// RuleScopeCleared returns if the "rule_scope" field was cleared in this mutation.
+func (m *NoteMutation) RuleScopeCleared() bool {
+	_, ok := m.clearedFields[note.FieldRuleScope]
+	return ok
+}
+
+// ResetRuleScope resets all changes to the "rule_scope" field.
+func (m *NoteMutation) ResetRuleScope() {
+	m.rule_scope = nil
+	delete(m.clearedFields, note.FieldRuleScope)
 }
 
 // SetOwner sets the "owner" field.
@@ -654,12 +756,12 @@ func (m *NoteMutation) ResetAssignee() {
 }
 
 // SetDecision sets the "decision" field.
-func (m *NoteMutation) SetDecision(s string) {
-	m.decision = &s
+func (m *NoteMutation) SetDecision(md model.ApprovalDecision) {
+	m.decision = &md
 }
 
 // Decision returns the value of the "decision" field in the mutation.
-func (m *NoteMutation) Decision() (r string, exists bool) {
+func (m *NoteMutation) Decision() (r model.ApprovalDecision, exists bool) {
 	v := m.decision
 	if v == nil {
 		return
@@ -670,7 +772,7 @@ func (m *NoteMutation) Decision() (r string, exists bool) {
 // OldDecision returns the old "decision" field's value of the Note entity.
 // If the Note object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *NoteMutation) OldDecision(ctx context.Context) (v *string, err error) {
+func (m *NoteMutation) OldDecision(ctx context.Context) (v *model.ApprovalDecision, err error) {
 	if !m.op.Is(OpUpdateOne) {
 		return v, errors.New("OldDecision is only allowed on UpdateOne operations")
 	}
@@ -849,6 +951,57 @@ func (m *NoteMutation) AppendedTags() ([]string, bool) {
 func (m *NoteMutation) ResetTags() {
 	m.tags = nil
 	m.appendtags = nil
+}
+
+// SetRuleRefs sets the "rule_refs" field.
+func (m *NoteMutation) SetRuleRefs(s []string) {
+	m.rule_refs = &s
+	m.appendrule_refs = nil
+}
+
+// RuleRefs returns the value of the "rule_refs" field in the mutation.
+func (m *NoteMutation) RuleRefs() (r []string, exists bool) {
+	v := m.rule_refs
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRuleRefs returns the old "rule_refs" field's value of the Note entity.
+// If the Note object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NoteMutation) OldRuleRefs(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRuleRefs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRuleRefs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRuleRefs: %w", err)
+	}
+	return oldValue.RuleRefs, nil
+}
+
+// AppendRuleRefs adds s to the "rule_refs" field.
+func (m *NoteMutation) AppendRuleRefs(s []string) {
+	m.appendrule_refs = append(m.appendrule_refs, s...)
+}
+
+// AppendedRuleRefs returns the list of values that were appended to the "rule_refs" field in this mutation.
+func (m *NoteMutation) AppendedRuleRefs() ([]string, bool) {
+	if len(m.appendrule_refs) == 0 {
+		return nil, false
+	}
+	return m.appendrule_refs, true
+}
+
+// ResetRuleRefs resets all changes to the "rule_refs" field.
+func (m *NoteMutation) ResetRuleRefs() {
+	m.rule_refs = nil
+	m.appendrule_refs = nil
 }
 
 // SetEvidenceRefs sets the "evidence_refs" field.
@@ -1479,7 +1632,7 @@ func (m *NoteMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *NoteMutation) Fields() []string {
-	fields := make([]string, 0, 26)
+	fields := make([]string, 0, 29)
 	if m.record_key != nil {
 		fields = append(fields, note.FieldRecordKey)
 	}
@@ -1501,11 +1654,17 @@ func (m *NoteMutation) Fields() []string {
 	if m.project != nil {
 		fields = append(fields, note.FieldProject)
 	}
+	if m.kanban != nil {
+		fields = append(fields, note.FieldKanban)
+	}
 	if m.sprint != nil {
 		fields = append(fields, note.FieldSprint)
 	}
 	if m.task != nil {
 		fields = append(fields, note.FieldTask)
+	}
+	if m.rule_scope != nil {
+		fields = append(fields, note.FieldRuleScope)
 	}
 	if m.owner != nil {
 		fields = append(fields, note.FieldOwner)
@@ -1524,6 +1683,9 @@ func (m *NoteMutation) Fields() []string {
 	}
 	if m.tags != nil {
 		fields = append(fields, note.FieldTags)
+	}
+	if m.rule_refs != nil {
+		fields = append(fields, note.FieldRuleRefs)
 	}
 	if m.evidence_refs != nil {
 		fields = append(fields, note.FieldEvidenceRefs)
@@ -1580,10 +1742,14 @@ func (m *NoteMutation) Field(name string) (ent.Value, bool) {
 		return m.Status()
 	case note.FieldProject:
 		return m.Project()
+	case note.FieldKanban:
+		return m.Kanban()
 	case note.FieldSprint:
 		return m.Sprint()
 	case note.FieldTask:
 		return m.Task()
+	case note.FieldRuleScope:
+		return m.RuleScope()
 	case note.FieldOwner:
 		return m.Owner()
 	case note.FieldAssignee:
@@ -1596,6 +1762,8 @@ func (m *NoteMutation) Field(name string) (ent.Value, bool) {
 		return m.ToAgent()
 	case note.FieldTags:
 		return m.Tags()
+	case note.FieldRuleRefs:
+		return m.RuleRefs()
 	case note.FieldEvidenceRefs:
 		return m.EvidenceRefs()
 	case note.FieldDependsOn:
@@ -1641,10 +1809,14 @@ func (m *NoteMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldStatus(ctx)
 	case note.FieldProject:
 		return m.OldProject(ctx)
+	case note.FieldKanban:
+		return m.OldKanban(ctx)
 	case note.FieldSprint:
 		return m.OldSprint(ctx)
 	case note.FieldTask:
 		return m.OldTask(ctx)
+	case note.FieldRuleScope:
+		return m.OldRuleScope(ctx)
 	case note.FieldOwner:
 		return m.OldOwner(ctx)
 	case note.FieldAssignee:
@@ -1657,6 +1829,8 @@ func (m *NoteMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldToAgent(ctx)
 	case note.FieldTags:
 		return m.OldTags(ctx)
+	case note.FieldRuleRefs:
+		return m.OldRuleRefs(ctx)
 	case note.FieldEvidenceRefs:
 		return m.OldEvidenceRefs(ctx)
 	case note.FieldDependsOn:
@@ -1710,7 +1884,7 @@ func (m *NoteMutation) SetField(name string, value ent.Value) error {
 		m.SetNoteID(v)
 		return nil
 	case note.FieldKind:
-		v, ok := value.(string)
+		v, ok := value.(model.NodeKind)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
@@ -1737,6 +1911,13 @@ func (m *NoteMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetProject(v)
 		return nil
+	case note.FieldKanban:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKanban(v)
+		return nil
 	case note.FieldSprint:
 		v, ok := value.(string)
 		if !ok {
@@ -1750,6 +1931,13 @@ func (m *NoteMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetTask(v)
+		return nil
+	case note.FieldRuleScope:
+		v, ok := value.(model.RuleScope)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRuleScope(v)
 		return nil
 	case note.FieldOwner:
 		v, ok := value.(string)
@@ -1766,7 +1954,7 @@ func (m *NoteMutation) SetField(name string, value ent.Value) error {
 		m.SetAssignee(v)
 		return nil
 	case note.FieldDecision:
-		v, ok := value.(string)
+		v, ok := value.(model.ApprovalDecision)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
@@ -1792,6 +1980,13 @@ func (m *NoteMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetTags(v)
+		return nil
+	case note.FieldRuleRefs:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRuleRefs(v)
 		return nil
 	case note.FieldEvidenceRefs:
 		v, ok := value.([]string)
@@ -1906,11 +2101,17 @@ func (m *NoteMutation) ClearedFields() []string {
 	if m.FieldCleared(note.FieldProject) {
 		fields = append(fields, note.FieldProject)
 	}
+	if m.FieldCleared(note.FieldKanban) {
+		fields = append(fields, note.FieldKanban)
+	}
 	if m.FieldCleared(note.FieldSprint) {
 		fields = append(fields, note.FieldSprint)
 	}
 	if m.FieldCleared(note.FieldTask) {
 		fields = append(fields, note.FieldTask)
+	}
+	if m.FieldCleared(note.FieldRuleScope) {
+		fields = append(fields, note.FieldRuleScope)
 	}
 	if m.FieldCleared(note.FieldOwner) {
 		fields = append(fields, note.FieldOwner)
@@ -1947,11 +2148,17 @@ func (m *NoteMutation) ClearField(name string) error {
 	case note.FieldProject:
 		m.ClearProject()
 		return nil
+	case note.FieldKanban:
+		m.ClearKanban()
+		return nil
 	case note.FieldSprint:
 		m.ClearSprint()
 		return nil
 	case note.FieldTask:
 		m.ClearTask()
+		return nil
+	case note.FieldRuleScope:
+		m.ClearRuleScope()
 		return nil
 	case note.FieldOwner:
 		m.ClearOwner()
@@ -1997,11 +2204,17 @@ func (m *NoteMutation) ResetField(name string) error {
 	case note.FieldProject:
 		m.ResetProject()
 		return nil
+	case note.FieldKanban:
+		m.ResetKanban()
+		return nil
 	case note.FieldSprint:
 		m.ResetSprint()
 		return nil
 	case note.FieldTask:
 		m.ResetTask()
+		return nil
+	case note.FieldRuleScope:
+		m.ResetRuleScope()
 		return nil
 	case note.FieldOwner:
 		m.ResetOwner()
@@ -2020,6 +2233,9 @@ func (m *NoteMutation) ResetField(name string) error {
 		return nil
 	case note.FieldTags:
 		m.ResetTags()
+		return nil
+	case note.FieldRuleRefs:
+		m.ResetRuleRefs()
 		return nil
 	case note.FieldEvidenceRefs:
 		m.ResetEvidenceRefs()
@@ -2174,9 +2390,9 @@ type RelationEdgeMutation struct {
 	op               Op
 	typ              string
 	id               *int
-	relation         *string
+	relation         *model.RelationKind
 	label            *string
-	link_kind        *string
+	link_kind        *model.LinkKind
 	clearedFields    map[string]struct{}
 	from_note        *int
 	clearedfrom_note bool
@@ -2286,12 +2502,12 @@ func (m *RelationEdgeMutation) IDs(ctx context.Context) ([]int, error) {
 }
 
 // SetRelation sets the "relation" field.
-func (m *RelationEdgeMutation) SetRelation(s string) {
-	m.relation = &s
+func (m *RelationEdgeMutation) SetRelation(mk model.RelationKind) {
+	m.relation = &mk
 }
 
 // Relation returns the value of the "relation" field in the mutation.
-func (m *RelationEdgeMutation) Relation() (r string, exists bool) {
+func (m *RelationEdgeMutation) Relation() (r model.RelationKind, exists bool) {
 	v := m.relation
 	if v == nil {
 		return
@@ -2302,7 +2518,7 @@ func (m *RelationEdgeMutation) Relation() (r string, exists bool) {
 // OldRelation returns the old "relation" field's value of the RelationEdge entity.
 // If the RelationEdge object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *RelationEdgeMutation) OldRelation(ctx context.Context) (v string, err error) {
+func (m *RelationEdgeMutation) OldRelation(ctx context.Context) (v model.RelationKind, err error) {
 	if !m.op.Is(OpUpdateOne) {
 		return v, errors.New("OldRelation is only allowed on UpdateOne operations")
 	}
@@ -2371,12 +2587,12 @@ func (m *RelationEdgeMutation) ResetLabel() {
 }
 
 // SetLinkKind sets the "link_kind" field.
-func (m *RelationEdgeMutation) SetLinkKind(s string) {
-	m.link_kind = &s
+func (m *RelationEdgeMutation) SetLinkKind(mk model.LinkKind) {
+	m.link_kind = &mk
 }
 
 // LinkKind returns the value of the "link_kind" field in the mutation.
-func (m *RelationEdgeMutation) LinkKind() (r string, exists bool) {
+func (m *RelationEdgeMutation) LinkKind() (r model.LinkKind, exists bool) {
 	v := m.link_kind
 	if v == nil {
 		return
@@ -2387,7 +2603,7 @@ func (m *RelationEdgeMutation) LinkKind() (r string, exists bool) {
 // OldLinkKind returns the old "link_kind" field's value of the RelationEdge entity.
 // If the RelationEdge object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *RelationEdgeMutation) OldLinkKind(ctx context.Context) (v *string, err error) {
+func (m *RelationEdgeMutation) OldLinkKind(ctx context.Context) (v *model.LinkKind, err error) {
 	if !m.op.Is(OpUpdateOne) {
 		return v, errors.New("OldLinkKind is only allowed on UpdateOne operations")
 	}
@@ -2580,7 +2796,7 @@ func (m *RelationEdgeMutation) OldField(ctx context.Context, name string) (ent.V
 func (m *RelationEdgeMutation) SetField(name string, value ent.Value) error {
 	switch name {
 	case relationedge.FieldRelation:
-		v, ok := value.(string)
+		v, ok := value.(model.RelationKind)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
@@ -2594,7 +2810,7 @@ func (m *RelationEdgeMutation) SetField(name string, value ent.Value) error {
 		m.SetLabel(v)
 		return nil
 	case relationedge.FieldLinkKind:
-		v, ok := value.(string)
+		v, ok := value.(model.LinkKind)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}

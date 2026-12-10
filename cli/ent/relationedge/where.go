@@ -4,6 +4,7 @@ package relationedge
 
 import (
 	"theforest/cli/ent/predicate"
+	"theforest/cli/internal/model"
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
@@ -54,79 +55,34 @@ func IDLTE(id int) predicate.RelationEdge {
 	return predicate.RelationEdge(sql.FieldLTE(FieldID, id))
 }
 
-// Relation applies equality check predicate on the "relation" field. It's identical to RelationEQ.
-func Relation(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldEQ(FieldRelation, v))
-}
-
-// LinkKind applies equality check predicate on the "link_kind" field. It's identical to LinkKindEQ.
-func LinkKind(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldEQ(FieldLinkKind, v))
-}
-
 // RelationEQ applies the EQ predicate on the "relation" field.
-func RelationEQ(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldEQ(FieldRelation, v))
+func RelationEQ(v model.RelationKind) predicate.RelationEdge {
+	vc := v
+	return predicate.RelationEdge(sql.FieldEQ(FieldRelation, vc))
 }
 
 // RelationNEQ applies the NEQ predicate on the "relation" field.
-func RelationNEQ(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldNEQ(FieldRelation, v))
+func RelationNEQ(v model.RelationKind) predicate.RelationEdge {
+	vc := v
+	return predicate.RelationEdge(sql.FieldNEQ(FieldRelation, vc))
 }
 
 // RelationIn applies the In predicate on the "relation" field.
-func RelationIn(vs ...string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldIn(FieldRelation, vs...))
+func RelationIn(vs ...model.RelationKind) predicate.RelationEdge {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.RelationEdge(sql.FieldIn(FieldRelation, v...))
 }
 
 // RelationNotIn applies the NotIn predicate on the "relation" field.
-func RelationNotIn(vs ...string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldNotIn(FieldRelation, vs...))
-}
-
-// RelationGT applies the GT predicate on the "relation" field.
-func RelationGT(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldGT(FieldRelation, v))
-}
-
-// RelationGTE applies the GTE predicate on the "relation" field.
-func RelationGTE(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldGTE(FieldRelation, v))
-}
-
-// RelationLT applies the LT predicate on the "relation" field.
-func RelationLT(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldLT(FieldRelation, v))
-}
-
-// RelationLTE applies the LTE predicate on the "relation" field.
-func RelationLTE(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldLTE(FieldRelation, v))
-}
-
-// RelationContains applies the Contains predicate on the "relation" field.
-func RelationContains(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldContains(FieldRelation, v))
-}
-
-// RelationHasPrefix applies the HasPrefix predicate on the "relation" field.
-func RelationHasPrefix(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldHasPrefix(FieldRelation, v))
-}
-
-// RelationHasSuffix applies the HasSuffix predicate on the "relation" field.
-func RelationHasSuffix(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldHasSuffix(FieldRelation, v))
-}
-
-// RelationEqualFold applies the EqualFold predicate on the "relation" field.
-func RelationEqualFold(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldEqualFold(FieldRelation, v))
-}
-
-// RelationContainsFold applies the ContainsFold predicate on the "relation" field.
-func RelationContainsFold(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldContainsFold(FieldRelation, v))
+func RelationNotIn(vs ...model.RelationKind) predicate.RelationEdge {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.RelationEdge(sql.FieldNotIn(FieldRelation, v...))
 }
 
 // LabelEQ applies the EQ predicate on the "label" field.
@@ -205,58 +161,33 @@ func LabelContainsFold(v string) predicate.RelationEdge {
 }
 
 // LinkKindEQ applies the EQ predicate on the "link_kind" field.
-func LinkKindEQ(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldEQ(FieldLinkKind, v))
+func LinkKindEQ(v model.LinkKind) predicate.RelationEdge {
+	vc := v
+	return predicate.RelationEdge(sql.FieldEQ(FieldLinkKind, vc))
 }
 
 // LinkKindNEQ applies the NEQ predicate on the "link_kind" field.
-func LinkKindNEQ(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldNEQ(FieldLinkKind, v))
+func LinkKindNEQ(v model.LinkKind) predicate.RelationEdge {
+	vc := v
+	return predicate.RelationEdge(sql.FieldNEQ(FieldLinkKind, vc))
 }
 
 // LinkKindIn applies the In predicate on the "link_kind" field.
-func LinkKindIn(vs ...string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldIn(FieldLinkKind, vs...))
+func LinkKindIn(vs ...model.LinkKind) predicate.RelationEdge {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.RelationEdge(sql.FieldIn(FieldLinkKind, v...))
 }
 
 // LinkKindNotIn applies the NotIn predicate on the "link_kind" field.
-func LinkKindNotIn(vs ...string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldNotIn(FieldLinkKind, vs...))
-}
-
-// LinkKindGT applies the GT predicate on the "link_kind" field.
-func LinkKindGT(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldGT(FieldLinkKind, v))
-}
-
-// LinkKindGTE applies the GTE predicate on the "link_kind" field.
-func LinkKindGTE(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldGTE(FieldLinkKind, v))
-}
-
-// LinkKindLT applies the LT predicate on the "link_kind" field.
-func LinkKindLT(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldLT(FieldLinkKind, v))
-}
-
-// LinkKindLTE applies the LTE predicate on the "link_kind" field.
-func LinkKindLTE(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldLTE(FieldLinkKind, v))
-}
-
-// LinkKindContains applies the Contains predicate on the "link_kind" field.
-func LinkKindContains(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldContains(FieldLinkKind, v))
-}
-
-// LinkKindHasPrefix applies the HasPrefix predicate on the "link_kind" field.
-func LinkKindHasPrefix(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldHasPrefix(FieldLinkKind, v))
-}
-
-// LinkKindHasSuffix applies the HasSuffix predicate on the "link_kind" field.
-func LinkKindHasSuffix(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldHasSuffix(FieldLinkKind, v))
+func LinkKindNotIn(vs ...model.LinkKind) predicate.RelationEdge {
+	v := make([]any, len(vs))
+	for i := range v {
+		v[i] = vs[i]
+	}
+	return predicate.RelationEdge(sql.FieldNotIn(FieldLinkKind, v...))
 }
 
 // LinkKindIsNil applies the IsNil predicate on the "link_kind" field.
@@ -267,16 +198,6 @@ func LinkKindIsNil() predicate.RelationEdge {
 // LinkKindNotNil applies the NotNil predicate on the "link_kind" field.
 func LinkKindNotNil() predicate.RelationEdge {
 	return predicate.RelationEdge(sql.FieldNotNull(FieldLinkKind))
-}
-
-// LinkKindEqualFold applies the EqualFold predicate on the "link_kind" field.
-func LinkKindEqualFold(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldEqualFold(FieldLinkKind, v))
-}
-
-// LinkKindContainsFold applies the ContainsFold predicate on the "link_kind" field.
-func LinkKindContainsFold(v string) predicate.RelationEdge {
-	return predicate.RelationEdge(sql.FieldContainsFold(FieldLinkKind, v))
 }
 
 // HasFromNote applies the HasEdge predicate on the "from_note" edge.
