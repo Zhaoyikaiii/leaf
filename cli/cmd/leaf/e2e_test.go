@@ -10,14 +10,17 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gopkg.in/yaml.v3"
 
+	"theforest/cli/internal/config"
 	"theforest/cli/internal/kanban"
 	"theforest/cli/internal/model"
+	"theforest/cli/internal/testutil"
 	"theforest/cli/internal/workflow"
 )
 
@@ -29,11 +32,13 @@ const (
 )
 
 func TestLeafEndToEnd(t *testing.T) {
+	t.Setenv("LEAF_MODEL_DIR", t.TempDir())
 	binary := filepath.Join(t.TempDir(), "leaf")
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
 	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build leaf: %v\n%s", err, output)
 	}
@@ -43,6 +48,171 @@ func TestLeafEndToEnd(t *testing.T) {
 	t.Run("MCPStdio", func(t *testing.T) {
 		testMCP(t, binary)
 	})
+	t.Run("ConcurrentCLI", func(t *testing.T) { testConcurrentCLI(t, binary) })
+	t.Run("ReadyAndAutoApprove", func(t *testing.T) { testReadyAndAutoApprove(t, binary) })
+	t.Run("SyncPullWithHook", func(t *testing.T) { testSyncPullWithHook(t, binary) })
+	t.Run("LocalVectors", func(t *testing.T) { testLocalVectors(t, binary) })
+}
+
+func testLocalVectors(t *testing.T, binary string) {
+	cli := leafCLI{binary, t.TempDir()}
+	cfg := config.Default()
+	cfg.Embedding.Model, cfg.Embedding.ModelDir = "test/mean", t.TempDir()
+	if err := config.Save(cli.root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string]string{
+		"spec.md":   "---\nkind: task\nid: T\n---\n## Goal\nspring",
+		"garden.md": "## Flowers\nspring",
+		"field.md":  "## Meadow\nspring",
+		"winter.md": "## Winter\nsnow",
+	} {
+		if err := os.WriteFile(filepath.Join(cli.root, path), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sync workflow.VaultSyncResult
+	cli.run(t, &sync, "sync", "--no-pull", "--no-kanban")
+	if sync.Index.ChunksEmbedded != 0 {
+		t.Fatal(sync)
+	}
+	testutil.WriteTinyModel(t, cfg.Embedding.ModelDir)
+	cli.run(t, &sync, "sync", "--no-pull", "--no-kanban")
+	if sync.Index.Unchanged != 4 || sync.Index.ChunksEmbedded != 4 || len(sync.SemanticSuggestions) != 1 {
+		t.Fatal(sync)
+	}
+	var hits []model.NoteSummary
+	cli.run(t, &hits, "search", "--kind", "note", "--query", "bloom")
+	if len(hits) != 2 || hits[0].RelPath != "field.md" || hits[1].RelPath != "garden.md" {
+		t.Fatal(hits)
+	}
+	cli.checkText(t, []string{"task", "context", "T"}, "Recommended notes", "Flowers", "Meadow", "1.000")
+}
+
+func testReadyAndAutoApprove(t *testing.T, binary string) {
+	cli := leafCLI{binary, t.TempDir()}
+	seedVault(t, cli.root)
+	cfg := config.Default()
+	cfg.Workflow.AutoApprove.Enabled = true
+	cfg.Workflow.AutoApprove.AllowedTags = []string{"survey"}
+	cfg.Workflow.AutoApprove.DeniedTags = []string{"sensitive"}
+	if err := config.Save(cli.root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	blocked := "---\nkind: task\nid: BLOCKED\nstatus: todo\nproject: demo-app\ndepends_on: [MISSING]\n---\n"
+	if err := os.WriteFile(filepath.Join(cli.root, "a.md"), []byte(blocked), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var report workflow.VaultSyncResult
+	cli.run(t, &report, "sync", "--no-pull", "--no-kanban")
+	for _, command := range [][]string{{"search"}, {"task", "list"}} {
+		var hits []model.NoteSummary
+		cli.run(t, &hits, append(command, "--ready", "--project", "demo-app", "--limit", "1")...)
+		if len(hits) != 1 || hits[0].NoteID != "DEMO-01" {
+			t.Fatalf("leaf %v --ready = %+v", command, hits)
+		}
+	}
+	// Old evidence is added after indexing. The CLI request sees both the
+	// current result and subsequent risk-tag edits without a separate sync.
+	legacy := "---\nkind: evidence\nid: OLD\ntask: DEMO-01\n---\n# Results\n\n- 结果：passed\n"
+	if err := os.WriteFile(filepath.Join(cli.root, "old.md"), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	request := []string{"task", "request-approval", "--task", "DEMO-01", "--summary", "Check evidence", "--reviewer", "cli-reviewer"}
+	var approved workflow.MutationResult
+	cli.run(t, &approved, request...)
+	var bundle workflow.TaskContextBundle
+	cli.run(t, &bundle, "task", "context", "DEMO-01")
+	if !approved.AutoApproved || bundle.Target.Status == nil || *bundle.Target.Status != "done" || len(bundle.Approvals) != 1 ||
+		bundle.Approvals[0].Decision == nil || *bundle.Approvals[0].Decision != model.ApprovalApproved {
+		t.Fatalf("CLI auto-approval = %+v, task context = %+v", approved, bundle)
+	}
+	cli.checkText(t, []string{"read", approved.RelPath}, "reviewer: cli-reviewer", "## 自动放行", "## 通过的证据", "[OLD]")
+	raw, err := os.ReadFile(filepath.Join(cli.root, taskPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cli.root, taskPath), []byte(strings.Replace(string(raw), "\n---\n", "\n---\n#sensitive\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var manual workflow.MutationResult
+	cli.run(t, &manual, request...)
+	if manual.AutoApproved || manual.RelPath != approved.RelPath {
+		t.Fatalf("denied tag resubmission = %+v", manual)
+	}
+	cli.checkText(t, []string{"read", manual.RelPath}, "decision: pending", "## 重新提交审批")
+	cli.checkText(t, []string{"read", taskPath}, "status: pending_approval")
+}
+
+func testConcurrentCLI(t *testing.T, binary string) {
+	cli := leafCLI{binary, t.TempDir()}
+	seedVault(t, cli.root)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const workers = 6
+	for _, args := range [][]string{
+		{"sync", "--no-pull"},
+		{"task", "evidence", "--task", "DEMO-01", "--title", "Test", "--summary", "Verified"},
+	} {
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range workers {
+			wg.Go(func() {
+				<-start
+				if output, err := cli.cmd(ctx, args...).CombinedOutput(); err != nil {
+					t.Errorf("concurrent %s: %v\n%s", args, err, output)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+	}
+	var b workflow.TaskContextBundle
+	cli.run(t, &b, "task", "context", "DEMO-01")
+	ids := make(map[string]bool)
+	for _, e := range b.Evidence {
+		ids[e.NoteID] = true
+	}
+	if len(b.Evidence) != workers || len(ids) != workers {
+		t.Fatalf("concurrent evidence allocation = %+v", b.Evidence)
+	}
+}
+
+func testSyncPullWithHook(t *testing.T, binary string) {
+	t.Setenv("PATH", filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	git := func(root string, args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", root, "-c", "user.name=Leaf Test", "-c", "user.email=leaf@example.org"}, args...)...)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v\n%s", args, err, output)
+		}
+	}
+	upstream := t.TempDir()
+	commitNote := func(title string) {
+		if err := os.WriteFile(filepath.Join(upstream, "note.md"), []byte("# "+title+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(upstream, "add", "note.md")
+		git(upstream, "commit", "-m", title)
+	}
+	git(upstream, "init", "-b", "main")
+	commitNote("Initial")
+	cli := leafCLI{binary, t.TempDir()}
+	git(cli.root, "clone", "--local", upstream, ".")
+	cli.run(t, &map[string]any{}, "init", "--install-hook")
+	commitNote("Pulled")
+	var result workflow.VaultSyncResult
+	cli.run(t, &result, "sync")
+	if result.Pull == nil || !result.Pull.Pulled || result.Index.Added != 1 {
+		t.Fatalf("sync with post-merge hook = %+v", result)
+	}
+	var n workflow.NoteContentResult
+	cli.run(t, &n, "read", "note.md")
+	if n.Note.Title != "Pulled" {
+		t.Fatalf("indexed title after pull = %q", n.Note.Title)
+	}
 }
 
 func seedVault(t *testing.T, root string) {

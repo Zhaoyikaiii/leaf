@@ -8,6 +8,18 @@ import (
 	"theforest/cli/ent"
 )
 
+// The BoardBaselineFunc type is an adapter to allow the use of ordinary
+// function as BoardBaseline mutator.
+type BoardBaselineFunc func(context.Context, *ent.BoardBaselineMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f BoardBaselineFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.BoardBaselineMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.BoardBaselineMutation", m)
+}
+
 // The NoteFunc type is an adapter to allow the use of ordinary
 // function as Note mutator.
 type NoteFunc func(context.Context, *ent.NoteMutation) (ent.Value, error)

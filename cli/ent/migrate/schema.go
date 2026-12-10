@@ -8,6 +8,18 @@ import (
 )
 
 var (
+	// BoardBaselinesColumns holds the columns for the "board_baselines" table.
+	BoardBaselinesColumns = []*schema.Column{
+		{Name: "rel_path", Type: field.TypeString},
+		{Name: "content_hash", Type: field.TypeString},
+		{Name: "content", Type: field.TypeString, Size: 2147483647},
+	}
+	// BoardBaselinesTable holds the schema information for the "board_baselines" table.
+	BoardBaselinesTable = &schema.Table{
+		Name:       "board_baselines",
+		Columns:    BoardBaselinesColumns,
+		PrimaryKey: []*schema.Column{BoardBaselinesColumns[0]},
+	}
 	// NotesColumns holds the columns for the "notes" table.
 	NotesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -38,8 +50,12 @@ var (
 		{Name: "summary", Type: field.TypeString, Size: 2147483647, Default: ""},
 		{Name: "content", Type: field.TypeString, Size: 2147483647, Default: ""},
 		{Name: "content_hash", Type: field.TypeString},
+		{Name: "frontmatter_keys_hash", Type: field.TypeString, Default: ""},
+		{Name: "parse_warning", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "frontmatter_json", Type: field.TypeString, Size: 2147483647, Default: "{}"},
 		{Name: "indexed_at", Type: field.TypeTime},
+		{Name: "created_at", Type: field.TypeTime, Nullable: true},
+		{Name: "updated_at", Type: field.TypeTime, Nullable: true},
 	}
 	// NotesTable holds the schema information for the "notes" table.
 	NotesTable = &schema.Table{
@@ -86,6 +102,16 @@ var (
 				Name:    "note_rule_scope",
 				Unique:  false,
 				Columns: []*schema.Column{NotesColumns[11]},
+			},
+			{
+				Name:    "note_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{NotesColumns[32]},
+			},
+			{
+				Name:    "note_updated_at",
+				Unique:  false,
+				Columns: []*schema.Column{NotesColumns[33]},
 			},
 		},
 	}
@@ -137,6 +163,7 @@ var (
 	}
 	// Tables holds all the tables in the schema.
 	Tables = []*schema.Table{
+		BoardBaselinesTable,
 		NotesTable,
 		RelationEdgesTable,
 	}

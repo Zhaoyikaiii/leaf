@@ -445,6 +445,40 @@ func (_u *NoteUpdate) SetNillableContentHash(v *string) *NoteUpdate {
 	return _u
 }
 
+// SetFrontmatterKeysHash sets the "frontmatter_keys_hash" field.
+func (_u *NoteUpdate) SetFrontmatterKeysHash(v string) *NoteUpdate {
+	_u.mutation.SetFrontmatterKeysHash(v)
+	return _u
+}
+
+// SetNillableFrontmatterKeysHash sets the "frontmatter_keys_hash" field if the given value is not nil.
+func (_u *NoteUpdate) SetNillableFrontmatterKeysHash(v *string) *NoteUpdate {
+	if v != nil {
+		_u.SetFrontmatterKeysHash(*v)
+	}
+	return _u
+}
+
+// SetParseWarning sets the "parse_warning" field.
+func (_u *NoteUpdate) SetParseWarning(v string) *NoteUpdate {
+	_u.mutation.SetParseWarning(v)
+	return _u
+}
+
+// SetNillableParseWarning sets the "parse_warning" field if the given value is not nil.
+func (_u *NoteUpdate) SetNillableParseWarning(v *string) *NoteUpdate {
+	if v != nil {
+		_u.SetParseWarning(*v)
+	}
+	return _u
+}
+
+// ClearParseWarning clears the value of the "parse_warning" field.
+func (_u *NoteUpdate) ClearParseWarning() *NoteUpdate {
+	_u.mutation.ClearParseWarning()
+	return _u
+}
+
 // SetFrontmatterJSON sets the "frontmatter_json" field.
 func (_u *NoteUpdate) SetFrontmatterJSON(v string) *NoteUpdate {
 	_u.mutation.SetFrontmatterJSON(v)
@@ -470,6 +504,46 @@ func (_u *NoteUpdate) SetNillableIndexedAt(v *time.Time) *NoteUpdate {
 	if v != nil {
 		_u.SetIndexedAt(*v)
 	}
+	return _u
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (_u *NoteUpdate) SetCreatedAt(v time.Time) *NoteUpdate {
+	_u.mutation.SetCreatedAt(v)
+	return _u
+}
+
+// SetNillableCreatedAt sets the "created_at" field if the given value is not nil.
+func (_u *NoteUpdate) SetNillableCreatedAt(v *time.Time) *NoteUpdate {
+	if v != nil {
+		_u.SetCreatedAt(*v)
+	}
+	return _u
+}
+
+// ClearCreatedAt clears the value of the "created_at" field.
+func (_u *NoteUpdate) ClearCreatedAt() *NoteUpdate {
+	_u.mutation.ClearCreatedAt()
+	return _u
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (_u *NoteUpdate) SetUpdatedAt(v time.Time) *NoteUpdate {
+	_u.mutation.SetUpdatedAt(v)
+	return _u
+}
+
+// SetNillableUpdatedAt sets the "updated_at" field if the given value is not nil.
+func (_u *NoteUpdate) SetNillableUpdatedAt(v *time.Time) *NoteUpdate {
+	if v != nil {
+		_u.SetUpdatedAt(*v)
+	}
+	return _u
+}
+
+// ClearUpdatedAt clears the value of the "updated_at" field.
+func (_u *NoteUpdate) ClearUpdatedAt() *NoteUpdate {
+	_u.mutation.ClearUpdatedAt()
 	return _u
 }
 
@@ -760,11 +834,32 @@ func (_u *NoteUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.ContentHash(); ok {
 		_spec.SetField(note.FieldContentHash, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.FrontmatterKeysHash(); ok {
+		_spec.SetField(note.FieldFrontmatterKeysHash, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ParseWarning(); ok {
+		_spec.SetField(note.FieldParseWarning, field.TypeString, value)
+	}
+	if _u.mutation.ParseWarningCleared() {
+		_spec.ClearField(note.FieldParseWarning, field.TypeString)
+	}
 	if value, ok := _u.mutation.FrontmatterJSON(); ok {
 		_spec.SetField(note.FieldFrontmatterJSON, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.IndexedAt(); ok {
 		_spec.SetField(note.FieldIndexedAt, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.CreatedAt(); ok {
+		_spec.SetField(note.FieldCreatedAt, field.TypeTime, value)
+	}
+	if _u.mutation.CreatedAtCleared() {
+		_spec.ClearField(note.FieldCreatedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.UpdatedAt(); ok {
+		_spec.SetField(note.FieldUpdatedAt, field.TypeTime, value)
+	}
+	if _u.mutation.UpdatedAtCleared() {
+		_spec.ClearField(note.FieldUpdatedAt, field.TypeTime)
 	}
 	if _u.mutation.OutgoingEdgesCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1290,6 +1385,40 @@ func (_u *NoteUpdateOne) SetNillableContentHash(v *string) *NoteUpdateOne {
 	return _u
 }
 
+// SetFrontmatterKeysHash sets the "frontmatter_keys_hash" field.
+func (_u *NoteUpdateOne) SetFrontmatterKeysHash(v string) *NoteUpdateOne {
+	_u.mutation.SetFrontmatterKeysHash(v)
+	return _u
+}
+
+// SetNillableFrontmatterKeysHash sets the "frontmatter_keys_hash" field if the given value is not nil.
+func (_u *NoteUpdateOne) SetNillableFrontmatterKeysHash(v *string) *NoteUpdateOne {
+	if v != nil {
+		_u.SetFrontmatterKeysHash(*v)
+	}
+	return _u
+}
+
+// SetParseWarning sets the "parse_warning" field.
+func (_u *NoteUpdateOne) SetParseWarning(v string) *NoteUpdateOne {
+	_u.mutation.SetParseWarning(v)
+	return _u
+}
+
+// SetNillableParseWarning sets the "parse_warning" field if the given value is not nil.
+func (_u *NoteUpdateOne) SetNillableParseWarning(v *string) *NoteUpdateOne {
+	if v != nil {
+		_u.SetParseWarning(*v)
+	}
+	return _u
+}
+
+// ClearParseWarning clears the value of the "parse_warning" field.
+func (_u *NoteUpdateOne) ClearParseWarning() *NoteUpdateOne {
+	_u.mutation.ClearParseWarning()
+	return _u
+}
+
 // SetFrontmatterJSON sets the "frontmatter_json" field.
 func (_u *NoteUpdateOne) SetFrontmatterJSON(v string) *NoteUpdateOne {
 	_u.mutation.SetFrontmatterJSON(v)
@@ -1315,6 +1444,46 @@ func (_u *NoteUpdateOne) SetNillableIndexedAt(v *time.Time) *NoteUpdateOne {
 	if v != nil {
 		_u.SetIndexedAt(*v)
 	}
+	return _u
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (_u *NoteUpdateOne) SetCreatedAt(v time.Time) *NoteUpdateOne {
+	_u.mutation.SetCreatedAt(v)
+	return _u
+}
+
+// SetNillableCreatedAt sets the "created_at" field if the given value is not nil.
+func (_u *NoteUpdateOne) SetNillableCreatedAt(v *time.Time) *NoteUpdateOne {
+	if v != nil {
+		_u.SetCreatedAt(*v)
+	}
+	return _u
+}
+
+// ClearCreatedAt clears the value of the "created_at" field.
+func (_u *NoteUpdateOne) ClearCreatedAt() *NoteUpdateOne {
+	_u.mutation.ClearCreatedAt()
+	return _u
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (_u *NoteUpdateOne) SetUpdatedAt(v time.Time) *NoteUpdateOne {
+	_u.mutation.SetUpdatedAt(v)
+	return _u
+}
+
+// SetNillableUpdatedAt sets the "updated_at" field if the given value is not nil.
+func (_u *NoteUpdateOne) SetNillableUpdatedAt(v *time.Time) *NoteUpdateOne {
+	if v != nil {
+		_u.SetUpdatedAt(*v)
+	}
+	return _u
+}
+
+// ClearUpdatedAt clears the value of the "updated_at" field.
+func (_u *NoteUpdateOne) ClearUpdatedAt() *NoteUpdateOne {
+	_u.mutation.ClearUpdatedAt()
 	return _u
 }
 
@@ -1635,11 +1804,32 @@ func (_u *NoteUpdateOne) sqlSave(ctx context.Context) (_node *Note, err error) {
 	if value, ok := _u.mutation.ContentHash(); ok {
 		_spec.SetField(note.FieldContentHash, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.FrontmatterKeysHash(); ok {
+		_spec.SetField(note.FieldFrontmatterKeysHash, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ParseWarning(); ok {
+		_spec.SetField(note.FieldParseWarning, field.TypeString, value)
+	}
+	if _u.mutation.ParseWarningCleared() {
+		_spec.ClearField(note.FieldParseWarning, field.TypeString)
+	}
 	if value, ok := _u.mutation.FrontmatterJSON(); ok {
 		_spec.SetField(note.FieldFrontmatterJSON, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.IndexedAt(); ok {
 		_spec.SetField(note.FieldIndexedAt, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.CreatedAt(); ok {
+		_spec.SetField(note.FieldCreatedAt, field.TypeTime, value)
+	}
+	if _u.mutation.CreatedAtCleared() {
+		_spec.ClearField(note.FieldCreatedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.UpdatedAt(); ok {
+		_spec.SetField(note.FieldUpdatedAt, field.TypeTime, value)
+	}
+	if _u.mutation.UpdatedAtCleared() {
+		_spec.ClearField(note.FieldUpdatedAt, field.TypeTime)
 	}
 	if _u.mutation.OutgoingEdgesCleared() {
 		edge := &sqlgraph.EdgeSpec{

@@ -16,7 +16,8 @@ import (
 // Default 返回一份独立的知识库默认配置。
 func Default() model.VaultConfig {
 	return model.VaultConfig{
-		Vault: model.VaultMeta{Name: "TheForest"},
+		Vault:     model.VaultMeta{Name: "TheForest"},
+		Embedding: model.EmbeddingConfig{Enabled: true, Model: "BAAI/bge-small-zh-v1.5", IdleTimeoutSeconds: 300},
 		Sync: model.SyncConfig{
 			Remote:     "origin",
 			Branch:     "main",
@@ -55,8 +56,18 @@ func Default() model.VaultConfig {
 				DependsOnKey: "depends_on",
 				RelatedKey:   "related",
 				NextFilesKey: "next_files",
+				CreatedAtKey: "created_at",
+				UpdatedAtKey: "updated_at",
+				ProducerKey:  "producer",
+				CommandKey:   "command",
+				ResultKey:    "result",
+				ArtifactsKey: "artifacts",
+				ReviewerKey:  "reviewer",
 			},
 		},
+		Workflow: model.WorkflowConfig{AutoApprove: model.AutoApproveConfig{
+			AllowedTags: []string{}, DeniedTags: []string{}, RequirePassedEvidence: true,
+		}},
 		Kanban: model.KanbanConfig{
 			DefaultLane:          "待处理",
 			ApprovalRequestState: "pending_approval",

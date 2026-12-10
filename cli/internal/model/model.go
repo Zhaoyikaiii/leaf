@@ -1,11 +1,19 @@
 package model
 
+import (
+	"slices"
+	"strings"
+	"time"
+)
+
 type VaultConfig struct {
-	Vault  VaultMeta    `toml:"vault" json:"vault"`
-	Sync   SyncConfig   `toml:"sync" json:"sync"`
-	Index  IndexConfig  `toml:"index" json:"index"`
-	Schema SchemaConfig `toml:"schema" json:"schema"`
-	Kanban KanbanConfig `toml:"kanban" json:"kanban"`
+	Vault     VaultMeta       `toml:"vault" json:"vault"`
+	Sync      SyncConfig      `toml:"sync" json:"sync"`
+	Index     IndexConfig     `toml:"index" json:"index"`
+	Embedding EmbeddingConfig `toml:"embedding" json:"embedding"`
+	Schema    SchemaConfig    `toml:"schema" json:"schema"`
+	Kanban    KanbanConfig    `toml:"kanban" json:"kanban"`
+	Workflow  WorkflowConfig  `toml:"workflow" json:"workflow"`
 }
 
 type VaultMeta struct {
@@ -22,6 +30,13 @@ type SyncConfig struct {
 type IndexConfig struct {
 	DBPath     string   `toml:"db_path" json:"db_path"`
 	IgnoreDirs []string `toml:"ignore_dirs" json:"ignore_dirs"`
+}
+
+type EmbeddingConfig struct {
+	Enabled            bool   `toml:"enabled" json:"enabled"`
+	Model              string `toml:"model" json:"model"`
+	ModelDir           string `toml:"model_dir" json:"model_dir"`
+	IdleTimeoutSeconds int    `toml:"idle_timeout_seconds" json:"idle_timeout_seconds"`
 }
 
 type SchemaConfig struct {
@@ -55,6 +70,24 @@ type FrontmatterKeys struct {
 	DependsOnKey string `toml:"depends_on_key" json:"depends_on_key"`
 	RelatedKey   string `toml:"related_key" json:"related_key"`
 	NextFilesKey string `toml:"next_files_key" json:"next_files_key"`
+	CreatedAtKey string `toml:"created_at_key" json:"created_at_key"`
+	UpdatedAtKey string `toml:"updated_at_key" json:"updated_at_key"`
+	ProducerKey  string `toml:"producer_key" json:"producer_key"`
+	CommandKey   string `toml:"command_key" json:"command_key"`
+	ResultKey    string `toml:"result_key" json:"result_key"`
+	ArtifactsKey string `toml:"artifacts_key" json:"artifacts_key"`
+	ReviewerKey  string `toml:"reviewer_key" json:"reviewer_key"`
+}
+
+type WorkflowConfig struct {
+	AutoApprove AutoApproveConfig `toml:"auto_approve" json:"auto_approve"`
+}
+
+type AutoApproveConfig struct {
+	Enabled               bool     `toml:"enabled" json:"enabled"`
+	AllowedTags           []string `toml:"allowed_tags" json:"allowed_tags"`
+	DeniedTags            []string `toml:"denied_tags" json:"denied_tags"`
+	RequirePassedEvidence bool     `toml:"require_passed_evidence" json:"require_passed_evidence"`
 }
 
 type KanbanConfig struct {
@@ -72,12 +105,38 @@ type KanbanLaneConfig struct {
 	Done    bool     `toml:"done" json:"done"`
 }
 
+func (lane KanbanLaneConfig) MatchesStatus(status string) bool {
+	status = strings.TrimSpace(status)
+	matches := func(s string) bool { return strings.EqualFold(strings.TrimSpace(s), status) }
+	return status != "" && (matches(lane.Status) || slices.ContainsFunc(lane.Aliases, matches))
+}
+
+func (board KanbanConfig) TodoLane() KanbanLaneConfig {
+	var fallback KanbanLaneConfig
+	for _, lane := range board.Lanes {
+		if strings.EqualFold(strings.TrimSpace(lane.Status), "todo") {
+			return lane
+		}
+		if strings.EqualFold(strings.TrimSpace(lane.Name), strings.TrimSpace(board.DefaultLane)) {
+			fallback = lane
+		}
+	}
+	return fallback
+}
+
+func (board KanbanConfig) IsDone(status string) bool {
+	return slices.ContainsFunc(board.Lanes, func(lane KanbanLaneConfig) bool {
+		return lane.Done && lane.MatchesStatus(status)
+	})
+}
+
 type Heading struct {
 	Level     int    `json:"level"`
 	Text      string `json:"text"`
 	Line      int    `json:"line"`
 	ByteStart int    `json:"byte_start"`
 	ByteEnd   int    `json:"byte_end"`
+	BodyStart int    `json:"-"` // First byte after the heading's source lines.
 }
 
 type HeadingSummary struct {
@@ -93,6 +152,8 @@ type LinkRef struct {
 }
 
 type ParsedNote struct {
+	CreatedAt    *time.Time        `json:"created_at,omitempty"`
+	UpdatedAt    *time.Time        `json:"updated_at,omitempty"`
 	RelPath      string            `json:"rel_path"`
 	ContentHash  string            `json:"content_hash"`
 	NoteID       string            `json:"note_id"`
@@ -123,6 +184,8 @@ type ParsedNote struct {
 }
 
 type NoteSummary struct {
+	CreatedAt   *time.Time        `json:"created_at,omitempty"`
+	UpdatedAt   *time.Time        `json:"updated_at,omitempty"`
 	RecordKey   string            `json:"record_key"`
 	RelPath     string            `json:"rel_path"`
 	NoteID      string            `json:"note_id"`
@@ -157,34 +220,57 @@ type NoteDetail struct {
 }
 
 type SyncReport struct {
-	Added           int   `json:"added"`
-	Updated         int   `json:"updated"`
-	Deleted         int   `json:"deleted"`
-	Unchanged       int   `json:"unchanged"`
-	TotalNotes      int   `json:"total_notes"`
-	EdgesWritten    int   `json:"edges_written"`
-	UnresolvedLinks int   `json:"unresolved_links"`
-	FullRebuild     bool  `json:"full_rebuild"`
-	DurationMS      int64 `json:"duration_ms"`
+	ChunksEmbedded  int           `json:"chunks_embedded,omitempty"`
+	Warnings        []SyncWarning `json:"warnings,omitempty"`
+	Added           int           `json:"added"`
+	Updated         int           `json:"updated"`
+	Deleted         int           `json:"deleted"`
+	Unchanged       int           `json:"unchanged"`
+	TotalNotes      int           `json:"total_notes"`
+	EdgesWritten    int           `json:"edges_written"`
+	UnresolvedLinks int           `json:"unresolved_links"`
+	FullRebuild     bool          `json:"full_rebuild"`
+	DurationMS      int64         `json:"duration_ms"`
+}
+
+type SemanticRecommendation struct {
+	Note           NoteSummary `json:"note"`
+	Score          float32     `json:"score"`
+	MatchedHeading string      `json:"matched_heading"`
+}
+
+type LinkSuggestion struct {
+	FromNoteID  string  `json:"from_note_id"`
+	FromRelPath string  `json:"from_rel_path"`
+	ToNoteID    string  `json:"to_note_id"`
+	ToRelPath   string  `json:"to_rel_path"`
+	ToTitle     string  `json:"to_title"`
+	Score       float32 `json:"score"`
+}
+
+type SyncWarning struct {
+	RelPath string `json:"rel_path"`
+	Error   string `json:"error"`
 }
 
 type IndexStats struct {
-	TotalNotes int                      `json:"total_notes"`
-	ByKind     map[NodeKind]int         `json:"by_kind"`
-	TotalEdges int                      `json:"total_edges"`
-	ByEdge     map[RelationKind]int     `json:"by_edge"`
+	TotalNotes int                  `json:"total_notes"`
+	ByKind     map[NodeKind]int     `json:"by_kind"`
+	TotalEdges int                  `json:"total_edges"`
+	ByEdge     map[RelationKind]int `json:"by_edge"`
 }
 
 type SearchFilter struct {
-	Query   string   `json:"query,omitempty"`
-	Kind    NodeKind `json:"kind,omitempty"`
-	Project string   `json:"project,omitempty"`
-	Kanban  string   `json:"kanban,omitempty"`
-	Sprint  string   `json:"sprint,omitempty"`
-	Task    string   `json:"task,omitempty"`
-	Status  string   `json:"status,omitempty"`
-	Tag     string   `json:"tag,omitempty"`
-	Limit   int      `json:"limit,omitempty"`
+	ReadyOnly bool     `json:"ready_only,omitempty" jsonschema:"Only return tasks in the todo lane whose declared dependencies all resolve to tasks in done lanes."`
+	Query     string   `json:"query,omitempty"`
+	Kind      NodeKind `json:"kind,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Kanban    string   `json:"kanban,omitempty"`
+	Sprint    string   `json:"sprint,omitempty"`
+	Task      string   `json:"task,omitempty"`
+	Status    string   `json:"status,omitempty"`
+	Tag       string   `json:"tag,omitempty"`
+	Limit     int      `json:"limit,omitempty"`
 }
 
 type GraphEdgeView struct {
@@ -202,4 +288,42 @@ type GraphResult struct {
 	Depth int             `json:"depth"`
 	Nodes []NoteSummary   `json:"nodes"`
 	Edges []GraphEdgeView `json:"edges"`
+}
+
+func parseWorkflowDate(value string) time.Time {
+	date, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		date, _ = time.Parse(time.DateOnly, value)
+	}
+	return date
+}
+
+// WorkflowDate uses creation time for handoffs and the last update for approvals.
+// Older notes record these events in headings or the initial request paragraph.
+func WorkflowDate(kind NodeKind, createdAt, updatedAt *time.Time, headings []HeadingSummary, summary string) time.Time {
+	primary, fallback := updatedAt, createdAt
+	if kind == NodeKindHandoff {
+		primary, fallback = createdAt, updatedAt
+	}
+	if primary != nil {
+		return *primary
+	}
+	if fallback != nil {
+		return *fallback
+	}
+	for _, h := range slices.Backward(headings) {
+		label, stamp, ok := strings.Cut(h.Text, " · ")
+		if h.Level != 2 || !ok {
+			continue
+		}
+		event := kind == NodeKindHandoff && label == "交接时间" ||
+			kind == NodeKindApproval && (label == "审批记录" || label == "重新提交审批")
+		if date := parseWorkflowDate(stamp); event && !date.IsZero() {
+			return date
+		}
+	}
+	if stamp, ok := strings.CutPrefix(summary, "提交时间："); kind == NodeKindApproval && ok {
+		return parseWorkflowDate(stamp)
+	}
+	return time.Time{}
 }

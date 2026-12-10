@@ -288,6 +288,34 @@ func (_c *NoteCreate) SetContentHash(v string) *NoteCreate {
 	return _c
 }
 
+// SetFrontmatterKeysHash sets the "frontmatter_keys_hash" field.
+func (_c *NoteCreate) SetFrontmatterKeysHash(v string) *NoteCreate {
+	_c.mutation.SetFrontmatterKeysHash(v)
+	return _c
+}
+
+// SetNillableFrontmatterKeysHash sets the "frontmatter_keys_hash" field if the given value is not nil.
+func (_c *NoteCreate) SetNillableFrontmatterKeysHash(v *string) *NoteCreate {
+	if v != nil {
+		_c.SetFrontmatterKeysHash(*v)
+	}
+	return _c
+}
+
+// SetParseWarning sets the "parse_warning" field.
+func (_c *NoteCreate) SetParseWarning(v string) *NoteCreate {
+	_c.mutation.SetParseWarning(v)
+	return _c
+}
+
+// SetNillableParseWarning sets the "parse_warning" field if the given value is not nil.
+func (_c *NoteCreate) SetNillableParseWarning(v *string) *NoteCreate {
+	if v != nil {
+		_c.SetParseWarning(*v)
+	}
+	return _c
+}
+
 // SetFrontmatterJSON sets the "frontmatter_json" field.
 func (_c *NoteCreate) SetFrontmatterJSON(v string) *NoteCreate {
 	_c.mutation.SetFrontmatterJSON(v)
@@ -312,6 +340,34 @@ func (_c *NoteCreate) SetIndexedAt(v time.Time) *NoteCreate {
 func (_c *NoteCreate) SetNillableIndexedAt(v *time.Time) *NoteCreate {
 	if v != nil {
 		_c.SetIndexedAt(*v)
+	}
+	return _c
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (_c *NoteCreate) SetCreatedAt(v time.Time) *NoteCreate {
+	_c.mutation.SetCreatedAt(v)
+	return _c
+}
+
+// SetNillableCreatedAt sets the "created_at" field if the given value is not nil.
+func (_c *NoteCreate) SetNillableCreatedAt(v *time.Time) *NoteCreate {
+	if v != nil {
+		_c.SetCreatedAt(*v)
+	}
+	return _c
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (_c *NoteCreate) SetUpdatedAt(v time.Time) *NoteCreate {
+	_c.mutation.SetUpdatedAt(v)
+	return _c
+}
+
+// SetNillableUpdatedAt sets the "updated_at" field if the given value is not nil.
+func (_c *NoteCreate) SetNillableUpdatedAt(v *time.Time) *NoteCreate {
+	if v != nil {
+		_c.SetUpdatedAt(*v)
 	}
 	return _c
 }
@@ -389,6 +445,10 @@ func (_c *NoteCreate) defaults() {
 		v := note.DefaultContent
 		_c.mutation.SetContent(v)
 	}
+	if _, ok := _c.mutation.FrontmatterKeysHash(); !ok {
+		v := note.DefaultFrontmatterKeysHash
+		_c.mutation.SetFrontmatterKeysHash(v)
+	}
 	if _, ok := _c.mutation.FrontmatterJSON(); !ok {
 		v := note.DefaultFrontmatterJSON
 		_c.mutation.SetFrontmatterJSON(v)
@@ -463,6 +523,9 @@ func (_c *NoteCreate) check() error {
 	}
 	if _, ok := _c.mutation.ContentHash(); !ok {
 		return &ValidationError{Name: "content_hash", err: errors.New(`ent: missing required field "Note.content_hash"`)}
+	}
+	if _, ok := _c.mutation.FrontmatterKeysHash(); !ok {
+		return &ValidationError{Name: "frontmatter_keys_hash", err: errors.New(`ent: missing required field "Note.frontmatter_keys_hash"`)}
 	}
 	if _, ok := _c.mutation.FrontmatterJSON(); !ok {
 		return &ValidationError{Name: "frontmatter_json", err: errors.New(`ent: missing required field "Note.frontmatter_json"`)}
@@ -604,6 +667,14 @@ func (_c *NoteCreate) createSpec() (*Note, *sqlgraph.CreateSpec) {
 		_spec.SetField(note.FieldContentHash, field.TypeString, value)
 		_node.ContentHash = value
 	}
+	if value, ok := _c.mutation.FrontmatterKeysHash(); ok {
+		_spec.SetField(note.FieldFrontmatterKeysHash, field.TypeString, value)
+		_node.FrontmatterKeysHash = value
+	}
+	if value, ok := _c.mutation.ParseWarning(); ok {
+		_spec.SetField(note.FieldParseWarning, field.TypeString, value)
+		_node.ParseWarning = &value
+	}
 	if value, ok := _c.mutation.FrontmatterJSON(); ok {
 		_spec.SetField(note.FieldFrontmatterJSON, field.TypeString, value)
 		_node.FrontmatterJSON = value
@@ -611,6 +682,14 @@ func (_c *NoteCreate) createSpec() (*Note, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.IndexedAt(); ok {
 		_spec.SetField(note.FieldIndexedAt, field.TypeTime, value)
 		_node.IndexedAt = value
+	}
+	if value, ok := _c.mutation.CreatedAt(); ok {
+		_spec.SetField(note.FieldCreatedAt, field.TypeTime, value)
+		_node.CreatedAt = &value
+	}
+	if value, ok := _c.mutation.UpdatedAt(); ok {
+		_spec.SetField(note.FieldUpdatedAt, field.TypeTime, value)
+		_node.UpdatedAt = &value
 	}
 	if nodes := _c.mutation.OutgoingEdgesIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{

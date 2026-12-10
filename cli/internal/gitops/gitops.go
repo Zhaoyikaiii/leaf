@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -29,10 +30,15 @@ type PullReport struct {
 }
 
 func git(root string, args ...string) (string, error) {
+	return gitWithEnv(root, nil, args...)
+}
+
+func gitWithEnv(root string, env []string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 	// Repository discovery has the same exit code for several unrelated errors.
 	// Use a stable diagnostic to distinguish a missing repository from those errors.
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.Output()
 	if err == nil {
 		return string(out), nil
@@ -171,9 +177,14 @@ func Status(vaultRoot string, remote string) (GitStatus, error) {
 	return status, nil
 }
 
+type PullOption int
+
+// CallerWillSync defers leaf's post-merge sync to the enclosing vault workflow.
+const CallerWillSync PullOption = 1
+
 // PullRebase pulls the named branch onto the current branch. Pulled indicates
 // a successful pull, including when the branch was already up to date.
-func PullRebase(vaultRoot string, remote string, branch string, autoStash bool) (PullReport, error) {
+func PullRebase(vaultRoot string, remote string, branch string, autoStash bool, opts ...PullOption) (PullReport, error) {
 	report := PullReport{Remote: remote, Branch: branch}
 	if strings.TrimSpace(branch) == "" || strings.TrimSpace(remote) == "" {
 		return report, errors.New("拉取前请提供非空的 Git 远端名称和分支名")
@@ -193,7 +204,15 @@ func PullRebase(vaultRoot string, remote string, branch string, autoStash bool) 
 	if autoStash {
 		args = append(args, "--autostash")
 	}
-	out, err := git(vaultRoot, append(args, "--", remote, branch)...)
+	var env []string
+	if slices.Contains(opts, CallerWillSync) {
+		root, err := filepath.Abs(vaultRoot)
+		if err != nil {
+			return report, err
+		}
+		env = []string{pullingVaultEnv + "=" + root}
+	}
+	out, err := gitWithEnv(vaultRoot, env, append(args, "--", remote, branch)...)
 	if err != nil {
 		return report, fmt.Errorf("拉取 %q 的分支 %q 失败，请检查远端和 git status：%w", remote, branch, err)
 	}
@@ -204,6 +223,23 @@ func PullRebase(vaultRoot string, remote string, branch string, autoStash bool) 
 	}
 	report.CurrentCommit, err = headCommit(vaultRoot)
 	return report, err
+}
+
+const pullingVaultEnv = "LEAF_PULLING_VAULT"
+
+// InSyncPull identifies a leaf sync launched by the same vault's Git hook.
+// Its parent already holds the file lock and will index after Git returns.
+func InSyncPull(root string) bool {
+	parent := os.Getenv(pullingVaultEnv)
+	if parent == "" {
+		return false
+	}
+	a, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(root)
+	return err == nil && os.SameFile(a, b)
 }
 
 const hookMarker = "# leaf-auto-sync"

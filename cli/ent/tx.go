@@ -12,6 +12,8 @@ import (
 // Tx is a transactional client that is created by calling Client.Tx().
 type Tx struct {
 	config
+	// BoardBaseline is the client for interacting with the BoardBaseline builders.
+	BoardBaseline *BoardBaselineClient
 	// Note is the client for interacting with the Note builders.
 	Note *NoteClient
 	// RelationEdge is the client for interacting with the RelationEdge builders.
@@ -147,6 +149,7 @@ func (tx *Tx) Client() *Client {
 }
 
 func (tx *Tx) init() {
+	tx.BoardBaseline = NewBoardBaselineClient(tx.config)
 	tx.Note = NewNoteClient(tx.config)
 	tx.RelationEdge = NewRelationEdgeClient(tx.config)
 }
@@ -158,7 +161,7 @@ func (tx *Tx) init() {
 // of them in order to commit or rollback the transaction.
 //
 // If a closed transaction is embedded in one of the generated entities, and the entity
-// applies a query, for example: Note.QueryXXX(), the query will be executed
+// applies a query, for example: BoardBaseline.QueryXXX(), the query will be executed
 // through the driver which created this transaction.
 //
 // Note that txDriver is not goroutine safe.

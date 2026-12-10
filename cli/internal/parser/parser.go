@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -49,31 +50,37 @@ func NormalizeRelPath(p string) string {
 	return strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(p, "\\", "/")), "/")
 }
 
-// readFrontmatter also returns the first byte of the body in the original input.
-func readFrontmatter(raw string) (map[string]any, int, error) {
-	fields := make(map[string]any)
+// splitFrontmatter locates the body in the original input even if the YAML is damaged.
+func splitFrontmatter(raw string) (string, int) {
 	source := strings.TrimPrefix(raw, bom)
 	base := len(raw) - len(source)
 	first, _, ok := strings.Cut(source, "\n")
 	if !ok || strings.TrimRight(first, " \t\r") != "---" {
-		return fields, base, nil
+		return "", base
 	}
 	start := base + len(first) + 1
 	end := start
 	for line := range strings.SplitAfterSeq(raw[start:], "\n") {
 		if strings.TrimRight(line, " \t\r\n") == "---" {
-			if err := yaml.Unmarshal([]byte(raw[start:end]), &fields); err != nil {
-				return nil, 0, fmt.Errorf("invalid YAML frontmatter: %w", err)
-			}
-			// An empty stream leaves fields alone. An explicit YAML null clears it.
-			if fields == nil {
-				return nil, 0, fmt.Errorf("YAML frontmatter must be a mapping")
-			}
-			return fields, end + len(line), nil
+			return raw[start:end], end + len(line)
 		}
 		end += len(line)
 	}
 	// A leading thematic break without a closing fence belongs to the Markdown.
+	return "", base
+}
+
+func readFrontmatter(raw string) (map[string]any, int, error) {
+	header, base := splitFrontmatter(raw)
+	fields := make(map[string]any)
+	if header != "" {
+		if err := yaml.Unmarshal([]byte(header), &fields); err != nil {
+			return nil, base, fmt.Errorf("invalid YAML frontmatter: %w", err)
+		}
+		if fields == nil {
+			return nil, base, fmt.Errorf("YAML frontmatter must be a mapping")
+		}
+	}
 	return fields, base, nil
 }
 
@@ -89,6 +96,64 @@ func optionalField(fields map[string]any, key string) *string {
 	return nil
 }
 
+func optionalTime(fields map[string]any, key string) (*time.Time, error) {
+	value, present := fields[key]
+	if !present {
+		return nil, nil
+	}
+	// YAML decodes an unquoted timestamp directly, while quoted values stay strings.
+	switch v := value.(type) {
+	case time.Time:
+		utc := v.UTC()
+		return &utc, nil
+	case string:
+		for _, layout := range []string{time.RFC3339Nano, time.DateOnly} {
+			if t, err := time.Parse(layout, strings.TrimSpace(v)); err == nil {
+				utc := t.UTC()
+				return &utc, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("frontmatter field %q must be an RFC3339 timestamp or YYYY-MM-DD date, got %v", key, value)
+}
+
+// EvidenceResult reads the template's result field or the result list item in
+// older evidence bodies. Quoted command output and code blocks are not results.
+func EvidenceResult(raw, resultKey string) (string, error) {
+	fields, base, err := readFrontmatter(raw)
+	if err != nil {
+		return "", err
+	}
+	if _, present := fields[resultKey]; present {
+		return strings.ToLower(fieldString(fields, resultKey)), nil
+	}
+	source := []byte(raw[base:])
+	doc := markdown.Parser().Parse(text.NewReader(source))
+	var passed string
+	for block := doc.FirstChild(); block != nil; block = block.NextSibling() {
+		list, ok := block.(*ast.List)
+		if !ok || list.IsOrdered() {
+			continue
+		}
+		for item := list.FirstChild(); item != nil; item = item.NextSibling() {
+			p := item.FirstChild()
+			if p == nil || (p.Kind() != ast.KindTextBlock && p.Kind() != ast.KindParagraph) {
+				continue
+			}
+			if result, ok := strings.CutPrefix(plainText(p, source), "结果："); ok {
+				result = strings.ToLower(strings.TrimSpace(result))
+				switch result {
+				case "failed", "fail", "error":
+					return result, nil
+				case "passed":
+					passed = result
+				}
+			}
+		}
+	}
+	return passed, nil
+}
+
 func optionalEnum[T ~string](raw string, parse func(string) (T, error)) (*T, error) {
 	if raw == "" {
 		return nil, nil
@@ -101,21 +166,37 @@ func optionalEnum[T ~string](raw string, parse func(string) (T, error)) (*T, err
 }
 
 func stringList(value any) []string {
+	items, _ := StringList(value)
+	return items
+}
+
+// StringList accepts scalar and list frontmatter references. The validity flag
+// lets the ready queue reject a malformed dependency while older index readers
+// can continue to use all of the readable entries.
+func StringList(value any) ([]string, bool) {
 	result := []string{}
+	valid := true
 	switch v := value.(type) {
+	case nil:
 	case string:
 		if s := strings.TrimSpace(v); s != "" {
 			result = append(result, s)
 		}
 	case []any:
 		for _, item := range v {
-			s, _ := item.(string)
+			s, ok := item.(string)
+			if !ok {
+				valid = false
+				continue
+			}
 			if s = strings.TrimSpace(s); s != "" {
 				result = append(result, s)
 			}
 		}
+	default:
+		valid = false
 	}
-	return result
+	return result, valid
 }
 
 // markdownText resolves the escapes and character references in ordinary inline text.
@@ -161,6 +242,12 @@ func plainText(root ast.Node, source []byte) string {
 
 func collectHeadings(doc ast.Node, source []byte, base, line int) []model.Heading {
 	headings := []model.Heading{}
+	afterLine := func(pos int) int {
+		if lf := bytes.IndexByte(source[pos:], '\n'); lf >= 0 {
+			return pos + lf + 1
+		}
+		return len(source)
+	}
 	previous := 0
 	ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering || node.Type() == ast.TypeInline {
@@ -174,8 +261,14 @@ func collectHeadings(doc ast.Node, source []byte, base, line int) []model.Headin
 		line += bytes.Count(source[previous:pos], []byte("\n"))
 		previous = pos
 		start := bytes.LastIndexByte(source[:pos], '\n') + 1
+		body := afterLine(pos)
+		if lines := h.Lines(); lines.Len() > 0 && lines.At(0).Start == pos {
+			// A Setext heading starts at its first text segment and ends
+			// with the underline following the last text segment.
+			body = afterLine(afterLine(lines.At(lines.Len() - 1).Start))
+		}
 		headings = append(headings, model.Heading{
-			Level: h.Level, Text: plainText(h, source), Line: line, ByteStart: base + start,
+			Level: h.Level, Text: plainText(h, source), Line: line, ByteStart: base + start, BodyStart: base + body,
 		})
 		return ast.WalkSkipChildren, nil
 	})
@@ -323,12 +416,18 @@ func ParseMarkdown(relPath string, raw string, keys model.FrontmatterKeys) (mode
 	if err != nil {
 		return model.ParsedNote{}, fmt.Errorf("parse %s: %w", relPath, err)
 	}
-	source := []byte(raw[base:])
-	doc := markdown.Parser().Parse(text.NewReader(source))
-	note := model.ParsedNote{
+	createdAt, err := optionalTime(fields, keys.CreatedAtKey)
+	if err != nil {
+		return model.ParsedNote{}, fmt.Errorf("parse %s: %w", relPath, err)
+	}
+	updatedAt, err := optionalTime(fields, keys.UpdatedAtKey)
+	if err != nil {
+		return model.ParsedNote{}, fmt.Errorf("parse %s: %w", relPath, err)
+	}
+	return parseBody(raw, base, model.ParsedNote{
+		CreatedAt:    createdAt,
+		UpdatedAt:    updatedAt,
 		RelPath:      relPath,
-		Content:      raw,
-		ContentHash:  SHA256Hex([]byte(raw)),
 		Frontmatter:  fields,
 		NoteID:       fieldString(fields, keys.IDKey),
 		Kind:         kind,
@@ -350,9 +449,24 @@ func ParseMarkdown(relPath string, raw string, keys model.FrontmatterKeys) (mode
 		DependsOn:    stringList(fields[keys.DependsOnKey]),
 		Related:      stringList(fields[keys.RelatedKey]),
 		NextFiles:    stringList(fields[keys.NextFilesKey]),
-		Headings:     collectHeadings(doc, source, base, 1+strings.Count(raw[:base], "\n")),
-		Links:        []model.LinkRef{},
-	}
+	}), nil
+}
+
+// ParseMarkdownFallback indexes only the body and retains the original bytes for FTS and hashing.
+func ParseMarkdownFallback(relPath, raw string) model.ParsedNote {
+	_, base := splitFrontmatter(raw)
+	return parseBody(raw, base, model.ParsedNote{
+		RelPath: NormalizeRelPath(relPath), Kind: model.NodeKindNote, Frontmatter: map[string]any{},
+	})
+}
+
+func parseBody(raw string, base int, note model.ParsedNote) model.ParsedNote {
+	relPath := note.RelPath
+	source := []byte(raw[base:])
+	doc := markdown.Parser().Parse(text.NewReader(source))
+	note.Content, note.ContentHash = raw, SHA256Hex([]byte(raw))
+	note.Headings = collectHeadings(doc, source, base, 1+strings.Count(raw[:base], "\n"))
+	note.Links = []model.LinkRef{}
 	if note.NoteID == "" {
 		note.NoteID = relPath
 		if ext := path.Ext(relPath); strings.EqualFold(ext, ".md") {
@@ -369,15 +483,12 @@ func ParseMarkdown(relPath string, raw string, keys model.FrontmatterKeys) (mode
 		}
 	}
 	collectProse(&note, doc, source)
-	return note, nil
+	return note
 }
 
 // ExtractSection returns the original heading and its contents, including subsections.
 func ExtractSection(raw string, sectionQuery string) (string, bool, error) {
-	_, base, err := readFrontmatter(raw)
-	if err != nil {
-		return "", false, err
-	}
+	_, base := splitFrontmatter(raw)
 	source := []byte(raw[base:])
 	doc := markdown.Parser().Parse(text.NewReader(source))
 	headings := collectHeadings(doc, source, base, 1+strings.Count(raw[:base], "\n"))
@@ -400,16 +511,43 @@ func ExtractSection(raw string, sectionQuery string) (string, bool, error) {
 type DiscoveredFile struct {
 	RelPath string
 	AbsPath string
+	entry   fs.DirEntry
+}
+
+type FileStat struct {
+	ModTimeUnixNano int64
+	Size            int64
+}
+
+func (f DiscoveredFile) Stat() (FileStat, error) {
+	info, err := f.entry.Info()
+	if err != nil {
+		return FileStat{}, err
+	}
+	return FileStat{info.ModTime().UnixNano(), info.Size()}, nil
 }
 
 // DiscoverMarkdownFiles returns Markdown files in vault-relative path order.
 func DiscoverMarkdownFiles(vaultRoot string, ignoreDirs []string) ([]DiscoveredFile, error) {
-	root, err := filepath.Abs(vaultRoot)
+	files := []DiscoveredFile{}
+	err := WalkMarkdownFiles(vaultRoot, ignoreDirs, func(file DiscoveredFile) error {
+		files = append(files, file)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	files := []DiscoveredFile{}
-	err = filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
+	slices.SortFunc(files, func(a, b DiscoveredFile) int { return strings.Compare(a.RelPath, b.RelPath) })
+	return files, nil
+}
+
+// WalkMarkdownFiles shares vault discovery and ignore rules with metadata-only readers.
+func WalkMarkdownFiles(vaultRoot string, ignoreDirs []string, visit func(DiscoveredFile) error) error {
+	root, err := filepath.Abs(vaultRoot)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -429,14 +567,8 @@ func DiscoverMarkdownFiles(vaultRoot string, ignoreDirs []string) ([]DiscoveredF
 		if err != nil {
 			return err
 		}
-		files = append(files, DiscoveredFile{RelPath: NormalizeRelPath(rel), AbsPath: name})
-		return nil
+		return visit(DiscoveredFile{RelPath: NormalizeRelPath(rel), AbsPath: name, entry: entry})
 	})
-	if err != nil {
-		return nil, err
-	}
-	slices.SortFunc(files, func(a, b DiscoveredFile) int { return strings.Compare(a.RelPath, b.RelPath) })
-	return files, nil
 }
 
 // UpdateFrontmatterFields merges updates and copies the original body byte for byte.

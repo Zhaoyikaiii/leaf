@@ -24,6 +24,7 @@ import (
 	"theforest/cli/internal/mcpserver"
 	"theforest/cli/internal/model"
 	"theforest/cli/internal/store"
+	"theforest/cli/internal/vaultlock"
 	"theforest/cli/internal/workflow"
 )
 
@@ -132,6 +133,13 @@ func formatTaskContext(bundle workflow.TaskContextBundle) string {
 			}
 		}
 	}
+	if len(bundle.RecommendedNotes) > 0 {
+		fmt.Fprintln(&out, "Recommended notes")
+		for _, rec := range bundle.RecommendedNotes {
+			writeNote(rec.Note)
+			fmt.Fprintf(&out, "    %.3f  %s\n", rec.Score, rec.MatchedHeading)
+		}
+	}
 	if h := bundle.LatestHandoff; h != nil {
 		fmt.Fprintln(&out, "Latest handoff")
 		writeNote(h.NoteSummary)
@@ -152,31 +160,48 @@ type vault struct {
 	st   *store.Store
 }
 
-// Each command opens the configured index once. Reads use its current state.
-func (o *options) indexed(use, short string, args cobra.PositionalArgs, run func(context.Context, vault, []string) (any, error)) *cobra.Command {
+type indexedAction func(context.Context, vault, []string) (any, error)
+
+func (o *options) indexed(use, short string, args cobra.PositionalArgs, run indexedAction) *cobra.Command {
 	return &cobra.Command{
 		Use: use, Short: short, Args: args,
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			root, err := config.ResolveVaultRoot(o.vaultRoot)
 			if err != nil {
 				return err
 			}
-			cfg, err := config.Load(root)
-			if err != nil {
-				return err
-			}
-			st, err := store.OpenDisk(cmd.Context(), config.ResolvedDBPath(root, cfg))
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, st.Close()) }()
-			result, err := run(cmd.Context(), vault{root, cfg, st}, args)
-			if err != nil {
-				return err
-			}
-			return o.output(cmd, result)
+			return o.runIndexed(cmd, root, args, run)
 		},
 	}
+}
+
+// Opening SQLite sets WAL mode and migrates the schema, even for a read
+// command. Serialize this initialization before handing the store to callers.
+func openIndex(ctx context.Context, root string) (vault, error) {
+	ctx, unlock, err := vaultlock.Acquire(ctx, root)
+	if err != nil {
+		return vault{}, err
+	}
+	defer unlock()
+	cfg, err := config.Load(root)
+	if err != nil {
+		return vault{}, err
+	}
+	st, err := store.OpenVault(ctx, root, cfg)
+	return vault{root, cfg, st}, err
+}
+
+func (o *options) runIndexed(cmd *cobra.Command, root string, args []string, run indexedAction) (err error) {
+	v, err := openIndex(cmd.Context(), root)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, v.st.Close()) }()
+	result, err := run(cmd.Context(), v, args)
+	if err != nil {
+		return err
+	}
+	return o.output(cmd, result)
 }
 
 func (o *options) initCommand() *cobra.Command {
@@ -193,6 +218,11 @@ func (o *options) initCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			_, unlock, err := vaultlock.Acquire(cmd.Context(), root)
+			if err != nil {
+				return err
+			}
+			defer unlock()
 			cfg, err := config.Load(root)
 			if err != nil {
 				return err
@@ -244,12 +274,23 @@ func (o *options) initCommand() *cobra.Command {
 func (o *options) syncCommand() *cobra.Command {
 	var noPull, noKanban bool
 	var opts workflow.SyncOptions
-	cmd := o.indexed("sync", "Pull upstream changes, sync the index, and refresh the board", cobra.NoArgs,
-		func(ctx context.Context, v vault, _ []string) (any, error) {
-			opts.Pull = v.cfg.Sync.AutoPull && !noPull
-			opts.SyncKanban = v.cfg.Sync.AutoKanban && !noKanban
-			return workflow.SyncVault(ctx, v.root, v.cfg, v.st, opts)
-		})
+	cmd := &cobra.Command{
+		Use: "sync", Short: "Pull upstream changes, sync the index, and refresh the board", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := config.ResolveVaultRoot(o.vaultRoot)
+			if err != nil {
+				return err
+			}
+			if noPull && !opts.FullRebuild && gitops.InSyncPull(root) {
+				return o.output(cmd, workflow.VaultSyncResult{})
+			}
+			return o.runIndexed(cmd, root, args, func(ctx context.Context, v vault, _ []string) (any, error) {
+				opts.Pull = v.cfg.Sync.AutoPull && !noPull
+				opts.SyncKanban = v.cfg.Sync.AutoKanban && !noKanban
+				return workflow.SyncVault(ctx, v.root, v.cfg, v.st, opts)
+			})
+		},
+	}
 	cmd.Flags().BoolVar(&noPull, "no-pull", false, "Skip the configured Git pull")
 	cmd.Flags().BoolVar(&opts.FullRebuild, "full", false, "Rebuild every index entry")
 	cmd.Flags().BoolVar(&noKanban, "no-kanban", false, "Skip the kanban board update")
@@ -271,19 +312,25 @@ func (o *options) indexCommand() *cobra.Command {
 func (o *options) listCommand(tasksOnly bool) *cobra.Command {
 	var f model.SearchFilter
 	use, short := "search", "Search note metadata and Markdown text"
+	limit := 20
 	if tasksOnly {
 		use, short = "list", "List indexed tasks"
-		f.Kind, f.Limit = model.NodeKindTask, math.MaxInt
+		f.Kind, limit = model.NodeKindTask, math.MaxInt
 	}
 	cmd := o.indexed(use, short, cobra.NoArgs,
-		func(ctx context.Context, v vault, _ []string) (any, error) { return v.st.ListNotes(ctx, f) })
+		func(ctx context.Context, v vault, _ []string) (any, error) {
+			return v.st.ListNotes(ctx, f, v.cfg)
+		})
 	flags := cmd.Flags()
+	flags.BoolVar(&f.ReadyOnly, "ready", false, "Only list todo tasks whose dependencies are all complete")
 	flags.StringVar(&f.Project, "project", "", "Filter by project")
 	flags.StringVar(&f.Kanban, "kanban", "", "Filter by kanban")
 	flags.StringVar(&f.Sprint, "sprint", "", "Filter by sprint")
 	flags.StringVar(&f.Status, "status", "", "Filter by status")
+	flags.StringVar(&f.Query, "query", "", "Text to search for")
+	flags.StringVar(&f.Tag, "tag", "", "Filter by tag")
+	flags.IntVar(&f.Limit, "limit", limit, "Maximum notes to return")
 	if !tasksOnly {
-		flags.StringVar(&f.Query, "query", "", "Text to search for")
 		flags.Func("kind", "Filter by note `kind` ("+strings.Join(model.NodeKind("").Values(), ", ")+")", func(raw string) error {
 			if raw == "" {
 				f.Kind = ""
@@ -297,8 +344,6 @@ func (o *options) listCommand(tasksOnly bool) *cobra.Command {
 			return nil
 		})
 		flags.StringVar(&f.Task, "task", "", "Filter by linked task")
-		flags.StringVar(&f.Tag, "tag", "", "Filter by tag")
-		flags.IntVar(&f.Limit, "limit", 20, "Maximum notes to return")
 	}
 	return cmd
 }
@@ -404,7 +449,7 @@ func (o *options) handoffCommand() *cobra.Command {
 
 func (o *options) requestApprovalCommand() *cobra.Command {
 	var in workflow.RequestApprovalInput
-	cmd := o.indexed("request-approval", "Request a human review backed by task evidence", cobra.NoArgs,
+	cmd := o.indexed("request-approval", "Request approval using task evidence and the vault's review policy", cobra.NoArgs,
 		func(ctx context.Context, v vault, _ []string) (any, error) {
 			return workflow.RequestApproval(ctx, v.root, v.cfg, v.st, in)
 		})

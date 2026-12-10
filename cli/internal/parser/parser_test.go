@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"theforest/cli/internal/model"
 )
@@ -19,6 +20,7 @@ var testKeys = model.FrontmatterKeys{
 	RulesKey: "rules", ScopeKey: "scope", TagsKey: "tags", OwnerKey: "owner", AssigneeKey: "assignee",
 	DecisionKey: "decision", FromAgentKey: "from_agent", ToAgentKey: "to_agent",
 	EvidenceKey: "evidence", DependsOnKey: "depends_on", RelatedKey: "related", NextFilesKey: "next_files",
+	CreatedAtKey: "created_at", UpdatedAtKey: "updated_at",
 }
 
 func TestHashAndCanonicalPath(t *testing.T) {
@@ -44,6 +46,29 @@ func TestHashAndCanonicalPath(t *testing.T) {
 				t.Errorf("RecordKey = %q, want %q", got, wantKey)
 			}
 		})
+	}
+}
+
+func TestTimestampFrontmatter(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"2026-01-01T00:30:00+08:00", "2025-12-31T16:30:00Z"},
+		{`"2026-01-01T00:00:00.123456789Z"`, "2026-01-01T00:00:00.123456789Z"},
+		{"2026-01-01", "2026-01-01T00:00:00Z"},
+		{"'2026-01-01'", "2026-01-01T00:00:00Z"},
+	} {
+		n, err := ParseMarkdown("time.md", "---\ncreated_at: "+tc.raw+"\n---\n", testKeys)
+		if err != nil || n.CreatedAt == nil || n.UpdatedAt != nil || n.CreatedAt.Location() != time.UTC ||
+			n.CreatedAt.Format(time.RFC3339Nano) != tc.want {
+			t.Errorf("created_at %s => %v, %v", tc.raw, n.CreatedAt, err)
+		}
+	}
+	for _, key := range []string{"created_at", "updated_at"} {
+		for _, raw := range []string{"null", "42", "[]", "false", "''", "'2026-02-31'"} {
+			_, err := ParseMarkdown("broken.md", "---\n"+key+": "+raw+"\n---\n", testKeys)
+			if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "broken.md") {
+				t.Errorf("%s: %s => %v", key, raw, err)
+			}
+		}
 	}
 }
 
@@ -107,6 +132,9 @@ func TestParseTask(t *testing.T) {
 		{Level: 2, Text: "链接", Line: 20, ByteStart: start("## 链接"), ByteEnd: end},
 		{Level: 3, Text: "核查", Line: 29, ByteStart: start("### 核查"), ByteEnd: end},
 		{Level: 2, Text: "结束", Line: 31, ByteStart: end, ByteEnd: len(raw)},
+	}
+	for i, h := range wantHeadings {
+		wantHeadings[i].BodyStart = h.ByteStart + strings.IndexByte(raw[h.ByteStart:], '\n') + 1
 	}
 	if !slices.Equal(note.Headings, wantHeadings) {
 		t.Errorf("Headings = %+v, want %+v", note.Headings, wantHeadings)
@@ -240,6 +268,7 @@ func TestCustomKeys(t *testing.T) {
 		RulesKey: "规则", ScopeKey: "范围", TagsKey: "标签", OwnerKey: "负责人", AssigneeKey: "执行人",
 		DecisionKey: "审批决定", FromAgentKey: "发起者", ToAgentKey: "接收者",
 		EvidenceKey: "证据", DependsOnKey: "依赖", RelatedKey: "关联", NextFilesKey: "优先阅读文件",
+		CreatedAtKey: "创建时间", UpdatedAtKey: "更新时间",
 	}
 	// 所有字段使用自定义键，列表字段也可接收单个字符串。
 	raw := strings.Join([]string{
@@ -377,6 +406,31 @@ func TestFrontmatterYAML(t *testing.T) {
 				checkFields(t, note, "note", "any", "正文")
 			} else if _, err := UpdateFrontmatterFields(raw, map[string]any{"status": "done"}); err == nil {
 				t.Error("UpdateFrontmatterFields accepted invalid frontmatter")
+			}
+		})
+	}
+}
+
+func TestFallbackKeepsBodyAndOriginalOffsets(t *testing.T) {
+	for _, header := range []string{"tags: [unfinished", "- a scalar item", "kind: bogus", "decision: never", "scope: unknown"} {
+		t.Run(header, func(t *testing.T) {
+			raw := "\uFEFF---\r\n" + header + "\r\n# Hidden [[NO]]\r\n---\r\n# Body\r\n\r\nText #visible [[YES]].\r\n"
+			if _, err := ParseMarkdown("docs/bad.MD", raw, testKeys); err == nil {
+				t.Fatal("strict parser accepted invalid frontmatter")
+			}
+			n := ParseMarkdownFallback("docs/bad.MD", raw)
+			if n.Kind != model.NodeKindNote || n.NoteID != "docs/bad" || n.Title != "Body" || n.Frontmatter == nil || len(n.Frontmatter) != 0 ||
+				n.Content != raw || n.ContentHash != SHA256Hex([]byte(raw)) || !strings.HasPrefix(n.Summary, "Text") ||
+				!slices.Equal(n.Tags, []string{"visible"}) || len(n.Links) != 1 || n.Links[0].Target != "YES" {
+				t.Fatalf("incorrect fallback: %+v", n)
+			}
+			if len(n.Headings) != 1 || n.Headings[0].Line != 5 || n.Headings[0].ByteStart != strings.Index(raw, "# Body") ||
+				n.Headings[0].ByteEnd != len(raw) {
+				t.Fatalf("incorrect heading offsets: %+v", n.Headings)
+			}
+			section, found, err := ExtractSection(raw, n.Title)
+			if err != nil || !found || section != raw[n.Headings[0].ByteStart:] {
+				t.Fatalf("read fallback section = %q, %v, %v", section, found, err)
 			}
 		})
 	}

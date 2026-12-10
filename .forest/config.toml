@@ -19,6 +19,12 @@ ignore_dirs = [
     "templates",
 ]
 
+[embedding]
+enabled = true
+model = "BAAI/bge-small-zh-v1.5"
+model_dir = ""
+idle_timeout_seconds = 300
+
 [schema]
 # Default folders are only used when leaf creates new files.
 # Indexing discovers notes anywhere in the vault by frontmatter and links,
@@ -51,6 +57,19 @@ evidence_key = "evidence"
 depends_on_key = "depends_on"
 related_key = "related"
 next_files_key = "next_files"
+created_at_key = "created_at"
+updated_at_key = "updated_at"
+producer_key = "producer"
+command_key = "command"
+result_key = "result"
+artifacts_key = "artifacts"
+reviewer_key = "reviewer"
+
+[workflow.auto_approve]
+enabled = false
+allowed_tags = []
+denied_tags = []
+require_passed_evidence = true
 
 [kanban]
 default_lane = "待处理"

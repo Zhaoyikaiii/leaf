@@ -11,6 +11,7 @@ import (
 
 	"theforest/cli/ent/migrate"
 
+	"theforest/cli/ent/boardbaseline"
 	"theforest/cli/ent/note"
 	"theforest/cli/ent/relationedge"
 
@@ -25,6 +26,8 @@ type Client struct {
 	config
 	// Schema is the client for creating, migrating and dropping schema.
 	Schema *migrate.Schema
+	// BoardBaseline is the client for interacting with the BoardBaseline builders.
+	BoardBaseline *BoardBaselineClient
 	// Note is the client for interacting with the Note builders.
 	Note *NoteClient
 	// RelationEdge is the client for interacting with the RelationEdge builders.
@@ -40,6 +43,7 @@ func NewClient(opts ...Option) *Client {
 
 func (c *Client) init() {
 	c.Schema = migrate.NewSchema(c.driver)
+	c.BoardBaseline = NewBoardBaselineClient(c.config)
 	c.Note = NewNoteClient(c.config)
 	c.RelationEdge = NewRelationEdgeClient(c.config)
 }
@@ -132,10 +136,11 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 	cfg := c.config
 	cfg.driver = tx
 	return &Tx{
-		ctx:          ctx,
-		config:       cfg,
-		Note:         NewNoteClient(cfg),
-		RelationEdge: NewRelationEdgeClient(cfg),
+		ctx:           ctx,
+		config:        cfg,
+		BoardBaseline: NewBoardBaselineClient(cfg),
+		Note:          NewNoteClient(cfg),
+		RelationEdge:  NewRelationEdgeClient(cfg),
 	}, nil
 }
 
@@ -153,17 +158,18 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 	cfg := c.config
 	cfg.driver = &txDriver{tx: tx, drv: c.driver}
 	return &Tx{
-		ctx:          ctx,
-		config:       cfg,
-		Note:         NewNoteClient(cfg),
-		RelationEdge: NewRelationEdgeClient(cfg),
+		ctx:           ctx,
+		config:        cfg,
+		BoardBaseline: NewBoardBaselineClient(cfg),
+		Note:          NewNoteClient(cfg),
+		RelationEdge:  NewRelationEdgeClient(cfg),
 	}, nil
 }
 
 // Debug returns a new debug-client. It's used to get verbose logging on specific operations.
 //
 //	client.Debug().
-//		Note.
+//		BoardBaseline.
 //		Query().
 //		Count(ctx)
 func (c *Client) Debug() *Client {
@@ -185,6 +191,7 @@ func (c *Client) Close() error {
 // Use adds the mutation hooks to all the entity clients.
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
+	c.BoardBaseline.Use(hooks...)
 	c.Note.Use(hooks...)
 	c.RelationEdge.Use(hooks...)
 }
@@ -192,6 +199,7 @@ func (c *Client) Use(hooks ...Hook) {
 // Intercept adds the query interceptors to all the entity clients.
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
+	c.BoardBaseline.Intercept(interceptors...)
 	c.Note.Intercept(interceptors...)
 	c.RelationEdge.Intercept(interceptors...)
 }
@@ -199,12 +207,147 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 // Mutate implements the ent.Mutator interface.
 func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 	switch m := m.(type) {
+	case *BoardBaselineMutation:
+		return c.BoardBaseline.mutate(ctx, m)
 	case *NoteMutation:
 		return c.Note.mutate(ctx, m)
 	case *RelationEdgeMutation:
 		return c.RelationEdge.mutate(ctx, m)
 	default:
 		return nil, fmt.Errorf("ent: unknown mutation type %T", m)
+	}
+}
+
+// BoardBaselineClient is a client for the BoardBaseline schema.
+type BoardBaselineClient struct {
+	config
+}
+
+// NewBoardBaselineClient returns a client for the BoardBaseline from the given config.
+func NewBoardBaselineClient(c config) *BoardBaselineClient {
+	return &BoardBaselineClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `boardbaseline.Hooks(f(g(h())))`.
+func (c *BoardBaselineClient) Use(hooks ...Hook) {
+	c.hooks.BoardBaseline = append(c.hooks.BoardBaseline, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `boardbaseline.Intercept(f(g(h())))`.
+func (c *BoardBaselineClient) Intercept(interceptors ...Interceptor) {
+	c.inters.BoardBaseline = append(c.inters.BoardBaseline, interceptors...)
+}
+
+// Create returns a builder for creating a BoardBaseline entity.
+func (c *BoardBaselineClient) Create() *BoardBaselineCreate {
+	mutation := newBoardBaselineMutation(c.config, OpCreate)
+	return &BoardBaselineCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of BoardBaseline entities.
+func (c *BoardBaselineClient) CreateBulk(builders ...*BoardBaselineCreate) *BoardBaselineCreateBulk {
+	return &BoardBaselineCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *BoardBaselineClient) MapCreateBulk(slice any, setFunc func(*BoardBaselineCreate, int)) *BoardBaselineCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &BoardBaselineCreateBulk{err: fmt.Errorf("calling to BoardBaselineClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*BoardBaselineCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &BoardBaselineCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for BoardBaseline.
+func (c *BoardBaselineClient) Update() *BoardBaselineUpdate {
+	mutation := newBoardBaselineMutation(c.config, OpUpdate)
+	return &BoardBaselineUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *BoardBaselineClient) UpdateOne(_m *BoardBaseline) *BoardBaselineUpdateOne {
+	mutation := newBoardBaselineMutation(c.config, OpUpdateOne, withBoardBaseline(_m))
+	return &BoardBaselineUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *BoardBaselineClient) UpdateOneID(id string) *BoardBaselineUpdateOne {
+	mutation := newBoardBaselineMutation(c.config, OpUpdateOne, withBoardBaselineID(id))
+	return &BoardBaselineUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for BoardBaseline.
+func (c *BoardBaselineClient) Delete() *BoardBaselineDelete {
+	mutation := newBoardBaselineMutation(c.config, OpDelete)
+	return &BoardBaselineDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *BoardBaselineClient) DeleteOne(_m *BoardBaseline) *BoardBaselineDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *BoardBaselineClient) DeleteOneID(id string) *BoardBaselineDeleteOne {
+	builder := c.Delete().Where(boardbaseline.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &BoardBaselineDeleteOne{builder}
+}
+
+// Query returns a query builder for BoardBaseline.
+func (c *BoardBaselineClient) Query() *BoardBaselineQuery {
+	return &BoardBaselineQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeBoardBaseline},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a BoardBaseline entity by its id.
+func (c *BoardBaselineClient) Get(ctx context.Context, id string) (*BoardBaseline, error) {
+	return c.Query().Where(boardbaseline.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *BoardBaselineClient) GetX(ctx context.Context, id string) *BoardBaseline {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *BoardBaselineClient) Hooks() []Hook {
+	return c.hooks.BoardBaseline
+}
+
+// Interceptors returns the client interceptors.
+func (c *BoardBaselineClient) Interceptors() []Interceptor {
+	return c.inters.BoardBaseline
+}
+
+func (c *BoardBaselineClient) mutate(ctx context.Context, m *BoardBaselineMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&BoardBaselineCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&BoardBaselineUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&BoardBaselineUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&BoardBaselineDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown BoardBaseline mutation op: %q", m.Op())
 	}
 }
 
@@ -541,9 +684,9 @@ func (c *RelationEdgeClient) mutate(ctx context.Context, m *RelationEdgeMutation
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		Note, RelationEdge []ent.Hook
+		BoardBaseline, Note, RelationEdge []ent.Hook
 	}
 	inters struct {
-		Note, RelationEdge []ent.Interceptor
+		BoardBaseline, Note, RelationEdge []ent.Interceptor
 	}
 )

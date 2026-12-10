@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"theforest/cli/ent/boardbaseline"
 	"theforest/cli/ent/note"
 	"theforest/cli/ent/predicate"
 	"theforest/cli/ent/relationedge"
@@ -26,9 +27,396 @@ const (
 	OpUpdateOne = ent.OpUpdateOne
 
 	// Node types.
-	TypeNote         = "Note"
-	TypeRelationEdge = "RelationEdge"
+	TypeBoardBaseline = "BoardBaseline"
+	TypeNote          = "Note"
+	TypeRelationEdge  = "RelationEdge"
 )
+
+// BoardBaselineMutation represents an operation that mutates the BoardBaseline nodes in the graph.
+type BoardBaselineMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *string
+	content_hash  *string
+	content       *string
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*BoardBaseline, error)
+	predicates    []predicate.BoardBaseline
+}
+
+var _ ent.Mutation = (*BoardBaselineMutation)(nil)
+
+// boardbaselineOption allows management of the mutation configuration using functional options.
+type boardbaselineOption func(*BoardBaselineMutation)
+
+// newBoardBaselineMutation creates new mutation for the BoardBaseline entity.
+func newBoardBaselineMutation(c config, op Op, opts ...boardbaselineOption) *BoardBaselineMutation {
+	m := &BoardBaselineMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeBoardBaseline,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withBoardBaselineID sets the ID field of the mutation.
+func withBoardBaselineID(id string) boardbaselineOption {
+	return func(m *BoardBaselineMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *BoardBaseline
+		)
+		m.oldValue = func(ctx context.Context) (*BoardBaseline, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().BoardBaseline.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withBoardBaseline sets the old BoardBaseline of the mutation.
+func withBoardBaseline(node *BoardBaseline) boardbaselineOption {
+	return func(m *BoardBaselineMutation) {
+		m.oldValue = func(context.Context) (*BoardBaseline, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m BoardBaselineMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m BoardBaselineMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of BoardBaseline entities.
+func (m *BoardBaselineMutation) SetID(id string) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *BoardBaselineMutation) ID() (id string, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *BoardBaselineMutation) IDs(ctx context.Context) ([]string, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []string{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().BoardBaseline.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetContentHash sets the "content_hash" field.
+func (m *BoardBaselineMutation) SetContentHash(s string) {
+	m.content_hash = &s
+}
+
+// ContentHash returns the value of the "content_hash" field in the mutation.
+func (m *BoardBaselineMutation) ContentHash() (r string, exists bool) {
+	v := m.content_hash
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldContentHash returns the old "content_hash" field's value of the BoardBaseline entity.
+// If the BoardBaseline object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BoardBaselineMutation) OldContentHash(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldContentHash is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldContentHash requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldContentHash: %w", err)
+	}
+	return oldValue.ContentHash, nil
+}
+
+// ResetContentHash resets all changes to the "content_hash" field.
+func (m *BoardBaselineMutation) ResetContentHash() {
+	m.content_hash = nil
+}
+
+// SetContent sets the "content" field.
+func (m *BoardBaselineMutation) SetContent(s string) {
+	m.content = &s
+}
+
+// Content returns the value of the "content" field in the mutation.
+func (m *BoardBaselineMutation) Content() (r string, exists bool) {
+	v := m.content
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldContent returns the old "content" field's value of the BoardBaseline entity.
+// If the BoardBaseline object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BoardBaselineMutation) OldContent(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldContent is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldContent requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldContent: %w", err)
+	}
+	return oldValue.Content, nil
+}
+
+// ResetContent resets all changes to the "content" field.
+func (m *BoardBaselineMutation) ResetContent() {
+	m.content = nil
+}
+
+// Where appends a list predicates to the BoardBaselineMutation builder.
+func (m *BoardBaselineMutation) Where(ps ...predicate.BoardBaseline) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the BoardBaselineMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *BoardBaselineMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.BoardBaseline, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *BoardBaselineMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *BoardBaselineMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (BoardBaseline).
+func (m *BoardBaselineMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *BoardBaselineMutation) Fields() []string {
+	fields := make([]string, 0, 2)
+	if m.content_hash != nil {
+		fields = append(fields, boardbaseline.FieldContentHash)
+	}
+	if m.content != nil {
+		fields = append(fields, boardbaseline.FieldContent)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *BoardBaselineMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case boardbaseline.FieldContentHash:
+		return m.ContentHash()
+	case boardbaseline.FieldContent:
+		return m.Content()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *BoardBaselineMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case boardbaseline.FieldContentHash:
+		return m.OldContentHash(ctx)
+	case boardbaseline.FieldContent:
+		return m.OldContent(ctx)
+	}
+	return nil, fmt.Errorf("unknown BoardBaseline field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *BoardBaselineMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case boardbaseline.FieldContentHash:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetContentHash(v)
+		return nil
+	case boardbaseline.FieldContent:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetContent(v)
+		return nil
+	}
+	return fmt.Errorf("unknown BoardBaseline field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *BoardBaselineMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *BoardBaselineMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *BoardBaselineMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown BoardBaseline numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *BoardBaselineMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *BoardBaselineMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *BoardBaselineMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown BoardBaseline nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *BoardBaselineMutation) ResetField(name string) error {
+	switch name {
+	case boardbaseline.FieldContentHash:
+		m.ResetContentHash()
+		return nil
+	case boardbaseline.FieldContent:
+		m.ResetContent()
+		return nil
+	}
+	return fmt.Errorf("unknown BoardBaseline field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *BoardBaselineMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *BoardBaselineMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *BoardBaselineMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *BoardBaselineMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *BoardBaselineMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *BoardBaselineMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *BoardBaselineMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown BoardBaseline unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *BoardBaselineMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown BoardBaseline edge %s", name)
+}
 
 // NoteMutation represents an operation that mutates the Note nodes in the graph.
 type NoteMutation struct {
@@ -71,8 +459,12 @@ type NoteMutation struct {
 	summary               *string
 	content               *string
 	content_hash          *string
+	frontmatter_keys_hash *string
+	parse_warning         *string
 	frontmatter_json      *string
 	indexed_at            *time.Time
+	created_at            *time.Time
+	updated_at            *time.Time
 	clearedFields         map[string]struct{}
 	outgoing_edges        map[int]struct{}
 	removedoutgoing_edges map[int]struct{}
@@ -1418,6 +1810,91 @@ func (m *NoteMutation) ResetContentHash() {
 	m.content_hash = nil
 }
 
+// SetFrontmatterKeysHash sets the "frontmatter_keys_hash" field.
+func (m *NoteMutation) SetFrontmatterKeysHash(s string) {
+	m.frontmatter_keys_hash = &s
+}
+
+// FrontmatterKeysHash returns the value of the "frontmatter_keys_hash" field in the mutation.
+func (m *NoteMutation) FrontmatterKeysHash() (r string, exists bool) {
+	v := m.frontmatter_keys_hash
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFrontmatterKeysHash returns the old "frontmatter_keys_hash" field's value of the Note entity.
+// If the Note object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NoteMutation) OldFrontmatterKeysHash(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFrontmatterKeysHash is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFrontmatterKeysHash requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFrontmatterKeysHash: %w", err)
+	}
+	return oldValue.FrontmatterKeysHash, nil
+}
+
+// ResetFrontmatterKeysHash resets all changes to the "frontmatter_keys_hash" field.
+func (m *NoteMutation) ResetFrontmatterKeysHash() {
+	m.frontmatter_keys_hash = nil
+}
+
+// SetParseWarning sets the "parse_warning" field.
+func (m *NoteMutation) SetParseWarning(s string) {
+	m.parse_warning = &s
+}
+
+// ParseWarning returns the value of the "parse_warning" field in the mutation.
+func (m *NoteMutation) ParseWarning() (r string, exists bool) {
+	v := m.parse_warning
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldParseWarning returns the old "parse_warning" field's value of the Note entity.
+// If the Note object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NoteMutation) OldParseWarning(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldParseWarning is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldParseWarning requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldParseWarning: %w", err)
+	}
+	return oldValue.ParseWarning, nil
+}
+
+// ClearParseWarning clears the value of the "parse_warning" field.
+func (m *NoteMutation) ClearParseWarning() {
+	m.parse_warning = nil
+	m.clearedFields[note.FieldParseWarning] = struct{}{}
+}
+
+// ParseWarningCleared returns if the "parse_warning" field was cleared in this mutation.
+func (m *NoteMutation) ParseWarningCleared() bool {
+	_, ok := m.clearedFields[note.FieldParseWarning]
+	return ok
+}
+
+// ResetParseWarning resets all changes to the "parse_warning" field.
+func (m *NoteMutation) ResetParseWarning() {
+	m.parse_warning = nil
+	delete(m.clearedFields, note.FieldParseWarning)
+}
+
 // SetFrontmatterJSON sets the "frontmatter_json" field.
 func (m *NoteMutation) SetFrontmatterJSON(s string) {
 	m.frontmatter_json = &s
@@ -1488,6 +1965,104 @@ func (m *NoteMutation) OldIndexedAt(ctx context.Context) (v time.Time, err error
 // ResetIndexedAt resets all changes to the "indexed_at" field.
 func (m *NoteMutation) ResetIndexedAt() {
 	m.indexed_at = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *NoteMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *NoteMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the Note entity.
+// If the Note object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NoteMutation) OldCreatedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ClearCreatedAt clears the value of the "created_at" field.
+func (m *NoteMutation) ClearCreatedAt() {
+	m.created_at = nil
+	m.clearedFields[note.FieldCreatedAt] = struct{}{}
+}
+
+// CreatedAtCleared returns if the "created_at" field was cleared in this mutation.
+func (m *NoteMutation) CreatedAtCleared() bool {
+	_, ok := m.clearedFields[note.FieldCreatedAt]
+	return ok
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *NoteMutation) ResetCreatedAt() {
+	m.created_at = nil
+	delete(m.clearedFields, note.FieldCreatedAt)
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *NoteMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *NoteMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the Note entity.
+// If the Note object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NoteMutation) OldUpdatedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ClearUpdatedAt clears the value of the "updated_at" field.
+func (m *NoteMutation) ClearUpdatedAt() {
+	m.updated_at = nil
+	m.clearedFields[note.FieldUpdatedAt] = struct{}{}
+}
+
+// UpdatedAtCleared returns if the "updated_at" field was cleared in this mutation.
+func (m *NoteMutation) UpdatedAtCleared() bool {
+	_, ok := m.clearedFields[note.FieldUpdatedAt]
+	return ok
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *NoteMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+	delete(m.clearedFields, note.FieldUpdatedAt)
 }
 
 // AddOutgoingEdgeIDs adds the "outgoing_edges" edge to the RelationEdge entity by ids.
@@ -1632,7 +2207,7 @@ func (m *NoteMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *NoteMutation) Fields() []string {
-	fields := make([]string, 0, 29)
+	fields := make([]string, 0, 33)
 	if m.record_key != nil {
 		fields = append(fields, note.FieldRecordKey)
 	}
@@ -1714,11 +2289,23 @@ func (m *NoteMutation) Fields() []string {
 	if m.content_hash != nil {
 		fields = append(fields, note.FieldContentHash)
 	}
+	if m.frontmatter_keys_hash != nil {
+		fields = append(fields, note.FieldFrontmatterKeysHash)
+	}
+	if m.parse_warning != nil {
+		fields = append(fields, note.FieldParseWarning)
+	}
 	if m.frontmatter_json != nil {
 		fields = append(fields, note.FieldFrontmatterJSON)
 	}
 	if m.indexed_at != nil {
 		fields = append(fields, note.FieldIndexedAt)
+	}
+	if m.created_at != nil {
+		fields = append(fields, note.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, note.FieldUpdatedAt)
 	}
 	return fields
 }
@@ -1782,10 +2369,18 @@ func (m *NoteMutation) Field(name string) (ent.Value, bool) {
 		return m.Content()
 	case note.FieldContentHash:
 		return m.ContentHash()
+	case note.FieldFrontmatterKeysHash:
+		return m.FrontmatterKeysHash()
+	case note.FieldParseWarning:
+		return m.ParseWarning()
 	case note.FieldFrontmatterJSON:
 		return m.FrontmatterJSON()
 	case note.FieldIndexedAt:
 		return m.IndexedAt()
+	case note.FieldCreatedAt:
+		return m.CreatedAt()
+	case note.FieldUpdatedAt:
+		return m.UpdatedAt()
 	}
 	return nil, false
 }
@@ -1849,10 +2444,18 @@ func (m *NoteMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldContent(ctx)
 	case note.FieldContentHash:
 		return m.OldContentHash(ctx)
+	case note.FieldFrontmatterKeysHash:
+		return m.OldFrontmatterKeysHash(ctx)
+	case note.FieldParseWarning:
+		return m.OldParseWarning(ctx)
 	case note.FieldFrontmatterJSON:
 		return m.OldFrontmatterJSON(ctx)
 	case note.FieldIndexedAt:
 		return m.OldIndexedAt(ctx)
+	case note.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case note.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
 	}
 	return nil, fmt.Errorf("unknown Note field %s", name)
 }
@@ -2051,6 +2654,20 @@ func (m *NoteMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetContentHash(v)
 		return nil
+	case note.FieldFrontmatterKeysHash:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFrontmatterKeysHash(v)
+		return nil
+	case note.FieldParseWarning:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetParseWarning(v)
+		return nil
 	case note.FieldFrontmatterJSON:
 		v, ok := value.(string)
 		if !ok {
@@ -2064,6 +2681,20 @@ func (m *NoteMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetIndexedAt(v)
+		return nil
+	case note.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case note.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Note field %s", name)
@@ -2128,6 +2759,15 @@ func (m *NoteMutation) ClearedFields() []string {
 	if m.FieldCleared(note.FieldToAgent) {
 		fields = append(fields, note.FieldToAgent)
 	}
+	if m.FieldCleared(note.FieldParseWarning) {
+		fields = append(fields, note.FieldParseWarning)
+	}
+	if m.FieldCleared(note.FieldCreatedAt) {
+		fields = append(fields, note.FieldCreatedAt)
+	}
+	if m.FieldCleared(note.FieldUpdatedAt) {
+		fields = append(fields, note.FieldUpdatedAt)
+	}
 	return fields
 }
 
@@ -2174,6 +2814,15 @@ func (m *NoteMutation) ClearField(name string) error {
 		return nil
 	case note.FieldToAgent:
 		m.ClearToAgent()
+		return nil
+	case note.FieldParseWarning:
+		m.ClearParseWarning()
+		return nil
+	case note.FieldCreatedAt:
+		m.ClearCreatedAt()
+		return nil
+	case note.FieldUpdatedAt:
+		m.ClearUpdatedAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Note nullable field %s", name)
@@ -2264,11 +2913,23 @@ func (m *NoteMutation) ResetField(name string) error {
 	case note.FieldContentHash:
 		m.ResetContentHash()
 		return nil
+	case note.FieldFrontmatterKeysHash:
+		m.ResetFrontmatterKeysHash()
+		return nil
+	case note.FieldParseWarning:
+		m.ResetParseWarning()
+		return nil
 	case note.FieldFrontmatterJSON:
 		m.ResetFrontmatterJSON()
 		return nil
 	case note.FieldIndexedAt:
 		m.ResetIndexedAt()
+		return nil
+	case note.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case note.FieldUpdatedAt:
+		m.ResetUpdatedAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Note field %s", name)

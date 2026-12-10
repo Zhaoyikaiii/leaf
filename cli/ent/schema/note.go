@@ -45,8 +45,12 @@ func (Note) Fields() []ent.Field {
 		field.Text("summary").Default(""),
 		field.Text("content").Default(""),
 		field.String("content_hash"),
+		field.String("frontmatter_keys_hash").Default(""),
+		field.Text("parse_warning").Optional().Nillable(),
 		field.Text("frontmatter_json").Default("{}"),
 		field.Time("indexed_at").Default(time.Now),
+		field.Time("created_at").Optional().Nillable(),
+		field.Time("updated_at").Optional().Nillable(),
 	}
 }
 
@@ -67,5 +71,7 @@ func (Note) Indexes() []ent.Index {
 		index.Fields("task"),
 		index.Fields("status"),
 		index.Fields("rule_scope"),
+		index.Fields("created_at"),
+		index.Fields("updated_at"),
 	}
 }

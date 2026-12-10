@@ -13,7 +13,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -33,6 +32,7 @@ import (
 	"theforest/cli/internal/model"
 	"theforest/cli/internal/parser"
 	"theforest/cli/internal/store"
+	"theforest/cli/internal/vaultlock"
 )
 
 type SyncReport struct {
@@ -63,7 +63,7 @@ func laneFor(cfg model.KanbanConfig, status string) (model.KanbanLaneConfig, str
 		}
 	}
 	for _, lane := range cfg.Lanes {
-		if slices.ContainsFunc(lane.Aliases, matches) {
+		if lane.MatchesStatus(status) {
 			return lane, ""
 		}
 	}
@@ -95,36 +95,8 @@ type datedLink struct {
 	date time.Time
 }
 
-func parseWorkflowDate(value string) time.Time {
-	date, err := time.Parse(time.RFC3339, value)
-	if err != nil {
-		date, _ = time.Parse(time.DateOnly, value)
-	}
-	return date
-}
-
-// Workflow records event times in the note body. The first approval request
-// uses a paragraph; subsequent requests, decisions and handoffs use headings.
-func workflowDate(n *ent.Note) time.Time {
-	for _, h := range slices.Backward(n.Headings) {
-		label, stamp, ok := strings.Cut(h.Text, " · ")
-		if h.Level != 2 || !ok {
-			continue
-		}
-		event := n.Kind == model.NodeKindHandoff && label == "交接时间" ||
-			n.Kind == model.NodeKindApproval && (label == "审批记录" || label == "重新提交审批")
-		if date := parseWorkflowDate(stamp); event && !date.IsZero() {
-			return date
-		}
-	}
-	if stamp, ok := strings.CutPrefix(n.Summary, "提交时间："); n.Kind == model.NodeKindApproval && ok {
-		return parseWorkflowDate(stamp)
-	}
-	return time.Time{}
-}
-
 func (latest *datedLink) consider(n *ent.Note) {
-	date := workflowDate(n)
+	date := model.WorkflowDate(n.Kind, n.CreatedAt, n.UpdatedAt, n.Headings, n.Summary)
 	if latest.note == nil || date.After(latest.date) || date.Equal(latest.date) && n.RelPath > latest.note.RelPath {
 		*latest = datedLink{n, date}
 	}
@@ -202,7 +174,8 @@ func boardNotes(ctx context.Context, st *store.Store, project, boardID, boardPat
 			), relationedge.IDGT(after)).
 			WithFromNote(func(q *ent.NoteQuery) { q.Select(note.FieldID) }).
 			WithToNote(func(q *ent.NoteQuery) {
-				q.Select(note.FieldRelPath, note.FieldNoteID, note.FieldKind, note.FieldDecision, note.FieldHeadings, note.FieldSummary)
+				q.Select(note.FieldRelPath, note.FieldNoteID, note.FieldKind, note.FieldDecision,
+					note.FieldCreatedAt, note.FieldUpdatedAt, note.FieldHeadings, note.FieldSummary)
 			}).
 			Order(relationedge.ByID()).Limit(pageSize).All(ctx)
 		if err != nil {
@@ -356,7 +329,8 @@ func writeMarkdown(root *os.Root, path string, data []byte, mode fs.FileMode) er
 	return root.Rename(tmp, path)
 }
 
-func boardPath(cfg model.VaultConfig, raw string) (string, error) {
+// BoardPath resolves a board destination within the vault.
+func BoardPath(cfg model.VaultConfig, raw string) (string, error) {
 	if raw == "" {
 		raw = cfg.Schema.DefaultKanbanPath
 	}
@@ -369,7 +343,12 @@ func boardPath(cfg model.VaultConfig, raw string) (string, error) {
 
 // Sync renders the filtered tasks and updates the board's entry in the vault index.
 func Sync(ctx context.Context, vaultRoot string, cfg model.VaultConfig, st *store.Store, projectFilter string, sprintFilter string, outputRelPath string) (SyncReport, error) {
-	rel, err := boardPath(cfg, outputRelPath)
+	ctx, unlock, err := vaultlock.Acquire(ctx, vaultRoot)
+	if err != nil {
+		return SyncReport{}, err
+	}
+	defer unlock()
+	rel, err := BoardPath(cfg, outputRelPath)
 	if err != nil {
 		return SyncReport{}, err
 	}
@@ -435,12 +414,12 @@ func Sync(ctx context.Context, vaultRoot string, cfg model.VaultConfig, st *stor
 		report.Changed = true
 	} else {
 		// Retry indexing if a previous sync wrote the board but failed to index it.
-		current, err := st.Ent().Note.Query().Where(note.RelPathEQ(report.KanbanPath), note.ContentHashEQ(parser.SHA256Hex(board))).Exist(ctx)
+		current, err := st.BoardIsCurrent(ctx, rel, parser.SHA256Hex(board))
 		if err != nil || current {
 			return report, err
 		}
 	}
-	_, err = st.SyncVault(ctx, vaultRoot, cfg, false)
+	_, err = st.SyncBoard(ctx, vaultRoot, cfg, rel, board)
 	return report, err
 }
 
@@ -619,11 +598,10 @@ type laneCard struct {
 	lane model.KanbanLaneConfig
 }
 
-func boardCards(board string, raw []byte, cfg model.KanbanConfig, refs cardNotes) ([]laneCard, error) {
+func boardCards(board string, raw []byte, cfg model.KanbanConfig, refs cardNotes) []laneCard {
 	_, body := boardParts(raw)
 	doc := cardMarkdown.Parser().Parse(text.NewReader(body))
 	var cards []laneCard
-	seen := make(map[string]string)
 	var lane model.KanbanLaneConfig
 	for node := doc.FirstChild(); node != nil; node = node.NextSibling() {
 		switch n := node.(type) {
@@ -648,18 +626,28 @@ func boardCards(board string, raw []byte, cfg model.KanbanConfig, refs cardNotes
 				if task == nil {
 					continue
 				}
-				if previous, exists := seen[task.RelPath]; exists {
-					if previous != lane.Name {
-						return nil, fmt.Errorf("task %s (%s) appears in both %q and %q", task.NoteID, task.RelPath, previous, lane.Name)
-					}
-					continue
-				}
-				seen[task.RelPath] = lane.Name
 				cards = append(cards, laneCard{task, lane})
 			}
 		}
 	}
-	return cards, nil
+	return cards
+}
+
+func uniqueCards(cards []laneCard) ([]laneCard, error) {
+	seen := make(map[string]string)
+	unique := cards[:0]
+	for _, card := range cards {
+		rel := card.task.RelPath
+		if previous, exists := seen[rel]; exists {
+			if previous != card.lane.Name {
+				return nil, fmt.Errorf("task %s (%s) appears in both %q and %q", card.task.NoteID, rel, previous, card.lane.Name)
+			}
+			continue
+		}
+		seen[rel] = card.lane.Name
+		unique = append(unique, card)
+	}
+	return unique, nil
 }
 
 type taskEdit struct {
@@ -725,9 +713,15 @@ func replaceTask(root *os.Root, rel string, before, after []byte, mode fs.FileMo
 }
 
 // ApplyBoard copies card moves into task frontmatter and indexes the resulting
-// vault in one sync. The board, including user-authored cards, is left intact.
-func ApplyBoard(ctx context.Context, vaultRoot string, cfg model.VaultConfig, st *store.Store, boardRelPath string) (ApplyReport, error) {
-	rel, err := boardPath(cfg, boardRelPath)
+// vault in one sync. An optional previous board limits automatic imports to
+// cards added or moved by the editor. Explicit apply uses every current card.
+func ApplyBoard(ctx context.Context, vaultRoot string, cfg model.VaultConfig, st *store.Store, boardRelPath string, previousBoard ...string) (ApplyReport, error) {
+	ctx, unlock, err := vaultlock.Acquire(ctx, vaultRoot)
+	if err != nil {
+		return ApplyReport{}, err
+	}
+	defer unlock()
+	rel, err := BoardPath(cfg, boardRelPath)
 	if err != nil {
 		return ApplyReport{}, err
 	}
@@ -744,13 +738,28 @@ func ApplyBoard(ctx context.Context, vaultRoot string, cfg model.VaultConfig, st
 	if err != nil {
 		return ApplyReport{}, err
 	}
-	cards, err := boardCards(rel, raw, cfg.Kanban, refs)
+	cards, err := uniqueCards(boardCards(rel, raw, cfg.Kanban, refs))
 	if err != nil {
 		return ApplyReport{}, err
 	}
 	report := ApplyReport{KanbanPath: rel, Updated: []AppliedTaskChange{}}
+	var oldLanes map[string]string
+	if len(previousBoard) > 0 {
+		oldLanes = make(map[string]string)
+		for _, c := range boardCards(rel, []byte(previousBoard[0]), cfg.Kanban, refs) {
+			lane := c.lane.Name
+			if old, found := oldLanes[c.task.RelPath]; found && old != lane {
+				lane = "" // A previously conflicting card has no single original lane.
+			}
+			oldLanes[c.task.RelPath] = lane
+		}
+	}
 	var edits []*taskEdit
 	for _, card := range cards {
+		if oldLanes[card.task.RelPath] == card.lane.Name {
+			report.Unchanged++
+			continue
+		}
 		edit, err := prepareTaskEdit(root, cfg, card)
 		if err != nil {
 			return ApplyReport{}, err
@@ -770,7 +779,7 @@ func ApplyBoard(ctx context.Context, vaultRoot string, cfg model.VaultConfig, st
 		report.Updated = append(report.Updated, edit.change)
 	}
 	if err == nil {
-		report.Sync, err = st.SyncVault(ctx, vaultRoot, cfg, false)
+		report.Sync, err = st.SyncBoard(ctx, vaultRoot, cfg, rel, raw)
 		if err == nil {
 			return report, nil
 		}

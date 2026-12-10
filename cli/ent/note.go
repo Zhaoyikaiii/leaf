@@ -73,10 +73,18 @@ type Note struct {
 	Content string `json:"content,omitempty"`
 	// ContentHash holds the value of the "content_hash" field.
 	ContentHash string `json:"content_hash,omitempty"`
+	// FrontmatterKeysHash holds the value of the "frontmatter_keys_hash" field.
+	FrontmatterKeysHash string `json:"frontmatter_keys_hash,omitempty"`
+	// ParseWarning holds the value of the "parse_warning" field.
+	ParseWarning *string `json:"parse_warning,omitempty"`
 	// FrontmatterJSON holds the value of the "frontmatter_json" field.
 	FrontmatterJSON string `json:"frontmatter_json,omitempty"`
 	// IndexedAt holds the value of the "indexed_at" field.
 	IndexedAt time.Time `json:"indexed_at,omitempty"`
+	// CreatedAt holds the value of the "created_at" field.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+	// UpdatedAt holds the value of the "updated_at" field.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the NoteQuery when eager-loading is set.
 	Edges        NoteEdges `json:"edges"`
@@ -121,9 +129,9 @@ func (*Note) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case note.FieldID:
 			values[i] = new(sql.NullInt64)
-		case note.FieldRecordKey, note.FieldRelPath, note.FieldNoteID, note.FieldKind, note.FieldTitle, note.FieldStatus, note.FieldProject, note.FieldKanban, note.FieldSprint, note.FieldTask, note.FieldRuleScope, note.FieldOwner, note.FieldAssignee, note.FieldDecision, note.FieldFromAgent, note.FieldToAgent, note.FieldSummary, note.FieldContent, note.FieldContentHash, note.FieldFrontmatterJSON:
+		case note.FieldRecordKey, note.FieldRelPath, note.FieldNoteID, note.FieldKind, note.FieldTitle, note.FieldStatus, note.FieldProject, note.FieldKanban, note.FieldSprint, note.FieldTask, note.FieldRuleScope, note.FieldOwner, note.FieldAssignee, note.FieldDecision, note.FieldFromAgent, note.FieldToAgent, note.FieldSummary, note.FieldContent, note.FieldContentHash, note.FieldFrontmatterKeysHash, note.FieldParseWarning, note.FieldFrontmatterJSON:
 			values[i] = new(sql.NullString)
-		case note.FieldIndexedAt:
+		case note.FieldIndexedAt, note.FieldCreatedAt, note.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -335,6 +343,19 @@ func (_m *Note) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.ContentHash = value.String
 			}
+		case note.FieldFrontmatterKeysHash:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field frontmatter_keys_hash", values[i])
+			} else if value.Valid {
+				_m.FrontmatterKeysHash = value.String
+			}
+		case note.FieldParseWarning:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field parse_warning", values[i])
+			} else if value.Valid {
+				_m.ParseWarning = new(string)
+				*_m.ParseWarning = value.String
+			}
 		case note.FieldFrontmatterJSON:
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field frontmatter_json", values[i])
@@ -346,6 +367,20 @@ func (_m *Note) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field indexed_at", values[i])
 			} else if value.Valid {
 				_m.IndexedAt = value.Time
+			}
+		case note.FieldCreatedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field created_at", values[i])
+			} else if value.Valid {
+				_m.CreatedAt = new(time.Time)
+				*_m.CreatedAt = value.Time
+			}
+		case note.FieldUpdatedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field updated_at", values[i])
+			} else if value.Valid {
+				_m.UpdatedAt = new(time.Time)
+				*_m.UpdatedAt = value.Time
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -496,11 +531,29 @@ func (_m *Note) String() string {
 	builder.WriteString("content_hash=")
 	builder.WriteString(_m.ContentHash)
 	builder.WriteString(", ")
+	builder.WriteString("frontmatter_keys_hash=")
+	builder.WriteString(_m.FrontmatterKeysHash)
+	builder.WriteString(", ")
+	if v := _m.ParseWarning; v != nil {
+		builder.WriteString("parse_warning=")
+		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
 	builder.WriteString("frontmatter_json=")
 	builder.WriteString(_m.FrontmatterJSON)
 	builder.WriteString(", ")
 	builder.WriteString("indexed_at=")
 	builder.WriteString(_m.IndexedAt.Format(time.ANSIC))
+	builder.WriteString(", ")
+	if v := _m.CreatedAt; v != nil {
+		builder.WriteString("created_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.UpdatedAt; v != nil {
+		builder.WriteString("updated_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
 	builder.WriteByte(')')
 	return builder.String()
 }

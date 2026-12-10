@@ -136,6 +136,16 @@ func ContentHash(v string) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldContentHash, v))
 }
 
+// FrontmatterKeysHash applies equality check predicate on the "frontmatter_keys_hash" field. It's identical to FrontmatterKeysHashEQ.
+func FrontmatterKeysHash(v string) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldFrontmatterKeysHash, v))
+}
+
+// ParseWarning applies equality check predicate on the "parse_warning" field. It's identical to ParseWarningEQ.
+func ParseWarning(v string) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldParseWarning, v))
+}
+
 // FrontmatterJSON applies equality check predicate on the "frontmatter_json" field. It's identical to FrontmatterJSONEQ.
 func FrontmatterJSON(v string) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldFrontmatterJSON, v))
@@ -144,6 +154,16 @@ func FrontmatterJSON(v string) predicate.Note {
 // IndexedAt applies equality check predicate on the "indexed_at" field. It's identical to IndexedAtEQ.
 func IndexedAt(v time.Time) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldIndexedAt, v))
+}
+
+// CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
+func CreatedAt(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldCreatedAt, v))
+}
+
+// UpdatedAt applies equality check predicate on the "updated_at" field. It's identical to UpdatedAtEQ.
+func UpdatedAt(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldUpdatedAt, v))
 }
 
 // RecordKeyEQ applies the EQ predicate on the "record_key" field.
@@ -1386,6 +1406,146 @@ func ContentHashContainsFold(v string) predicate.Note {
 	return predicate.Note(sql.FieldContainsFold(FieldContentHash, v))
 }
 
+// FrontmatterKeysHashEQ applies the EQ predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashEQ(v string) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashNEQ applies the NEQ predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashNEQ(v string) predicate.Note {
+	return predicate.Note(sql.FieldNEQ(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashIn applies the In predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashIn(vs ...string) predicate.Note {
+	return predicate.Note(sql.FieldIn(FieldFrontmatterKeysHash, vs...))
+}
+
+// FrontmatterKeysHashNotIn applies the NotIn predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashNotIn(vs ...string) predicate.Note {
+	return predicate.Note(sql.FieldNotIn(FieldFrontmatterKeysHash, vs...))
+}
+
+// FrontmatterKeysHashGT applies the GT predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashGT(v string) predicate.Note {
+	return predicate.Note(sql.FieldGT(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashGTE applies the GTE predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashGTE(v string) predicate.Note {
+	return predicate.Note(sql.FieldGTE(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashLT applies the LT predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashLT(v string) predicate.Note {
+	return predicate.Note(sql.FieldLT(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashLTE applies the LTE predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashLTE(v string) predicate.Note {
+	return predicate.Note(sql.FieldLTE(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashContains applies the Contains predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashContains(v string) predicate.Note {
+	return predicate.Note(sql.FieldContains(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashHasPrefix applies the HasPrefix predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashHasPrefix(v string) predicate.Note {
+	return predicate.Note(sql.FieldHasPrefix(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashHasSuffix applies the HasSuffix predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashHasSuffix(v string) predicate.Note {
+	return predicate.Note(sql.FieldHasSuffix(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashEqualFold applies the EqualFold predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashEqualFold(v string) predicate.Note {
+	return predicate.Note(sql.FieldEqualFold(FieldFrontmatterKeysHash, v))
+}
+
+// FrontmatterKeysHashContainsFold applies the ContainsFold predicate on the "frontmatter_keys_hash" field.
+func FrontmatterKeysHashContainsFold(v string) predicate.Note {
+	return predicate.Note(sql.FieldContainsFold(FieldFrontmatterKeysHash, v))
+}
+
+// ParseWarningEQ applies the EQ predicate on the "parse_warning" field.
+func ParseWarningEQ(v string) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldParseWarning, v))
+}
+
+// ParseWarningNEQ applies the NEQ predicate on the "parse_warning" field.
+func ParseWarningNEQ(v string) predicate.Note {
+	return predicate.Note(sql.FieldNEQ(FieldParseWarning, v))
+}
+
+// ParseWarningIn applies the In predicate on the "parse_warning" field.
+func ParseWarningIn(vs ...string) predicate.Note {
+	return predicate.Note(sql.FieldIn(FieldParseWarning, vs...))
+}
+
+// ParseWarningNotIn applies the NotIn predicate on the "parse_warning" field.
+func ParseWarningNotIn(vs ...string) predicate.Note {
+	return predicate.Note(sql.FieldNotIn(FieldParseWarning, vs...))
+}
+
+// ParseWarningGT applies the GT predicate on the "parse_warning" field.
+func ParseWarningGT(v string) predicate.Note {
+	return predicate.Note(sql.FieldGT(FieldParseWarning, v))
+}
+
+// ParseWarningGTE applies the GTE predicate on the "parse_warning" field.
+func ParseWarningGTE(v string) predicate.Note {
+	return predicate.Note(sql.FieldGTE(FieldParseWarning, v))
+}
+
+// ParseWarningLT applies the LT predicate on the "parse_warning" field.
+func ParseWarningLT(v string) predicate.Note {
+	return predicate.Note(sql.FieldLT(FieldParseWarning, v))
+}
+
+// ParseWarningLTE applies the LTE predicate on the "parse_warning" field.
+func ParseWarningLTE(v string) predicate.Note {
+	return predicate.Note(sql.FieldLTE(FieldParseWarning, v))
+}
+
+// ParseWarningContains applies the Contains predicate on the "parse_warning" field.
+func ParseWarningContains(v string) predicate.Note {
+	return predicate.Note(sql.FieldContains(FieldParseWarning, v))
+}
+
+// ParseWarningHasPrefix applies the HasPrefix predicate on the "parse_warning" field.
+func ParseWarningHasPrefix(v string) predicate.Note {
+	return predicate.Note(sql.FieldHasPrefix(FieldParseWarning, v))
+}
+
+// ParseWarningHasSuffix applies the HasSuffix predicate on the "parse_warning" field.
+func ParseWarningHasSuffix(v string) predicate.Note {
+	return predicate.Note(sql.FieldHasSuffix(FieldParseWarning, v))
+}
+
+// ParseWarningIsNil applies the IsNil predicate on the "parse_warning" field.
+func ParseWarningIsNil() predicate.Note {
+	return predicate.Note(sql.FieldIsNull(FieldParseWarning))
+}
+
+// ParseWarningNotNil applies the NotNil predicate on the "parse_warning" field.
+func ParseWarningNotNil() predicate.Note {
+	return predicate.Note(sql.FieldNotNull(FieldParseWarning))
+}
+
+// ParseWarningEqualFold applies the EqualFold predicate on the "parse_warning" field.
+func ParseWarningEqualFold(v string) predicate.Note {
+	return predicate.Note(sql.FieldEqualFold(FieldParseWarning, v))
+}
+
+// ParseWarningContainsFold applies the ContainsFold predicate on the "parse_warning" field.
+func ParseWarningContainsFold(v string) predicate.Note {
+	return predicate.Note(sql.FieldContainsFold(FieldParseWarning, v))
+}
+
 // FrontmatterJSONEQ applies the EQ predicate on the "frontmatter_json" field.
 func FrontmatterJSONEQ(v string) predicate.Note {
 	return predicate.Note(sql.FieldEQ(FieldFrontmatterJSON, v))
@@ -1489,6 +1649,106 @@ func IndexedAtLT(v time.Time) predicate.Note {
 // IndexedAtLTE applies the LTE predicate on the "indexed_at" field.
 func IndexedAtLTE(v time.Time) predicate.Note {
 	return predicate.Note(sql.FieldLTE(FieldIndexedAt, v))
+}
+
+// CreatedAtEQ applies the EQ predicate on the "created_at" field.
+func CreatedAtEQ(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldCreatedAt, v))
+}
+
+// CreatedAtNEQ applies the NEQ predicate on the "created_at" field.
+func CreatedAtNEQ(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldNEQ(FieldCreatedAt, v))
+}
+
+// CreatedAtIn applies the In predicate on the "created_at" field.
+func CreatedAtIn(vs ...time.Time) predicate.Note {
+	return predicate.Note(sql.FieldIn(FieldCreatedAt, vs...))
+}
+
+// CreatedAtNotIn applies the NotIn predicate on the "created_at" field.
+func CreatedAtNotIn(vs ...time.Time) predicate.Note {
+	return predicate.Note(sql.FieldNotIn(FieldCreatedAt, vs...))
+}
+
+// CreatedAtGT applies the GT predicate on the "created_at" field.
+func CreatedAtGT(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldGT(FieldCreatedAt, v))
+}
+
+// CreatedAtGTE applies the GTE predicate on the "created_at" field.
+func CreatedAtGTE(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldGTE(FieldCreatedAt, v))
+}
+
+// CreatedAtLT applies the LT predicate on the "created_at" field.
+func CreatedAtLT(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldLT(FieldCreatedAt, v))
+}
+
+// CreatedAtLTE applies the LTE predicate on the "created_at" field.
+func CreatedAtLTE(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldLTE(FieldCreatedAt, v))
+}
+
+// CreatedAtIsNil applies the IsNil predicate on the "created_at" field.
+func CreatedAtIsNil() predicate.Note {
+	return predicate.Note(sql.FieldIsNull(FieldCreatedAt))
+}
+
+// CreatedAtNotNil applies the NotNil predicate on the "created_at" field.
+func CreatedAtNotNil() predicate.Note {
+	return predicate.Note(sql.FieldNotNull(FieldCreatedAt))
+}
+
+// UpdatedAtEQ applies the EQ predicate on the "updated_at" field.
+func UpdatedAtEQ(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldEQ(FieldUpdatedAt, v))
+}
+
+// UpdatedAtNEQ applies the NEQ predicate on the "updated_at" field.
+func UpdatedAtNEQ(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldNEQ(FieldUpdatedAt, v))
+}
+
+// UpdatedAtIn applies the In predicate on the "updated_at" field.
+func UpdatedAtIn(vs ...time.Time) predicate.Note {
+	return predicate.Note(sql.FieldIn(FieldUpdatedAt, vs...))
+}
+
+// UpdatedAtNotIn applies the NotIn predicate on the "updated_at" field.
+func UpdatedAtNotIn(vs ...time.Time) predicate.Note {
+	return predicate.Note(sql.FieldNotIn(FieldUpdatedAt, vs...))
+}
+
+// UpdatedAtGT applies the GT predicate on the "updated_at" field.
+func UpdatedAtGT(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldGT(FieldUpdatedAt, v))
+}
+
+// UpdatedAtGTE applies the GTE predicate on the "updated_at" field.
+func UpdatedAtGTE(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldGTE(FieldUpdatedAt, v))
+}
+
+// UpdatedAtLT applies the LT predicate on the "updated_at" field.
+func UpdatedAtLT(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldLT(FieldUpdatedAt, v))
+}
+
+// UpdatedAtLTE applies the LTE predicate on the "updated_at" field.
+func UpdatedAtLTE(v time.Time) predicate.Note {
+	return predicate.Note(sql.FieldLTE(FieldUpdatedAt, v))
+}
+
+// UpdatedAtIsNil applies the IsNil predicate on the "updated_at" field.
+func UpdatedAtIsNil() predicate.Note {
+	return predicate.Note(sql.FieldIsNull(FieldUpdatedAt))
+}
+
+// UpdatedAtNotNil applies the NotNil predicate on the "updated_at" field.
+func UpdatedAtNotNil() predicate.Note {
+	return predicate.Note(sql.FieldNotNull(FieldUpdatedAt))
 }
 
 // HasOutgoingEdges applies the HasEdge predicate on the "outgoing_edges" edge.

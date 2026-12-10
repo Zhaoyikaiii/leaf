@@ -1,6 +1,7 @@
 package mcpserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,6 +20,8 @@ import (
 	"theforest/cli/internal/kanban"
 	"theforest/cli/internal/mcpserver"
 	"theforest/cli/internal/model"
+	"theforest/cli/internal/testutil"
+	"theforest/cli/internal/vaultlock"
 	"theforest/cli/internal/workflow"
 )
 
@@ -25,6 +29,7 @@ const taskPath = "delivery/scope.md"
 
 func newVaultSession(t *testing.T) (string, *mcp.ClientSession) {
 	t.Helper()
+	t.Setenv("LEAF_MODEL_DIR", t.TempDir())
 	root := t.TempDir()
 	cfg := config.Default()
 	cfg.Vault.Name = "Transport test vault"
@@ -127,6 +132,103 @@ func readVaultFile(t *testing.T, root, rel string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestReadsRefreshExternalEdits(t *testing.T) {
+	root, session := newVaultSession(t)
+	write := func(rel, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type hits struct{ Notes []model.NoteSummary }
+	const draft = "---\nkind: task\nid: NEW\nstatus: todo\n---\n# Draft\n\nfirstsearchterm\n"
+	write("new.md", draft)
+	found := invoke[hits](t, session, "search_notes", args{"query": "firstsearchterm"})
+	if len(found.Notes) != 1 || found.Notes[0].NoteID != "NEW" {
+		t.Fatalf("search after creation = %+v", found)
+	}
+	write("new.md", draft+"\n[[T2]]\n")
+	graph := invoke[model.GraphResult](t, session, "query_graph", args{"identifier": "NEW"})
+	if !slices.ContainsFunc(graph.Edges, func(e model.GraphEdgeView) bool {
+		return e.FromID == "NEW" && e.ToID == "T2" && e.Relation == model.RelationLinksTo
+	}) {
+		t.Fatalf("graph after edit = %+v", graph)
+	}
+	write("ev.md", "---\nkind: evidence\nid: EV-NEW\ntask: NEW\n---\n")
+	bundle := invoke[workflow.TaskContextBundle](t, session, "task_context", args{"identifier": "new.md"})
+	if len(bundle.Evidence) != 1 || bundle.Evidence[0].NoteID != "EV-NEW" {
+		t.Fatalf("task context after adding evidence = %+v", bundle)
+	}
+	write("new.md", strings.ReplaceAll(draft, "NEW", "RENAMED")+"\n## Results\n\ncomplete\n")
+	n := invoke[workflow.NoteContentResult](t, session, "get_note", args{"identifier": "RENAMED", "section": "Results"})
+	if n.Note.NoteID != "RENAMED" || !strings.Contains(n.Content, "complete") {
+		t.Fatalf("get_note after identity change = %+v", n)
+	}
+	if err := os.Remove(filepath.Join(root, "new.md")); err != nil {
+		t.Fatal(err)
+	}
+	rows := invoke[struct{ Rows []struct{ N int } }](t, session, "query_sql", args{"query": "SELECT count(*) AS n FROM notes WHERE rel_path='new.md'"})
+	if len(rows.Rows) != 1 || rows.Rows[0].N != 0 {
+		t.Fatalf("SQL still sees deleted note: %+v", rows)
+	}
+	if found := invoke[hits](t, session, "search_notes", args{"query": "firstsearchterm"}); len(found.Notes) != 0 {
+		t.Fatalf("FTS still sees deleted note: %+v", found)
+	}
+}
+
+func TestReadReloadsConfigAndReinterpretsUnchangedMarkdown(t *testing.T) {
+	root, session := newVaultSession(t)
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Schema.Frontmatter.StatusKey = "state"
+	cfg.Index.IgnoreDirs = append(cfg.Index.IgnoreDirs, "delivery")
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	type hits struct{ Notes []model.NoteSummary }
+	result := invoke[hits](t, session, "search_notes", args{"kind": "task"})
+	if len(result.Notes) != 1 || result.Notes[0].NoteID != "T2" || result.Notes[0].Status != nil {
+		t.Fatalf("new ignores or field mapping did not apply: %+v", result)
+	}
+	cfg.Index.DBPath = ".forest/other.db"
+	cfg.Index.IgnoreDirs = config.Default().Index.IgnoreDirs
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	result = invoke[hits](t, session, "search_notes", args{"kind": "task"})
+	if len(result.Notes) != 2 {
+		t.Fatalf("tasks in new index = %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, cfg.Index.DBPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(config.ConfigPath(root)); err != nil {
+		t.Fatal(err)
+	}
+	n := invoke[workflow.NoteContentResult](t, session, "get_note", args{"identifier": "T1"})
+	if n.Note.Status == nil || *n.Note.Status != "todo" {
+		t.Fatalf("config removal did not restore defaults: %+v", n.Note)
+	}
+}
+
+func TestCleanReadAfterWriteNeedsNoWriterLock(t *testing.T) {
+	root, session := newVaultSession(t)
+	invoke[workflow.MutationResult](t, session, "record_evidence", args{"task_id": "T1", "title": "Test", "summary": "Ran tests"})
+	_, unlock, err := vaultlock.Acquire(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search_notes", Arguments: args{"kind": "evidence"}})
+	if err != nil || r.IsError {
+		t.Fatalf("clean read waited for the writer lock: %v, %v", r, err)
+	}
 }
 
 func TestVaultToolsThroughMCP(t *testing.T) {
@@ -264,7 +366,7 @@ func TestTaskWorkflowThroughMCP(t *testing.T) {
 	}
 	approvalArgs["evidence_ids"] = []string{"EV1"}
 	approval := invoke[workflow.MutationResult](t, session, "request_approval", approvalArgs)
-	if approval.Kind != model.NodeKindApproval || !strings.Contains(readVaultFile(t, root, approval.RelPath), "- [ ] Inspect the transcript") {
+	if approval.AutoApproved || approval.Kind != model.NodeKindApproval || !strings.Contains(readVaultFile(t, root, approval.RelPath), "- [ ] Inspect the transcript") {
 		t.Fatalf("request_approval = %+v", approval)
 	}
 	bundle := invoke[workflow.TaskContextBundle](t, session, "task_context", args{"identifier": "T1"})
@@ -292,6 +394,67 @@ func TestTaskWorkflowThroughMCP(t *testing.T) {
 	contents := readVaultFile(t, root, board.KanbanPath)
 	if !strings.Contains(contents, "T1 Ship client") || !strings.Contains(contents, "../delivery/approval.md") || strings.Contains(contents, "T2") {
 		t.Fatalf("unexpected filtered board:\n%s", contents)
+	}
+}
+
+func TestReadyQueueThroughMCP(t *testing.T) {
+	root, session := newVaultSession(t)
+	task := strings.Replace(readVaultFile(t, root, taskPath), "status: todo", "status: todo\ndepends_on: [T2, MISSING]", 1)
+	if err := os.WriteFile(filepath.Join(root, taskPath), []byte(task), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	search := func(want ...string) {
+		t.Helper()
+		result := invoke[struct{ Notes []model.NoteSummary }](t, session, "search_notes", args{
+			"ready_only": true, "project": "P1", "sprint": "S1", "query": "wire", "limit": 1,
+		})
+		var ids []string
+		for _, n := range result.Notes {
+			ids = append(ids, n.NoteID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("search_notes ready_only = %v, want %v", ids, want)
+		}
+	}
+	search()
+	if err := os.WriteFile(filepath.Join(root, "another.md"), []byte("---\nkind: task\nid: T2\nstatus: COMPLETED\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	search()
+	if err := os.WriteFile(filepath.Join(root, "found.md"), []byte("---\nkind: task\nid: MISSING\nstatus: done\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	search("T1")
+}
+
+func TestAutoApproveThroughMCP(t *testing.T) {
+	root, session := newVaultSession(t)
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Workflow.AutoApprove.Enabled = true
+	cfg.Workflow.AutoApprove.AllowedTags = []string{"TRANSPORT"}
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	request := args{"task_id": "T1", "summary": "Check the wire"}
+	evidence := args{"task_id": "T1", "title": "Wire test", "result": "passed", "summary": "Delivered"}
+	proof := invoke[workflow.MutationResult](t, session, "record_evidence", evidence)
+	approved := invoke[workflow.MutationResult](t, session, "request_approval", request)
+	task := invoke[workflow.TaskContextBundle](t, session, "task_context", args{"identifier": "T1"})
+	if !approved.AutoApproved || task.Target.Status == nil || *task.Target.Status != "done" || len(task.Approvals) != 1 ||
+		task.Approvals[0].Decision == nil || *task.Approvals[0].Decision != model.ApprovalApproved || task.Approvals[0].UpdatedAt == nil ||
+		!strings.Contains(readVaultFile(t, root, approved.RelPath), "## 通过的证据\n\n- ["+proof.NoteID+"]") {
+		t.Fatalf("MCP approval = %+v, task context = %+v", approved, task)
+	}
+	evidence["result"] = "failed"
+	invoke[workflow.MutationResult](t, session, "record_evidence", evidence)
+	resubmission := invoke[workflow.MutationResult](t, session, "request_approval", request)
+	task = invoke[workflow.TaskContextBundle](t, session, "task_context", args{"identifier": "T1"})
+	if resubmission.AutoApproved || resubmission.NoteID != approved.NoteID || task.Target.Status == nil || *task.Target.Status != "pending_approval" ||
+		len(task.Approvals) != 1 || task.Approvals[0].Decision == nil || *task.Approvals[0].Decision != model.ApprovalPending {
+		t.Fatalf("mixed evidence resubmission = %+v, task context = %+v", resubmission, task)
 	}
 }
 
@@ -355,5 +518,69 @@ func TestClientConfigSnippets(t *testing.T) {
 		if !seen[key] {
 			t.Errorf("missing %s config", key)
 		}
+	}
+}
+
+func TestSemanticToolLifecycle(t *testing.T) {
+	root, session := newVaultSession(t)
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Embedding.Model, cfg.Embedding.ModelDir = "test/mean", t.TempDir()
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for rel, raw := range map[string]string{
+		taskPath:    "---\nkind: task\nid: T1\n---\n## Goal\nspring",
+		"garden.md": "## Flowers\nspring", "field.md": "## Meadow\nspring",
+		"winter.md": "snow",
+	} {
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync := func() workflow.VaultSyncResult {
+		return invoke[workflow.VaultSyncResult](t, session, "vault_sync", args{"sync_kanban": false})
+	}
+	search := func() []model.NoteSummary {
+		hits := invoke[struct{ Notes []model.NoteSummary }](t, session, "search_notes", args{"query": "bloom", "kind": "note"})
+		return hits.Notes
+	}
+	task := func() workflow.TaskContextBundle {
+		return invoke[workflow.TaskContextBundle](t, session, "task_context", args{"identifier": "T1"})
+	}
+	if r := sync(); r.Index.ChunksEmbedded != 0 || len(search()) != 0 {
+		t.Fatal(r)
+	}
+	testutil.WriteTinyModel(t, cfg.Embedding.ModelDir)
+	if r := sync(); r.Index.Updated != 0 || r.Index.ChunksEmbedded < 4 || len(r.SemanticSuggestions) != 1 {
+		t.Fatal(r)
+	}
+	if hits := search(); len(hits) != 2 || hits[0].RelPath != "field.md" || hits[1].RelPath != "garden.md" {
+		t.Fatal(hits)
+	}
+	if b := task(); len(b.RecommendedNotes) != 2 || b.RecommendedNotes[1].MatchedHeading != "Flowers" {
+		t.Fatal(b.RecommendedNotes)
+	}
+	cfg.Embedding.Enabled = false
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(search()) != 0 || len(task().RecommendedNotes) != 0 || len(sync().SemanticSuggestions) != 0 {
+		t.Fatal("disabled MCP config still used cached vectors")
+	}
+	cfg.Embedding.Enabled = true
+	if err := config.Save(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(search()) != 2 {
+		t.Fatal("re-enabled config did not reuse cached vectors")
+	}
+	if err := os.Rename(filepath.Join(cfg.Embedding.ModelDir, "onnx", "model.onnx"), filepath.Join(cfg.Embedding.ModelDir, "graph.off")); err != nil {
+		t.Fatal(err)
+	}
+	if len(search()) != 0 || len(task().RecommendedNotes) != 0 || len(sync().SemanticSuggestions) != 0 {
+		t.Fatal("missing model still produced semantic results")
 	}
 }

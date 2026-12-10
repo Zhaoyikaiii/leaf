@@ -9,7 +9,7 @@
 - **完整层级与规则治理**：支持 `project ← kanban ← sprint ← task` 层级归属、`task → evidence / handoff / approval` 证据交接与审批链路，以及按 `scope`（`global`、`project`、`sprint`、`task`）或显式 `rules` 字段自动建立的 `governed_by` 规则关联边。
 - **双向 Obsidian Kanban 跟踪**：`leaf kanban sync` 将任务、证据、交接与审批状态渲染至 [kanban.md](kanban.md)；在 Obsidian 看板中拖动卡片后，执行 `leaf kanban apply` 可将对应列的目标状态写回任务 Frontmatter 并刷新索引。
 - **Git 上游同步与增量索引**：纯文本源文件入 Git，本地 SQLite 索引（`.forest/index.db`）自动忽略；`leaf sync` 拉取配置的上游分支后按文件 SHA-256 增量刷新 Ent 图节点、关系边与 FTS5 全文索引。
-- **有据可查的人工审批**：提交审批单前强制校验至少关联一条有效 `evidence` 节点，同时自动附带关联的 `rule` 规则链接，供人工在 Obsidian 中核查。
+- **任务审批**默认由人工处理。每次申请都需要至少一条有效证据，审批单会关联适用规则。启用自动审批后，审批单还会记录放行原因与通过的证据。
 
 ## 快速上手
 
@@ -38,8 +38,11 @@ leaf sync --no-pull
 # 将 Obsidian 看板中拖动后的卡片状态写回各任务文件并刷新索引
 leaf kanban apply
 
-# 按关键词/类型/看板/状态检索（基于 FTS5 与元数据过滤）
+# 按关键词检索。安装本地向量模型后，同一命令也能命中字面不同的相关章节。
 leaf search --query "图谱"
+
+# 列出所有前置任务均已完成的待办任务，未解析的依赖会阻止任务入队
+leaf task list --ready
 
 # 查看任务的受控上下文包（项目、看板、Sprint、适用规则、最新交接、证据、审批与关联知识）
 leaf task context DEMO-01
@@ -61,10 +64,17 @@ leaf mcp config
 leaf mcp serve
 ```
 
+### 可选的本地向量检索
+
+将模型的 ONNX 导出目录填入 `[embedding].model_dir`，其中应包含 `tokenizer.json` 和 `model.onnx` 或 `onnx/model.onnx`。相对路径以 vault 根目录为准。留空时优先读取 `LEAF_MODEL_DIR` 指定的模型目录，再使用 `$XDG_CACHE_HOME/leaf/models/<model>` 或 `~/.cache/leaf/models/<model>`。默认模型为 `BAAI/bge-small-zh-v1.5`。
+
+模型就位后运行 `leaf sync --no-pull` 即可补建已有文档的章节向量。搜索会融合 FTS5 与章节余弦排名，`leaf task context` 可显示匹配章节，同步结果可提示尚未链接的相似笔记。MCP 默认空闲 300 秒后释放推理会话，`idle_timeout_seconds = 0` 可关闭定时回收。模型文件缺失或 `enabled = false` 时使用原有全文检索和图谱。
+
 ## 自定义配置
 
 编辑 [.forest/config.toml](.forest/config.toml) 可自由修改：
 - `[sync]`：上游 remote 名称、分支、是否自动 pull 与自动刷新看板；
 - `[index]`：本机 SQLite 数据库路径与忽略目录列表；
-- `[schema]` 与 `[schema.frontmatter]`：新建文档的默认目录与全部 20 项 Frontmatter 字段键名映射；
+- `[schema]` 与 `[schema.frontmatter]` 设置新建文档的默认目录和 Frontmatter 字段名，包括工作流时间戳、证据结果和审核人。
 - `[kanban]`：看板默认列、审批流转目标状态以及有序 `[[kanban.lanes]]`（列名、规范状态、别名与完成标记）。
+- `[workflow.auto_approve]` 默认关闭。启用后，任务须命中 `allowed_tags` 且避开 `denied_tags`。当 `require_passed_evidence = true` 时，本次审批关联的证据须至少有一条 `passed`，其中出现 `failed`、`fail` 或 `error` 都会转入人工审批。

@@ -8,11 +8,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"theforest/cli/internal/config"
 	"theforest/cli/internal/model"
 	"theforest/cli/internal/parser"
 	"theforest/cli/internal/store"
+	"theforest/cli/internal/testutil"
 )
 
 type testVault struct {
@@ -310,10 +312,11 @@ func TestSyncRollback(t *testing.T) {
 			task := getNote(t, s, "DEMO-01")
 			writeFile(t, filepath.Join(v.root, task.RelPath), task.Content+"\nRollbackProbe [[life-weekly-review]]\n")
 			writeFile(t, filepath.Join(v.root, "000-valid.md"), "# RollbackProbe\n\n[[DEMO-01]]")
-			bad := filepath.Join(v.root, "zzz-invalid.md")
-			writeFile(t, bad, "---\nid: [missing closing bracket\n---\n")
+			bad := filepath.Join(v.root, "zzz-write-error.md")
+			writeFile(t, bad, "# Storage failure probe\n")
+			testutil.RejectIndexPath(s.Ent(), "zzz-write-error.md")
 			if _, err := s.SyncVault(t.Context(), v.root, v.cfg, full); err == nil {
-				t.Fatal("sync accepted invalid YAML")
+				t.Fatal("sync succeeded despite the injected write failure")
 			}
 			for i, sql := range projections {
 				if got := query(t, s, sql); !reflect.DeepEqual(got, before[i]) {
@@ -328,6 +331,69 @@ func TestSyncRollback(t *testing.T) {
 			}
 			assertCounts(t, v.sync(t, s, false), 1, 1, 0, v.count-1)
 		})
+	}
+}
+
+func TestFallbackWarningsSurviveReopenAndClearOnRepair(t *testing.T) {
+	v := testVault{root: t.TempDir(), cfg: config.Default()}
+	path := config.ResolvedDBPath(v.root, v.cfg)
+	s, err := store.OpenDisk(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { s.Close() }()
+	v.writeNote(t, "P", model.NodeKindProject, "")
+	v.writeNote(t, "T", model.NodeKindTask, "project: P\n")
+	bad := map[string]string{
+		"bad/header.md": "---\nid: [unfinished\n---\n# Bad syntax\n\nSearchableprobe [[T]].\n",
+		"bad/kind.md":   "---\nkind: bogus\n---\n# Bad kind\n\nSearchableprobe [[T]].\n",
+	}
+	for rel, raw := range bad {
+		writeFile(t, filepath.Join(v.root, rel), raw)
+	}
+	check := func(report model.SyncReport) {
+		t.Helper()
+		if len(report.Warnings) != 2 || report.Warnings[0].RelPath != "bad/header.md" || !strings.Contains(report.Warnings[0].Error, "invalid YAML") ||
+			report.Warnings[1].RelPath != "bad/kind.md" || !strings.Contains(report.Warnings[1].Error, `invalid node kind "bogus"`) {
+			t.Fatalf("unexpected sync warnings: %+v", report.Warnings)
+		}
+	}
+	check(v.sync(t, s, false))
+	for rel, raw := range bad {
+		n := getNote(t, s, rel)
+		if n.Kind != model.NodeKindNote || n.Content != raw || n.ContentHash != parser.SHA256Hex([]byte(raw)) || n.Frontmatter == nil || len(n.Frontmatter) != 0 {
+			t.Fatalf("fallback for %s: %+v", rel, n)
+		}
+	}
+	hits, err := s.ListNotes(t.Context(), model.SearchFilter{Query: "Searchableprobe"}, v.cfg)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("FTS matches = %+v, err = %v", hits, err)
+	}
+	g := neighbors(t, s, "T", 1)
+	for _, e := range []expectedEdge{
+		{model.RelationBelongsTo, "T", "P", "out"},
+		{model.RelationLinksTo, "bad/header", "T", "in"},
+		{model.RelationLinksTo, "bad/kind", "T", "in"},
+	} {
+		assertEdge(t, g, e)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.OpenDisk(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
+	again := v.sync(t, s, false)
+	check(again)
+	assertCounts(t, again, 0, 0, 0, 4)
+	check(v.sync(t, s, true))
+	writeFile(t, filepath.Join(v.root, "bad/header.md"), "---\nkind: task\nid: FIXED\nproject: P\n---\n# Repaired\n")
+	writeFile(t, filepath.Join(v.root, "bad/kind.md"), "---\nkind: rule\nid: RULE\nscope: global\n---\n")
+	fixed := v.sync(t, s, false)
+	if len(fixed.Warnings) != 0 || fixed.Updated != 2 || getNote(t, s, "FIXED").Kind != model.NodeKindTask || getNote(t, s, "RULE").Kind != model.NodeKindRule {
+		t.Fatalf("after repair: %+v", fixed)
 	}
 }
 
@@ -367,7 +433,7 @@ func TestListNotes(t *testing.T) {
 		{"limit", model.SearchFilter{Kind: model.NodeKindTask, Limit: 1}, "DEMO-01", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := s.ListNotes(t.Context(), tc.f)
+			got, err := s.ListNotes(t.Context(), tc.f, v.cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -401,7 +467,7 @@ func TestListNotes(t *testing.T) {
 		}
 		v.sync(t, s, false)
 		for _, tc := range []struct{ limit, count int }{{0, 20}, {-1, 20}, {10000, 21}} {
-			notes, err := s.ListNotes(t.Context(), model.SearchFilter{Tag: "batch", Limit: tc.limit})
+			notes, err := s.ListNotes(t.Context(), model.SearchFilter{Tag: "batch", Limit: tc.limit}, v.cfg)
 			if err != nil || len(notes) != tc.count {
 				t.Errorf("limit %d returned %d rows, %v; want %d", tc.limit, len(notes), err, tc.count)
 			}
@@ -589,6 +655,94 @@ func TestIncrementalMetadataUpdateAndClear(t *testing.T) {
 	if edges := neighbors(t, s, "T", 1).Edges; len(edges) != 0 {
 		t.Errorf("stale edges after metadata was cleared: %v", edges)
 	}
+}
+
+func TestIndexedTimestamps(t *testing.T) {
+	v := testVault{root: t.TempDir(), cfg: config.Default()}
+	v.cfg.Schema.Frontmatter.CreatedAtKey = "created"
+	v.cfg.Schema.Frontmatter.UpdatedAtKey = "modified"
+	s := openMemory(t)
+	v.writeNote(t, "T", model.NodeKindTask, "created: 2026-01-02T07:00:00+08:00\nmodified: '2026-01-02T00:00:00.123456789Z'")
+	v.sync(t, s, false)
+	hits, err := s.ListNotes(t.Context(), model.SearchFilter{Kind: model.NodeKindTask}, v.cfg)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("search: %v, %v", hits, err)
+	}
+	for _, n := range []model.NoteSummary{hits[0], getNote(t, s, "T").NoteSummary} {
+		if n.CreatedAt == nil || n.CreatedAt.Format(time.RFC3339Nano) != "2026-01-01T23:00:00Z" ||
+			n.UpdatedAt == nil || n.UpdatedAt.Format(time.RFC3339Nano) != "2026-01-02T00:00:00.123456789Z" {
+			t.Fatalf("indexed times = %v, %v", n.CreatedAt, n.UpdatedAt)
+		}
+	}
+	v.writeNote(t, "T", model.NodeKindTask, "")
+	v.sync(t, s, false)
+	if n := getNote(t, s, "T"); n.CreatedAt != nil || n.UpdatedAt != nil {
+		t.Fatal("removed frontmatter timestamps persisted in SQLite")
+	}
+	v.writeNote(t, "T", model.NodeKindTask, "modified: someday")
+	r := v.sync(t, s, false)
+	if len(r.Warnings) != 1 || r.Warnings[0].RelPath != "T.md" || getNote(t, s, "T.md").Kind != model.NodeKindNote {
+		t.Fatalf("invalid timestamp did not trigger fallback: %+v", r)
+	}
+}
+
+func TestReadyQueue(t *testing.T) {
+	v := testVault{root: t.TempDir(), cfg: config.Default()}
+	s := openMemory(t)
+	const scope = "project: P\nsprint: S\nkanban: K\ntags: [jobs]\ntitle: ReadyMarker\n"
+	v.writeNote(t, "DONE", model.NodeKindTask, "status: done")
+	v.writeNote(t, "ALIAS", model.NodeKindTask, "status: ComPleTed")
+	v.writeNote(t, "NOTE", model.NodeKindNote, "status: done")
+	v.writeNote(t, "DUP", model.NodeKindTask, "status: done")
+	writeFile(t, filepath.Join(v.root, "duplicate.md"), "---\nkind: task\nid: DUP\nstatus: done\n---\n")
+	v.writeNote(t, "ACTIVE", model.NodeKindTask, "status: in_progress")
+	v.writeNote(t, "REVIEW", model.NodeKindTask, "status: pending_approval")
+	v.writeNote(t, "BAD-LIST", model.NodeKindTask, "status: todo\ndepends_on: [DONE, 123]")
+	v.writeNote(t, "BAD-REF", model.NodeKindTask, "status: todo\ndepends_on: [[MISSING]]")
+	v.writeNote(t, "Z-free", model.NodeKindTask, scope+"status: TODO")
+	v.writeNote(t, "Z-resolved", model.NodeKindTask, scope+"status: BackLog\ndepends_on: [' DONE ', DONE, ALIAS, '[[ALIAS]]', './ALIAS.md']")
+	v.writeNote(t, "Z-other", model.NodeKindTask, "status: todo\nproject: Q\nsprint: Other")
+	for i, dep := range []string{"ACTIVE", "REVIEW", "Z-free", "missing", "NOTE", "DUP"} {
+		v.writeNote(t, fmt.Sprintf("B-%d", i), model.NodeKindTask, scope+"status: todo\ndepends_on: [DONE, "+dep+"]")
+	}
+	for i := range 145 {
+		v.writeNote(t, fmt.Sprintf("A-%02d", i), model.NodeKindTask, scope+"status: todo\ndepends_on: [missing]")
+	}
+	v.sync(t, s, false)
+	check := func(f model.SearchFilter, want ...string) {
+		t.Helper()
+		f.ReadyOnly = true
+		rows, err := s.ListNotes(t.Context(), f, v.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.NoteID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("ready filter %+v returned %v, want %v", f, ids, want)
+		}
+	}
+	check(model.SearchFilter{}, "Z-free", "Z-other", "Z-resolved")
+	check(model.SearchFilter{Kind: model.NodeKindTask, Project: "P", Kanban: "K", Sprint: "S", Query: "ReadyMarker", Tag: "jobs", Limit: 1}, "Z-free")
+	check(model.SearchFilter{Status: "TODO", Project: "P"}, "Z-free")
+	check(model.SearchFilter{Status: "In_Progress"})
+	check(model.SearchFilter{Kind: model.NodeKindNote})
+	for _, f := range []model.SearchFilter{{Project: "other"}, {Sprint: "other"}, {Kanban: "other"}, {Query: "absent"}, {Tag: "other"}} {
+		check(f)
+	}
+
+	// Removing the todo lane makes the configured default lane authoritative.
+	v.cfg.Kanban.Lanes = []model.KanbanLaneConfig{
+		{Name: "Delivery", Status: "released", Aliases: []string{"completed"}, Done: true},
+		{Name: "Intake", Status: "queued", Aliases: []string{"BackLog"}},
+		{Name: "Archive", Status: "done", Done: true},
+	}
+	v.cfg.Kanban.DefaultLane = "intake"
+	v.writeNote(t, "Z-free", model.NodeKindTask, scope+"status: queued")
+	v.sync(t, s, false)
+	check(model.SearchFilter{}, "Z-free", "Z-resolved")
 }
 
 func TestLinkKinds(t *testing.T) {

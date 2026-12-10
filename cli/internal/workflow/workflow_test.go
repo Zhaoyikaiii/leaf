@@ -16,6 +16,7 @@ import (
 	"theforest/cli/internal/model"
 	"theforest/cli/internal/parser"
 	"theforest/cli/internal/store"
+	"theforest/cli/internal/testutil"
 	"theforest/cli/internal/workflow"
 )
 
@@ -176,16 +177,20 @@ func requireNoteIDs(t *testing.T, notes []model.NoteSummary, want ...string) {
 
 func TestLatestHandoffSortsByInstantThenPath(t *testing.T) {
 	v := newVault(t, true, false)
-	for _, tc := range []struct{ path, created, wantPath string }{
-		{"a.md", "2027-01-01T05:00:00-05:00", "a.md"},
-		{"z.md", "2027-01-01T10:30:00+02:00", "a.md"},
-		{"b.md", "2027-01-01T10:00:00Z", "b.md"},
-		{"c.md", "2027-01-02", "c.md"},
-		{"d.md", "undated", "c.md"},
+	for _, tc := range []struct{ path, heading, fields, wantPath string }{
+		{"a.md", "2027-01-01T05:00:00-05:00", "", "a.md"},
+		{"z.md", "2027-01-01T10:30:00+02:00", "", "a.md"},
+		{"b.md", "2027-01-01T10:00:00Z", "", "b.md"},
+		{"c.md", "2027-01-02", "", "c.md"},
+		{"d.md", "undated", "", "c.md"},
+		{"e.md", "2020-01-01", "created_at: 2027-01-03\nupdated_at: 2020-01-01\n", "e.md"},
+		{"f.md", "2040-01-01", "created_at: 2020-01-01\nupdated_at: 2030-01-01\n", "e.md"},
+		{"g.md", "2020-01-01", "updated_at: '2027-01-04'\n", "g.md"},
+		{"h.md", "2027-01-05", "", "h.md"},
 	} {
 		keys := v.cfg.Schema.Frontmatter
-		raw := fmt.Sprintf("---\n%s: %s\n%s: HO-%s\n%s: DEMO-02\n---\n# Handoff %s\n\n## 交接时间 · %s\n",
-			keys.KindKey, model.NodeKindHandoff, keys.IDKey, tc.path, keys.TaskKey, tc.path, tc.created)
+		raw := fmt.Sprintf("---\n%s: %s\n%s: HO-%s\n%s: DEMO-02\n%s---\n# Handoff %s\n\n## 交接时间 · %s\n",
+			keys.KindKey, model.NodeKindHandoff, keys.IDKey, tc.path, keys.TaskKey, tc.fields, tc.path, tc.heading)
 		v.write(t, tc.path, raw)
 		v.sync(t)
 		b, err := workflow.BuildTaskContext(t.Context(), v.st, "DEMO-02")
@@ -369,6 +374,16 @@ func (v testVault) requireChild(t *testing.T, result workflow.MutationResult, ta
 
 var timestampPattern = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})`)
 
+func requireStamp(t *testing.T, n model.ParsedNote, key string, stamp *time.Time) time.Time {
+	t.Helper()
+	value, ok := n.Frontmatter[key].(string)
+	date, err := time.Parse(time.RFC3339Nano, value)
+	if !ok || err != nil || !strings.HasSuffix(value, "Z") || stamp == nil || !stamp.Equal(date) {
+		t.Fatalf("%s field %q = %v, parsed time = %v", n.RelPath, key, n.Frontmatter[key], stamp)
+	}
+	return date
+}
+
 func requireDatedBody(t *testing.T, raw string, values ...string) {
 	t.Helper()
 	_, body, ok := strings.Cut(strings.ReplaceAll(raw, "\r\n", "\n"), "\n---\n")
@@ -428,6 +443,9 @@ func TestWorkflowLifecycle(t *testing.T) {
 					TagsKey: "labels", OwnerKey: "creator", AssigneeKey: "handler", DecisionKey: "verdict",
 					FromAgentKey: "sender", ToAgentKey: "recipient", NextFilesKey: "read_first",
 					EvidenceKey: "proof", DependsOnKey: "prerequisites", RelatedKey: "references",
+					CreatedAtKey: "created", UpdatedAtKey: "modified",
+					ProducerKey: "operator", CommandKey: "invocation", ResultKey: "outcome",
+					ArtifactsKey: "outputs", ReviewerKey: "reviewed_by",
 				}
 				v.cfg.Kanban = model.KanbanConfig{
 					DefaultLane: "Develop", ApprovalRequestState: "awaiting_signoff", ApprovedTaskStatus: "shipped", RejectedTaskStatus: "revise",
@@ -459,6 +477,12 @@ func TestWorkflowLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			e := v.requireChild(t, ev, task, model.NodeKindEvidence, model.RelationEvidencedBy)
+			keys := v.cfg.Schema.Frontmatter
+			requireStamp(t, e, keys.CreatedAtKey, e.CreatedAt)
+			if e.Frontmatter[keys.ProducerKey] != "tester" || e.Frontmatter[keys.CommandKey] != "go test ./..." || e.Frontmatter[keys.ResultKey] != "passed" ||
+				!reflect.DeepEqual(e.Frontmatter[keys.ArtifactsKey], []any{task.RelPath}) {
+				t.Errorf("evidence frontmatter = %v", e.Frontmatter)
+			}
 			if demo {
 				evID, hoID = "EV-DEMO-02-01", "HO-DEMO-02-01"
 			}
@@ -479,6 +503,7 @@ func TestWorkflowLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			h := v.requireChild(t, ho, task, model.NodeKindHandoff, model.RelationHandedOffBy)
+			requireStamp(t, h, keys.CreatedAtKey, h.CreatedAt)
 			v.requireEdge(t, ho.NoteID, model.RelationLinksTo, ev.NoteID)
 			if h.NoteID != hoID || h.FromAgent == nil || *h.FromAgent != "tester" ||
 				h.ToAgent == nil || *h.ToAgent != "lead" || !slices.Equal(h.EvidenceRefs, []string{ev.NoteID}) ||
@@ -494,6 +519,11 @@ func TestWorkflowLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := v.requireChild(t, ap, task, model.NodeKindApproval, model.RelationReviewedBy)
+			created := requireStamp(t, a, keys.CreatedAtKey, a.CreatedAt)
+			requested := requireStamp(t, a, keys.UpdatedAtKey, a.UpdatedAt)
+			if ap.AutoApproved || !created.Equal(requested) || a.Frontmatter[keys.ReviewerKey] != "maintainer" {
+				t.Fatalf("initial manual request = %+v, fields = %v", ap, a.Frontmatter)
+			}
 			for _, child := range []struct{ rel, filename string }{
 				{ev.RelPath, "evidence-01.md"}, {ho.RelPath, "handoff-01.md"}, {ap.RelPath, "approval.md"},
 			} {
@@ -538,6 +568,10 @@ func TestWorkflowLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			a = v.requireChild(t, d, task, model.NodeKindApproval, model.RelationReviewedBy)
+			updated := requireStamp(t, a, keys.UpdatedAtKey, a.UpdatedAt)
+			if a.CreatedAt == nil || !created.Equal(*a.CreatedAt) || !updated.After(requested) || a.Frontmatter[keys.ReviewerKey] != "audit lead" {
+				t.Errorf("decision timestamps/reviewer = %v", a.Frontmatter)
+			}
 			if d.RelPath != ap.RelPath || d.NoteID != ap.NoteID || a.Decision == nil || *a.Decision != model.ApprovalApproved ||
 				!slices.Equal(a.EvidenceRefs, []string{ev.NoteID}) {
 				t.Errorf("incorrect approval decision:\n%s", a.Content)
@@ -573,8 +607,9 @@ func TestSyncFailureRestoresMarkdownAndIndex(t *testing.T) {
 	v := newVault(t, true, true)
 	v.sync(t)
 	// It sorts after the modified demo files, so their pending index writes
-	// have to roll back when parsing this unrelated document fails.
-	v.write(t, "zzz-malformed.md", fmt.Sprintf("---\n%s: [unterminated\n---\n", v.cfg.Schema.Frontmatter.TitleKey))
+	// have to roll back when storing this unrelated document fails.
+	v.write(t, "zzz-write-error.md", "# Storage failure probe\n")
+	testutil.RejectIndexPath(v.st.Ent(), "zzz-write-error.md")
 	before := v.snapshot(t)
 	for _, tc := range []struct {
 		name string
@@ -601,8 +636,8 @@ func TestSyncFailureRestoresMarkdownAndIndex(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.run()
-			if err == nil || !strings.Contains(err.Error(), "zzz-malformed.md") {
-				t.Fatalf("expected sync error naming the malformed note, got %v", err)
+			if err == nil || !strings.Contains(err.Error(), "zzz-write-error.md") {
+				t.Fatalf("expected sync error naming the rejected note, got %v", err)
 			}
 			v.requireUnchanged(t, before)
 		})
@@ -699,6 +734,7 @@ func TestApprovalReviewHistory(t *testing.T) {
 	if got := v.indexed(t, task.NoteID); got.Content != task.Content {
 		t.Fatal("a review with UpdateTaskStatus=false changed the task")
 	}
+	first := v.indexed(t, a.RelPath)
 	request, err := workflow.RequestApproval(ctx, v.root, v.cfg, v.st, workflow.RequestApprovalInput{
 		TaskID: task.RelPath, Summary: "Updated verification",
 	})
@@ -706,6 +742,10 @@ func TestApprovalReviewHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	resubmitted := v.indexed(t, request.RelPath)
+	if first.UpdatedAt == nil || resubmitted.UpdatedAt == nil || !resubmitted.UpdatedAt.After(*first.UpdatedAt) ||
+		resubmitted.CreatedAt != nil || resubmitted.Frontmatter["reviewer"] != "first reviewer" {
+		t.Fatalf("legacy approval resubmission lost its reviewer or dates: %v", resubmitted.Frontmatter)
+	}
 	if request.RelPath != a.RelPath || resubmitted.Decision == nil || *resubmitted.Decision != model.ApprovalPending ||
 		!strings.Contains(resubmitted.Content, "Initial review") || !strings.Contains(resubmitted.Content, "Updated verification") {
 		t.Fatalf("incorrect re-submission:\n%s", resubmitted.Content)
@@ -739,4 +779,112 @@ func TestApprovalReviewHistory(t *testing.T) {
 			v.requireUnchanged(t, before)
 		})
 	}
+}
+
+func TestAutoApprovalPolicy(t *testing.T) {
+	const legacyPass = "- 结果：PaSSeD\n"
+	for _, tc := range []struct {
+		name, tags, result, body, otherResult string
+		disabled, skipPassed, approve         bool
+	}{
+		{name: "disabled", disabled: true, tags: "docs", result: "passed"},
+		{name: "allowed", tags: "Docs, routine", result: "PASSED", approve: true},
+		{name: "no matching tag", tags: "docstring", result: "passed"},
+		{name: "denied wins", tags: "docs, SECURITY", result: "passed"},
+		{name: "failed", tags: "docs", result: "FaIlEd"},
+		{name: "missing pass", tags: "docs", result: "unknown"},
+		{name: "missing result", tags: "docs"},
+		{name: "mixed", tags: "docs", result: "passed", otherResult: "FAIL"},
+		{name: "error vetoes pass", tags: "docs", result: "ERROR", otherResult: "passed"},
+		{name: "legacy", tags: "docs", body: legacyPass, approve: true},
+		{name: "legacy failure", tags: "docs", body: "- 结果：failed\n", otherResult: "passed"},
+		{name: "conflicting legacy results", tags: "docs", body: legacyPass + "- 结果：error\n"},
+		{name: "frontmatter takes precedence", tags: "docs", result: "failed", body: legacyPass},
+		{name: "empty field takes precedence", tags: "docs", result: "''", body: legacyPass},
+		{name: "example output", tags: "docs", body: "```text\n- 结果：passed\n```\n"},
+		{name: "pass optional", tags: "docs", result: "error", skipPassed: true, approve: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newVault(t, false, false)
+			policy := &v.cfg.Workflow.AutoApprove
+			policy.Enabled, policy.RequirePassedEvidence = !tc.disabled, !tc.skipPassed
+			policy.AllowedTags, policy.DeniedTags = []string{"docs"}, []string{"security"}
+			v.cfg.Kanban.ApprovedTaskStatus = "closed"
+			v.write(t, "work/spec.md", "---\nkind: task\nid: T\nstatus: todo\ntags: ["+tc.tags+"]\n---\n")
+			v.write(t, "rules/r.md", "---\nkind: rule\nid: RULE\nscope: global\n---\n")
+			fields := ""
+			if tc.result != "" {
+				fields = "result: " + tc.result + "\n"
+			}
+			v.write(t, "work/proof.md", "---\nkind: evidence\nid: EV\ntask: T\n"+fields+"---\n# Evidence\n\n"+tc.body)
+			if tc.otherResult != "" {
+				v.write(t, "other.md", "---\nkind: evidence\nid: OTHER\ntask: T\nresult: "+tc.otherResult+"\n---\n")
+			}
+			v.sync(t)
+			in := workflow.RequestApprovalInput{TaskID: "T", Summary: "First submission"}
+			r, err := workflow.RequestApproval(t.Context(), v.root, v.cfg, v.st, in)
+			if err != nil || r.AutoApproved != tc.approve {
+				t.Fatalf("RequestApproval = %+v, %v; want auto_approved %t", r, err, tc.approve)
+			}
+			a := v.indexed(t, r.NoteID)
+			decision, status := model.ApprovalPending, v.cfg.Kanban.ApprovalRequestState
+			if tc.approve {
+				decision, status = model.ApprovalApproved, v.cfg.Kanban.ApprovedTaskStatus
+				if a.Frontmatter["reviewer"] != "auto-approve" || !strings.Contains(a.Content, "## 自动放行") ||
+					!strings.Contains(strings.ToLower(a.Content), "命中允许标签：docs") ||
+					(!tc.skipPassed && !strings.Contains(a.Content, "## 通过的证据\n\n- [EV]")) {
+					t.Fatalf("missing audit record in %s", a.Content)
+				}
+			}
+			task := v.indexed(t, "T")
+			if r.RelPath != "work/approval.md" || a.Decision == nil || *a.Decision != decision || task.Status == nil || *task.Status != status ||
+				a.CreatedAt == nil || a.UpdatedAt == nil || !a.CreatedAt.Equal(*a.UpdatedAt) {
+				t.Fatalf("approval = %s, task = %s", a.Content, task.Content)
+			}
+			v.requireEdge(t, r.NoteID, model.RelationGovernedBy, "RULE")
+			v.requireEdge(t, r.NoteID, model.RelationEvidencedBy, "EV")
+			if tc.name == "allowed" {
+				in.Reviewer, in.Summary = "release-bot", "Second submission"
+				again, err := workflow.RequestApproval(t.Context(), v.root, v.cfg, v.st, in)
+				if err != nil || !again.AutoApproved || again.NoteID != r.NoteID || again.RelPath != r.RelPath {
+					t.Fatalf("resubmit = %+v, %v", again, err)
+				}
+				next := v.indexed(t, r.NoteID)
+				if next.CreatedAt == nil || !next.CreatedAt.Equal(*a.CreatedAt) || next.UpdatedAt == nil || !next.UpdatedAt.After(*a.UpdatedAt) ||
+					next.Frontmatter["reviewer"] != "release-bot" || !strings.Contains(next.Content, "First submission") ||
+					!strings.Contains(next.Content, "Second submission") {
+					t.Fatalf("resubmission audit = %s", next.Content)
+				}
+			}
+		})
+	}
+}
+
+func TestAutoApprovalRequiresExistingEvidence(t *testing.T) {
+	v := newVault(t, false, false)
+	v.cfg.Workflow.AutoApprove = model.AutoApproveConfig{Enabled: true, AllowedTags: []string{"docs"}, RequirePassedEvidence: false}
+	v.write(t, "spec.md", "---\nkind: task\nid: T\nstatus: todo\ntags: [docs]\nevidence: [MISSING]\n---\n")
+	v.sync(t)
+	before := v.snapshot(t)
+	_, err := workflow.RequestApproval(t.Context(), v.root, v.cfg, v.st, workflow.RequestApprovalInput{TaskID: "T"})
+	if err == nil {
+		t.Fatal("auto-approved without a valid evidence note")
+	}
+	v.requireUnchanged(t, before)
+}
+
+func TestAutoApprovalRollsBackTaskAndApproval(t *testing.T) {
+	v := newVault(t, false, true)
+	v.cfg.Workflow.AutoApprove.Enabled = true
+	v.cfg.Workflow.AutoApprove.AllowedTags = []string{"docs"}
+	v.write(t, "work/spec.md", "---\nkind: task\nid: T\nstatus: todo\ntags: [docs]\n---\n")
+	v.write(t, "proof.md", "---\nkind: evidence\nid: EV\ntask: T\nresult: passed\n---\n")
+	v.sync(t)
+	before := v.snapshot(t)
+	testutil.RejectIndexPath(v.st.Ent(), "work/spec.md")
+	r, err := workflow.RequestApproval(t.Context(), v.root, v.cfg, v.st, workflow.RequestApprovalInput{TaskID: "T"})
+	if err == nil || r.AutoApproved || !strings.Contains(err.Error(), "work/spec.md") {
+		t.Fatalf("expected an index failure, got %+v, %v", r, err)
+	}
+	v.requireUnchanged(t, before)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
+	"theforest/cli/ent/boardbaseline"
 	"theforest/cli/ent/note"
 	"theforest/cli/ent/relationedge"
 
@@ -74,8 +75,9 @@ var (
 func checkColumn(t, c string) error {
 	initCheck.Do(func() {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
-			note.Table:         note.ValidColumn,
-			relationedge.Table: relationedge.ValidColumn,
+			boardbaseline.Table: boardbaseline.ValidColumn,
+			note.Table:          note.ValidColumn,
+			relationedge.Table:  relationedge.ValidColumn,
 		})
 	})
 	return columnCheck(t, c)

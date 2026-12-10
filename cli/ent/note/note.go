@@ -70,10 +70,18 @@ const (
 	FieldContent = "content"
 	// FieldContentHash holds the string denoting the content_hash field in the database.
 	FieldContentHash = "content_hash"
+	// FieldFrontmatterKeysHash holds the string denoting the frontmatter_keys_hash field in the database.
+	FieldFrontmatterKeysHash = "frontmatter_keys_hash"
+	// FieldParseWarning holds the string denoting the parse_warning field in the database.
+	FieldParseWarning = "parse_warning"
 	// FieldFrontmatterJSON holds the string denoting the frontmatter_json field in the database.
 	FieldFrontmatterJSON = "frontmatter_json"
 	// FieldIndexedAt holds the string denoting the indexed_at field in the database.
 	FieldIndexedAt = "indexed_at"
+	// FieldCreatedAt holds the string denoting the created_at field in the database.
+	FieldCreatedAt = "created_at"
+	// FieldUpdatedAt holds the string denoting the updated_at field in the database.
+	FieldUpdatedAt = "updated_at"
 	// EdgeOutgoingEdges holds the string denoting the outgoing_edges edge name in mutations.
 	EdgeOutgoingEdges = "outgoing_edges"
 	// EdgeIncomingEdges holds the string denoting the incoming_edges edge name in mutations.
@@ -126,8 +134,12 @@ var Columns = []string{
 	FieldSummary,
 	FieldContent,
 	FieldContentHash,
+	FieldFrontmatterKeysHash,
+	FieldParseWarning,
 	FieldFrontmatterJSON,
 	FieldIndexedAt,
+	FieldCreatedAt,
+	FieldUpdatedAt,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -145,6 +157,8 @@ var (
 	DefaultSummary string
 	// DefaultContent holds the default value on creation for the "content" field.
 	DefaultContent string
+	// DefaultFrontmatterKeysHash holds the default value on creation for the "frontmatter_keys_hash" field.
+	DefaultFrontmatterKeysHash string
 	// DefaultFrontmatterJSON holds the default value on creation for the "frontmatter_json" field.
 	DefaultFrontmatterJSON string
 	// DefaultIndexedAt holds the default value on creation for the "indexed_at" field.
@@ -284,6 +298,16 @@ func ByContentHash(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldContentHash, opts...).ToFunc()
 }
 
+// ByFrontmatterKeysHash orders the results by the frontmatter_keys_hash field.
+func ByFrontmatterKeysHash(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFrontmatterKeysHash, opts...).ToFunc()
+}
+
+// ByParseWarning orders the results by the parse_warning field.
+func ByParseWarning(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldParseWarning, opts...).ToFunc()
+}
+
 // ByFrontmatterJSON orders the results by the frontmatter_json field.
 func ByFrontmatterJSON(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldFrontmatterJSON, opts...).ToFunc()
@@ -292,6 +316,16 @@ func ByFrontmatterJSON(opts ...sql.OrderTermOption) OrderOption {
 // ByIndexedAt orders the results by the indexed_at field.
 func ByIndexedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldIndexedAt, opts...).ToFunc()
+}
+
+// ByCreatedAt orders the results by the created_at field.
+func ByCreatedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCreatedAt, opts...).ToFunc()
+}
+
+// ByUpdatedAt orders the results by the updated_at field.
+func ByUpdatedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldUpdatedAt, opts...).ToFunc()
 }
 
 // ByOutgoingEdgesCount orders the results by outgoing_edges count.

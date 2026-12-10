@@ -17,6 +17,7 @@ import (
 	"theforest/cli/internal/kanban"
 	"theforest/cli/internal/model"
 	"theforest/cli/internal/store"
+	"theforest/cli/internal/vaultlock"
 	"theforest/cli/internal/workflow"
 )
 
@@ -25,6 +26,8 @@ type Server struct {
 	cfg       model.VaultConfig
 	st        *store.Store
 	mu        sync.RWMutex
+	snapshot  fileSnapshot
+	cfgStat   fileStat
 	server    *mcp.Server
 }
 
@@ -34,24 +37,24 @@ func Open(ctx context.Context, vaultRoot string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(root)
+	ctx, unlock, err := vaultlock.Acquire(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.OpenDisk(ctx, config.ResolvedDBPath(root, cfg))
-	if err != nil {
-		return nil, err
-	}
-	if _, err := st.SyncVault(ctx, root, cfg, false); err != nil {
-		return nil, errors.Join(err, st.Close())
-	}
+	defer unlock()
 	version := "devel"
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		version = info.Main.Version
 	}
 	s := &Server{
-		vaultRoot: root, cfg: cfg, st: st,
+		vaultRoot: root, cfg: config.Default(),
 		server: mcp.NewServer(&mcp.Implementation{Name: "leaf", Version: version}, nil),
+	}
+	if err := s.refreshLocked(ctx); err != nil {
+		if s.st != nil {
+			err = errors.Join(err, s.st.Close())
+		}
+		return nil, err
 	}
 	s.registerTools()
 	return s, nil
@@ -158,22 +161,41 @@ type kanbanApplyInput struct {
 	Board string `json:"board" jsonschema:"Vault-relative Markdown board path. An empty string selects the configured board."`
 }
 
-// Hold the vault lock across the whole operation, including both the Markdown
-// edit and the index refresh, so readers observe a consistent workflow state.
 func addTool[In, Out any](s *Server, name, description string, readOnly bool, run func(context.Context, In) (Out, error)) {
-	var lock sync.Locker = &s.mu
-	if readOnly {
-		lock = s.mu.RLocker()
-	}
 	tool := &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly}}
 	mcp.AddTool(s.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		lock.Lock()
-		defer lock.Unlock()
-		if err := ctx.Err(); err != nil {
-			var zero Out
+		var zero Out
+		if readOnly {
+			if err := s.ensureFresh(ctx); err != nil {
+				return nil, zero, err
+			}
+			s.mu.RLock()
+			defer s.mu.RUnlock()
+			out, err := run(ctx, in)
+			return nil, out, err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		ctx, unlock, err := vaultlock.Acquire(ctx, s.vaultRoot)
+		if err != nil {
 			return nil, zero, err
 		}
+		defer unlock()
+		// Explicit sync/apply need their pre-edit index. Other mutations
+		// resolve task IDs and render boards from the current file set.
+		if err := s.reloadConfig(ctx); err != nil {
+			return nil, zero, err
+		}
+		if name != "vault_sync" && (name != "kanban_apply" || s.snapshot == nil) {
+			if err := s.refreshLocked(ctx); err != nil {
+				return nil, zero, err
+			}
+		}
+		ctx, publish := s.trackIndex(ctx)
 		out, err := run(ctx, in)
+		if err == nil {
+			publish()
+		}
 		return nil, out, err
 	})
 }
@@ -183,7 +205,7 @@ func (s *Server) registerTools() {
 		func(context.Context, struct{}) (configResult, error) {
 			return configResult{VaultRoot: s.vaultRoot, Config: s.cfg}, nil
 		})
-	addTool(s, "vault_sync", "Refresh the SQLite index from Markdown, with optional upstream pull, full rebuild, and board refresh.", false,
+	addTool(s, "vault_sync", "Refresh the SQLite index from Markdown, with optional upstream pull, full rebuild, and board refresh. Local embeddings can suggest links between similar notes.", false,
 		func(ctx context.Context, in syncInput) (workflow.VaultSyncResult, error) {
 			board := s.cfg.Sync.AutoKanban
 			if in.SyncKanban != nil {
@@ -193,7 +215,7 @@ func (s *Server) registerTools() {
 				Pull: in.Pull, FullRebuild: in.FullRebuild, SyncKanban: board,
 			})
 		})
-	addTool(s, "search_notes", "Find notes by full text or metadata, including kind, project, kanban, and sprint. Returns summaries and headings, with a default limit of 20.", true,
+	addTool(s, "search_notes", "Find notes by full text or metadata, with hybrid semantic search when local vectors are available. Set ready_only to find todo tasks whose declared dependencies all resolve to completed tasks. Returns summaries and headings, with a default limit of 20.", true,
 		func(ctx context.Context, in model.SearchFilter) (searchResult, error) {
 			if in.Kind != "" {
 				kind, err := model.ParseNodeKind(string(in.Kind))
@@ -202,7 +224,7 @@ func (s *Server) registerTools() {
 				}
 				in.Kind = kind
 			}
-			notes, err := s.st.ListNotes(ctx, in)
+			notes, err := s.st.ListNotes(ctx, in, s.cfg)
 			return searchResult{Notes: notes}, err
 		})
 	addTool(s, "get_note", "Read a note from the working copy, optionally selecting a single heading and its subsections.", true,
@@ -225,7 +247,7 @@ func (s *Server) registerTools() {
 			rows, err := s.st.QueryReadOnly(ctx, in.Query)
 			return sqlResult{Rows: rows}, err
 		})
-	addTool(s, "task_context", "Get the context of a task, sprint, or kanban board, including its project, kanban, sprint, applicable rules, handoffs, evidence, approvals, dependencies, and related notes one hop away.", true,
+	addTool(s, "task_context", "Get the context of a task, sprint, or kanban board, including its project, kanban, sprint, applicable rules, handoffs, evidence, approvals, dependencies, and related notes one hop away. Tasks may also receive semantic recommendations.", true,
 		func(ctx context.Context, in contextInput) (workflow.TaskContextBundle, error) {
 			return workflow.BuildTaskContext(ctx, s.st, in.Identifier)
 		})
@@ -237,7 +259,7 @@ func (s *Server) registerTools() {
 		func(ctx context.Context, in handoffInput) (workflow.MutationResult, error) {
 			return workflow.CreateHandoff(ctx, s.vaultRoot, s.cfg, s.st, workflow.CreateHandoffInput(in))
 		})
-	addTool(s, "request_approval", "Submit a task for human review. At least one existing evidence note must resolve before the approval and task are updated.", false,
+	addTool(s, "request_approval", "Submit a task with existing evidence for review. If the vault's auto-approve policy matches, record the approval, advance the task, and return auto_approved.", false,
 		func(ctx context.Context, in approvalInput) (workflow.MutationResult, error) {
 			return workflow.RequestApproval(ctx, s.vaultRoot, s.cfg, s.st, workflow.RequestApprovalInput(in))
 		})

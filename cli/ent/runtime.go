@@ -22,12 +22,16 @@ func init() {
 	noteDescContent := noteFields[25].Descriptor()
 	// note.DefaultContent holds the default value on creation for the content field.
 	note.DefaultContent = noteDescContent.Default.(string)
+	// noteDescFrontmatterKeysHash is the schema descriptor for frontmatter_keys_hash field.
+	noteDescFrontmatterKeysHash := noteFields[27].Descriptor()
+	// note.DefaultFrontmatterKeysHash holds the default value on creation for the frontmatter_keys_hash field.
+	note.DefaultFrontmatterKeysHash = noteDescFrontmatterKeysHash.Default.(string)
 	// noteDescFrontmatterJSON is the schema descriptor for frontmatter_json field.
-	noteDescFrontmatterJSON := noteFields[27].Descriptor()
+	noteDescFrontmatterJSON := noteFields[29].Descriptor()
 	// note.DefaultFrontmatterJSON holds the default value on creation for the frontmatter_json field.
 	note.DefaultFrontmatterJSON = noteDescFrontmatterJSON.Default.(string)
 	// noteDescIndexedAt is the schema descriptor for indexed_at field.
-	noteDescIndexedAt := noteFields[28].Descriptor()
+	noteDescIndexedAt := noteFields[30].Descriptor()
 	// note.DefaultIndexedAt holds the default value on creation for the indexed_at field.
 	note.DefaultIndexedAt = noteDescIndexedAt.Default.(func() time.Time)
 }

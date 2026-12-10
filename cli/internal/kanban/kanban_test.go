@@ -16,6 +16,7 @@ import (
 	"theforest/cli/internal/kanban"
 	"theforest/cli/internal/model"
 	"theforest/cli/internal/store"
+	"theforest/cli/internal/testutil"
 )
 
 type vault struct {
@@ -238,7 +239,8 @@ func TestApplyDemoBoard(t *testing.T) {
 				edited = strings.Replace(edited, "## 已完成\n", "## 已完成\n\n"+cards(t, board, "待处理")[0]+"\n", 1)
 			}
 			if tc.breakSync {
-				v.write(t, "broken.md", "---\nid: [\n---\n")
+				v.write(t, "broken.md", "# Storage failure probe\n")
+				testutil.RejectIndexPath(v.st.Ent(), "broken.md")
 			}
 			stamp := time.Date(2020, 1, 2, 3, 4, 6, 0, time.UTC)
 			if tc.duplicate {
@@ -274,6 +276,10 @@ func TestApplyDemoBoard(t *testing.T) {
 				}
 				if got := readText(t, filepath.Join(v.root, boardPath)); got != edited {
 					t.Error("failed apply overwrote the user's edited board")
+				}
+				baseline, err := v.st.PreviousBoard(t.Context(), n)
+				if err != nil || baseline != board {
+					t.Fatalf("failed apply advanced the board baseline: %v", err)
 				}
 				return
 			}
@@ -589,6 +595,15 @@ func TestSortedCardsAndWorkflowAttachments(t *testing.T) {
 	if got := cards(t, board, "待处理"); !slices.Equal(got, []string{want}) {
 		t.Errorf("attached workflow records: got %q, want %q", got, want)
 	}
+	v.write(t, "z-handoff.md", "---\nkind: handoff\ntask: CUSTOM\ncreated_at: 2027-01-01\nupdated_at: 2020-01-01\n---\n## 交接时间 · 2000-01-01\n")
+	v.write(t, "z-approval.md", "---\nkind: approval\ntask: CUSTOM\ndecision: pending\ncreated_at: 2020-01-01\nupdated_at: '2027-01-01'\n---\n提交时间：2000-01-01\n")
+	v.index(t)
+	_, board = v.board(t, "", "", "")
+	want = strings.ReplaceAll(want, "a-handoff.md", "z-handoff.md")
+	want = strings.ReplaceAll(want, "[审批(approved)](a-approval.md)", "[审批(pending)](z-approval.md)")
+	if got := cards(t, board, "待处理"); !slices.Equal(got, []string{want}) {
+		t.Errorf("indexed workflow dates: got %q, want %q", got, want)
+	}
 }
 
 func TestDuplicateTaskIDsOrderedAndLinkedByPath(t *testing.T) {
@@ -615,12 +630,15 @@ func TestRetryIndexesUnchangedBoard(t *testing.T) {
 	v.cfg.Schema.Frontmatter.KindKey = "type"
 	v.write(t, "task.md", "---\ntype: task\nid: T\n---\n")
 	v.index(t)
-	v.write(t, "broken.md", "---\nid: [\n---\n")
+	v.write(t, "broken.md", "# Storage failure probe\n")
+	testutil.RejectIndexPath(v.st.Ent(), "broken.md")
 	if _, err := kanban.Sync(t.Context(), v.root, v.cfg, v.st, "", "", ""); err == nil {
-		t.Fatal("expected indexing invalid YAML to fail")
+		t.Fatal("expected the injected index write failure")
 	}
 	content := readText(t, filepath.Join(v.root, "kanban.md"))
-	v.write(t, "broken.md", "# Repaired\n")
+	if err := os.Remove(filepath.Join(v.root, "broken.md")); err != nil {
+		t.Fatal(err)
+	}
 	r, board := v.board(t, "", "", "")
 	if r.Changed || r.TotalTasks != 1 || content != board {
 		t.Fatalf("retry rewrote the board or lost its task: %+v", r)

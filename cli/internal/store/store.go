@@ -16,9 +16,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
@@ -30,14 +30,21 @@ import (
 	"theforest/cli/ent/note"
 	"theforest/cli/ent/predicate"
 	"theforest/cli/ent/relationedge"
+	"theforest/cli/internal/config"
+	"theforest/cli/internal/embedding"
 	"theforest/cli/internal/model"
 	"theforest/cli/internal/parser"
+	"theforest/cli/internal/vaultlock"
 )
 
 type Store struct {
-	db     *sql.DB
-	client *ent.Client
-	dbPath string
+	db               *sql.DB
+	client           *ent.Client
+	dbPath           string
+	embedMu          sync.RWMutex
+	embedder         embedding.Embedder
+	embeddingEnabled bool
+	resultKey        string
 }
 
 // Ent's generated Tx exposes the entity builders but not raw SQL. Capture the
@@ -77,6 +84,15 @@ func OpenMemory(ctx context.Context) (*Store, error) {
 	return open(ctx, dsn, "")
 }
 
+func OpenVault(ctx context.Context, root string, cfg model.VaultConfig) (*Store, error) {
+	s, err := OpenDisk(ctx, config.ResolvedDBPath(root, cfg))
+	if err == nil {
+		s.embedder = embedding.NewHugotEmbedder(root, cfg.Embedding)
+		s.setSemanticConfig(cfg)
+	}
+	return s, err
+}
+
 func open(ctx context.Context, dsn, dbPath string) (*Store, error) {
 	// DSN pragmas apply to every physical connection opened by the pool.
 	separator := "?"
@@ -105,50 +121,136 @@ func open(ctx context.Context, dsn, dbPath string) (*Store, error) {
 		client.Close()
 		return nil, fmt.Errorf("create note_fts: %w", err)
 	}
-	return &Store{db: db, client: client, dbPath: dbPath}, nil
+	if _, err := db.ExecContext(ctx, chunkSchema); err != nil {
+		client.Close()
+		return nil, fmt.Errorf("create note_chunks: %w", err)
+	}
+	s := &Store{db: db, client: client, dbPath: dbPath}
+	s.setSemanticConfig(config.Default())
+	return s, nil
 }
 
-// Close releases the Ent driver, which owns the shared *sql.DB.
-func (s *Store) Close() error     { return s.client.Close() }
+func (s *Store) setSemanticConfig(cfg model.VaultConfig) {
+	s.embedMu.Lock()
+	defer s.embedMu.Unlock()
+	s.embeddingEnabled = cfg.Embedding.Enabled
+	s.resultKey = cfg.Schema.Frontmatter.ResultKey
+}
+
+// SetEmbedder transfers ownership to the store. Reconfigure between requests.
+func (s *Store) SetEmbedder(e embedding.Embedder) error {
+	s.embedMu.Lock()
+	defer s.embedMu.Unlock()
+	old := s.embedder
+	s.embedder = e
+	if old != nil {
+		return old.Close()
+	}
+	return nil
+}
+
+func (s *Store) Embedder() embedding.Embedder {
+	s.embedMu.RLock()
+	defer s.embedMu.RUnlock()
+	return s.embedder
+}
+
+func (s *Store) Close() error     { return errors.Join(s.SetEmbedder(nil), s.client.Close()) }
 func (s *Store) Ent() *ent.Client { return s.client }
 
 func (s *Store) SyncVault(ctx context.Context, vaultRoot string, cfg model.VaultConfig, fullRebuild bool) (model.SyncReport, error) {
+	return s.syncVault(ctx, vaultRoot, cfg, fullRebuild, boardVersion{})
+}
+
+type boardVersion struct {
+	rel string
+	raw []byte
+}
+
+// SyncBoard acknowledges the exact bytes applied or rendered, in the same
+// transaction that indexes the board. Other syncs preserve this baseline.
+func (s *Store) SyncBoard(ctx context.Context, vaultRoot string, cfg model.VaultConfig, rel string, raw []byte) (model.SyncReport, error) {
+	return s.syncVault(ctx, vaultRoot, cfg, false, boardVersion{rel, raw})
+}
+
+func (s *Store) syncVault(ctx context.Context, vaultRoot string, cfg model.VaultConfig, fullRebuild bool, acknowledged boardVersion) (model.SyncReport, error) {
+	ctx, unlock, err := vaultlock.Acquire(ctx, vaultRoot)
+	if err != nil {
+		return model.SyncReport{}, err
+	}
+	defer unlock()
 	start := time.Now()
 	files, err := parser.DiscoverMarkdownFiles(vaultRoot, cfg.Index.IgnoreDirs)
 	if err != nil {
 		return model.SyncReport{}, err
 	}
-	var sqlTx dialect.Tx
-	tx, err := s.client.Tx(context.WithValue(ctx, syncTxKey{}, &sqlTx))
+	publish, err := captureFileStats(ctx, files)
+	if err != nil {
+		return model.SyncReport{}, err
+	}
+	e := s.Embedder()
+	if !cfg.Embedding.Enabled || !available(e) {
+		e = nil
+	}
+	tx, sqlTx, err := s.indexTx(ctx)
 	if err != nil {
 		return model.SyncReport{}, err
 	}
 	defer tx.Rollback()
-	report, err := syncFiles(ctx, tx, sqlTx, files, cfg.Schema.Frontmatter, fullRebuild)
+	board := parser.NormalizeRelPath(cfg.Schema.DefaultKanbanPath)
+	if err := rememberBoard(ctx, tx, board, acknowledged); err != nil {
+		return model.SyncReport{}, err
+	}
+	chunks, err := newChunkPlan(ctx, sqlTx, e)
 	if err != nil {
 		return model.SyncReport{}, err
+	}
+	report, err := syncFiles(ctx, tx, sqlTx, files, cfg.Schema.Frontmatter, fullRebuild, chunks)
+	if err != nil {
+		return model.SyncReport{}, err
+	}
+	if report.Deleted != 0 || fullRebuild {
+		if err := removeMissingBoards(ctx, tx, files); err != nil {
+			return model.SyncReport{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return model.SyncReport{}, err
 	}
+	s.setSemanticConfig(cfg)
+	if publish != nil {
+		publish()
+	}
+	report.ChunksEmbedded, err = chunks.embed(ctx, s.db, e)
 	report.DurationMS = time.Since(start).Milliseconds()
-	return report, nil
+	return report, err
 }
 
-func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser.DiscoveredFile, keys model.FrontmatterKeys, full bool) (model.SyncReport, error) {
+func (s *Store) indexTx(ctx context.Context) (*ent.Tx, dialect.Tx, error) {
+	var raw dialect.Tx
+	tx, err := s.client.Tx(context.WithValue(ctx, syncTxKey{}, &raw))
+	return tx, raw, err
+}
+
+func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser.DiscoveredFile, keys model.FrontmatterKeys, full bool, chunks *chunkPlan) (model.SyncReport, error) {
 	report := model.SyncReport{FullRebuild: full, TotalNotes: len(files)}
+	encoded, err := json.Marshal(keys)
+	if err != nil {
+		return report, err
+	}
+	// The same bytes can acquire a new meaning when the vault remaps its fields.
+	keysHash := parser.SHA256Hex(encoded)
 	if full {
 		if _, err := tx.RelationEdge.Delete().Exec(ctx); err != nil {
 			return report, err
 		}
-		if _, err := tx.Note.Delete().Exec(ctx); err != nil {
-			return report, err
-		}
+		// Reparse every file while retaining its primary key and reusable chunks.
 		if err := sqlTx.Exec(ctx, "DELETE FROM note_fts", []any{}, nil); err != nil {
 			return report, err
 		}
 	}
-	notes, err := tx.Note.Query().Select(note.FieldID, note.FieldRecordKey, note.FieldContentHash).All(ctx)
+	notes, err := tx.Note.Query().Select(note.FieldID, note.FieldRecordKey, note.FieldContentHash, note.FieldTitle,
+		note.FieldFrontmatterKeysHash, note.FieldParseWarning).All(ctx)
 	if err != nil {
 		return report, err
 	}
@@ -168,17 +270,29 @@ func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser
 		old := missing[key]
 		delete(missing, key)
 		hash := parser.SHA256Hex(raw)
-		if old != nil && old.ContentHash == hash {
+		if !full && old != nil && old.ContentHash == hash && old.FrontmatterKeysHash == keysHash {
 			report.Unchanged++
+			if chunks.modelID != "" {
+				if err := chunks.compare(ctx, sqlTx, old.ID, key, model.ParsedNote{Title: old.Title, Content: string(raw)}); err != nil {
+					return report, err
+				}
+			}
+			if old.ParseWarning != nil {
+				report.Warnings = append(report.Warnings, model.SyncWarning{RelPath: file.RelPath, Error: *old.ParseWarning})
+			}
 			continue
 		}
-		n, err := parser.ParseMarkdown(file.RelPath, string(raw), keys)
-		if err != nil {
-			return report, err
+		n, parseErr := parser.ParseMarkdown(file.RelPath, string(raw), keys)
+		if parseErr != nil {
+			n = parser.ParseMarkdownFallback(file.RelPath, string(raw))
+			report.Warnings = append(report.Warnings, model.SyncWarning{RelPath: file.RelPath, Error: parseErr.Error()})
 		}
-		id, err := saveNote(ctx, tx, key, old, n)
+		id, err := saveNote(ctx, tx, key, old, n, keysHash, parseErr)
 		if err != nil {
 			return report, fmt.Errorf("index %s: %w", file.RelPath, err)
+		}
+		if err := chunks.compare(ctx, sqlTx, id, key, n); err != nil {
+			return report, err
 		}
 		// Use the Ent primary key as FTS rowid. Replacing or deleting a
 		// single document then needs no scan of the unindexed record_key.
@@ -187,7 +301,7 @@ func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser
 		if err := sqlTx.Exec(ctx, putFTS, []any{id, key, n.NoteID, n.Title, n.Summary, n.Content, strings.Join(n.Tags, " ")}, nil); err != nil {
 			return report, fmt.Errorf("index %s in FTS: %w", file.RelPath, err)
 		}
-		if old == nil {
+		if full || old == nil {
 			report.Added++
 		} else {
 			report.Updated++
@@ -209,7 +323,9 @@ func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser
 		if err := sqlTx.Exec(ctx, "DELETE FROM note_fts WHERE rowid = ?", []any{n.ID}, nil); err != nil {
 			return report, err
 		}
-		report.Deleted++
+		if !full {
+			report.Deleted++
+		}
 	}
 	if err := rebuildEdges(ctx, tx, &report); err != nil {
 		return report, err
@@ -217,7 +333,7 @@ func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser
 	return report, nil
 }
 
-func saveNote(ctx context.Context, tx *ent.Tx, key string, old *ent.Note, n model.ParsedNote) (int, error) {
+func saveNote(ctx context.Context, tx *ent.Tx, key string, old *ent.Note, n model.ParsedNote, keysHash string, parseErr error) (int, error) {
 	frontmatter, err := json.Marshal(n.Frontmatter)
 	if err != nil {
 		return 0, err
@@ -250,8 +366,16 @@ func saveNote(ctx context.Context, tx *ent.Tx, key string, old *ent.Note, n mode
 	m.SetSummary(n.Summary)
 	m.SetContent(n.Content)
 	m.SetContentHash(n.ContentHash)
+	m.SetFrontmatterKeysHash(keysHash)
+	if parseErr != nil {
+		m.SetParseWarning(parseErr.Error())
+	} else {
+		m.ClearParseWarning()
+	}
 	m.SetFrontmatterJSON(string(frontmatter))
 	m.SetIndexedAt(time.Now().UTC())
+	setOptional(n.CreatedAt, m.SetCreatedAt, m.ClearCreatedAt)
+	setOptional(n.UpdatedAt, m.SetUpdatedAt, m.ClearUpdatedAt)
 	setOptional(n.Status, m.SetStatus, m.ClearStatus)
 	setOptional(n.Project, m.SetProject, m.ClearProject)
 	setOptional(n.Kanban, m.SetKanban, m.ClearKanban)
@@ -270,8 +394,8 @@ func saveNote(ctx context.Context, tx *ent.Tx, key string, old *ent.Note, n mode
 	return row.ID, nil
 }
 
-func setOptional[T ~string](value *T, set func(T), clear func()) {
-	if value == nil || *value == "" {
+func setOptional[T any](value *T, set func(T), clear func()) {
+	if value == nil {
 		clear()
 		return
 	}
@@ -310,7 +434,7 @@ var summaryFields = []string{
 	note.FieldID, note.FieldRecordKey, note.FieldRelPath, note.FieldNoteID, note.FieldKind, note.FieldTitle,
 	note.FieldStatus, note.FieldProject, note.FieldKanban, note.FieldSprint, note.FieldTask, note.FieldRuleScope,
 	note.FieldAssignee, note.FieldDecision, note.FieldFromAgent, note.FieldToAgent, note.FieldTags,
-	note.FieldHeadings, note.FieldSummary, note.FieldContentHash,
+	note.FieldHeadings, note.FieldSummary, note.FieldContentHash, note.FieldCreatedAt, note.FieldUpdatedAt,
 }
 
 func noteSummary(n *ent.Note) model.NoteSummary {
@@ -320,6 +444,7 @@ func noteSummary(n *ent.Note) model.NoteSummary {
 		RuleScope: n.RuleScope, Assignee: n.Assignee,
 		Decision: n.Decision, FromAgent: n.FromAgent, ToAgent: n.ToAgent, Tags: n.Tags,
 		Headings: n.Headings, Summary: n.Summary, ContentHash: n.ContentHash,
+		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 }
 
@@ -360,8 +485,55 @@ func (s *Store) GetNote(ctx context.Context, identifier string) (*model.NoteDeta
 	return detail, nil
 }
 
-func (s *Store) ListNotes(ctx context.Context, filter model.SearchFilter) ([]model.NoteSummary, error) {
+func (s *Store) ListNotes(ctx context.Context, filter model.SearchFilter, cfg model.VaultConfig) ([]model.NoteSummary, error) {
+	if e := s.Embedder(); filter.Query != "" && cfg.Embedding.Enabled && available(e) {
+		has, err := s.hasVectors(ctx, e.ModelID())
+		if err != nil {
+			return nil, err
+		}
+		if has {
+			vectors, err := e.Embed(ctx, []string{filter.Query})
+			if err == nil {
+				if len(vectors) != 1 {
+					return nil, fmt.Errorf("expected one query vector, got %d", len(vectors))
+				}
+				query := slices.Clone(vectors[0])
+				if err := embedding.Normalize(query); err != nil {
+					return nil, err
+				}
+				return s.hybridSearch(ctx, filter, cfg, e.ModelID(), query)
+			}
+			if !errors.Is(err, embedding.ErrModelUnavailable) {
+				return nil, err
+			}
+		}
+	}
+	return s.listFiltered(ctx, filter, cfg, nil)
+}
+
+// Both ranking channels use the same eligible set, including dependency resolution.
+func (s *Store) listFiltered(ctx context.Context, filter model.SearchFilter, cfg model.VaultConfig, tx *ent.Tx) ([]model.NoteSummary, error) {
 	q := s.client.Note.Query()
+	if tx != nil {
+		q = tx.Note.Query()
+	}
+	status := filter.Status
+	if filter.ReadyOnly {
+		if filter.Kind != "" && filter.Kind != model.NodeKindTask {
+			return []model.NoteSummary{}, nil
+		}
+		// Resolve dependencies and select the limited summaries in the same snapshot.
+		if tx == nil {
+			var err error
+			tx, err = s.client.Tx(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer tx.Rollback()
+		}
+		q = tx.Note.Query().Where(note.StatusNotNil())
+		filter.Kind, filter.Status = model.NodeKindTask, "" // Match ready statuses case-insensitively below.
+	}
 	if filter.Kind != "" {
 		q.Where(note.KindEQ(filter.Kind))
 	}
@@ -383,27 +555,18 @@ func (s *Store) ListNotes(ctx context.Context, filter model.SearchFilter) ([]mod
 	}
 	if term := filter.Query; term != "" {
 		q.Where(func(sel *entsql.Selector) {
-			// Trigrams cannot match fewer than three Unicode code points.
-			var matches *entsql.Predicate
-			if utf8.RuneCountInString(term) >= 3 {
-				phrase := `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
-				matches = entsql.ExprP("note_fts MATCH ?", phrase)
-			} else {
-				var parts []*entsql.Predicate
-				for _, column := range []string{"note_id", "title", "summary", "content", "tags"} {
-					parts = append(parts, entsql.ExprP("instr(lower("+column+"), lower(?)) > 0", term))
-				}
-				matches = entsql.Or(parts...)
-			}
+			where, args := keywordMatch(term)
+			matches := entsql.ExprP(where, args...)
 			hits := entsql.Select("rowid").From(entsql.Table("note_fts")).Where(matches)
 			sel.Where(entsql.In(sel.C(note.FieldID), hits))
 		})
 	}
-	limit := filter.Limit
-	if limit <= 0 {
-		limit = 20
+	limit := searchLimit(filter.Limit)
+	q.Order(note.ByRelPath())
+	if filter.ReadyOnly {
+		return listReady(ctx, tx, q, cfg, strings.TrimSpace(status), limit)
 	}
-	rows, err := q.Order(note.ByRelPath()).Limit(limit).Select(summaryFields...).All(ctx)
+	rows, err := q.Limit(limit).Select(summaryFields...).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -412,6 +575,66 @@ func (s *Store) ListNotes(ctx context.Context, filter model.SearchFilter) ([]mod
 		result[i] = noteSummary(n)
 	}
 	return result, nil
+}
+
+func listReady(ctx context.Context, tx *ent.Tx, candidates *ent.NoteQuery, cfg model.VaultConfig, status string, limit int) ([]model.NoteSummary, error) {
+	ready := []model.NoteSummary{}
+	todo := cfg.Kanban.TodoLane()
+	if status != "" && !todo.MatchesStatus(status) {
+		return ready, nil
+	}
+	var idx referenceIndex
+	fields := append(slices.Clone(summaryFields), note.FieldFrontmatterJSON, note.FieldDependsOn)
+	const pageSize = 128
+	var after string
+	for {
+		query := candidates.Clone().Limit(pageSize)
+		if after != "" {
+			query.Where(note.RelPathGT(after))
+		}
+		page, err := query.Select(fields...).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range page {
+			if !todo.MatchesStatus(*n.Status) || (status != "" && !strings.EqualFold(status, *n.Status)) {
+				continue
+			}
+			// The graph omits missing targets. Verify every original declaration,
+			// including malformed entries omitted from the normalized string list.
+			var fm map[string]any
+			if err := json.Unmarshal([]byte(n.FrontmatterJSON), &fm); err != nil {
+				return nil, fmt.Errorf("decode frontmatter of %s: %w", n.RelPath, err)
+			}
+			deps, valid := parser.StringList(fm[cfg.Schema.Frontmatter.DependsOnKey])
+			if !valid || !slices.Equal(deps, n.DependsOn) {
+				continue
+			}
+			if len(deps) > 0 && idx.paths == nil {
+				targets, err := tx.Note.Query().Select(note.FieldRelPath, note.FieldNoteID,
+					note.FieldTitle, note.FieldKind, note.FieldStatus).All(ctx)
+				if err != nil {
+					return nil, err
+				}
+				idx = newReferenceIndex(targets)
+			}
+			slices.Sort(deps)
+			blocked := slices.ContainsFunc(slices.Compact(deps), func(ref string) bool {
+				target := idx.resolve(n, ref, model.NodeKindTask)
+				return target == nil || target.Status == nil || !cfg.Kanban.IsDone(*target.Status)
+			})
+			if !blocked {
+				ready = append(ready, noteSummary(n))
+				if len(ready) == limit {
+					return ready, nil
+				}
+			}
+		}
+		if len(page) < pageSize {
+			return ready, nil
+		}
+		after = page[len(page)-1].RelPath
+	}
 }
 
 type referenceMap map[string]*ent.Note

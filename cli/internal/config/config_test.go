@@ -48,6 +48,10 @@ func TestLoadOverrides(t *testing.T) {
 	partial.Schema.Frontmatter.IDKey = "编号"
 	partialKanban := Default()
 	partialKanban.Kanban.ApprovalRequestState = "review"
+	workflowOverride := Default()
+	workflowOverride.Workflow.AutoApprove.Enabled = true
+	workflowOverride.Workflow.AutoApprove.RequirePassedEvidence = false
+	workflowOverride.Workflow.AutoApprove.AllowedTags = []string{"docs"}
 	singleLane := Default()
 	singleLane.Kanban = model.KanbanConfig{
 		DefaultLane:          "Queue",
@@ -64,6 +68,8 @@ func TestLoadOverrides(t *testing.T) {
 		want    model.VaultConfig
 	}{
 		{"missing file", "", Default()},
+		{"legacy vault", "[vault]\nname = \"TheForest\"\n", Default()},
+		{"explicit evidence override", "[workflow.auto_approve]\nenabled = true\nallowed_tags = [\"docs\"]\nrequire_passed_evidence = false\n", workflowOverride},
 		{"custom lane without aliases", `[kanban]
 default_lane = "Queue"
 approval_request_status = "queued"
@@ -350,5 +356,19 @@ func TestDiscoverAncestorRoot(t *testing.T) {
 				t.Errorf("ResolveVaultRoot() = (%q, %v), want (%q, nil)", got, err, root)
 			}
 		})
+	}
+}
+
+func TestLegacyAndDisabledEmbeddingConfig(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, ConfigPath(root), "[vault]\nname = 'old'\n")
+	cfg, err := Load(root)
+	if err != nil || cfg.Embedding != (model.EmbeddingConfig{Enabled: true, Model: "BAAI/bge-small-zh-v1.5", IdleTimeoutSeconds: 300}) {
+		t.Fatalf("legacy embedding = %+v, %v", cfg.Embedding, err)
+	}
+	writeTestFile(t, ConfigPath(root), "[embedding]\nenabled = false\nidle_timeout_seconds = 0\n")
+	cfg, err = Load(root)
+	if err != nil || cfg.Embedding.Enabled || cfg.Embedding.IdleTimeoutSeconds != 0 || cfg.Embedding.Model == "" {
+		t.Fatalf("explicit overrides = %+v, %v", cfg.Embedding, err)
 	}
 }
