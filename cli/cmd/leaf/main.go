@@ -273,7 +273,7 @@ func (o *options) initCommand() *cobra.Command {
 
 func (o *options) syncCommand() *cobra.Command {
 	var noPull, noKanban bool
-	var opts workflow.SyncOptions
+	opts := workflow.SyncOptions{SuggestLinks: true}
 	cmd := &cobra.Command{
 		Use: "sync", Short: "Pull upstream changes, sync the index, and refresh the board", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

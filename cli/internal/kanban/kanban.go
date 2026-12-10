@@ -783,6 +783,9 @@ func ApplyBoard(ctx context.Context, vaultRoot string, cfg model.VaultConfig, st
 		if err == nil {
 			return report, nil
 		}
+		if errors.Is(err, store.ErrIndexCommitted) {
+			return report, fmt.Errorf("board changes applied: %w", err)
+		}
 	}
 	for i := applied - 1; i >= 0; i-- {
 		e := edits[i]

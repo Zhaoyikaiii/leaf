@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -136,6 +137,58 @@ func TestPartialEmbeddingRetry(t *testing.T) {
 	if r := v.sync(t, s, false); r.Unchanged != 1 || r.ChunksEmbedded != 2 || len(fake.Texts) != 2 {
 		t.Fatalf("partial retry = %+v %v", r, fake.Texts)
 	}
+}
+
+func TestChunkBackfillForLegacyIndexAndMixedModels(t *testing.T) {
+	v := testVault{root: t.TempDir(), cfg: config.Default()}
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	path := filepath.Join(v.root, "doc.md")
+	writeFile(t, path, "## First\none\n## Second\ntwo\n")
+	open := func() (*store.Store, *testutil.StubEmbedder) {
+		t.Helper()
+		s, err := store.OpenDisk(t.Context(), dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := &testutil.StubEmbedder{ID: "current", Vector: func(string) []float32 { return []float32{1} }}
+		if err := s.SetEmbedder(fake); err != nil {
+			t.Fatal(err)
+		}
+		return s, fake
+	}
+	s, _ := open()
+	v.sync(t, s, false)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A previous version indexed both sections but persisted only the first vector.
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.ExecContext(t.Context(), "DROP TABLE note_chunk_plans; DELETE FROM note_chunks WHERE chunk_index = 1"); err != nil {
+		t.Fatal(err)
+	}
+	s, fake := open()
+	t.Cleanup(func() { s.Close() })
+	checkBackfill := func() {
+		t.Helper()
+		fake.Texts = nil
+		r := v.sync(t, s, false)
+		if r.Unchanged != 1 || r.ChunksEmbedded != 1 || len(fake.Texts) != 1 || !strings.Contains(fake.Texts[0], "Second") {
+			t.Fatalf("expected only the second section to be backfilled: %+v, texts=%v", r, fake.Texts)
+		}
+	}
+	checkBackfill()
+
+	// Even when the number of rows matches the plan, a batch from a different
+	// model cannot certify that this document's embedding finished.
+	if _, err := db.ExecContext(t.Context(), "UPDATE note_chunks SET model_id = 'previous' WHERE chunk_index = 1"); err != nil {
+		t.Fatal(err)
+	}
+	checkBackfill()
 }
 
 func TestHybridSearchRRFAndFallback(t *testing.T) {

@@ -113,9 +113,12 @@ func TestVaultSemanticSuggestions(t *testing.T) {
 	}
 	v.write(t, "noise.md", "# noise")
 	v.write(t, "rule.md", "---\nkind: rule\n---\ncommon")
+	if implicit, err := workflow.SyncVault(t.Context(), v.root, v.cfg, v.st, workflow.SyncOptions{}); err != nil || len(implicit.SemanticSuggestions) != 0 {
+		t.Fatalf("implicit refresh returned suggestions: %+v, %v", implicit.SemanticSuggestions, err)
+	}
 	run := func() []model.LinkSuggestion {
 		t.Helper()
-		r, err := workflow.SyncVault(t.Context(), v.root, v.cfg, v.st, workflow.SyncOptions{})
+		r, err := workflow.SyncVault(t.Context(), v.root, v.cfg, v.st, workflow.SyncOptions{SuggestLinks: true})
 		if err != nil {
 			t.Fatal(err)
 		}

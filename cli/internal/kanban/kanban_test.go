@@ -1,6 +1,7 @@
 package kanban_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -303,6 +304,37 @@ func TestApplyDemoBoard(t *testing.T) {
 				t.Errorf("reapplying board = %+v, %v", again, err)
 			}
 		})
+	}
+}
+
+func TestApplyBoardRetainsMoveAfterEmbeddingFailure(t *testing.T) {
+	v := newVault(t)
+	v.write(t, "task.md", "---\nkind: task\nid: T\nstatus: todo\n---\n# Task\n")
+	fake := &testutil.StubEmbedder{ID: "test", Vector: func(string) []float32 { return []float32{1} }}
+	if err := v.st.SetEmbedder(fake); err != nil {
+		t.Fatal(err)
+	}
+	v.index(t)
+	r, original := v.board(t, "", "", "")
+	moved := dragCard(t, original, "T", "待处理", "进行中")
+	v.write(t, r.KanbanPath, moved)
+	fake.Err = errors.New("inference failed")
+	applied, err := kanban.ApplyBoard(t.Context(), v.root, v.cfg, v.st, r.KanbanPath)
+	if !errors.Is(err, store.ErrIndexCommitted) || !errors.Is(err, fake.Err) || len(applied.Updated) != 1 {
+		t.Fatalf("expected committed move and inference error: %+v, %v", applied, err)
+	}
+	task := v.indexedNote(t, "T")
+	if task.Frontmatter["status"] != "in_progress" || readText(t, filepath.Join(v.root, task.RelPath)) != task.Content {
+		t.Fatalf("task move differs on disk and in the index: %+v", task)
+	}
+	baseline, err := v.st.PreviousBoard(t.Context(), v.indexedNote(t, r.KanbanPath))
+	if err != nil || baseline != moved {
+		t.Fatalf("move was not acknowledged in board baseline: %v", err)
+	}
+	fake.Err = nil
+	retry, err := kanban.ApplyBoard(t.Context(), v.root, v.cfg, v.st, r.KanbanPath)
+	if err != nil || len(retry.Updated) != 0 || retry.Sync.ChunksEmbedded == 0 {
+		t.Fatalf("expected backfill without another task edit: %+v, %v", retry, err)
 	}
 }
 

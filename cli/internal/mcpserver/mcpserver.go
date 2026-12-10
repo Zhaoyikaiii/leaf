@@ -212,7 +212,7 @@ func (s *Server) registerTools() {
 				board = *in.SyncKanban
 			}
 			return workflow.SyncVault(ctx, s.vaultRoot, s.cfg, s.st, workflow.SyncOptions{
-				Pull: in.Pull, FullRebuild: in.FullRebuild, SyncKanban: board,
+				Pull: in.Pull, FullRebuild: in.FullRebuild, SyncKanban: board, SuggestLinks: true,
 			})
 		})
 	addTool(s, "search_notes", "Find notes by full text or metadata, with hybrid semantic search when local vectors are available. Set ready_only to find todo tasks whose declared dependencies all resolve to completed tasks. Returns summaries and headings, with a default limit of 20.", true,

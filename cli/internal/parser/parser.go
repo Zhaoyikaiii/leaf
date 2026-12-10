@@ -10,6 +10,7 @@ import (
 	"html"
 	"io/fs"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -511,7 +512,14 @@ func ExtractSection(raw string, sectionQuery string) (string, bool, error) {
 type DiscoveredFile struct {
 	RelPath string
 	AbsPath string
+	diskRel string
 	entry   fs.DirEntry
+}
+
+// ReadFile uses the original filesystem spelling. The normalized index key can
+// differ on Unix, where a backslash is a valid character in a filename.
+func (f DiscoveredFile) ReadFile(root *os.Root) ([]byte, error) {
+	return root.ReadFile(f.diskRel)
 }
 
 type FileStat struct {
@@ -567,7 +575,7 @@ func WalkMarkdownFiles(vaultRoot string, ignoreDirs []string, visit func(Discove
 		if err != nil {
 			return err
 		}
-		return visit(DiscoveredFile{RelPath: NormalizeRelPath(rel), AbsPath: name, entry: entry})
+		return visit(DiscoveredFile{RelPath: NormalizeRelPath(rel), AbsPath: name, diskRel: rel, entry: entry})
 	})
 }
 

@@ -21,6 +21,11 @@ type fileSnapshot map[string]fileStat
 
 var configRel = filepath.ToSlash(config.ConfigPath(""))
 
+const maxRefreshAttempts = 4
+
+// ErrVaultUnstable means external edits outlasted this refresh's retry budget.
+var ErrVaultUnstable = errors.New("vault kept changing during indexing; retry when edits settle")
+
 func configStat(root string) (fileStat, error) {
 	info, err := os.Stat(config.ConfigPath(root))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -107,13 +112,16 @@ func (s *Server) reloadConfig(ctx context.Context) error {
 // Called with exclusive ownership of both server state and the vault. A
 // second metadata scan lets concurrent readers share one incremental sync.
 func (s *Server) refreshLocked(ctx context.Context) error {
-	for {
+	for attempt := 0; ; attempt++ {
 		if err := s.reloadConfig(ctx); err != nil {
 			return err
 		}
 		before, err := s.scan(ctx)
 		if err != nil || maps.Equal(before, s.snapshot) {
 			return err
+		}
+		if attempt == maxRefreshAttempts {
+			return ErrVaultUnstable
 		}
 		indexCtx, publish := s.trackIndex(ctx)
 		if _, err := workflow.SyncVault(indexCtx, s.vaultRoot, s.cfg, s.st, workflow.SyncOptions{}); err != nil {

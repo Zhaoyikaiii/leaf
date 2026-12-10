@@ -96,6 +96,57 @@ func (s countingSession) run(_ context.Context, texts []string) ([][]float32, er
 	return out, nil
 }
 
+func TestQueuedRequestCanCancelWhileModelLoads(t *testing.T) {
+	cfg := config.Default().Embedding
+	cfg.ModelDir = t.TempDir()
+	for _, name := range []string{"model.onnx", "tokenizer.json"} {
+		if err := os.WriteFile(filepath.Join(cfg.ModelDir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := NewHugotEmbedder("", cfg)
+	loading, resume := make(chan struct{}), make(chan struct{})
+	var destroyed atomic.Int32
+	e.load = func(context.Context, string, string, string) (session, error) {
+		close(loading)
+		<-resume
+		return countingSession{&destroyed}, nil
+	}
+	first := make(chan error, 1)
+	go func() {
+		_, err := e.Embed(t.Context(), []string{"first"})
+		first <- err
+	}()
+	<-loading
+	queueDone := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	go func() {
+		// The store probes availability before attempting inference.
+		if !e.Available() {
+			queueDone <- ErrModelUnavailable
+			return
+		}
+		_, err := e.Embed(ctx, []string{"queued"})
+		queueDone <- err
+	}()
+	select {
+	case err := <-queueDone:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("queued request: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("canceled request still waiting for model load")
+	}
+	close(resume)
+	if err := <-first; err != nil {
+		t.Errorf("first request: %v", err)
+	}
+	if err := e.Close(); err != nil || destroyed.Load() != 1 {
+		t.Errorf("close: %v, destroyed %d sessions", err, destroyed.Load())
+	}
+}
+
 func TestLazyLoadIdleResetReloadAndClose(t *testing.T) {
 	cfg := config.Default().Embedding
 	cfg.ModelDir = t.TempDir()

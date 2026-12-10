@@ -3,6 +3,7 @@ package workflow
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -111,7 +112,7 @@ func ReadNoteContent(ctx context.Context, vaultRoot string, st *store.Store, ide
 	if err != nil {
 		return NoteContentResult{}, err
 	}
-	raw, err := os.ReadFile(filepath.Join(vaultRoot, n.RelPath))
+	raw, err := readVaultFile(vaultRoot, n.RelPath)
 	if err != nil {
 		return NoteContentResult{}, err
 	}
@@ -263,10 +264,19 @@ func taskGraph(ctx context.Context, st *store.Store, identifier string) (model.G
 	return g, err
 }
 
+func readVaultFile(vaultRoot, rel string) ([]byte, error) {
+	root, err := os.OpenRoot(vaultRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(filepath.FromSlash(rel))
+}
+
 // A user may have edited the body since indexing. Use that body, but refuse
 // to change a note that now identifies a different entity or task.
 func readCurrent(root string, keys model.FrontmatterKeys, n model.NoteSummary) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(root, n.RelPath))
+	raw, err := readVaultFile(root, n.RelPath)
 	if err != nil {
 		return "", err
 	}
@@ -363,6 +373,11 @@ func workflowRefs(ctx context.Context, st *store.Store, notes []model.NoteSummar
 }
 
 func numberedSibling(ctx context.Context, root string, st *store.Store, task model.NoteSummary, kind model.NodeKind, prefix, id string) (string, string, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return "", "", err
+	}
+	defer dir.Close()
 	if id != "" {
 		id = strings.TrimSpace(id)
 		if id == "" {
@@ -378,7 +393,7 @@ func numberedSibling(ctx context.Context, root string, st *store.Store, task mod
 	}
 	for i := 1; ; i++ {
 		rel := path.Join(path.Dir(task.RelPath), fmt.Sprintf("%s-%02d.md", kind, i))
-		_, err := os.Lstat(filepath.Join(root, rel))
+		_, err := dir.Lstat(filepath.FromSlash(rel))
 		if err == nil {
 			continue
 		}
@@ -458,57 +473,58 @@ type fileEdit struct {
 
 // Replace existing files via a sibling temporary file. A short write or a
 // failed close leaves the original version intact.
-func replaceFile(filename, before, after string) error {
-	info, err := os.Lstat(filename)
+func replaceFile(root *os.Root, filename, before, after string) error {
+	info, err := root.Lstat(filename)
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a regular file", filename)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(filename), ".workflow-*")
+	tmpName := filepath.Join(filepath.Dir(filename), ".workflow-"+rand.Text()+".tmp")
+	tmp, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer root.Remove(tmpName)
 	if err = tmp.Chmod(info.Mode().Perm()); err == nil {
 		_, err = io.WriteString(tmp, after)
 	}
 	if err := errors.Join(err, tmp.Close()); err != nil {
 		return err
 	}
-	current, err := os.ReadFile(filename)
+	current, err := root.ReadFile(filename)
 	if err != nil {
 		return err
 	}
 	if string(current) != before {
 		return fmt.Errorf("concurrent edit to %s", filename)
 	}
-	return os.Rename(tmp.Name(), filename)
+	return root.Rename(tmpName, filename)
 }
 
-func (edit fileEdit) apply(root string) error {
-	filename := filepath.Join(root, edit.relPath)
+func (edit fileEdit) apply(root *os.Root) error {
+	filename := filepath.FromSlash(edit.relPath)
 	if edit.before != nil {
-		return replaceFile(filename, *edit.before, edit.after)
+		return replaceFile(root, filename, *edit.before, edit.after)
 	}
-	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := root.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
 	_, err = io.WriteString(f, edit.after)
 	if err := errors.Join(err, f.Close()); err != nil {
-		return errors.Join(err, os.Remove(filename))
+		return errors.Join(err, root.Remove(filename))
 	}
 	return nil
 }
 
-func (edit fileEdit) restore(root string) error {
-	filename := filepath.Join(root, edit.relPath)
+func (edit fileEdit) restore(root *os.Root) error {
+	filename := filepath.FromSlash(edit.relPath)
 	if edit.before != nil {
-		return replaceFile(filename, edit.after, *edit.before)
+		return replaceFile(root, filename, edit.after, *edit.before)
 	}
-	current, err := os.ReadFile(filename)
+	current, err := root.ReadFile(filename)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -518,22 +534,29 @@ func (edit fileEdit) restore(root string) error {
 	if string(current) != edit.after {
 		return fmt.Errorf("concurrent edit to %s", filename)
 	}
-	return os.Remove(filename)
+	return root.Remove(filename)
 }
 
 func saveAndSync(ctx context.Context, root string, cfg model.VaultConfig, st *store.Store, id string, kind model.NodeKind, edits ...fileEdit) (MutationResult, error) {
 	report, err := applyAndSync(ctx, root, cfg, st, edits)
 	if err != nil {
-		return MutationResult{}, err
+		if !errors.Is(err, store.ErrIndexCommitted) {
+			return MutationResult{}, err
+		}
+		err = fmt.Errorf("%s saved to %s: %w", id, edits[0].relPath, err)
 	}
-	return MutationResult{NoteID: id, RelPath: edits[0].relPath, Kind: kind, Sync: report}, nil
+	return MutationResult{NoteID: id, RelPath: edits[0].relPath, Kind: kind, Sync: report}, err
 }
 
 func applyAndSync(ctx context.Context, root string, cfg model.VaultConfig, st *store.Store, edits []fileEdit) (model.SyncReport, error) {
-	var err error
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return model.SyncReport{}, err
+	}
+	defer dir.Close()
 	applied := 0
 	for _, edit := range edits {
-		if err = edit.apply(root); err != nil {
+		if err = edit.apply(dir); err != nil {
 			break
 		}
 		applied++
@@ -541,14 +564,14 @@ func applyAndSync(ctx context.Context, root string, cfg model.VaultConfig, st *s
 	if err == nil {
 		var report model.SyncReport
 		report, err = st.SyncVault(ctx, root, cfg, false)
-		if err == nil {
-			return report, nil
+		if err == nil || errors.Is(err, store.ErrIndexCommitted) {
+			return report, err
 		}
 	}
-	// SyncVault rolls its SQLite transaction back. Restore just the files this
-	// operation applied, even if the caller's context has since been cancelled.
+	// Only failures before commit roll back the index. Restore just the files
+	// this operation applied, even if the caller's context has been cancelled.
 	for _, edit := range slices.Backward(edits[:applied]) {
-		if restoreErr := edit.restore(root); restoreErr != nil {
+		if restoreErr := edit.restore(dir); restoreErr != nil {
 			err = errors.Join(err, fmt.Errorf("restore %s: %w", edit.relPath, restoreErr))
 		}
 	}
@@ -864,7 +887,7 @@ func RequestApproval(ctx context.Context, vaultRoot string, cfg model.VaultConfi
 		return MutationResult{}, err
 	}
 	result, err := saveAndSync(ctx, vaultRoot, cfg, st, id, model.NodeKindApproval, edit, taskEdit)
-	if err == nil {
+	if err == nil || errors.Is(err, store.ErrIndexCommitted) {
 		result.AutoApproved = autoApproved
 	}
 	return result, err

@@ -30,7 +30,18 @@ const chunkSchema = `CREATE TABLE IF NOT EXISTS note_chunks (
 	UNIQUE(record_key, chunk_index)
 );
 CREATE INDEX IF NOT EXISTS idx_note_chunks_note_id ON note_chunks(note_id);
-CREATE INDEX IF NOT EXISTS idx_note_chunks_model_id ON note_chunks(model_id);`
+CREATE INDEX IF NOT EXISTS idx_note_chunks_model_id ON note_chunks(model_id);
+CREATE TABLE IF NOT EXISTS note_chunk_plans (
+	note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+	content_hash TEXT NOT NULL,
+	frontmatter_keys_hash TEXT NOT NULL,
+	model_id TEXT NOT NULL,
+	chunk_count INTEGER NOT NULL,
+	version INTEGER NOT NULL
+);`
+
+// Bump when heading splitting or the text sent to the model changes.
+const chunkVersion = 1
 
 // A local backend can check its files without allocating a session. Other
 // embedders report ErrModelUnavailable from Embed.
@@ -89,9 +100,15 @@ type pendingChunk struct {
 	key string
 }
 
+type chunkState struct {
+	contentHash, keysHash string
+	count                 int
+}
+
 type chunkPlan struct {
 	modelID  string
 	existing map[int]map[int]chunkFingerprint
+	expected map[int]chunkState
 	pending  []pendingChunk
 }
 
@@ -99,6 +116,13 @@ func newChunkPlan(ctx context.Context, tx dialect.Tx, e embedding.Embedder) (*ch
 	plan := &chunkPlan{existing: make(map[int]map[int]chunkFingerprint)}
 	if e != nil {
 		plan.modelID = e.ModelID()
+	}
+	if plan.modelID != "" {
+		expected, err := loadChunkStates(ctx, tx, plan.modelID)
+		if err != nil {
+			return nil, err
+		}
+		plan.expected = expected
 	}
 	var rows entsql.Rows
 	err := tx.Query(ctx, "SELECT note_id, chunk_index, chunk_hash, model_id FROM note_chunks", []any{}, &rows)
@@ -120,14 +144,60 @@ func newChunkPlan(ctx context.Context, tx dialect.Tx, e embedding.Embedder) (*ch
 	return plan, rows.Err()
 }
 
+func loadChunkStates(ctx context.Context, tx dialect.Tx, modelID string) (map[int]chunkState, error) {
+	const query = `SELECT note_id, content_hash, frontmatter_keys_hash, chunk_count
+		FROM note_chunk_plans WHERE model_id = ? AND version = ?`
+	var rows entsql.Rows
+	if err := tx.Query(ctx, query, []any{modelID, chunkVersion}, &rows); err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	states := make(map[int]chunkState)
+	for rows.Next() {
+		var id int
+		var state chunkState
+		if err := rows.Scan(&id, &state.contentHash, &state.keysHash, &state.count); err != nil {
+			return nil, err
+		}
+		states[id] = state
+	}
+	return states, rows.Err()
+}
+
+// Check the expected sections against the batches that actually committed. A
+// subset from interrupted inference must not suppress backfill on the next sync.
+func (p *chunkPlan) current(id int, contentHash, keysHash string) bool {
+	state, ok := p.expected[id]
+	old := p.existing[id]
+	if !ok || state.contentHash != contentHash || state.keysHash != keysHash || state.count != len(old) {
+		return false
+	}
+	for i := range state.count {
+		if chunk, ok := old[i]; !ok || chunk.model != p.modelID {
+			return false
+		}
+	}
+	return true
+}
+
 // Invalidate obsolete chunks in the Markdown transaction. Readers can never
 // match a previous version of a section, even if inference fails or is disabled.
-func (p *chunkPlan) compare(ctx context.Context, tx dialect.Tx, id int, key string, n model.ParsedNote) error {
+func (p *chunkPlan) compare(ctx context.Context, tx dialect.Tx, id int, key string, n model.ParsedNote, contentHash, keysHash string) error {
 	old := p.existing[id]
 	if len(old) == 0 && p.modelID == "" {
 		return nil
 	}
-	for _, c := range parser.SplitHeadingChunks(n) {
+	chunks := parser.SplitHeadingChunks(n)
+	if p.modelID != "" {
+		// Store the expected count in the same transaction that invalidates stale
+		// vectors. This records the plan, not a claim that inference succeeded.
+		const put = `INSERT OR REPLACE INTO note_chunk_plans
+			(note_id, content_hash, frontmatter_keys_hash, model_id, chunk_count, version) VALUES(?,?,?,?,?,?)`
+		if err := tx.Exec(ctx, put, []any{id, contentHash, keysHash, p.modelID, len(chunks), chunkVersion}, nil); err != nil {
+			return err
+		}
+	}
+	for _, c := range chunks {
 		prev := old[c.ChunkIndex]
 		if prev.hash == c.ChunkHash {
 			delete(old, c.ChunkIndex)

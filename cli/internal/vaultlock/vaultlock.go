@@ -70,6 +70,8 @@ func acquireWhenReady(ctx context.Context, try func() (bool, error)) error {
 // Acquire returns a context for nested calls in this critical section. The
 // outer owner releases both locks. The lock file must keep the same inode
 // across owners, so releasing it closes the handle and leaves the file in place.
+// The returned context is only for serial nested calls. Never share it with
+// concurrent goroutines that acquire this vault: its token bypasses both locks.
 func Acquire(ctx context.Context, vaultRoot string) (context.Context, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err

@@ -2,6 +2,7 @@
 package embedding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"theforest/cli/internal/model"
@@ -81,14 +82,18 @@ type HugotEmbedder struct {
 	idle time.Duration
 	load func(context.Context, string, string, string) (session, error)
 
-	mu     sync.Mutex
+	sem    chan struct{}
 	active session
 	timer  *time.Timer
-	closed bool
+	closed atomic.Bool
 }
 
 func NewHugotEmbedder(root string, cfg model.EmbeddingConfig) *HugotEmbedder {
-	return &HugotEmbedder{cfg: cfg, dir: ModelDir(root, cfg), idle: time.Duration(cfg.IdleTimeoutSeconds) * time.Second, load: loadGoSession}
+	return &HugotEmbedder{
+		cfg: cfg, dir: ModelDir(root, cfg),
+		idle: time.Duration(cfg.IdleTimeoutSeconds) * time.Second,
+		load: loadGoSession, sem: make(chan struct{}, 1),
+	}
 }
 
 func (e *HugotEmbedder) ModelID() string { return e.cfg.Model }
@@ -134,22 +139,27 @@ func (e *HugotEmbedder) files() (dir, graph string, err error) {
 
 // Available checks local resources without allocating a session or keeping it alive.
 func (e *HugotEmbedder) Available() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closed {
+	if e.closed.Load() {
 		return false
 	}
 	_, _, err := e.files()
-	return err == nil
+	return err == nil && !e.closed.Load()
 }
 
 func (e *HugotEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	if !e.cfg.Enabled {
+		return nil, cmp.Or(ctx.Err(), ErrModelUnavailable)
+	}
+	select {
+	case e.sem <- struct{}{}:
+		defer func() { <-e.sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if e.closed || !e.cfg.Enabled {
+	if e.closed.Load() {
 		return nil, ErrModelUnavailable
 	}
 	if len(texts) == 0 {
@@ -186,9 +196,9 @@ func (e *HugotEmbedder) Embed(ctx context.Context, texts []string) ([][]float32,
 		}
 		var timer *time.Timer
 		timer = time.AfterFunc(e.idle, func() {
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			// A stopped timer may already be waiting for the mutex.
+			e.sem <- struct{}{}
+			defer func() { <-e.sem }()
+			// A stopped timer may already be waiting for the active inference.
 			if e.timer == timer {
 				e.release()
 			}
@@ -212,8 +222,11 @@ func (e *HugotEmbedder) release() error {
 }
 
 func (e *HugotEmbedder) Close() error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.closed = true
+	e.closed.Store(true)
+	if !e.cfg.Enabled {
+		return nil
+	}
+	e.sem <- struct{}{}
+	defer func() { <-e.sem }()
 	return e.release()
 }

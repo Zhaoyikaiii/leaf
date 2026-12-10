@@ -19,5 +19,5 @@ tags: [testing, demo]
 
 ## 验收标准
 
-- [ ] 任意调整笔记所在目录层级后，`forest sync --no-pull` 仍能正确重建所有关系边
+- [ ] 任意调整笔记所在目录层级后，`leaf sync --no-pull` 仍能正确重建所有关系边
 - [ ] 通过 MCP `task_context` 可按任务 ID 精确返回受控上下文

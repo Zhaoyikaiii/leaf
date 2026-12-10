@@ -47,6 +47,10 @@ type Store struct {
 	resultKey        string
 }
 
+// ErrIndexCommitted marks failures after the Markdown/FTS transaction committed.
+// Callers must retain their file edits; a later sync can finish the embeddings.
+var ErrIndexCommitted = errors.New("index committed; retry sync to finish embeddings")
+
 // Ent's generated Tx exposes the entity builders but not raw SQL. Capture the
 // same transaction at Begin time for FTS5, which has no Ent entity.
 type syncTxKey struct{}
@@ -180,6 +184,11 @@ func (s *Store) syncVault(ctx context.Context, vaultRoot string, cfg model.Vault
 	}
 	defer unlock()
 	start := time.Now()
+	root, err := os.OpenRoot(vaultRoot)
+	if err != nil {
+		return model.SyncReport{}, err
+	}
+	defer root.Close()
 	files, err := parser.DiscoverMarkdownFiles(vaultRoot, cfg.Index.IgnoreDirs)
 	if err != nil {
 		return model.SyncReport{}, err
@@ -205,7 +214,7 @@ func (s *Store) syncVault(ctx context.Context, vaultRoot string, cfg model.Vault
 	if err != nil {
 		return model.SyncReport{}, err
 	}
-	report, err := syncFiles(ctx, tx, sqlTx, files, cfg.Schema.Frontmatter, fullRebuild, chunks)
+	report, err := syncFiles(ctx, root, tx, sqlTx, files, cfg.Schema.Frontmatter, fullRebuild, chunks)
 	if err != nil {
 		return model.SyncReport{}, err
 	}
@@ -223,6 +232,9 @@ func (s *Store) syncVault(ctx context.Context, vaultRoot string, cfg model.Vault
 	}
 	report.ChunksEmbedded, err = chunks.embed(ctx, s.db, e)
 	report.DurationMS = time.Since(start).Milliseconds()
+	if err != nil {
+		err = errors.Join(ErrIndexCommitted, err)
+	}
 	return report, err
 }
 
@@ -232,7 +244,7 @@ func (s *Store) indexTx(ctx context.Context) (*ent.Tx, dialect.Tx, error) {
 	return tx, raw, err
 }
 
-func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser.DiscoveredFile, keys model.FrontmatterKeys, full bool, chunks *chunkPlan) (model.SyncReport, error) {
+func syncFiles(ctx context.Context, root *os.Root, tx *ent.Tx, sqlTx dialect.Tx, files []parser.DiscoveredFile, keys model.FrontmatterKeys, full bool, chunks *chunkPlan) (model.SyncReport, error) {
 	report := model.SyncReport{FullRebuild: full, TotalNotes: len(files)}
 	encoded, err := json.Marshal(keys)
 	if err != nil {
@@ -262,7 +274,7 @@ func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		raw, err := os.ReadFile(file.AbsPath)
+		raw, err := file.ReadFile(root)
 		if err != nil {
 			return report, err
 		}
@@ -272,8 +284,8 @@ func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser
 		hash := parser.SHA256Hex(raw)
 		if !full && old != nil && old.ContentHash == hash && old.FrontmatterKeysHash == keysHash {
 			report.Unchanged++
-			if chunks.modelID != "" {
-				if err := chunks.compare(ctx, sqlTx, old.ID, key, model.ParsedNote{Title: old.Title, Content: string(raw)}); err != nil {
+			if chunks.modelID != "" && !chunks.current(old.ID, hash, keysHash) {
+				if err := chunks.compare(ctx, sqlTx, old.ID, key, model.ParsedNote{Title: old.Title, Content: string(raw)}, hash, keysHash); err != nil {
 					return report, err
 				}
 			}
@@ -291,7 +303,7 @@ func syncFiles(ctx context.Context, tx *ent.Tx, sqlTx dialect.Tx, files []parser
 		if err != nil {
 			return report, fmt.Errorf("index %s: %w", file.RelPath, err)
 		}
-		if err := chunks.compare(ctx, sqlTx, id, key, n); err != nil {
+		if err := chunks.compare(ctx, sqlTx, id, key, n, hash, keysHash); err != nil {
 			return report, err
 		}
 		// Use the Ent primary key as FTS rowid. Replacing or deleting a

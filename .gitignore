@@ -11,6 +11,8 @@ cli/bin/
 cli/target/
 cli/forest
 cli/forest.exe
+cli/leaf
+cli/leaf.exe
 
 # Obsidian local workspace state (keeps personal pane layout out of Git)
 .obsidian/workspace.json

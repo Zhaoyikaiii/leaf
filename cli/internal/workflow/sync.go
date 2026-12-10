@@ -17,10 +17,11 @@ import (
 )
 
 type SyncOptions struct {
-	Pull        bool
-	AutoStash   bool
-	FullRebuild bool
-	SyncKanban  bool
+	Pull         bool
+	AutoStash    bool
+	FullRebuild  bool
+	SyncKanban   bool
+	SuggestLinks bool
 }
 
 type VaultSyncResult struct {
@@ -54,11 +55,10 @@ func SyncVault(ctx context.Context, root string, cfg model.VaultConfig, st *stor
 			return result, fmt.Errorf("apply kanban: %w", err)
 		}
 	}
-	index, err := st.SyncVault(ctx, root, cfg, opts.FullRebuild)
+	result.Index, err = st.SyncVault(ctx, root, cfg, opts.FullRebuild)
 	if err != nil {
 		return result, fmt.Errorf("sync index: %w", err)
 	}
-	result.Index = index
 	result.ReconciledApprovals, err = reconcileApprovals(ctx, root, cfg, st)
 	if err != nil {
 		return result, fmt.Errorf("reconcile approvals: %w", err)
@@ -70,7 +70,9 @@ func SyncVault(ctx context.Context, root string, cfg model.VaultConfig, st *stor
 		}
 		result.Kanban = &board
 	}
-	result.SemanticSuggestions, err = st.SuggestLinks(ctx)
+	if opts.SuggestLinks {
+		result.SemanticSuggestions, err = st.SuggestLinks(ctx)
+	}
 	return result, err
 }
 
@@ -108,8 +110,8 @@ func applyChangedBoard(ctx context.Context, root string, cfg model.VaultConfig, 
 		return nil, err
 	}
 	report, err := kanban.ApplyBoard(ctx, root, cfg, st, "", previous)
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrIndexCommitted) {
 		return nil, err
 	}
-	return &report, nil
+	return &report, err
 }

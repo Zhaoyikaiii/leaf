@@ -70,6 +70,8 @@ leaf mcp serve
 
 模型就位后运行 `leaf sync --no-pull` 即可补建已有文档的章节向量。搜索会融合 FTS5 与章节余弦排名，`leaf task context` 可显示匹配章节，同步结果可提示尚未链接的相似笔记。MCP 默认空闲 300 秒后释放推理会话，`idle_timeout_seconds = 0` 可关闭定时回收。模型文件缺失或 `enabled = false` 时使用原有全文检索和图谱。
 
+如果同步提示 `index committed`，文本索引已提交，章节向量仍待补齐。写入证据或审批时，错误信息中的 `saved to` 会标出已保存的文件。修复推理错误后运行 `leaf sync --no-pull` 或调用 MCP 的 `vault_sync`，即可补齐缺失的向量。显式同步会计算相似笔记链接建议，MCP 读取前的自动刷新会跳过这项计算。
+
 ## 自定义配置
 
 编辑 [.forest/config.toml](.forest/config.toml) 可自由修改：

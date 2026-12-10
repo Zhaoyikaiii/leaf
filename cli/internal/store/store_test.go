@@ -23,7 +23,8 @@ type testVault struct {
 	count int
 }
 
-// 仅复制真实模板的配置与可索引 Markdown，所有编辑都落在临时目录。
+// Tests assert the contents of the shipped demo. Local notes and additional
+// evidence in the working vault must not alter its counts or search results.
 func copyVault(t *testing.T) testVault {
 	t.Helper()
 	repository := filepath.Join("..", "..", "..")
@@ -31,9 +32,12 @@ func copyVault(t *testing.T) testVault {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := parser.DiscoverMarkdownFiles(repository, cfg.Index.IgnoreDirs)
-	if err != nil {
-		t.Fatal(err)
+	const sprint = "projects/demo-app/sprints/sprint-01/"
+	files := []string{
+		"README.md", "inbox/quickstart.md", "kanban.md", "knowledge/graph-index-notes.md",
+		"life/weekly-review.md", "rules/evidence-and-handoff.md", "projects/demo-app/project.md",
+		sprint + "sprint.md", sprint + "task-01/spec.md", sprint + "task-01/approval.md",
+		sprint + "task-01/evidence-01.md", sprint + "task-01/handoff-01.md", sprint + "task-02/spec.md",
 	}
 	root := t.TempDir()
 	copyFile := func(src, dst string) {
@@ -45,8 +49,8 @@ func copyVault(t *testing.T) testVault {
 		writeFile(t, dst, string(data))
 	}
 	copyFile(config.ConfigPath(repository), config.ConfigPath(root))
-	for _, file := range files {
-		copyFile(file.AbsPath, filepath.Join(root, file.RelPath))
+	for _, rel := range files {
+		copyFile(filepath.Join(repository, rel), filepath.Join(root, rel))
 	}
 	return testVault{root, cfg, len(files)}
 }

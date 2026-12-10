@@ -1,6 +1,7 @@
 package workflow_test
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -641,6 +642,33 @@ func TestSyncFailureRestoresMarkdownAndIndex(t *testing.T) {
 			}
 			v.requireUnchanged(t, before)
 		})
+	}
+}
+
+func TestRecordEvidenceRetainsFileAfterEmbeddingFailure(t *testing.T) {
+	v := newVault(t, false, false)
+	v.write(t, "task.md", "---\nkind: task\nid: T\n---\n# Task\n")
+	fake := &testutil.StubEmbedder{ID: "test", Vector: func(string) []float32 { return []float32{1} }}
+	if err := v.st.SetEmbedder(fake); err != nil {
+		t.Fatal(err)
+	}
+	v.sync(t)
+	fake.Err = errors.New("inference failed")
+	result, err := workflow.RecordEvidence(t.Context(), v.root, v.cfg, v.st, workflow.RecordEvidenceInput{
+		TaskID: "T", ID: "PROOF", Title: "Check", Summary: "Verified",
+	})
+	if !errors.Is(err, store.ErrIndexCommitted) || !errors.Is(err, fake.Err) {
+		t.Fatalf("expected committed index and inference error, got %v", err)
+	}
+	proof := v.indexed(t, "PROOF")
+	raw, err := os.ReadFile(filepath.Join(v.root, proof.RelPath))
+	if err != nil || string(raw) != proof.Content || result.RelPath != proof.RelPath {
+		t.Fatalf("committed evidence differs on disk or in the result: %s, %+v, %v", proof.RelPath, result, err)
+	}
+	fake.Err = nil
+	report, err := v.st.SyncVault(t.Context(), v.root, v.cfg, false)
+	if err != nil || report.Unchanged != 2 || report.ChunksEmbedded == 0 {
+		t.Fatalf("retry did not backfill the committed evidence: %+v, %v", report, err)
 	}
 }
 
