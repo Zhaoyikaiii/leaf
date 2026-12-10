@@ -1,8 +1,28 @@
 # Leaf
 
-Leaf is a template for a personal knowledge base and project workspace. It stores notes, tasks, rules, and review records as Markdown files that you can sync between machines with Git. On each machine, the `leaf` CLI builds a local index with Go, Ent, and SQLite. You can search the vault, follow links between tasks and their evidence, and hand work from one agent to another. The SQLite driver is pure Go and requires no C compiler.
+Leaf keeps your project notes, tasks, and review history in a Git-backed Markdown vault. Open the board in Obsidian, or use the local CLI to find the evidence and handoff for a task.
+
+## Pick up a task
+
+In the sample project, a reviewer inherits [DEMO-01](projects/demo-app/sprints/sprint-01/task-01/spec.md) after its indexing checks pass. From the template root, use the [installed CLI](#getting-started) to index the vault and read the task.
+
+```sh
+leaf sync --no-pull
+leaf task context DEMO-01
+```
+
+The command prints the latest handoff, including the next reviewer’s instructions.
+
+```text
+1. Open the [review request](approval.md) and check the linked evidence against the acceptance criteria.
+2. After approval, update the task status and refresh the board.
+```
+
+Open the [review request](projects/demo-app/sprints/sprint-01/task-01/approval.md) and [verification output](projects/demo-app/sprints/sprint-01/task-01/evidence-01.md) to follow the example on GitHub. An Orca agent in a separate workspace can retrieve the same handoff through [Leaf for Orca](https://github.com/Zhaoyikaiii/leaf-orca-plugin#read-a-handoff).
 
 ## Features
+
+The Go CLI builds the local index with Ent and SQLite. The SQLite driver is pure Go and requires no C compiler.
 
 - **A graph of your Markdown files.** Each file is indexed as an Ent `Note` with a unique vault-relative path (`rel_path`). Node types are `note`, `rule`, `project`, `kanban`, `sprint`, `task`, `evidence`, `handoff`, and `approval`. Ent also defines the relationship types `links_to`, `belongs_to`, `governed_by`, `evidenced_by`, `depends_on`, `handed_off_by`, and `reviewed_by`.
 - **Configurable vault layout.** Choose your own folder structure, frontmatter field names, and board columns in [.forest/config.toml](.forest/config.toml).
