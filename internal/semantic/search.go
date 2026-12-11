@@ -8,6 +8,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"leaf.local/app/internal/dbsql"
 )
 
 type rankedChunk struct {
@@ -16,7 +18,7 @@ type rankedChunk struct {
 	score   float64
 }
 
-func (s *Service) Search(ctx context.Context, q string, limit int) ([]Hit, error) {
+func (s *Service) Search(ctx context.Context, q string, limit int, allowedPaths map[string]bool) ([]Hit, error) {
 	ctx, done, err := s.operation(ctx)
 	if err != nil {
 		return nil, err
@@ -32,42 +34,41 @@ func (s *Service) Search(ctx context.Context, q string, limit int) ([]Hit, error
 	if limit <= 0 {
 		limit = 12
 	}
-	limit = min(limit, 100)
+	limit = min(limit, 400)
+	if allowedPaths != nil && len(allowedPaths) == 0 {
+		return []Hit{}, nil
+	}
 	// Do not initialize the model for a request that cannot return results.
-	var ready bool
-	err = s.db.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM semantic_vectors v JOIN chunks c ON c.content_hash=v.content_hash WHERE v.model_key=?)`, s.model.key).Scan(&ready)
+	ready, err := dbsql.New(s.reader).HasLiveVectors(ctx, s.model.key)
 	if err != nil {
 		return nil, err
 	}
-	if !ready {
+	if ready == 0 {
 		return nil, ErrNotReady
 	}
 	vectors, err := s.model.embed(ctx, s.life, []string{prefix(q, inputRunes)})
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	best, err := s.rank(ctx, tx, vectors[0], limit)
+	best, err := s.rank(ctx, tx, vectors[0], limit, allowedPaths)
 	if err != nil {
 		return nil, err
 	}
-	if len(best) == 0 {
+	if len(best) == 0 && allowedPaths == nil {
 		return nil, ErrNotReady
 	}
 	results := make([]Hit, 0, len(best))
 	for _, b := range best {
-		h := Hit{Path: b.path, Score: b.score}
-		err := tx.QueryRowContext(ctx, `SELECT n.title, substr(c.content,1,176)
-			FROM chunks c JOIN notes n ON n.path=c.path WHERE c.path=? AND c.ordinal=?`, b.path, b.ordinal).Scan(&h.Title, &h.Snippet)
+		preview, err := dbsql.New(tx).ChunkPreview(ctx, dbsql.ChunkPreviewParams{Path: b.path, Ordinal: int64(b.ordinal)})
 		if err != nil {
 			return nil, err
 		}
-		results = append(results, h)
+		results = append(results, Hit{Path: b.path, Score: b.score, Title: preview.Title, Snippet: preview.Snippet})
 	}
 	return results, nil
 }
@@ -75,10 +76,8 @@ func (s *Service) Search(ctx context.Context, q string, limit int) ([]Hit, error
 // Walk chunks in note order and keep one best section per note, then cap the
 // ordered result slice. Memory for ranking is proportional to limit, not to
 // the corpus size, and large note bodies are read only for returned snippets.
-func (s *Service) rank(ctx context.Context, tx *sql.Tx, query []float32, limit int) ([]rankedChunk, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT c.path,c.ordinal,v.vector FROM chunks c
-		CROSS JOIN semantic_vectors v WHERE v.model_key=? AND v.content_hash=c.content_hash
-		ORDER BY c.path,c.ordinal`, s.model.key)
+func (s *Service) rank(ctx context.Context, tx *sql.Tx, query []float32, limit int, allowedPaths map[string]bool) ([]rankedChunk, error) {
+	rows, err := tx.QueryContext(ctx, dbsql.RankVectors, s.model.key)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +105,9 @@ func (s *Service) rank(ctx context.Context, tx *sql.Tx, query []float32, limit i
 		var blob sql.RawBytes
 		if err := rows.Scan(&path, &ordinal, &blob); err != nil {
 			return nil, err
+		}
+		if allowedPaths != nil && !allowedPaths[path] {
+			continue
 		}
 		if len(blob) != len(query)*4 {
 			return nil, errors.New("向量维度与当前模型不一致")

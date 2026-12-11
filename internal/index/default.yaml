@@ -1,0 +1,16 @@
+ignore:
+  paths: ["**/.git/**", "**/.obsidian/**", "**/.trash/**", "**/.forest/**", "**/node_modules/**"]
+relations:
+  - keys: [up, parent, belongs_to]
+    relation: parent
+    is_hierarchy: true
+  - keys: [depends_on, blocked_by]
+    relation: depends_on
+  - keys: [supersedes, replaces]
+    relation: supersedes
+hierarchies:
+  - name: moc_outline
+    source: indented_list
+    only_in_node_types: [moc]
+  - name: folder_tree
+    source: filesystem_path

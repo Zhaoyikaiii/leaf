@@ -2,13 +2,13 @@ package index
 
 import (
 	"context"
-
-	"leaf.local/app/ent"
-	"leaf.local/app/ent/note"
+	"encoding/json"
 	"net/url"
 	"path"
 	"strings"
 	"unicode"
+
+	"leaf.local/app/internal/dbsql"
 )
 
 // A key with two different destinations is ambiguous even if a later note
@@ -121,15 +121,19 @@ func fragmentLocation(headings []Heading, frag string) (string, int) {
 	}
 	return "resolved", line
 }
-func relink(ctx context.Context, tx *ent.Tx) error {
+func loadDestinations(ctx context.Context, q *dbsql.Queries) (lookup, error) {
 	idx := lookup{names{}, names{}, names{}, names{}, map[string][]Heading{}}
-	ns, err := tx.Note.Query().Select(note.FieldID, note.FieldTitle, note.FieldHeadings).All(ctx)
+	ns, err := q.LinkDestinations(ctx)
 	if err != nil {
-		return err
+		return idx, err
 	}
 	for _, n := range ns {
-		p := n.ID
-		idx.headings[p] = n.Headings
+		p := n.Path
+		var headings []Heading
+		if err := json.Unmarshal([]byte(n.Headings), &headings); err != nil {
+			return idx, err
+		}
+		idx.headings[p] = headings
 		idx.paths.add(p, p)
 		idx.paths.add(stem(p), p)
 		idx.folded.add(strings.ToLower(p), p)
@@ -137,22 +141,62 @@ func relink(ctx context.Context, tx *ent.Tx) error {
 		idx.stems.add(strings.ToLower(stem(path.Base(p))), p)
 		idx.titles.add(strings.ToLower(n.Title), p)
 	}
-	links, err := tx.Link.Query().All(ctx)
-	if err != nil {
-		return err
+	return idx, nil
+}
+
+func relink(ctx context.Context, q *dbsql.Queries, changed map[string]bool, destinationsChanged bool) error {
+	// A body-only edit recreates that source's links with an empty status.
+	// A path, title, or heading change can affect links from any source.
+	next := q.NewLinksToResolve
+	if destinationsChanged {
+		next = q.LinksToResolve
 	}
-	for _, l := range links {
-		target, status := idx.resolve(l.Source, l.Kind, l.Raw)
-		frag, line := "", 0
-		if target != "" {
-			frag, line = fragmentLocation(idx.headings[target], l.Fragment)
-		}
-		if l.Target == target && l.Status == status && l.FragmentStatus == frag && l.TargetLine == line {
-			continue
-		}
-		if err = tx.Link.UpdateOne(l).SetTarget(target).SetStatus(status).SetFragmentStatus(frag).SetTargetLine(line).Exec(ctx); err != nil {
+	var idx lookup
+	var cursor int64
+	for {
+		links, err := next(ctx, cursor)
+		if err != nil {
 			return err
 		}
+		if len(links) == 0 {
+			return nil
+		}
+		if idx.paths == nil {
+			idx, err = loadDestinations(ctx, q)
+			if err != nil {
+				return err
+			}
+		}
+		for _, l := range links {
+			source := l.Origin
+			target, status := idx.resolve(l.Origin, l.Kind, l.Raw)
+			if l.Kind == "outline" {
+				source, _ = idx.resolve(l.Origin, "wikilink", l.RawSource)
+				if source == "" || target == "" {
+					status = "missing"
+				}
+			}
+			frag, line := "", 0
+			if target != "" {
+				frag, line = fragmentLocation(idx.headings[target], l.Fragment)
+			}
+			if l.Source == source && l.Target == target && l.Status == status && l.FragmentStatus == frag && l.TargetLine == int64(line) {
+				continue
+			}
+			if err = q.ResolveLink(ctx, dbsql.ResolveLinkParams{
+				ID: l.ID, Source: source, Target: target, Status: status, FragmentStatus: frag, TargetLine: int64(line),
+			}); err != nil {
+				return err
+			}
+			if l.Target != target || l.Source != source {
+				if source != "" {
+					changed[source] = true
+				}
+				if l.Source != "" {
+					changed[l.Source] = true
+				}
+			}
+		}
+		cursor = links[len(links)-1].ID
 	}
-	return nil
 }

@@ -2,14 +2,16 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"leaf.local/app/internal/index"
 	"leaf.local/app/internal/semantic"
@@ -34,10 +36,8 @@ func TestBrowserAPIWithPlainMarkdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vectors, err := semantic.New(database, filepath.Join(data, "absent-model"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	reader, writer := store.Databases()
+	vectors := semantic.New(reader, writer, filepath.Join(data, "absent-model"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app := &application{root: root, ctx: ctx, cancel: cancel, store: store, vectors: vectors}
@@ -65,8 +65,19 @@ func TestBrowserAPIWithPlainMarkdown(t *testing.T) {
 	if err := json.Unmarshal(got.Body.Bytes(), &graph); err != nil || len(graph.Nodes) != 2 || len(graph.Edges) != 1 {
 		t.Fatalf("graph: %s (%v)", got.Body, err)
 	}
+	got = request("GET", "/api/graph?center=a.md&hops=0&limit=1", false)
+	if err := json.Unmarshal(got.Body.Bytes(), &graph); err != nil || len(graph.Nodes) != 1 || len(graph.Edges) != 0 {
+		t.Fatalf("subgraph: %s (%v)", got.Body, err)
+	}
 	var result struct{ Items []struct{ Path string } }
-	got = request("GET", "/api/search?q="+url.QueryEscape("独立知识图"), false)
+	query := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:4317/api/query", strings.NewReader(body))
+		r.Header.Set("X-Leaf-Request", "1")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		return rec
+	}
+	got = query(`{"mode":"keyword","q":"独立知识图"}`)
 	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil || len(result.Items) != 1 || result.Items[0].Path != "b.md" {
 		t.Fatalf("search: %s (%v)", got.Body, err)
 	}
@@ -74,12 +85,37 @@ func TestBrowserAPIWithPlainMarkdown(t *testing.T) {
 		"/": http.StatusOK, "/api/note?path=b.md": http.StatusOK,
 		"/api/neighbors?path=b.md&limit=1": http.StatusOK,
 		"/api/neighbors?path=b.md&limit=0": http.StatusBadRequest,
+		"/api/graph?hops=2":                http.StatusBadRequest,
+		"/api/graph?center=b.md&hops=-1":   http.StatusBadRequest,
+		"/api/graph?center=missing.md":     http.StatusNotFound,
+		"/api/ancestors?path=b.md":         http.StatusOK,
+		"/api/ancestors?path=missing.md":   http.StatusNotFound,
+		"/api/parent-cycle?path=b.md":      http.StatusOK,
 		"/api/note?path=../other":          http.StatusNotFound,
-		"/api/search?mode=semantic&q=test": http.StatusConflict,
+		"/api/search?q=test":               http.StatusNotFound,
 	} {
 		if got := request("GET", target, false); got.Code != want {
 			t.Fatalf("%s got %d, want %d: %s", target, got.Code, want, got.Body)
 		}
+	}
+	for body, want := range map[string]int{
+		`{"mode":"semantic","q":"查找"}`:         409,
+		`{"mode":"bad"}`:                       400,
+		`{"mode":"graph_only","unknown":true}`: 400,
+		`{"mode":"grep","q":"[","regex":true}`: 400,
+		`{}{}`:                                 400,
+	} {
+		if got := query(body); got.Code != want {
+			t.Fatalf("query %s: %d, %s", body, got.Code, got.Body)
+		}
+	}
+	const graphQuery = `{"mode":"graph_only"}`
+	atLimit := graphQuery + strings.Repeat(" ", (64<<10)-len(graphQuery))
+	if got := query(atLimit); got.Code != http.StatusOK {
+		t.Fatalf("64 KiB request: %d", got.Code)
+	}
+	if got := query(atLimit + " "); got.Code != http.StatusBadRequest {
+		t.Fatalf("oversize request: %d", got.Code)
 	}
 	// Opening an invalid path must leave the original library available.
 	choose := func(path string) *httptest.ResponseRecorder {
@@ -103,6 +139,62 @@ func TestBrowserAPIWithPlainMarkdown(t *testing.T) {
 	host.current.jobs.Wait()
 	if got := request("GET", "/api/note?path=b.md", false); got.Code != http.StatusNotFound {
 		t.Fatal("note from previous root visible in empty repository")
+	}
+}
+
+func TestWatcherPublishesChanges(t *testing.T) {
+	root, data := t.TempDir(), t.TempDir()
+	host := &libraryHost{ctx: t.Context(), data: data, modelDir: data}
+	if _, err := host.open(root); err != nil {
+		t.Fatal(err)
+	}
+	defer host.close()
+	app := host.current
+	check := func(file, title string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			n, err := app.store.Note(t.Context(), file)
+			if (title == "" && errors.Is(err, sql.ErrNoRows)) || (err == nil && n.Title == title) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s got title %q, err %v; want %q", file, n.Title, err, title)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	// Move a populated directory into the vault, then edit and delete inside it.
+	staging := filepath.Join(t.TempDir(), "folder")
+	if err := os.Mkdir(staging, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "child.md"), []byte("# First"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(staging, filepath.Join(root, "folder")); err != nil {
+		t.Fatal(err)
+	}
+	const name = "folder/child.md"
+	check(name, "First")
+	if err := os.WriteFile(filepath.Join(root, name), []byte("# Second"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(name, "Second")
+	if err := os.Remove(filepath.Join(root, name)); err != nil {
+		t.Fatal(err)
+	}
+	check(name, "")
+}
+
+func TestCacheOutsideVault(t *testing.T) {
+	root := t.TempDir()
+	cache := filepath.Join(root, "new", "cache")
+	if _, err := indexLocation(root, cache); err == nil {
+		t.Fatal("accepted a cache inside the source directory")
+	}
+	if _, err := os.Stat(cache); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cache directory created in vault: %v", err)
 	}
 }
 

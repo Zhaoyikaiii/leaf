@@ -75,7 +75,7 @@ func TestMarkdownCatalogLinksAndSearch(t *testing.T) {
 		t.Fatal(plain, err)
 	}
 	for _, q := range []string{"中文关键", "字", "LEFT/twin", "Same"} {
-		h, err := s.Search(ctx, q, 7)
+		h, err := s.keyword(ctx, q, 7, sql.NullString{})
 		if err != nil || len(h) == 0 {
 			t.Fatal(q, h, err)
 		}
@@ -117,11 +117,11 @@ func TestIncrementalRenameAndFailureAtomicity(t *testing.T) {
 	}
 	syncNow(t, s, root)
 	assertStatus("resolved", "a/Twin.md", "missing")
-	h, err := s.Search(ctx, "two", 2)
+	h, err := s.keyword(ctx, "two", 2, sql.NullString{})
 	if err != nil || len(h) != 1 {
 		t.Fatal(h, err)
 	}
-	h, err = s.Search(ctx, "one", 2)
+	h, err = s.keyword(ctx, "one", 2, sql.NullString{})
 	if err != nil || len(h) != 0 {
 		t.Fatal(h, err)
 	}
@@ -147,7 +147,8 @@ func TestIncrementalRenameAndFailureAtomicity(t *testing.T) {
 	}
 }
 func TestSectionChunkingAndEmptyGraph(t *testing.T) {
-	p := parse("A.md", []byte("preface\n\nSetext\n======\n\n"+strings.Repeat("片", 1400)+"\n\n## More\n\nnext"))
+	schema, _ := compileSchema(nil)
+	p := schema.Parse("A.md", []byte("preface\n\nSetext\n======\n\n"+strings.Repeat("片", 1400)+"\n\n## More\n\nnext"))
 	if len(p.chunks) != 5 || p.chunks[0].heading != "" || p.chunks[1].heading != "Setext" || p.chunks[4].heading != "More" || p.chunks[4].content != "next" {
 		t.Fatal(p.chunks)
 	}
@@ -194,7 +195,7 @@ func TestReopen(t *testing.T) {
 		if i == 0 {
 			syncNow(t, s, root)
 		} else {
-			hits, err := s.Search(context.Background(), "searchable", 2)
+			hits, err := s.keyword(context.Background(), "searchable", 2, sql.NullString{})
 			if err != nil || len(hits) != 1 {
 				t.Fatal(hits, err)
 			}

@@ -2,6 +2,9 @@ package index
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,23 +13,22 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"leaf.local/app/ent"
-	chunkent "leaf.local/app/ent/chunk"
-	"leaf.local/app/ent/link"
-	"leaf.local/app/ent/note"
+	"leaf.local/app/internal/dbsql"
 )
-
-func ignoredDir(name string) bool {
-	switch strings.ToLower(name) {
-	case ".git", ".obsidian", ".forest", ".trash", "node_modules":
-		return true
-	}
-	return false
-}
 
 // Sync checks content hashes, so an editor preserving timestamps cannot hide
 // an edit. Unchanged bytes never go through Goldmark or full-text tokenization.
 func (s *Store) Sync(ctx context.Context, root string) error {
+	return s.sync(ctx, root, nil, true)
+}
+
+// SyncPaths reconciles the current state of individual vault-relative Markdown
+// files. A remove/create pair for an atomic save needs only the final path.
+func (s *Store) SyncPaths(ctx context.Context, root string, paths []string) error {
+	return s.sync(ctx, root, paths, false)
+}
+
+func (s *Store) sync(ctx context.Context, root string, paths []string, full bool) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	abs, err := filepath.Abs(root)
@@ -42,121 +44,272 @@ func (s *Store) Sync(ctx context.Context, root string) error {
 		return err
 	}
 	defer dir.Close()
-	tx, err := s.client.Tx(ctx)
+	rules, schemaHash, err := loadSchema(dir)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	bound, err := tx.Vault.Get(ctx, 1)
-	switch {
-	case ent.IsNotFound(err):
-		if err = tx.Vault.Create().SetID(1).SetRoot(abs).Exec(ctx); err != nil {
-			return err
-		}
-	case err != nil:
+	q := dbsql.New(tx)
+	if err = q.BindVault(ctx, abs); err != nil {
 		return err
-	case bound.Root != abs && !(runtime.GOOS == "windows" && strings.EqualFold(bound.Root, abs)):
-		return fmt.Errorf("index belongs to %q; requested %q", bound.Root, abs)
 	}
-	previous, err := tx.Note.Query().Select(note.FieldID, note.FieldContentHash).All(ctx)
+	bound, err := q.BoundVault(ctx)
 	if err != nil {
 		return err
 	}
-	known := make(map[string]string, len(previous))
-	for _, n := range previous {
-		known[n.ID] = n.ContentHash
+	if bound.Root != abs && !(runtime.GOOS == "windows" && strings.EqualFold(bound.Root, abs)) {
+		return fmt.Errorf("index belongs to %q; requested %q", bound.Root, abs)
 	}
-	changed := false
-	err = fs.WalkDir(dir.FS(), ".", func(p string, d fs.DirEntry, scanErr error) error {
+	batch := scanBatch{
+		dir: dir, q: q, known: map[string]string{}, changed: map[string]bool{},
+		rules: rules, reclassify: bound.SchemaHash != schemaHash,
+	}
+	if full || batch.reclassify {
+		err = batch.scanAll(ctx)
+	} else {
+		err = batch.scanPaths(ctx, paths)
+	}
+	if err != nil {
+		return err
+	}
+	for p := range batch.known {
+		if err = batch.markOwned(ctx, p); err != nil {
+			return err
+		}
+		if _, err = q.DeleteNote(ctx, p); err != nil {
+			return err
+		}
+		batch.changed[p] = true
+		batch.destinationsChanged = true
+	}
+	if batch.reclassify {
+		if err = q.SetSchemaHash(ctx, dbsql.SetSchemaHashParams{SchemaHash: schemaHash, FolderTree: flag(rules.folderTree)}); err != nil {
+			return err
+		}
+	}
+	revision := bound.GraphRevision
+	refresh := revision != s.graphRevision || batch.reclassify
+	if len(batch.changed) == 0 && !refresh {
+		return tx.Commit()
+	}
+	if len(batch.changed) != 0 {
+		if err = relink(ctx, q, batch.changed, batch.destinationsChanged); err != nil {
+			return err
+		}
+	}
+	if len(batch.changed) > 0 || batch.reclassify {
+		if err = q.AdvanceGraphRevision(ctx); err != nil {
+			return err
+		}
+		revision++
+	}
+	if err = s.commitGraph(ctx, tx, batch.changed, refresh); err != nil {
+		return err
+	}
+	s.graphRevision = revision
+	return nil
+}
+
+func flag(v bool) int64 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+type scanBatch struct {
+	dir                 *os.Root
+	q                   *dbsql.Queries
+	known               map[string]string // Remaining entries after the scan are removed.
+	changed             map[string]bool
+	rules               *Schema
+	reclassify          bool
+	destinationsChanged bool
+}
+
+func (b *scanBatch) scanAll(ctx context.Context) error {
+	previous, err := b.q.NoteHashes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range previous {
+		b.known[n.Path] = n.ContentHash
+	}
+	return fs.WalkDir(b.dir.FS(), ".", func(p string, d fs.DirEntry, scanErr error) error {
 		if scanErr != nil {
 			return scanErr
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if d.IsDir() {
-			if p != "." && ignoredDir(d.Name()) {
+		if b.rules.IsIgnored(p) {
+			if d.IsDir() {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		if !d.Type().IsRegular() || !markdownPath(p) {
 			return nil
 		}
-		raw, err := dir.ReadFile(filepath.FromSlash(p))
+		return b.read(ctx, p)
+	})
+}
+
+func (b *scanBatch) scanPaths(ctx context.Context, paths []string) error {
+	seen := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		if !fs.ValidPath(p) || filepath.ToSlash(p) != p || !filepath.IsLocal(filepath.FromSlash(p)) {
+			return fmt.Errorf("invalid relative Markdown path %q", p)
+		}
+		if seen[p] || !markdownPath(p) || b.rules.IsIgnored(p) {
+			continue
+		}
+		seen[p] = true
+		n, err := b.q.NoteHash(ctx, p)
+		if err == nil {
+			b.known[p] = n
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		regular, err := regularNote(b.dir, p)
 		if err != nil {
 			return err
 		}
-		if !utf8.Valid(raw) {
-			return nil
+		if regular {
+			if err = b.read(ctx, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
 		}
-		hash := digest(raw)
-		old, exists := known[p]
-		delete(known, p)
-		if hash == old {
-			return nil
+	}
+	return nil
+}
+
+// Match WalkDir's treatment of symlinks, including
+// intermediate directory components replaced since fsnotify reported the event.
+func regularNote(dir *os.Root, p string) (bool, error) {
+	parts := strings.Split(p, "/")
+	var prefix string
+	for i, part := range parts {
+		prefix = filepath.Join(prefix, part)
+		info, err := dir.Lstat(prefix)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
 		}
-		if err = putNote(ctx, tx, parse(p, raw), hash, exists); err != nil {
-			return fmt.Errorf("index %s: %w", p, err)
+		if err != nil {
+			return false, err
 		}
-		changed = true
-		return nil
-	})
+		if i == len(parts)-1 {
+			return info.Mode().IsRegular(), nil
+		}
+		if !info.IsDir() {
+			return false, nil
+		}
+	}
+	return false, nil
+}
+
+func (b *scanBatch) read(ctx context.Context, p string) error {
+	raw, err := b.dir.ReadFile(filepath.FromSlash(p))
 	if err != nil {
 		return err
 	}
-	for p := range known {
-		if err = tx.Note.DeleteOneID(p).Exec(ctx); err != nil {
-			return err
-		}
-		changed = true
+	if !utf8.Valid(raw) {
+		return nil
 	}
-	if changed {
-		if err = relink(ctx, tx); err != nil {
-			return err
-		}
+	hash := digest(raw)
+	old, exists := b.known[p]
+	delete(b.known, p)
+	if hash == old && !b.reclassify {
+		return nil
 	}
-	return tx.Commit()
+	if err := b.putNote(ctx, b.rules.Parse(p, raw), hash, exists, hash == old); err != nil {
+		return fmt.Errorf("index %s: %w", p, err)
+	}
+	b.changed[p] = true
+	return nil
 }
 
-func putNote(ctx context.Context, tx *ent.Tx, p parsed, hash string, exists bool) error {
+func (b *scanBatch) putNote(ctx context.Context, p parsed, hash string, exists, metadataOnly bool) error {
 	n := p.note
-	if exists {
-		if err := tx.Note.UpdateOneID(n.Path).SetTitle(n.Title).SetContent(n.Content).SetContentHash(hash).SetHeadings(n.Headings).Exec(ctx); err != nil {
+	q := b.q
+	headings, err := json.Marshal(n.Headings)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		b.destinationsChanged = true
+	} else if !b.destinationsChanged {
+		same, err := q.SameDestination(ctx, dbsql.SameDestinationParams{Title: n.Title, Headings: string(headings), Path: n.Path})
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Link.Delete().Where(link.SourceEQ(n.Path)).Exec(ctx); err != nil {
-			return err
-		}
-		if _, err := tx.Chunk.Delete().Where(chunkent.PathEQ(n.Path)).Exec(ctx); err != nil {
-			return err
-		}
+		b.destinationsChanged = same == 0
+	}
+	tags, err := json.Marshal(n.Tags)
+	if err != nil {
+		return err
+	}
+	if metadataOnly {
+		err = q.ReclassifyNote(ctx, dbsql.ReclassifyNoteParams{Path: n.Path, NodeType: n.NodeType, Tags: string(tags)})
 	} else {
-		if err := tx.Note.Create().SetID(n.Path).SetTitle(n.Title).SetContent(n.Content).SetContentHash(hash).SetHeadings(n.Headings).Exec(ctx); err != nil {
+		err = q.UpsertNote(ctx, dbsql.UpsertNoteParams{
+			Path: n.Path, Title: n.Title, Content: n.Content, ContentHash: hash,
+			Headings: string(headings), NodeType: n.NodeType, Tags: string(tags),
+		})
+	}
+	if err != nil {
+		return err
+	}
+	if exists {
+		if err := b.markOwned(ctx, n.Path); err != nil {
+			return err
+		}
+		if err = q.DeleteNoteLinks(ctx, n.Path); err != nil {
+			return err
+		}
+		if !metadataOnly {
+			if err = q.DeleteNoteChunks(ctx, n.Path); err != nil {
+				return err
+			}
+		}
+	}
+	for i, l := range n.Links {
+		if err = q.InsertLink(ctx, dbsql.InsertLinkParams{
+			Origin: n.Path, Source: l.Source, RawSource: l.RawSource, Snippet: l.Snippet, IsHierarchy: flag(l.IsHierarchy), Ordinal: int64(i), Kind: l.Kind, Label: l.Label, Raw: l.Raw,
+			Fragment: l.Fragment, Relation: l.Relation, TreeScope: l.TreeScope,
+		}); err != nil {
 			return err
 		}
 	}
-	// Bound variables in each INSERT independently of a note's link count.
-	const batch = 200
-	for start := 0; start < len(n.Links); start += batch {
-		items := n.Links[start:min(start+batch, len(n.Links))]
-		builds := make([]*ent.LinkCreate, len(items))
-		for i, l := range items {
-			builds[i] = tx.Link.Create().SetSource(n.Path).SetOrdinal(start + i).SetKind(l.Kind).SetLabel(l.Label).SetRaw(l.Raw).SetFragment(l.Fragment)
-		}
-		if err := tx.Link.CreateBulk(builds...).Exec(ctx); err != nil {
+	if metadataOnly {
+		return nil
+	}
+	for i, c := range p.chunks {
+		if err = q.InsertChunk(ctx, dbsql.InsertChunkParams{
+			Path: n.Path, Ordinal: int64(i), Heading: c.heading,
+			Content: c.content, ContentHash: digest([]byte(c.content)),
+		}); err != nil {
 			return err
 		}
 	}
-	for start := 0; start < len(p.chunks); start += batch {
-		items := p.chunks[start:min(start+batch, len(p.chunks))]
-		builds := make([]*ent.ChunkCreate, len(items))
-		for i, c := range items {
-			builds[i] = tx.Chunk.Create().SetPath(n.Path).SetOrdinal(start + i).SetHeading(c.heading).SetContent(c.content).SetContentHash(digest([]byte(c.content)))
-		}
-		if err := tx.Chunk.CreateBulk(builds...).Exec(ctx); err != nil {
-			return err
-		}
+	return nil
+}
+
+// Deleting a declaration can invalidate the outgoing adjacency of another note.
+func (b *scanBatch) markOwned(ctx context.Context, origin string) error {
+	sources, err := b.q.OwnedSources(ctx, origin)
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		b.changed[source] = true
 	}
 	return nil
 }

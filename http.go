@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -15,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"leaf.local/app/internal/index"
 	"leaf.local/app/internal/semantic"
@@ -28,38 +28,91 @@ type application struct {
 	store   *index.Store
 	vectors *semantic.Service
 
-	mu       sync.RWMutex
-	indexing bool
-	indexErr string
-	revision uint64
-	jobs     sync.WaitGroup
+	mu        sync.RWMutex
+	indexing  bool
+	fullScan  bool
+	pending   map[string]struct{}
+	indexErr  string
+	watchErr  string
+	watchDone <-chan struct{}
+	revision  uint64
+	jobs      sync.WaitGroup
 }
 
 func (a *application) startIndex() {
+	a.scheduleIndex(nil)
+}
+
+// A nil batch requests a full reconciliation. Events that arrive during a
+// transaction stay queued for the next one, including a manual reindex.
+func (a *application) scheduleIndex(paths []string) {
 	a.mu.Lock()
-	if a.indexing || a.ctx.Err() != nil {
-		a.mu.Unlock()
+	defer a.mu.Unlock()
+	if a.ctx.Err() != nil {
 		return
 	}
-	a.indexing = true
-	a.indexErr = ""
-	a.jobs.Add(1)
-	a.mu.Unlock()
-	go func() {
-		defer a.jobs.Done()
-		start := time.Now()
-		err := a.store.Sync(a.ctx, a.root)
+	if paths == nil {
+		a.fullScan, a.pending = true, nil
+	} else if !a.fullScan {
+		if a.pending == nil {
+			a.pending = make(map[string]struct{})
+		}
+		for _, path := range paths {
+			a.pending[path] = struct{}{}
+		}
+	}
+	if !a.indexing {
+		a.indexing = true
+		a.indexErr = ""
+		a.jobs.Add(1)
+		go a.runIndex()
+	}
+}
+
+func (a *application) runIndex() {
+	defer a.jobs.Done()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	retry := true
+	for a.ctx.Err() == nil && (a.fullScan || len(a.pending) > 0) {
+		full, pending := a.fullScan, a.pending
+		a.fullScan, a.pending = false, nil
+		a.mu.Unlock()
+		var err error
+		if full {
+			err = a.store.Sync(a.ctx, a.root)
+		} else {
+			paths := make([]string, 0, len(pending))
+			for p := range pending {
+				paths = append(paths, p)
+			}
+			err = a.store.SyncPaths(a.ctx, a.root, paths)
+		}
 		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.indexing = false
 		if err != nil {
 			log.Printf("index: %v", err)
 			a.indexErr = err.Error()
-			return
+			// The entire transaction rolled back. Reconcile all files once,
+			// including the failed batch; retry on the next event if it persists.
+			arrived := a.fullScan || len(a.pending) != 0
+			a.fullScan, a.pending = true, nil
+			if !retry && !arrived {
+				break
+			}
+			retry = false
+			a.mu.Unlock()
+			select {
+			case <-time.After(200 * time.Millisecond):
+			case <-a.ctx.Done():
+			}
+			a.mu.Lock()
+		} else {
+			a.indexErr = ""
+			a.revision++
+			retry = true
 		}
-		a.revision++
-		log.Printf("indexed %s in %s", a.root, time.Since(start).Round(time.Millisecond))
-	}()
+	}
+	a.indexing = false
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -94,7 +147,9 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 	mux.HandleFunc("GET /api/graph", host.using((*application).graph))
 	mux.HandleFunc("GET /api/note", host.using((*application).note))
 	mux.HandleFunc("GET /api/neighbors", host.using((*application).neighbors))
-	mux.HandleFunc("GET /api/search", host.using((*application).search))
+	mux.HandleFunc("GET /api/ancestors", host.using((*application).ancestors))
+	mux.HandleFunc("GET /api/parent-cycle", host.using((*application).parentCycle))
+	mux.HandleFunc("POST /api/query", host.using((*application).query))
 	mux.HandleFunc("POST /api/reindex", host.using(func(a *application, w http.ResponseWriter, r *http.Request) {
 		a.startIndex()
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
@@ -115,7 +170,7 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 	}))
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"service": "leaf", "status": "/api/status", "graph": "/api/graph", "search": "/api/search"})
+		writeJSON(w, http.StatusOK, map[string]string{"service": "leaf", "status": "/api/status", "graph": "/api/graph", "query": "/api/query"})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, requestPort, err := net.SplitHostPort(r.Host)
@@ -161,16 +216,42 @@ func (a *application) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.RLock()
-	indexing, message, revision := a.indexing, a.indexErr, a.revision
+	indexing, message, revision, watchError := a.indexing, a.indexErr, a.revision, a.watchErr
 	a.mu.RUnlock()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"root": a.root, "name": filepath.Base(a.root), "indexing": indexing,
-		"error": message, "revision": revision, "vectors": vectors,
+		"error": message, "revision": revision, "vectors": vectors, "watchError": watchError,
 	})
 }
 
 func (a *application) graph(w http.ResponseWriter, r *http.Request) {
-	data, err := a.store.Graph(r.Context())
+	q := r.URL.Query()
+	var data index.Graph
+	var err error
+	if center := q.Get("center"); center != "" {
+		hops, limit := 2, 500
+		if q.Has("hops") {
+			hops, err = strconv.Atoi(q.Get("hops"))
+			if err != nil || hops < 0 || hops > 6 {
+				apiError(w, http.StatusBadRequest, errors.New("hops must be between 0 and 6"))
+				return
+			}
+		}
+		if q.Has("limit") {
+			limit, err = strconv.Atoi(q.Get("limit"))
+			if err != nil || limit < 1 || limit > 5000 {
+				apiError(w, http.StatusBadRequest, errors.New("limit must be between 1 and 5000"))
+				return
+			}
+		}
+		data, err = a.store.Subgraph(r.Context(), center, hops, limit)
+	} else {
+		if q.Has("center") || q.Has("hops") || q.Has("limit") {
+			apiError(w, http.StatusBadRequest, errors.New("subgraph queries require a center path"))
+			return
+		}
+		data, err = a.store.Graph(r.Context())
+	}
 	if err != nil {
 		reportError(w, err)
 		return
@@ -185,6 +266,30 @@ func (a *application) graph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, data)
+}
+
+func (a *application) ancestors(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("path") == "" {
+		apiError(w, http.StatusBadRequest, errors.New("missing note path"))
+		return
+	}
+	items, err := a.store.Ancestors(r.Context(), q.Get("path"), q.Get("scope"))
+	if err != nil {
+		reportError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (a *application) parentCycle(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	cycle, err := a.store.ParentCycle(r.Context(), q.Get("path"), q.Get("scope"))
+	if err != nil {
+		reportError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cycle": cycle})
 }
 
 func (a *application) note(w http.ResponseWriter, r *http.Request) {
@@ -232,44 +337,25 @@ func (a *application) neighbors(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, page)
 }
 
-func (a *application) search(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
-	q := strings.TrimSpace(query.Get("q"))
-	if q == "" || utf8.RuneCountInString(q) > 1000 {
-		apiError(w, http.StatusBadRequest, errors.New("请输入 1 至 1000 个字符"))
+func (a *application) query(w http.ResponseWriter, r *http.Request) {
+	var req index.QueryRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.Decode(&struct{}{}) != io.EOF {
+		apiError(w, http.StatusBadRequest, errors.New("查询请求格式错误"))
 		return
 	}
-	limit := 25
-	if raw := query.Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 100 {
-			apiError(w, http.StatusBadRequest, errors.New("limit 必须为 1 到 100 的整数"))
-			return
-		}
-		limit = n
-	}
-	mode := query.Get("mode")
-	var hits any
-	var err error
-	switch mode {
-	case "", "text":
-		mode = "text"
-		hits, err = a.store.Search(r.Context(), q, limit)
-	case "semantic":
-		hits, err = a.vectors.Search(r.Context(), q, limit)
-	default:
-		apiError(w, http.StatusBadRequest, errors.New("mode 可选 text 或 semantic"))
-		return
-	}
+	result, err := a.store.Query(r.Context(), a.root, req, a.vectors)
 	if err != nil {
 		reportError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": mode, "items": hits})
+	writeJSON(w, http.StatusOK, result)
 }
-
 func reportError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, index.ErrInvalidQuery):
+		apiError(w, http.StatusBadRequest, err)
 	case errors.Is(err, sql.ErrNoRows):
 		apiError(w, http.StatusNotFound, errors.New("索引中找不到这篇笔记"))
 	case errors.Is(err, semantic.ErrUnavailable), errors.Is(err, semantic.ErrNotReady):

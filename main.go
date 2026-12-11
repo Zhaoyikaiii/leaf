@@ -87,9 +87,38 @@ func run() error {
 }
 
 func indexLocation(root, directory string) (string, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
 	dir, err := filepath.Abs(directory)
 	if err != nil {
 		return "", err
+	}
+	// Resolve the existing part before creating directories. A configured
+	// cache (or one of its parents) can itself be a symlink into the vault.
+	ancestor := dir
+	for {
+		_, err = os.Lstat(ancestor)
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) || filepath.Dir(ancestor) == ancestor {
+			return "", err
+		}
+		ancestor = filepath.Dir(ancestor)
+	}
+	resolved, err := filepath.EvalSymlinks(ancestor)
+	if err != nil {
+		return "", err
+	}
+	suffix, err := filepath.Rel(ancestor, dir)
+	if err != nil {
+		return "", err
+	}
+	dir = filepath.Join(resolved, suffix)
+	if rel, err := filepath.Rel(root, dir); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return "", errors.New("index cache must be outside the Markdown directory")
 	}
 	identity := filepath.Clean(root)
 	if runtime.GOOS == "windows" {

@@ -60,17 +60,21 @@ func (h *libraryHost) open(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A rapid A -> B -> A switch must finish the old writer before loading
+	// the same cache into a new in-memory graph.
+	h.retiring.Wait()
 	store, err := index.Open(dbPath)
 	if err != nil {
 		return "", fmt.Errorf("打开 SQLite 索引: %w", err)
 	}
-	vectors, err := semantic.New(dbPath, h.modelDir)
-	if err != nil {
-		store.Close()
-		return "", err
-	}
+	reader, writer := store.Databases()
+	vectors := semantic.New(reader, writer, h.modelDir)
 	ctx, cancel := context.WithCancel(h.ctx)
 	next := &application{ctx: ctx, cancel: cancel, root: dir, store: store, vectors: vectors}
+	next.watchDone, err = index.Watch(ctx, dir, next.scheduleIndex, next.watchStatus)
+	if err != nil {
+		next.watchStatus(err)
+	}
 	h.mu.Lock()
 	h.current = next
 	next.startIndex()
@@ -88,9 +92,21 @@ func (h *libraryHost) open(root string) (string, error) {
 
 func (a *application) close() {
 	a.cancel()
+	if a.watchDone != nil {
+		<-a.watchDone
+	}
 	a.vectors.Close()
 	a.jobs.Wait()
 	a.store.Close()
+}
+
+func (a *application) watchStatus(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.watchErr = ""
+	if err != nil {
+		a.watchErr = err.Error()
+	}
 }
 
 func (h *libraryHost) close() {

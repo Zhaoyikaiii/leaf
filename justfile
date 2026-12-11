@@ -9,4 +9,4 @@ test:
     go test ./...
 
 generate:
-    go generate ./ent
+    go generate ./internal/dbsql

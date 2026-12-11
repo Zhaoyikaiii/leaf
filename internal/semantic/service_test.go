@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"leaf.local/app/internal/dbsql"
 	"leaf.local/app/internal/index"
 )
 
@@ -23,10 +24,8 @@ func fixture(t *testing.T, modelDir string) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	s, err := New(path, modelDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reader, writer := store.Databases()
+	s := New(reader, writer, modelDir)
 	t.Cleanup(func() {
 		if err := s.Close(); err != nil {
 			t.Error(err)
@@ -37,11 +36,11 @@ func fixture(t *testing.T, modelDir string) *Service {
 
 func setText(t *testing.T, s *Service, path string, ordinal int, body string) string {
 	t.Helper()
-	if _, err := s.db.Exec("INSERT INTO notes(path,title,content,content_hash,headings) VALUES(?,?,'','','[]') ON CONFLICT(path) DO NOTHING", path, strings.TrimSuffix(path, ".md")); err != nil {
+	if _, err := s.writer.Exec("INSERT INTO notes(path,title,content,content_hash,headings) VALUES(?,?,'','','[]') ON CONFLICT(path) DO NOTHING", path, strings.TrimSuffix(path, ".md")); err != nil {
 		t.Fatal(err)
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-	_, err := s.db.Exec("INSERT OR REPLACE INTO chunks(path,ordinal,heading,content,content_hash) VALUES(?,?,'',?,?)", path, ordinal, body, hash)
+	_, err := s.writer.Exec("INSERT OR REPLACE INTO chunks(path,ordinal,heading,content,content_hash) VALUES(?,?,'',?,?)", path, ordinal, body, hash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +57,7 @@ func TestUnavailableDoesNotStartOrSearch(t *testing.T) {
 	if err := s.Start(t.Context()); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
-	if _, err := s.Search(t.Context(), "文字", 10); !errors.Is(err, ErrUnavailable) {
+	if _, err := s.Search(t.Context(), "文字", 10, nil); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -73,12 +72,35 @@ func TestEditedChunkCannotPublishStaleInference(t *testing.T) {
 	s := fixture(t, t.TempDir())
 	old := setText(t, s, "a.md", 0, "before")
 	setText(t, s, "a.md", 0, "after")
-	if err := s.write(t.Context(), []pendingChunk{{hash: old}}, [][]float32{{1, 0}}); err != nil {
+	if err := s.write(t.Context(), []dbsql.MissingVectorsRow{{ContentHash: old}}, [][]float32{{1, 0}}); err != nil {
 		t.Fatal(err)
 	}
 	var count int
-	if err := s.db.QueryRow("SELECT count(*) FROM semantic_vectors").Scan(&count); err != nil || count != 0 {
+	if err := s.reader.QueryRow("SELECT count(*) FROM semantic_vectors").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("stored %d stale rows, err=%v", count, err)
+	}
+}
+
+func TestRankSkipsOutOfScopeVectorsBeforeDecode(t *testing.T) {
+	s := fixture(t, t.TempDir())
+	for path, blob := range map[string][]byte{"included.md": {0, 0, 128, 63}, "excluded.md": {1}} {
+		hash := setText(t, s, path, 0, path)
+		_, err := s.writer.Exec("INSERT INTO semantic_vectors(model_key,content_hash,vector) VALUES(?,?,?)", s.model.key, hash, blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := s.reader.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	hits, err := s.rank(t.Context(), tx, []float32{1}, 1, map[string]bool{"included.md": true})
+	if err != nil || len(hits) != 1 || hits[0].path != "included.md" || hits[0].score != 1 {
+		t.Fatal(hits, err)
+	}
+	if _, err := s.rank(t.Context(), tx, []float32{1}, 1, nil); err == nil {
+		t.Fatal("unrestricted rank accepted a malformed vector")
 	}
 }
 
@@ -94,7 +116,7 @@ func TestLocalBGE(t *testing.T) {
 	setText(t, s, "海洋.md", 0, text)
 	setText(t, s, "海洋.md", 1, text)
 	setText(t, s, "财务.md", 0, "应收账款和季度财务报表。")
-	if _, err := s.Search(t.Context(), "海豚", 3); !errors.Is(err, ErrNotReady) {
+	if _, err := s.Search(t.Context(), "海豚", 3, nil); !errors.Is(err, ErrNotReady) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
@@ -120,12 +142,16 @@ func TestLocalBGE(t *testing.T) {
 		}
 	}
 	wait()
-	hits, err := s.Search(ctx, text, 6)
+	hits, err := s.Search(ctx, text, 6, nil)
 	if err != nil || len(hits) != 2 || hits[0].Path != "海洋.md" || hits[0].Score < .99 || hits[0].Snippet != text {
 		t.Fatalf("hits=%+v, err=%v", hits, err)
 	}
+	scoped, err := s.Search(ctx, text, 1, map[string]bool{"财务.md": true})
+	if err != nil || len(scoped) != 1 || scoped[0].Path != "财务.md" {
+		t.Fatal(scoped, err)
+	}
 	var unique int
-	if err := s.db.QueryRow("SELECT count(*) FROM semantic_vectors").Scan(&unique); err != nil || unique != 2 {
+	if err := s.reader.QueryRow("SELECT count(*) FROM semantic_vectors").Scan(&unique); err != nil || unique != 2 {
 		t.Fatalf("distinct inferred content=%d, err=%v", unique, err)
 	}
 	setText(t, s, "财务.md", 0, "大熊猫生活在竹林。")
@@ -133,7 +159,7 @@ func TestLocalBGE(t *testing.T) {
 	if err != nil || st.Indexed != 2 || st.Total != 3 || st.Busy {
 		t.Fatalf("edited status=%+v, err=%v", st, err)
 	}
-	hits, err = s.Search(ctx, text, 6)
+	hits, err = s.Search(ctx, text, 6, nil)
 	if err != nil || len(hits) != 1 || hits[0].Path != "海洋.md" {
 		t.Fatalf("stale hits=%+v, err=%v", hits, err)
 	}
@@ -141,13 +167,13 @@ func TestLocalBGE(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait()
-	if err := s.db.QueryRow("SELECT count(*) FROM semantic_vectors").Scan(&unique); err != nil || unique != 2 {
+	if err := s.reader.QueryRow("SELECT count(*) FROM semantic_vectors").Scan(&unique); err != nil || unique != 2 {
 		t.Fatalf("after cleanup %d, err=%v", unique, err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if s.model.pipeline != nil || s.model.session != nil || s.db.Ping() == nil {
-		t.Fatal("a closed library still holds its model or database")
+	if s.model.pipeline != nil || s.model.session != nil || s.reader.Ping() != nil {
+		t.Fatal("closing the semantic service must release the model and preserve the shared database")
 	}
 }

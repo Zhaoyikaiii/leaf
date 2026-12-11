@@ -8,16 +8,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
-	"net/url"
-	"path/filepath"
 	"sync"
 
-	_ "modernc.org/sqlite"
+	"leaf.local/app/internal/dbsql"
+	"leaf.local/app/internal/index"
 )
 
 var (
-	ErrUnavailable = errors.New("未找到可用的本地 BGE 模型")
-	ErrNotReady    = errors.New("尚未建立可用的向量索引")
+	ErrUnavailable = index.ErrVectorsUnavailable
+	ErrNotReady    = index.ErrVectorsNotReady
 )
 
 type Status struct {
@@ -27,15 +26,11 @@ type Status struct {
 	Busy    bool   `json:"busy"`
 	Error   string `json:"error,omitempty"`
 }
-type Hit struct {
-	Path    string  `json:"path"`
-	Title   string  `json:"title"`
-	Snippet string  `json:"snippet"`
-	Score   float64 `json:"score"`
-}
+type Hit = index.Hit
 
 type Service struct {
-	db           *sql.DB
+	reader       *sql.DB
+	writer       *sql.DB
 	model        *localModel
 	life         context.Context
 	stop         context.CancelFunc
@@ -47,7 +42,9 @@ type Service struct {
 	closeErr     error
 }
 
-func New(dbPath, modelDir string) (*Service, error) {
+// New borrows the library's SQLite pools. The Store closes them after all
+// index and model operations have stopped.
+func New(reader, writer *sql.DB, modelDir string) *Service {
 	model, modelErr := findModel(modelDir)
 	var problem string
 	if modelErr != nil {
@@ -55,23 +52,8 @@ func New(dbPath, modelDir string) (*Service, error) {
 		model = &localModel{}
 		problem = modelErr.Error()
 	}
-	absolute, err := filepath.Abs(dbPath)
-	if err != nil {
-		return nil, err
-	}
-	u := url.URL{Path: filepath.ToSlash(absolute)}
-	db, err := sql.Open("sqlite", "file:"+u.EscapedPath()+"?_pragma=busy_timeout%285000%29")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(4)
-	// index.Open owns the Ent migration for all entities, including vectors.
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{db: db, model: model, life: ctx, stop: cancel, problem: problem}, nil
+	return &Service{reader: reader, writer: writer, model: model, life: ctx, stop: cancel, problem: problem}
 }
 
 // Operations admitted before Close observe service cancellation. WaitGroup
@@ -100,8 +82,8 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	s.mu.Lock()
 	status := Status{Enabled: s.model.key != "", Busy: s.busy, Error: s.problem}
 	s.mu.Unlock()
-	err = s.db.QueryRowContext(ctx, `SELECT count(*),count(v.content_hash)
-		FROM chunks c LEFT JOIN semantic_vectors v ON v.model_key=? AND v.content_hash=c.content_hash`, s.model.key).Scan(&status.Total, &status.Indexed)
+	coverage, err := dbsql.New(s.reader).VectorCoverage(ctx, s.model.key)
+	status.Total, status.Indexed = int(coverage.Total), int(coverage.IndexedCount)
 	return status, err
 }
 
@@ -136,32 +118,10 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-type pendingChunk struct{ hash, text string }
-
-func (s *Service) missing(ctx context.Context, after string) ([]pendingChunk, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT c.content_hash,substr(c.content,1,?)
-		FROM chunks c WHERE c.content_hash>? AND NOT EXISTS
-		(SELECT 1 FROM semantic_vectors v WHERE v.model_key=? AND v.content_hash=c.content_hash)
-		GROUP BY c.content_hash ORDER BY c.content_hash LIMIT 4`, inputRunes, after, s.model.key)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var batch []pendingChunk
-	for rows.Next() {
-		var c pendingChunk
-		if err := rows.Scan(&c.hash, &c.text); err != nil {
-			return nil, err
-		}
-		batch = append(batch, c)
-	}
-	return batch, rows.Err()
-}
-
 func (s *Service) build(ctx context.Context) error {
 	after := ""
 	for {
-		batch, err := s.missing(ctx, after)
+		batch, err := dbsql.New(s.reader).MissingVectors(ctx, dbsql.MissingVectorsParams{MaxRunes: inputRunes, AfterHash: after, ModelKey: s.model.key})
 		if err != nil {
 			return err
 		}
@@ -170,13 +130,11 @@ func (s *Service) build(ctx context.Context) error {
 				after = ""
 				continue
 			} // Include any edits behind the cursor.
-			_, err = s.db.ExecContext(ctx, `DELETE FROM semantic_vectors WHERE model_key=?
-				AND NOT EXISTS (SELECT 1 FROM chunks WHERE content_hash=semantic_vectors.content_hash)`, s.model.key)
-			return err
+			return dbsql.New(s.writer).PruneVectors(ctx, s.model.key)
 		}
 		texts := make([]string, len(batch))
 		for i, c := range batch {
-			texts[i] = c.text
+			texts[i] = c.Body
 		}
 		vectors, err := s.model.embed(ctx, s.life, texts)
 		if err != nil {
@@ -185,12 +143,12 @@ func (s *Service) build(ctx context.Context) error {
 		if err := s.write(ctx, batch, vectors); err != nil {
 			return err
 		}
-		after = batch[len(batch)-1].hash
+		after = batch[len(batch)-1].ContentHash
 	}
 }
 
-func (s *Service) write(ctx context.Context, batch []pendingChunk, vectors [][]float32) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Service) write(ctx context.Context, batch []dbsql.MissingVectorsRow, vectors [][]float32) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -202,9 +160,9 @@ func (s *Service) write(ctx context.Context, batch []pendingChunk, vectors [][]f
 		}
 		// A sync can edit or remove the input during inference. Check its
 		// current content hash inside the same write that saves the vector.
-		_, err = tx.ExecContext(ctx, `INSERT INTO semantic_vectors(model_key,content_hash,vector)
-			SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM chunks WHERE content_hash=?)
-			ON CONFLICT(model_key,content_hash) DO NOTHING`, s.model.key, c.hash, vector, c.hash)
+		err = dbsql.New(tx).SaveLiveVector(ctx, dbsql.SaveLiveVectorParams{
+			ModelKey: s.model.key, ContentHash: c.ContentHash, Vector: vector,
+		})
 		if err != nil {
 			return err
 		}
@@ -219,7 +177,7 @@ func (s *Service) Close() error {
 		s.stop()
 		s.mu.Unlock()
 		s.work.Wait()
-		s.closeErr = errors.Join(s.model.close(), s.db.Close())
+		s.closeErr = s.model.close()
 	})
 	return s.closeErr
 }
