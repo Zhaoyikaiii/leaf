@@ -102,12 +102,17 @@ func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]
 	g := s.graph
 	// For an initial import or a bulk rewrite, scan the catalog and edges once.
 	// syncMu serializes publishers; graph readers only read the current maps.
-	if refresh || len(changed) > 16 && len(changed) > len(g.nodes)/2 {
+	g.mu.RLock()
+	reload := refresh || len(changed) > 16 && len(changed) > len(g.nodes)/2
+	g.mu.RUnlock()
+	if reload {
 		next, err := loadGraph(ctx, tx)
 		if err != nil {
 			return false, err
 		}
+		g.mu.RLock()
 		topologyChanged := !g.sameTopology(&next.adjacency)
+		g.mu.RUnlock()
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if err := tx.Commit(); err != nil {

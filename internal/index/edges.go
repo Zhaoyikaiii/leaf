@@ -31,6 +31,15 @@ func (m edgeMatch) allows(kind edgeKind) bool {
 	return m == nil || m(kind)
 }
 
+func (m edgeMatch) inTree(scope string) edgeMatch {
+	if scope == "" {
+		return m
+	}
+	return func(kind edgeKind) bool {
+		return kind.scope == scope && m.allows(kind)
+	}
+}
+
 func (f EdgeFilter) matcher() edgeMatch {
 	if !f.active() {
 		return nil

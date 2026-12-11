@@ -200,7 +200,7 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 					continue
 				}
 			}
-			if rel == "schema.yaml" || runtime.GOOS == "windows" && strings.EqualFold(rel, "schema.yaml") {
+			if isSchemaFile(rel) {
 				return errWatchMoved
 			} else if markdownPath(rel) {
 				// The old spelling can still open the new file after a case-only
@@ -246,7 +246,11 @@ func inWatchRoot(root, path string, rules *Schema) bool {
 	if err != nil || !filepath.IsLocal(rel) {
 		return false
 	}
-	return strings.EqualFold(rel, schemaFilename) || !rules.IsIgnored(filepath.ToSlash(rel))
+	return isSchemaFile(rel) || !rules.IsIgnored(filepath.ToSlash(rel))
+}
+
+func isSchemaFile(rel string) bool {
+	return rel == schemaFilename || runtime.GOOS == "windows" && strings.EqualFold(rel, schemaFilename)
 }
 
 // Keep draining the OS channels while the worker registers directories. On

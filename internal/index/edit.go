@@ -70,12 +70,7 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 		return EditResult{}, err
 	}
 	defer dir.Close()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return EditResult{}, err
-	}
-	defer tx.Rollback()
-	if _, err := dbsql.New(tx).RequirePath(ctx, req.Path); err != nil {
+	if _, err := dbsql.New(s.readDB).RequirePath(ctx, req.Path); err != nil {
 		return EditResult{}, err
 	}
 	rules, _, err := loadSchema(dir)
@@ -123,6 +118,16 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 		err = f.Sync()
 	}
 	if err := errors.Join(err, f.Close()); err != nil {
+		return EditResult{}, err
+	}
+	// Stage the replacement before taking the shared writer lock. Recheck
+	// both the index and the live bytes before publishing it.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return EditResult{}, err
+	}
+	defer tx.Rollback()
+	if _, err := dbsql.New(tx).RequirePath(ctx, req.Path); err != nil {
 		return EditResult{}, err
 	}
 	if _, err := check(); err != nil {

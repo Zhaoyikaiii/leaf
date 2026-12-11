@@ -165,6 +165,7 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 	if err != nil {
 		return result, err
 	}
+	hasCandidates := c.allowed == nil || len(c.allowed) > 0
 	recall := min(req.Limit*4, 400)
 	ranked := make(map[string]QueryItem)
 	const rrfK = 60
@@ -194,13 +195,16 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 		if err != nil {
 			return result, err
 		}
+		if !hasCandidates {
+			return result, ctx.Err()
+		}
 		list, err := grep(ctx, root, m, c.allowed, c.superseded, recall)
 		if err != nil {
 			return result, err
 		}
 		collect(list)
 	}
-	if req.Mode == "hybrid" || req.Mode == "keyword" {
+	if hasCandidates && (req.Mode == "hybrid" || req.Mode == "keyword") {
 		var allowed sql.NullString
 		if c.allowed != nil {
 			raw, err := json.Marshal(slices.Collect(maps.Keys(c.allowed)))
@@ -245,7 +249,12 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 	}
 	for _, item := range ranked {
 		if c.depth != nil {
-			item.Score *= 1 + 1/float64(1+item.Depth)
+			factor := 1 + 1/float64(1+item.Depth)
+			if item.Score < 0 {
+				item.Score /= factor
+			} else {
+				item.Score *= factor
+			}
 		}
 		result.Items = append(result.Items, item)
 	}

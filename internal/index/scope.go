@@ -61,10 +61,7 @@ func (g *adjacency) scope(ctx context.Context, spec ScopeSpec) (map[string]int, 
 	}
 	matches := spec.EdgeFilter.matcher()
 	folderScope := slices.Contains(g.folderHierarchies, spec.TreeScope)
-	treeMatches := matches
-	if spec.TreeScope != "" {
-		treeMatches = func(k edgeKind) bool { return k.scope == spec.TreeScope && matches.allows(k) }
-	}
+	treeMatches := matches.inTree(spec.TreeScope)
 	var result map[string]int
 	for _, p := range spec.Anchors {
 		if err := ctx.Err(); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"math"
 	"sort"
@@ -68,7 +69,8 @@ func (s *Service) Search(ctx context.Context, q string, limit int, allowedPaths 
 		if err != nil {
 			return nil, err
 		}
-		results = append(results, Hit{Path: b.path, Score: b.score, Title: preview.Title, Snippet: preview.Snippet})
+		snippet := strings.Join(strings.Fields(preview.Snippet), " ")
+		results = append(results, Hit{Path: b.path, Score: b.score, Title: preview.Title, Snippet: snippet})
 	}
 	return results, nil
 }
@@ -77,7 +79,22 @@ func (s *Service) Search(ctx context.Context, q string, limit int, allowedPaths 
 // ordered result slice. Memory for ranking is proportional to limit, not to
 // the corpus size, and large note bodies are read only for returned snippets.
 func (s *Service) rank(ctx context.Context, tx *sql.Tx, query []float32, limit int, allowedPaths map[string]bool) ([]rankedChunk, error) {
-	rows, err := tx.QueryContext(ctx, dbsql.RankVectors, s.model.key)
+	const maxSQLPaths = 256
+	rankSQL, args := dbsql.RankVectors, []any{s.model.key}
+	if allowedPaths != nil && len(allowedPaths) <= maxSQLPaths {
+		paths := make([]string, 0, len(allowedPaths))
+		for path, allowed := range allowedPaths {
+			if allowed {
+				paths = append(paths, path)
+			}
+		}
+		raw, err := json.Marshal(paths)
+		if err != nil {
+			return nil, err
+		}
+		rankSQL, args = dbsql.RankScopedVectors, []any{s.model.key, string(raw)}
+	}
+	rows, err := tx.QueryContext(ctx, rankSQL, args...)
 	if err != nil {
 		return nil, err
 	}

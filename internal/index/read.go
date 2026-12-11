@@ -1,13 +1,16 @@
 package index
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"leaf.local/app/internal/dbsql"
+	"leaf.local/app/internal/enum"
 )
 
 func (s *Store) Note(ctx context.Context, path string) (Note, error) {
@@ -115,26 +118,30 @@ type Ancestor struct {
 // Ancestors returns each parent at its shortest distance, ordered from farthest
 // to nearest. An empty scope traverses parent links in all trees.
 func (s *Store) Ancestors(ctx context.Context, path, scope string, filter EdgeFilter) ([]Ancestor, error) {
-	arg, err := filter.sqlArg()
+	g := s.graph
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	start, ok := g.paths[path]
+	if !ok {
+		return nil, sql.ErrNoRows
+	}
+	spec := ScopeSpec{Direction: enum.ScopeAncestors, MaxDepth: 6}
+	depths, err := g.reachable(ctx, start, spec, filter.matcher().inTree(scope))
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
+	items := make([]Ancestor, 0, len(depths))
+	for path, depth := range depths {
+		items = append(items, Ancestor{Path: path, Title: g.nodes[g.paths[path]].Title, Depth: depth})
 	}
-	defer tx.Rollback()
-	q := dbsql.New(tx)
-	if _, err := q.RequirePath(ctx, path); err != nil {
-		return nil, err
-	}
-	rows, err := q.ParentAncestors(ctx, dbsql.ParentAncestorsParams{Origin: path, Scope: scope, EdgeFilter: arg})
-	if err != nil {
-		return nil, err
-	}
-	items := make([]Ancestor, len(rows))
-	for i, a := range rows {
-		items[i] = Ancestor{Path: a.Path, Title: a.Title, Depth: int(a.Depth)}
-	}
-	return items, tx.Commit()
+	slices.SortFunc(items, func(a, b Ancestor) int {
+		if order := cmp.Compare(b.Depth, a.Depth); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.Path, b.Path)
+	})
+	return items, ctx.Err()
 }

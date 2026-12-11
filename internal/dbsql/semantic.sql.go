@@ -97,6 +97,49 @@ func (q *Queries) PruneVectors(ctx context.Context, modelKey string) error {
 	return err
 }
 
+const RankScopedVectors = `-- name: RankScopedVectors :many
+WITH allowed(paths) AS (SELECT CAST(?2 AS TEXT))
+SELECT c.path, c.ordinal, v.vector FROM chunks c
+CROSS JOIN semantic_vectors v
+WHERE v.model_key = ?1 AND v.content_hash = c.content_hash
+  AND c.path IN (SELECT value FROM json_each((SELECT paths FROM allowed)))
+ORDER BY c.path, c.ordinal
+`
+
+type RankScopedVectorsParams struct {
+	ModelKey string
+	Paths    string
+}
+
+type RankScopedVectorsRow struct {
+	Path    string
+	Ordinal int64
+	Vector  []byte
+}
+
+func (q *Queries) RankScopedVectors(ctx context.Context, arg RankScopedVectorsParams) ([]RankScopedVectorsRow, error) {
+	rows, err := q.db.QueryContext(ctx, RankScopedVectors, arg.ModelKey, arg.Paths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RankScopedVectorsRow
+	for rows.Next() {
+		var i RankScopedVectorsRow
+		if err := rows.Scan(&i.Path, &i.Ordinal, &i.Vector); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const RankVectors = `-- name: RankVectors :many
 SELECT c.path, c.ordinal, v.vector FROM chunks c
 CROSS JOIN semantic_vectors v

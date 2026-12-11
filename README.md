@@ -178,7 +178,7 @@ hierarchies:
 - 省略 `scope` 时查询全库。`direction` 支持 `self`、`ancestors`、`descendants`、`siblings` 和 `neighbors`。后四种默认只返回可达的其他节点，可用 `include_self: true` 加入锚点。`max_depth` 限制跳数；邻居默认一跳，兄弟通过共同父节点计算为两跳。层级遍历会去重并识别已访问节点。
 - 多个锚点默认取并集，`combine: "intersect"` 取交集。`tree_scope` 选择一棵树。边筛选字段作用于锚点遍历，也用于补充祖先与关联证据。
 - `include_types` 匹配任一列出的类型，`exclude_types` 排除指定类型。`tags` 要求全部匹配。默认排除 `supersedes` 边的目标，`include_superseded: true` 可纳入这些笔记。限定范围、标签和类型时使用当前已索引路径；不限范围的 `grep` 也能命中尚未建立索引的新文件。
-- 响应为 `{mode, items}`。每项包含路径、标题、得分、锚点距离及命中摘要。`semantic` 的基础分是最佳分块的余弦相似度，`hybrid` 按名次做 RRF 融合（常数 60），`keyword` 取全文检索名次的倒数（从 1 开始），`grep` 与 `graph_only` 的基础分为 1。限定拓扑或目录范围时，得分乘以 `1 + 1/(1+depth)`，此时语义得分可能超过 1。`limit` 默认 25，可取 1–100，同分时按路径排序。
+- 响应为 `{mode, items}`。每项包含路径、标题、得分、锚点距离及命中摘要。`semantic` 的基础分是最佳分块的余弦相似度，`hybrid` 按名次做 RRF 融合（常数 60），`keyword` 取全文检索名次的倒数（从 1 开始），`grep` 与 `graph_only` 的基础分为 1。限定拓扑或目录范围时，正分乘以 `1 + 1/(1+depth)`，负的语义分数除以同一系数，零分保持为零。限定范围后的语义正分可能超过 1。`limit` 默认 25，可取 1–100，同分时按路径排序。
 - `enrich.ancestors` 附最多六层逻辑面包屑。`enrich.related` 可取 0、1、2，返回最多 50 个关联节点。每一跳都跳过已被替代的笔记，传 `include_superseded: true` 可纳入。`enrich.relations` 可以在边筛选的基础上进一步限定关联关系。关联项的 `via` 是到达该项的上一跳。每条 `evidence` 包含声明文件、关系、层级规则名、作用域和原文片段，`direction: "out"` 表示从 `via` 指向关联笔记，`"in"` 表示关联笔记指向 `via`。
 
 ## 后端开发

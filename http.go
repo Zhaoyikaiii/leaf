@@ -413,6 +413,6 @@ func reportError(w http.ResponseWriter, err error) {
 		apiError(w, http.StatusRequestTimeout, err)
 	default:
 		log.Printf("api: %v", err)
-		apiError(w, http.StatusInternalServerError, err)
+		apiError(w, http.StatusInternalServerError, errors.New("服务器内部错误"))
 	}
 }

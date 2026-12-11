@@ -95,9 +95,17 @@ func TestRankSkipsOutOfScopeVectorsBeforeDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	hits, err := s.rank(t.Context(), tx, []float32{1}, 1, map[string]bool{"included.md": true})
-	if err != nil || len(hits) != 1 || hits[0].path != "included.md" || hits[0].score != 1 {
-		t.Fatal(hits, err)
+	allowed := map[string]bool{"included.md": true, "excluded.md": false}
+	for _, large := range []bool{false, true} {
+		if large {
+			for i := range 256 {
+				allowed[fmt.Sprintf("missing-%d.md", i)] = true
+			}
+		}
+		hits, err := s.rank(t.Context(), tx, []float32{1}, 1, allowed)
+		if err != nil || len(hits) != 1 || hits[0].path != "included.md" || hits[0].score != 1 {
+			t.Fatal(hits, err)
+		}
 	}
 	if _, err := s.rank(t.Context(), tx, []float32{1}, 1, nil); err == nil {
 		t.Fatal("unrestricted rank accepted a malformed vector")
@@ -112,7 +120,7 @@ func TestLocalBGE(t *testing.T) {
 		t.Skip("set LEAF_TEST_BGE_DIR to test a local BGE ONNX export")
 	}
 	s := fixture(t, dir)
-	text := "海豚用回声定位寻找海里的鱼。"
+	text := "海豚用回声定位\n  寻找海里的鱼。"
 	setText(t, s, "海洋.md", 0, text)
 	setText(t, s, "海洋.md", 1, text)
 	setText(t, s, "财务.md", 0, "应收账款和季度财务报表。")
@@ -143,7 +151,7 @@ func TestLocalBGE(t *testing.T) {
 	}
 	wait()
 	hits, err := s.Search(ctx, text, 6, nil)
-	if err != nil || len(hits) != 2 || hits[0].Path != "海洋.md" || hits[0].Score < .99 || hits[0].Snippet != text {
+	if err != nil || len(hits) != 2 || hits[0].Path != "海洋.md" || hits[0].Score < .99 || hits[0].Snippet != "海豚用回声定位 寻找海里的鱼。" {
 		t.Fatalf("hits=%+v, err=%v", hits, err)
 	}
 	scoped, err := s.Search(ctx, text, 1, map[string]bool{"财务.md": true})

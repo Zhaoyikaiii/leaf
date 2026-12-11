@@ -17,6 +17,15 @@ import (
 	"leaf.local/app/internal/semantic"
 )
 
+func TestReportErrorHidesInternalDetails(t *testing.T) {
+	rec := httptest.NewRecorder()
+	reportError(rec, errors.New("internal SQLite details"))
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusInternalServerError || body["error"] != "服务器内部错误" {
+		t.Fatalf("unexpected internal error response: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestBrowserAPIWithPlainMarkdown(t *testing.T) {
 	root := t.TempDir()
 	data := t.TempDir()

@@ -215,6 +215,7 @@ func TestSemanticScores(t *testing.T) {
 	for _, p := range []string{"a.md", "b.md", "c.md"} {
 		write(t, root, p, "common")
 	}
+	write(t, root, "a/far.md", "far")
 	syncNow(t, s, root)
 	vectors := &stubVectors{hits: []Hit{{Path: "b.md", Score: .86}, {Path: "a.md", Score: .21}, {Path: "c.md", Score: -.4}}}
 	req := QueryRequest{Mode: "semantic", Q: "common"}
@@ -229,7 +230,11 @@ func TestSemanticScores(t *testing.T) {
 			t.Fatal(res, err)
 		}
 		for i, hit := range vectors.hits {
-			if res.Items[i].Path != hit.Path || math.Abs(res.Items[i].Score-hit.Score*factor) > 1e-12 {
+			want := hit.Score * factor
+			if hit.Score < 0 {
+				want = hit.Score / factor
+			}
+			if res.Items[i].Path != hit.Path || math.Abs(res.Items[i].Score-want) > 1e-12 {
 				t.Fatalf("semantic result %d: %+v", i, res.Items[i])
 			}
 		}
@@ -238,6 +243,32 @@ func TestSemanticScores(t *testing.T) {
 	res, err := s.Query(t.Context(), root, req, vectors)
 	if err != nil || len(res.Items) != 3 || math.Abs(res.Items[0].Score-(1.0/61+1.0/62)) > 1e-12 {
 		t.Fatalf("hybrid ranking: %+v, %v", res, err)
+	}
+
+	req.Mode, req.Scope = "semantic", ScopeSpec{Folder: "."}
+	vectors.hits = []Hit{{Path: "a/far.md", Score: -.4}, {Path: "c.md", Score: -.4}}
+	res, err = s.Query(t.Context(), root, req, vectors)
+	if err != nil || len(res.Items) != 2 || res.Items[0].Path != "c.md" ||
+		res.Items[0].Depth >= res.Items[1].Depth || res.Items[0].Score <= res.Items[1].Score {
+		t.Fatalf("negative scores should favor the closer note: %+v, %v", res, err)
+	}
+}
+
+func TestEmptyQueryCandidatesPreserveValidation(t *testing.T) {
+	s, root := fixture(t)
+	absent := filepath.Join(root, "absent")
+	req := QueryRequest{Mode: "grep", Q: "needle", IncludeTypes: []string{"missing"}}
+	results, err := s.Query(t.Context(), absent, req, nil)
+	if err != nil || results.Items == nil || len(results.Items) != 0 {
+		t.Fatal(results, err)
+	}
+	req.Regex, req.Q = true, "["
+	if _, err := s.Query(t.Context(), absent, req, nil); !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("invalid regex: %v", err)
+	}
+	req.Mode, req.Regex = "semantic", false
+	if _, err := s.Query(t.Context(), absent, req, nil); !errors.Is(err, ErrVectorsUnavailable) {
+		t.Fatalf("unavailable model: %v", err)
 	}
 }
 
@@ -310,6 +341,10 @@ func TestHierarchyFlagControlsCyclesAndAncestors(t *testing.T) {
 	}
 	items, err := s.Ancestors(ctx, "A.md", "", EdgeFilter{})
 	if err != nil || len(items) != 1 || items[0].Path != "B.md" {
+		t.Fatal(items, err)
+	}
+	items, err = s.Ancestors(ctx, "A.md", "", EdgeFilter{ExcludeRelations: []string{"contains_inverse"}})
+	if err != nil || items == nil || len(items) != 0 {
 		t.Fatal(items, err)
 	}
 }

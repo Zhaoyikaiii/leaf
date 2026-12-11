@@ -69,69 +69,6 @@ func (q *Queries) EdgeSnippets(ctx context.Context, arg EdgeSnippetsParams) ([]E
 	return items, nil
 }
 
-const ParentAncestors = `-- name: ParentAncestors :many
-WITH RECURSIVE edge_filter(spec) AS (SELECT CAST(?1 AS TEXT)),
-ancestors(path, depth) AS (
-    SELECT CAST(?2 AS TEXT), 0
-    UNION
-    SELECT l.target, a.depth + 1 FROM ancestors a
-    JOIN links l ON l.source = a.path
-    CROSS JOIN edge_filter f
-    WHERE l.is_hierarchy = 1 AND l.target <> '' AND l.target <> ?2
-      AND (CAST(?3 AS TEXT) = '' OR l.tree_scope = ?3)
-      AND (f.spec IS NULL OR (
-          l.is_hierarchy = COALESCE(json_extract(f.spec, '$.is_hierarchy'), l.is_hierarchy)
-          AND (COALESCE(json_array_length(f.spec, '$.include_relations'), 0) = 0
-               OR l.relation IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_relations')))
-          AND l.relation NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_relations'))
-          AND (COALESCE(json_array_length(f.spec, '$.include_hierarchies'), 0) = 0
-               OR l.hierarchy IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_hierarchies')))
-          AND l.hierarchy NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_hierarchies'))
-      ))
-      AND a.depth < 6
-)
-SELECT n.path, n.title, CAST(min(a.depth) AS INTEGER) AS depth
-FROM ancestors a JOIN notes n ON n.path = a.path
-WHERE a.depth > 0
-GROUP BY n.path, n.title
-ORDER BY depth DESC, n.path
-`
-
-type ParentAncestorsParams struct {
-	EdgeFilter sql.NullString
-	Origin     string
-	Scope      string
-}
-
-type ParentAncestorsRow struct {
-	Path  string
-	Title string
-	Depth int64
-}
-
-func (q *Queries) ParentAncestors(ctx context.Context, arg ParentAncestorsParams) ([]ParentAncestorsRow, error) {
-	rows, err := q.db.QueryContext(ctx, ParentAncestors, arg.EdgeFilter, arg.Origin, arg.Scope)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ParentAncestorsRow
-	for rows.Next() {
-		var i ParentAncestorsRow
-		if err := rows.Scan(&i.Path, &i.Title, &i.Depth); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const PathsWithTags = `-- name: PathsWithTags :many
 WITH requested(tags) AS (SELECT CAST(?1 AS TEXT))
 SELECT n.path FROM notes n CROSS JOIN requested

@@ -35,3 +35,11 @@ SELECT c.path, c.ordinal, v.vector FROM chunks c
 CROSS JOIN semantic_vectors v
 WHERE v.model_key = ? AND v.content_hash = c.content_hash
 ORDER BY c.path, c.ordinal;
+
+-- name: RankScopedVectors :many
+WITH allowed(paths) AS (SELECT CAST(sqlc.arg(paths) AS TEXT))
+SELECT c.path, c.ordinal, v.vector FROM chunks c
+CROSS JOIN semantic_vectors v
+WHERE v.model_key = sqlc.arg(model_key) AND v.content_hash = c.content_hash
+  AND c.path IN (SELECT value FROM json_each((SELECT paths FROM allowed)))
+ORDER BY c.path, c.ordinal;
