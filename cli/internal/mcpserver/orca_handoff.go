@@ -279,10 +279,10 @@ func callOrca(ctx context.Context, result any, args ...string) error {
 
 func orcaExecutable() string {
 	name := os.Getenv("ORCA_CLI_COMMAND")
-	useDefault := name == "" && os.Getenv("ORCA_DEV_REPO_ROOT") == ""
+	devRoot := os.Getenv("ORCA_DEV_REPO_ROOT")
 	if name == "" {
 		switch {
-		case !useDefault:
+		case devRoot != "":
 			name = "orca-dev"
 		case runtime.GOOS == "linux" && os.Getenv("ORCA_TERMINAL_HANDLE") == "":
 			name = "orca-ide" // Outside Orca terminals, "orca" can be the GNOME screen reader.
@@ -300,10 +300,12 @@ func orcaExecutable() string {
 	case ".cmd":
 		name = strings.TrimSuffix(name, filepath.Ext(name)) + ".exe"
 	}
-	if useDefault {
+	// Orca's packaged MCP bridge explicitly sets ORCA_CLI_COMMAND to one of
+	// these names, even when its installation directory is absent from PATH.
+	if devRoot == "" && (strings.EqualFold(name, "orca.exe") || strings.EqualFold(name, "orca-ide.exe")) {
 		if _, err := exec.LookPath(name); errors.Is(err, exec.ErrNotFound) {
 			if dir := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(dir) {
-				bundled := filepath.Join(dir, "Programs", "orca", "resources", "bin", name)
+				bundled := filepath.Join(dir, "Programs", "orca", "resources", "bin", "orca.exe")
 				if file, err := os.Stat(bundled); err == nil && file.Mode().IsRegular() {
 					return bundled
 				}
