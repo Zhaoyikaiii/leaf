@@ -54,6 +54,44 @@ func TestSubgraphCyclesAndScopedRelations(t *testing.T) {
 	}
 }
 
+func TestSupersededPathsSurviveRemovalOfOneReference(t *testing.T) {
+	root, db := t.TempDir(), filepath.Join(t.TempDir(), "graph.db")
+	s, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	write(t, root, "Old.md", "# Old")
+	for _, path := range []string{"One.md", "Two.md"} {
+		write(t, root, path, "---\nsupersedes: '[[Old]]'\n---")
+	}
+	syncNow(t, s, root)
+	write(t, root, "One.md", "# One")
+	if err := s.SyncPaths(t.Context(), root, []string{"One.md"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.SupersededPaths(); len(got) != 1 || !got["Old.md"] {
+		t.Fatal(got)
+	}
+	reopened, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	if got := reopened.SupersededPaths(); len(got) != 1 || !got["Old.md"] {
+		t.Fatal(got)
+	}
+	if err := os.Remove(filepath.Join(root, "Two.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncPaths(t.Context(), root, []string{"Two.md"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.SupersededPaths(); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
 func TestGraphPublishesCommittedChangesAndReloads(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")

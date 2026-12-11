@@ -205,15 +205,7 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 		collect(list)
 	}
 	if hasCandidates && (req.Mode == "hybrid" || req.Mode == "keyword") {
-		var allowed sql.NullString
-		if c.allowed != nil {
-			raw, err := json.Marshal(slices.Collect(maps.Keys(c.allowed)))
-			if err != nil {
-				return result, err
-			}
-			allowed = sql.NullString{String: string(raw), Valid: true}
-		}
-		hits, err := s.keyword(ctx, req.Q, recall, allowed)
+		hits, err := s.keyword(ctx, req.Q, recall, c.allowed)
 		if err != nil {
 			return result, err
 		}
@@ -283,16 +275,22 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 		}
 	}
 	if req.Enrich.Related > 0 {
-		if err := s.addRelated(ctx, result.Items, req.Enrich.Related, req.Scope.EdgeFilter, req.Enrich.Relations, c.superseded); err != nil {
+		if err := s.addRelated(ctx, result.Items, req.Enrich.Related, req.Scope.EdgeFilter, req.Enrich.Relations, req.IncludeSuperseded); err != nil {
 			return result, err
 		}
 	}
 	return result, ctx.Err()
 }
 
-// Record the edge leading to each BFS discovery so a two-hop snippet cites
-// its actual declaration, including edges owned by a separate outline note.
-func (s *Store) addRelated(ctx context.Context, items []QueryItem, hops int, filter EdgeFilter, relations []string, excluded map[string]bool) error {
+type edgePair struct {
+	Source string `json:"s"`
+	Target string `json:"t"`
+}
+
+func (s *Store) addRelated(ctx context.Context, items []QueryItem, hops int, filter EdgeFilter, relations []string, includeSuperseded bool) error {
+	if len(items) == 0 {
+		return nil
+	}
 	if len(relations) > 0 {
 		if len(filter.IncludeRelations) == 0 {
 			filter.IncludeRelations = relations
@@ -313,45 +311,107 @@ func (s *Store) addRelated(ctx context.Context, items []QueryItem, hops int, fil
 	if err != nil {
 		return err
 	}
-	matches := filter.matcher()
-	q := dbsql.New(s.readDB)
-	for i := range items {
-		notes := s.graph.related(items[i].Path, hops, matches, excluded)
-		for j := range notes {
-			evidence, err := edgeEvidence(ctx, q, notes[j].Via, notes[j].Path, arg)
-			if err != nil {
-				return err
-			}
-			notes[j].Evidence = evidence
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	pairs, err := s.relatedPairs(ctx, tx, items, hops, filter.matcher(), includeSuperseded)
+	if err != nil || len(pairs) == 0 {
+		return err
+	}
+
+	const batchSize = 256
+	q := dbsql.New(tx)
+	byPair := make(map[edgePair][]dbsql.BatchEdgeSnippetsRow, len(pairs))
+	for batch := range slices.Chunk(pairs, batchSize) {
+		raw, err := json.Marshal(batch)
+		if err != nil {
+			return err
 		}
-		items[i].Related = notes
+		rows, err := q.BatchEdgeSnippets(ctx, dbsql.BatchEdgeSnippetsParams{Pairs: string(raw), EdgeFilter: arg})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			key := edgePair{Source: row.Source, Target: row.Target}
+			byPair[key] = append(byPair[key], row)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for i := range items {
+		for j := range items[i].Related {
+			note := &items[i].Related[j]
+			note.Evidence = edgeEvidence(byPair, note.Via, note.Path)
+		}
 	}
 	return nil
 }
 
-func edgeEvidence(ctx context.Context, q *dbsql.Queries, via, peer string, filter sql.NullString) ([]Evidence, error) {
-	var evidence []Evidence
-	for _, edge := range []struct {
-		source, target string
-		direction      enum.EdgeDirection
-	}{{via, peer, enum.EdgeOut}, {peer, via, enum.EdgeIn}} {
-		rows, err := q.EdgeSnippets(ctx, dbsql.EdgeSnippetsParams{Source: edge.source, Target: edge.target, EdgeFilter: filter})
-		if err != nil {
+func (s *Store) relatedPairs(ctx context.Context, tx *sql.Tx, items []QueryItem, hops int, matches edgeMatch, includeSuperseded bool) ([]edgePair, error) {
+	g := s.graph
+	g.mu.RLock()
+	// The first read pins the SQLite snapshot while local graph publishers
+	// are excluded. BeginTx must happen first for the single-connection store.
+	revision, err := dbsql.New(tx).GraphRevision(ctx)
+	if err != nil {
+		g.mu.RUnlock()
+		return nil, err
+	}
+	if revision == g.revision {
+		defer g.mu.RUnlock()
+		return g.collectRelatedPairs(ctx, items, hops, matches, includeSuperseded)
+	}
+	g.mu.RUnlock()
+	// Another process advanced the shared index. Use its graph from the same
+	// snapshot as the evidence until the local watcher reconciles.
+	snapshot, err := loadGraph(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	return snapshot.collectRelatedPairs(ctx, items, hops, matches, includeSuperseded)
+}
+
+func (g *adjacency) collectRelatedPairs(ctx context.Context, items []QueryItem, hops int, matches edgeMatch, includeSuperseded bool) ([]edgePair, error) {
+	var excluded map[string]bool
+	if !includeSuperseded {
+		excluded = g.superseded()
+	}
+	pairs := make(map[edgePair]struct{})
+	for i := range items {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		for _, r := range rows {
+		items[i].Related = g.related(items[i].Path, hops, matches, excluded)
+		for _, note := range items[i].Related {
+			pairs[edgePair{Source: note.Via, Target: note.Path}] = struct{}{}
+			pairs[edgePair{Source: note.Path, Target: note.Via}] = struct{}{}
+		}
+	}
+	return slices.Collect(maps.Keys(pairs)), nil
+}
+
+func edgeEvidence(byPair map[edgePair][]dbsql.BatchEdgeSnippetsRow, via, peer string) []Evidence {
+	var evidence []Evidence
+	for _, edge := range []struct {
+		pair      edgePair
+		direction enum.EdgeDirection
+	}{{edgePair{via, peer}, enum.EdgeOut}, {edgePair{peer, via}, enum.EdgeIn}} {
+		for _, r := range byPair[edge.pair] {
 			evidence = append(evidence, Evidence{
-				Origin: r.Origin, Source: edge.source, Target: edge.target, Direction: edge.direction,
+				Origin: r.Origin, Source: r.Source, Target: r.Target, Direction: edge.direction,
 				Relation: r.Relation, Hierarchy: r.Hierarchy, TreeScope: r.TreeScope, Snippet: r.Snippet,
 			})
 		}
 	}
-	return evidence, nil
+	return evidence
 }
 
-func (g *memoryGraph) related(root string, hops int, matches edgeMatch, excluded map[string]bool) []RelatedNote {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
+// Record the edge leading to each BFS discovery so a two-hop snippet cites
+// its actual declaration, including edges owned by a separate outline note.
+func (g *adjacency) related(root string, hops int, matches edgeMatch, excluded map[string]bool) []RelatedNote {
 	id, ok := g.paths[root]
 	if !ok {
 		return nil

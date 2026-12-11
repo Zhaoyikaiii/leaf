@@ -41,12 +41,18 @@ func matcher(q string, regex bool) (textMatcher, error) {
 // Read whole blocks, keeping the unfinished line across reads. A literal
 // prefix eliminates irrelevant blocks before per-line regex work.
 func (m textMatcher) find(ctx context.Context, r io.Reader) (line int, snippet string, err error) {
+	const maxLineBytes = 1 << 20
 	buf := grepBuffers.Get().(*[64 << 10]byte)
 	defer grepBuffers.Put(buf)
 	var tail []byte
 	number := 1
 	inspect := func(lines []byte) {
-		if line != 0 || !bytes.Contains(lines, m.literal) {
+		// Keep validating the whole file after a hit so invalid UTF-8
+		// later in the file cannot turn a binary file into a grep result.
+		if line != 0 {
+			return
+		}
+		if !bytes.Contains(lines, m.literal) {
 			number += bytes.Count(lines, []byte{'\n'})
 			return
 		}
@@ -82,6 +88,9 @@ func (m textMatcher) find(ctx context.Context, r io.Reader) (line int, snippet s
 		if end := bytes.LastIndexByte(block, '\n'); end >= 0 {
 			first := bytes.IndexByte(block, '\n') + 1
 			if len(tail) > 0 {
+				if len(tail)+first-1 > maxLineBytes {
+					return 0, "", nil
+				}
 				tail = append(tail, block[:first]...)
 				if !utf8.Valid(tail) {
 					return 0, "", nil
@@ -97,6 +106,9 @@ func (m textMatcher) find(ctx context.Context, r io.Reader) (line int, snippet s
 			}
 			inspect(complete)
 			block = block[end+1:]
+		}
+		if len(tail)+len(block) > maxLineBytes {
+			return 0, "", nil
 		}
 		tail = append(tail, block...)
 		if readErr != nil {

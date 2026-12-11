@@ -33,10 +33,12 @@ type adjacency struct {
 	paths             map[string]int64
 	out               map[int64][]graphEdge
 	in                map[int64][]int64
+	supersededCount   map[int64]int
 }
 
 type memoryGraph struct {
-	mu sync.RWMutex
+	mu       sync.RWMutex
+	revision int64
 	adjacency
 }
 
@@ -49,6 +51,7 @@ func loadGraph(ctx context.Context, tx *sql.Tx) (*memoryGraph, error) {
 	g := &memoryGraph{adjacency: adjacency{
 		nodes: make(map[int64]Node, len(nodes)), paths: make(map[string]int64, len(nodes)),
 		out: make(map[int64][]graphEdge), in: make(map[int64][]int64),
+		supersededCount: make(map[int64]int),
 	}}
 	vault, err := q.BoundVault(ctx)
 	switch {
@@ -61,6 +64,7 @@ func loadGraph(ctx context.Context, tx *sql.Tx) (*memoryGraph, error) {
 	case err != nil:
 		return nil, err
 	default:
+		g.revision = vault.GraphRevision
 		if err := json.Unmarshal([]byte(vault.FolderHierarchies), &g.folderHierarchies); err != nil {
 			return nil, err
 		}
@@ -88,6 +92,9 @@ func loadGraph(ctx context.Context, tx *sql.Tx) (*memoryGraph, error) {
 			g.in[e.TargetID] = append(in, e.SourceID)
 		}
 		g.out[e.SourceID] = append(g.out[e.SourceID], graphEdge{e.TargetID, unique.Make(edgeKind{e.Relation, e.Hierarchy, e.TreeScope, e.IsHierarchy != 0})})
+		if e.Relation == relationSupersedes {
+			g.supersededCount[e.TargetID]++
+		}
 	}
 	return g, rows.Err()
 }
@@ -98,7 +105,7 @@ type graphChange struct {
 	out  []graphEdge
 }
 
-func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]bool, refresh bool) (bool, error) {
+func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]bool, refresh bool, revision int64) (bool, error) {
 	g := s.graph
 	// For an initial import or a bulk rewrite, scan the catalog and edges once.
 	// syncMu serializes publishers; graph readers only read the current maps.
@@ -118,7 +125,7 @@ func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]
 		if err := tx.Commit(); err != nil {
 			return false, err
 		}
-		g.adjacency = next.adjacency
+		g.adjacency, g.revision = next.adjacency, next.revision
 		return topologyChanged, nil
 	}
 	q := dbsql.New(tx)
@@ -155,6 +162,7 @@ func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]
 		}
 	}
 	g.apply(changed, updates)
+	g.revision = revision
 	return topologyChanged, nil
 }
 
@@ -184,6 +192,12 @@ func (g *adjacency) apply(changed map[string]bool, updates []graphChange) {
 		oldSources[id] = true
 		for _, e := range g.out[id] {
 			touched[e.target] = true
+			if e.kind.Value().relation == relationSupersedes {
+				g.supersededCount[e.target]--
+				if g.supersededCount[e.target] == 0 {
+					delete(g.supersededCount, e.target)
+				}
+			}
 		}
 		delete(g.out, id)
 		delete(g.paths, path)
@@ -198,6 +212,9 @@ func (g *adjacency) apply(changed map[string]bool, updates []graphChange) {
 			g.out[u.id] = u.out
 		}
 		for i, e := range u.out {
+			if e.kind.Value().relation == relationSupersedes {
+				g.supersededCount[e.target]++
+			}
 			if i == 0 || u.out[i-1].target != e.target {
 				g.in[e.target] = append(g.in[e.target], u.id)
 				touched[e.target] = true

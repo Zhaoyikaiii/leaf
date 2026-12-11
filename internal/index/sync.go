@@ -115,7 +115,7 @@ func (s *Store) sync(ctx context.Context, root string, paths []string, full bool
 		}
 	}
 	revision := bound.GraphRevision
-	external := revision != s.graphRevision
+	external := revision != s.GraphRevision()
 	refresh := external || batch.reclassify
 	if len(batch.changed) == 0 && !refresh {
 		if err := tx.Commit(); err != nil {
@@ -134,11 +134,10 @@ func (s *Store) sync(ctx context.Context, root string, paths []string, full bool
 		}
 		revision++
 	}
-	topologyChanged, err := s.commitGraph(ctx, tx, batch.changed, refresh)
+	topologyChanged, err := s.commitGraph(ctx, tx, batch.changed, refresh, revision)
 	if err != nil {
 		return SyncResult{}, err
 	}
-	s.graphRevision = revision
 	slices.Sort(batch.paths)
 	return SyncResult{
 		Paths: batch.paths, GraphRevision: revision, TopologyChanged: topologyChanged,

@@ -75,7 +75,7 @@ func TestMarkdownCatalogLinksAndSearch(t *testing.T) {
 		t.Fatal(plain, err)
 	}
 	for _, q := range []string{"中文关键", "字", "LEFT/twin", "Same"} {
-		h, err := s.keyword(ctx, q, 7, sql.NullString{})
+		h, err := s.keyword(ctx, q, 7, nil)
 		if err != nil || len(h) == 0 {
 			t.Fatal(q, h, err)
 		}
@@ -117,11 +117,11 @@ func TestIncrementalRenameAndFailureAtomicity(t *testing.T) {
 	}
 	syncNow(t, s, root)
 	assertStatus("resolved", "a/Twin.md", "missing")
-	h, err := s.keyword(ctx, "two", 2, sql.NullString{})
+	h, err := s.keyword(ctx, "two", 2, nil)
 	if err != nil || len(h) != 1 {
 		t.Fatal(h, err)
 	}
-	h, err = s.keyword(ctx, "one", 2, sql.NullString{})
+	h, err = s.keyword(ctx, "one", 2, nil)
 	if err != nil || len(h) != 0 {
 		t.Fatal(h, err)
 	}
@@ -195,7 +195,7 @@ func TestReopen(t *testing.T) {
 		if i == 0 {
 			syncNow(t, s, root)
 		} else {
-			hits, err := s.keyword(context.Background(), "searchable", 2, sql.NullString{})
+			hits, err := s.keyword(context.Background(), "searchable", 2, nil)
 			if err != nil || len(hits) != 1 {
 				t.Fatal(hits, err)
 			}

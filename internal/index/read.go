@@ -46,7 +46,7 @@ func (s *Store) Note(ctx context.Context, path string) (Note, error) {
 	return n, tx.Commit()
 }
 
-func (s *Store) keyword(ctx context.Context, query string, limit int, allowed sql.NullString) ([]Hit, error) {
+func (s *Store) keyword(ctx context.Context, query string, limit int, allowedPaths map[string]bool) ([]Hit, error) {
 	needle := strings.TrimSpace(query)
 	if needle == "" || limit <= 0 {
 		return []Hit{}, nil
@@ -56,18 +56,12 @@ func (s *Store) keyword(ctx context.Context, query string, limit int, allowed sq
 		return nil, err
 	}
 	defer tx.Rollback()
-	q := dbsql.New(tx)
-	var paths []string
-	if utf8.RuneCountInString(needle) >= 3 && !strings.ContainsRune(needle, '\x00') {
-		phrase := `"` + strings.ReplaceAll(needle, `"`, `""`) + `"`
-		paths, err = q.SearchFtsPaths(ctx, dbsql.SearchFtsPathsParams{Phrase: phrase, Needle: needle, Allowed: allowed, MaxHits: int64(limit)})
-	} else {
-		paths, err = q.SearchSubstringPaths(ctx, dbsql.SearchSubstringPathsParams{Needle: needle, Allowed: allowed, MaxHits: int64(limit)})
-	}
+	paths, err := keywordPaths(ctx, tx, needle, limit, allowedPaths)
 	if err != nil {
 		return nil, err
 	}
 	// Fetch one body at a time so matching many long notes does not keep them all in memory.
+	q := dbsql.New(tx)
 	hits := make([]Hit, 0, len(paths))
 	for _, p := range paths {
 		n, err := q.SearchResultContent(ctx, p)
@@ -77,6 +71,55 @@ func (s *Store) keyword(ctx context.Context, query string, limit int, allowed sq
 		hits = append(hits, Hit{Path: p, Title: n.Title, Snippet: searchSnippet(n.Content, needle)})
 	}
 	return hits, tx.Commit()
+}
+
+func keywordPaths(ctx context.Context, tx *sql.Tx, needle string, limit int, allowedPaths map[string]bool) ([]string, error) {
+	const maxSQLPaths = 256
+	var allowed sql.NullString
+	maxHits := limit
+	switch {
+	case len(allowedPaths) > maxSQLPaths:
+		// Read ranked paths until enough allowed matches have been found.
+		// An unfiltered SQL limit could hide every match in the requested scope.
+		maxHits = -1
+	case allowedPaths != nil:
+		paths := make([]string, 0, len(allowedPaths))
+		for path, include := range allowedPaths {
+			if include {
+				paths = append(paths, path)
+			}
+		}
+		raw, err := json.Marshal(paths)
+		if err != nil {
+			return nil, err
+		}
+		allowed = sql.NullString{String: string(raw), Valid: true}
+	}
+
+	query, args := dbsql.SearchSubstringPaths, []any{maxHits, needle, allowed}
+	if utf8.RuneCountInString(needle) >= 3 && !strings.ContainsRune(needle, '\x00') {
+		phrase := `"` + strings.ReplaceAll(needle, `"`, `""`) + `"`
+		query, args = dbsql.SearchFtsPaths, []any{phrase, maxHits, needle, allowed}
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	paths := make([]string, 0, limit)
+	for len(paths) < limit && rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		if allowedPaths == nil || allowedPaths[path] {
+			paths = append(paths, path)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return paths, rows.Err()
 }
 
 func searchSnippet(content, needle string) string {

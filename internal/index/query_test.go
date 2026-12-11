@@ -210,6 +210,61 @@ func TestGrepLiveAndSplitBlocks(t *testing.T) {
 	}
 }
 
+func TestGrepSkipsOversizedLinesAndInvalidUTF8(t *testing.T) {
+	m, err := matcher("needle", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atLimit := strings.Repeat("x", (1<<20)-len("needle")) + "needle"
+	for _, tc := range []struct {
+		name, text string
+		wantLine   int
+	}{
+		{"at limit", atLimit + "\n", 1},
+		{"oversize with newline", "needle\n" + atLimit + "x\n", 0},
+		{"oversize at EOF", atLimit + "x", 0},
+		{"invalid byte after hit", "needle\n" + strings.Repeat("x\n", 1<<16) + "\xff", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line, _, err := m.find(t.Context(), strings.NewReader(tc.text))
+			if err != nil || line != tc.wantLine {
+				t.Fatalf("line = %d, err = %v, want %d", line, err, tc.wantLine)
+			}
+		})
+	}
+}
+
+func TestWideKeywordFilterPreservesRankAndRecall(t *testing.T) {
+	s, _ := fixture(t)
+	ctx := t.Context()
+	if _, err := s.db.ExecContext(ctx, `
+		WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 1024)
+		INSERT INTO notes(path, title, content, content_hash, headings)
+		SELECT printf('a-excluded/%04d.md', n), 'needle', 'needle', '', '[]' FROM numbers
+		UNION ALL SELECT 'z-kept/01.md', 'needle', 'needle', '', '[]'
+		UNION ALL SELECT 'z-kept/02.md', 'needle', 'needle', '', '[]'
+	`); err != nil {
+		t.Fatal(err)
+	}
+	small := map[string]bool{"z-kept/01.md": true, "z-kept/02.md": true}
+	wide := maps.Clone(small)
+	for i := range 256 {
+		wide[fmt.Sprintf("z-kept/absent-%d.md", i)] = true
+	}
+	for _, needle := range []string{"needle", "ne"} {
+		t.Run(needle, func(t *testing.T) {
+			want, err := s.keyword(ctx, needle, 2, small)
+			if err != nil || len(want) != 2 {
+				t.Fatal(want, err)
+			}
+			got, err := s.keyword(ctx, needle, 2, wide)
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("wide search = %v, err = %v, small search = %v", got, err, want)
+			}
+		})
+	}
+}
+
 func TestSemanticScores(t *testing.T) {
 	s, root := fixture(t)
 	for _, p := range []string{"a.md", "b.md", "c.md"} {
@@ -316,6 +371,85 @@ func TestRelatedFiltersEachHopAndItsEvidence(t *testing.T) {
 	notes = query()
 	if len(notes) != 4 || notes["Old.md"].Depth != 1 || notes["Beyond.md"].Via != "Old.md" {
 		t.Fatal(notes)
+	}
+}
+
+func TestRelatedEvidenceBatchPreservesDirectionAndLimit(t *testing.T) {
+	s, root := fixture(t)
+	var anchors []string
+	for i := range 3 {
+		center := fmt.Sprintf("Center%d", i)
+		anchors = append(anchors, center+".md")
+		var links strings.Builder
+		for j := range 45 {
+			peer := fmt.Sprintf("Peer%d-%02d", i, j)
+			if j == 0 {
+				var backlinks strings.Builder
+				for n := range 6 {
+					fmt.Fprintf(&links, "out-%d [[%s]]\n\n", n, peer)
+					fmt.Fprintf(&backlinks, "in-%d [[%s]]\n\n", n, center)
+				}
+				write(t, root, peer+".md", backlinks.String())
+			} else {
+				fmt.Fprintf(&links, "[[%s]]\n\n", peer)
+				write(t, root, peer+".md", "# "+peer)
+			}
+		}
+		write(t, root, center+".md", links.String())
+	}
+	syncNow(t, s, root)
+	req := QueryRequest{Mode: "graph_only", Scope: ScopeSpec{Anchors: anchors}}
+	req.Enrich.Related = 1
+	res, err := s.Query(t.Context(), root, req, nil)
+	if err != nil || len(res.Items) != len(anchors) {
+		t.Fatalf("items = %d, err = %v", len(res.Items), err)
+	}
+	for _, item := range res.Items {
+		if len(item.Related) != 45 || len(item.Related[0].Evidence) != 10 || len(item.Related[44].Evidence) != 1 {
+			t.Fatalf("unexpected evidence counts for %s", item.Path)
+		}
+		for i, e := range item.Related[0].Evidence {
+			direction := "out"
+			if i >= 5 {
+				direction = "in"
+			}
+			if string(e.Direction) != direction || !strings.Contains(e.Snippet, fmt.Sprintf("%s-%d ", direction, i%5)) {
+				t.Fatalf("evidence %d: %+v", i, e)
+			}
+		}
+	}
+}
+
+func TestRelatedEvidenceReadsSharedCacheRevision(t *testing.T) {
+	root, cache := t.TempDir(), filepath.Join(t.TempDir(), "shared.db")
+	reader, err := Open(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reader.Close() })
+	write(t, root, "Root.md", "old declaration [[Old]]")
+	write(t, root, "Old.md", "# Old")
+	write(t, root, "New.md", "# New")
+	syncNow(t, reader, root)
+	writer, err := Open(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	write(t, root, "Root.md", "new declaration [[New]]")
+	syncNow(t, writer, root)
+	if writer.GraphRevision() <= reader.GraphRevision() {
+		t.Fatal("reader graph was not stale")
+	}
+	req := QueryRequest{Mode: "graph_only", Scope: ScopeSpec{Anchors: []string{"Root.md"}}}
+	req.Enrich.Related = 1
+	res, err := reader.Query(t.Context(), root, req, nil)
+	if err != nil || len(res.Items) != 1 || len(res.Items[0].Related) != 1 {
+		t.Fatal(res, err)
+	}
+	note := res.Items[0].Related[0]
+	if note.Path != "New.md" || len(note.Evidence) != 1 || note.Evidence[0].Snippet != "new declaration [[New]]" {
+		t.Fatalf("related note and evidence came from different revisions: %+v", note)
 	}
 }
 

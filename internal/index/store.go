@@ -18,11 +18,10 @@ import (
 )
 
 type Store struct {
-	db            *sql.DB // Single writer, shared with the semantic indexer.
-	readDB        *sql.DB
-	syncMu        sync.Mutex
-	graph         *memoryGraph
-	graphRevision int64 // Read and advanced under syncMu.
+	db     *sql.DB // Single writer, shared with the semantic indexer.
+	readDB *sql.DB
+	syncMu sync.Mutex
+	graph  *memoryGraph
 }
 
 func Open(dbPath string) (*Store, error) {
@@ -68,9 +67,6 @@ func Open(dbPath string) (*Store, error) {
 		if err == nil {
 			s.graph, err = loadGraph(ctx, tx)
 			if err == nil {
-				s.graphRevision, err = dbsql.New(tx).GraphRevision(ctx)
-			}
-			if err == nil {
 				err = tx.Commit()
 			} else {
 				tx.Rollback()
@@ -90,9 +86,9 @@ func (s *Store) Databases() (reader, writer *sql.DB) {
 }
 
 func (s *Store) GraphRevision() int64 {
-	s.syncMu.Lock()
-	defer s.syncMu.Unlock()
-	return s.graphRevision
+	s.graph.mu.RLock()
+	defer s.graph.mu.RUnlock()
+	return s.graph.revision
 }
 
 func (s *Store) Close() error {

@@ -227,12 +227,10 @@ func (s *Store) SupersededPaths() map[string]bool {
 	return g.superseded()
 }
 func (g *adjacency) superseded() map[string]bool {
-	out := map[string]bool{}
-	for _, edges := range g.out {
-		for _, e := range edges {
-			if e.kind.Value().relation == relationSupersedes {
-				out[g.nodes[e.target].Path] = true
-			}
+	out := make(map[string]bool, len(g.supersededCount))
+	for id := range g.supersededCount {
+		if node, ok := g.nodes[id]; ok {
+			out[node.Path] = true
 		}
 	}
 	return out

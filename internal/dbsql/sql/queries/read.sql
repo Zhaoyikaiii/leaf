@@ -27,20 +27,32 @@ SELECT title, content FROM notes WHERE path = ?;
 -- name: RequirePath :one
 SELECT path FROM notes WHERE path = ?;
 
--- name: EdgeSnippets :many
-WITH edge_filter(spec) AS (SELECT CAST(sqlc.narg(edge_filter) AS TEXT))
-SELECT l.relation, l.hierarchy, l.tree_scope, l.snippet, l.origin FROM links l CROSS JOIN edge_filter f
-WHERE l.source = sqlc.arg(source) AND l.target = sqlc.arg(target) AND l.snippet <> ''
-  AND (f.spec IS NULL OR (
-      l.is_hierarchy = COALESCE(json_extract(f.spec, '$.is_hierarchy'), l.is_hierarchy)
-      AND (COALESCE(json_array_length(f.spec, '$.include_relations'), 0) = 0
-           OR l.relation IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_relations')))
-      AND l.relation NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_relations'))
-      AND (COALESCE(json_array_length(f.spec, '$.include_hierarchies'), 0) = 0
-           OR l.hierarchy IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_hierarchies')))
-      AND l.hierarchy NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_hierarchies'))
-  ))
-ORDER BY l.origin, l.ordinal LIMIT 5;
+-- name: BatchEdgeSnippets :many
+WITH requested(pairs) AS (SELECT CAST(sqlc.arg(pairs) AS TEXT)),
+edge_filter(spec) AS (SELECT CAST(sqlc.narg(edge_filter) AS TEXT)),
+pairs(source, target) AS (
+    SELECT json_extract(value, '$.s'), json_extract(value, '$.t')
+    FROM json_each((SELECT pairs FROM requested))
+),
+ranked AS (
+    SELECT l.source, l.target, l.relation, l.hierarchy, l.tree_scope, l.snippet, l.origin,
+           ROW_NUMBER() OVER (PARTITION BY l.source, l.target ORDER BY l.origin, l.ordinal) AS rn
+    FROM pairs p CROSS JOIN links l ON l.source = p.source AND l.target = p.target
+    CROSS JOIN edge_filter f
+    WHERE l.snippet <> ''
+      AND (f.spec IS NULL OR (
+          l.is_hierarchy = COALESCE(json_extract(f.spec, '$.is_hierarchy'), l.is_hierarchy)
+          AND (COALESCE(json_array_length(f.spec, '$.include_relations'), 0) = 0
+               OR l.relation IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_relations')))
+          AND l.relation NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_relations'))
+          AND (COALESCE(json_array_length(f.spec, '$.include_hierarchies'), 0) = 0
+               OR l.hierarchy IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_hierarchies')))
+          AND l.hierarchy NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_hierarchies'))
+      ))
+)
+SELECT source, target, relation, hierarchy, tree_scope, snippet, origin
+FROM ranked WHERE rn <= 5
+ORDER BY source, target, rn;
 
 -- name: PathsWithTags :many
 WITH requested(tags) AS (SELECT CAST(sqlc.arg(tags) AS TEXT))

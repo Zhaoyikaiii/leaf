@@ -172,7 +172,7 @@ hierarchies:
 | `hybrid`（默认） | 融合全文和语义结果。本地模型或向量不可用时使用全文结果 |
 | `keyword` | 在 SQLite 索引中搜索路径、标题、正文，支持 FTS5 和短词子串匹配 |
 | `semantic` | 在允许的路径内按最佳分块的余弦相似度召回。模型或向量未就绪返回 409 |
-| `grep` | 从磁盘逐行区分大小写匹配最新 UTF-8 Markdown。可传 `regex: true` 使用 Go 正则，每篇返回首个匹配的行号和片段。已索引笔记使用索引标题，新文件使用文件名去掉扩展名 |
+| `grep` | 从磁盘逐行区分大小写匹配最新 UTF-8 Markdown。可传 `regex: true` 使用 Go 正则，每篇返回首个匹配的行号和片段。跳过含无效 UTF-8 或单行超过 1 MiB 的文件。已索引笔记使用索引标题，新文件使用文件名去掉扩展名 |
 | `graph_only` | 直接返回满足范围和过滤条件的节点。可省略 `q` |
 
 - 省略 `scope` 时查询全库。`direction` 支持 `self`、`ancestors`、`descendants`、`siblings` 和 `neighbors`。后四种默认只返回可达的其他节点，可用 `include_self: true` 加入锚点。`max_depth` 限制跳数；邻居默认一跳，兄弟通过共同父节点计算为两跳。层级遍历会去重并识别已访问节点。

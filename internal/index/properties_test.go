@@ -58,12 +58,12 @@ func TestLiteralSearchAndSnippets(t *testing.T) {
 	write(t, root, "body.md", "# Body\n\nquoted \"needle\" and metadata")
 	syncNow(t, store, root)
 	for _, q := range []string{"needle", "ne"} {
-		hits, err := store.keyword(ctx, q, 1, sql.NullString{})
+		hits, err := store.keyword(ctx, q, 1, nil)
 		if err != nil || len(hits) != 1 || hits[0].Path != "title.md" || hits[0].Snippet != "# Needle" {
 			t.Fatal(hits, err)
 		}
 	}
-	hits, err := store.keyword(ctx, "\"needle\"", 10, sql.NullString{})
+	hits, err := store.keyword(ctx, "\"needle\"", 10, nil)
 	if err != nil || len(hits) != 1 || hits[0].Path != "body.md" {
 		t.Fatal(hits, err)
 	}
