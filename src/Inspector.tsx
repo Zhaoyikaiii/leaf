@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useState} from 'react'
-import type {GlobalNode} from './globalTypes'
+import {nodeTypeLabel,type GlobalNode} from './globalTypes'
 import {api,errorText,type Document} from './api'
 import {Icon} from './Icon'
 import {Reading} from './Reading'
@@ -24,7 +24,7 @@ export function Inspector({note,cards,links,revision,local,close,open,focus}:Pro
   const sections=useMemo(()=>[links.outgoing.get(note.path)||[],links.incoming.get(note.path)||[]],[links,note.path])
   return <aside className="inspector" aria-label="笔记详情">
     <div className="inspector-top"><span><Icon name="file"/>笔记详情</span><button className="icon-button" aria-label="关闭笔记详情" onClick={close}><Icon name="close"/></button></div>
-    <div className="note-head"><h2>{note.title||note.path}</h2><p title={note.path}>{note.path}</p>
+    <div className="note-head"><h2>{note.title||note.path}</h2><p title={note.path}>{note.node_type&&<span className="note-type">{nodeTypeLabel(note.node_type)}</span>}{note.path}</p>
       <button className="plain-button" onClick={()=>focus(note.path)} disabled={local}><Icon name="focus"/>{local?'局部图中心':'查看局部图'}</button>
     </div>
     <div className="note-tabs"><button aria-pressed={tab==='connections'} onClick={()=>setTab('connections')}>链接</button><button aria-pressed={tab==='document'} onClick={()=>setTab('document')}>正文</button></div>

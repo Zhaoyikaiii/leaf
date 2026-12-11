@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && node build.mjs"
+    "build": "tsc --noEmit && node build.mjs",
+    "preview": "esbuild --serve=127.0.0.1:5173 --servedir=dist"
   },
   "dependencies": {
     "@antv/g6": "5.1.1",

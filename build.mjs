@@ -7,7 +7,11 @@ await mkdir('dist/assets',{recursive:true})
 const result=await build({
   entryPoints: {app:'src/index.tsx',globalLayout:'src/globalLayout.worker.ts'},
   outdir:'dist/assets', bundle:true, minify:true, format:'esm', target:'es2022',
-  define:{'process.env.NODE_ENV':'"production"'},metafile:true,legalComments:'linked',logLevel:'info'
+  define:{
+    'process.env.NODE_ENV':'"production"',
+    LEAF_API_ORIGIN:JSON.stringify(process.env.LEAF_API_ORIGIN?.replace(/\/$/, '') ?? 'http://127.0.0.1:4317')
+  },
+  metafile:true,legalComments:'linked',logLevel:'info'
 })
 await Promise.all([copyFile('index.html','dist/index.html'),copyFile('leaf.svg','dist/assets/leaf.svg')])
 

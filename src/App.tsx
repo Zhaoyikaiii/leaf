@@ -1,6 +1,6 @@
 import {useCallback,useDeferredValue,useEffect,useMemo,useRef,useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
-import type {GlobalData} from './globalTypes'
+import {nodeTypeLabel,type GlobalData} from './globalTypes'
 import {api,errorText,post,type Status} from './api'
 import {Library} from './Library'
 import {Icon} from './Icon'
@@ -74,6 +74,10 @@ export default function App() {
     return ()=>ctl.abort()
   },[revision,statusReady])
   const cards=useMemo(()=>new Map(data.nodes.map(n=>[n.path,n])),[data.nodes])
+  const nodeTypes=useMemo(()=>{
+    const types=new Set(data.nodes.flatMap(note=>note.node_type?[note.node_type]:[]))
+    return [...types].sort((a,b)=>nodeTypeLabel(a).localeCompare(nodeTypeLabel(b),'zh-CN'))
+  },[data.nodes])
   const links=useMemo(()=>buildLinks(data),[data])
   const text=useDeferredValue(query.trim().toLowerCase())
   const visible=useMemo(()=>{
@@ -160,7 +164,7 @@ export default function App() {
       {note&&<Inspector note={note} cards={cards} links={links} revision={revision} local={center===note.path}
         close={()=>setSelected(null)} open={openLinked} focus={local}/>}
     </div>
-    {dialog==='search'&&<Search close={()=>setDialog(null)} choose={p=>{setDialog(null);openLinked(p);if(window.innerWidth<800)setLibraryOpen(false)}} available={!!(vectors?.enabled&&vectors.indexed>0)} openIndex={()=>setDialog('index')}/>}
+    {dialog==='search'&&<Search close={()=>setDialog(null)} choose={p=>{setDialog(null);openLinked(p);if(window.innerWidth<800)setLibraryOpen(false)}} available={!!(vectors?.enabled&&vectors.indexed>0)} nodeTypes={nodeTypes} revision={revision} openIndex={()=>setDialog('index')}/>}
     {dialog==='library'&&<Modal title="打开文件夹" close={()=>{if(!switchBusy)setDialog(null)}}><form onSubmit={e=>{e.preventDefault();void changeLibrary()}}>
       <div className="modal-head"><div><Icon name="folderOpen"/><h2>打开文件夹</h2></div><button type="button" className="icon-button" aria-label="关闭打开文件夹" disabled={switchBusy} onClick={()=>setDialog(null)}><Icon name="close"/></button></div>
       <label className="path-field">Markdown 文件夹路径<input autoFocus required spellCheck={false} placeholder="输入本机文件夹的绝对路径" value={libraryPath} onChange={e=>setLibraryPath(e.target.value)}/></label>

@@ -1,3 +1,5 @@
+declare const LEAF_API_ORIGIN: string
+
 export interface Status {
   root: string
   name: string
@@ -10,15 +12,23 @@ export interface SearchItem {path: string; title: string; snippet: string; score
 export interface NoteLink {kind:string; raw:string; target?:string; status:string; fragment?:string; fragmentStatus?:string; targetLine?:number}
 export interface Document {path:string; title:string; content:string; links?:NoteLink[]; headings?:{text:string;level:number;line:number}[]}
 
-export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path,{signal,headers:{Accept:'application/json'}})
-  if (!response.ok) throw Error(await failure(response))
-  return response.json() as Promise<T>
+export function api<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return request<T>(path, {signal})
 }
 
-export async function post(action:'reindex'|'vectors'|'library', data: Record<string,string> = {}) {
-  const response = await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Leaf-Request':'1'},body:JSON.stringify(data)})
+export function post<T = unknown>(action: 'reindex' | 'vectors' | 'library' | 'query', data: object = {}, signal?: AbortSignal): Promise<T> {
+  return request<T>('/api/'+action, {
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-Leaf-Request':'1'},
+    body:JSON.stringify(data),
+    signal
+  })
+}
+
+async function request<T>(path: string, options: RequestInit): Promise<T> {
+  const response = await fetch(LEAF_API_ORIGIN+path, options)
   if (!response.ok) throw Error(await failure(response))
+  return response.json() as Promise<T>
 }
 
 async function failure(response: Response) {

@@ -359,14 +359,14 @@ export default function GlobalCanvas({nodes,edges,selected,onSelect,onWalk,activ
   }
 
   return <div ref={plot} className="global-plot" data-busy={busy} data-motion={motion} aria-busy={busy}>
-    <div ref={stage} className="global-stage" role="img" aria-label={nodes.length+' 个节点、'+edges.length+' 条关系的全局图谱'}/>
-    {busy && !error && <div className="global-progress" role="status">正在绘制全局图谱…</div>}
+    <div ref={stage} className="global-stage" role="img" aria-label={nodes.length+' 个节点、'+edges.length+' 条关系的图谱'}/>
+    {busy && !error && <div className="global-progress" role="status">正在绘制图谱…</div>}
     {error && <div className="global-progress" role="alert">{error}</div>}
     <canvas ref={overlay} className="global-focus-overlay" aria-hidden="true"/>
     <span ref={label} className="global-tooltip" role="tooltip" hidden/>
     <div className="global-camera" aria-label="图谱缩放">
-      <button type="button" aria-label="缩小全局图谱" disabled={busy} onClick={()=>void camera('out')}>−</button>
-      <button type="button" aria-label="放大全局图谱" disabled={busy} onClick={()=>void camera('in')}>＋</button>
+      <button type="button" aria-label="缩小图谱" disabled={busy} onClick={()=>void camera('out')}>−</button>
+      <button type="button" aria-label="放大图谱" disabled={busy} onClick={()=>void camera('in')}>＋</button>
       <button type="button" disabled={busy} onClick={()=>void camera('fit')}>适应全图</button>
     </div>
   </div>
