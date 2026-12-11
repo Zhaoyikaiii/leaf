@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -179,6 +180,7 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 		}
 		full := false
 		var paths []string
+		directories := make(map[string][]os.DirEntry)
 		for p, op := range batch.paths {
 			if watched[watchKey(p)] && op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 				return errWatchMoved
@@ -203,14 +205,12 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 			if isSchemaFile(rel) {
 				return errWatchMoved
 			} else if markdownPath(rel) {
-				// The old spelling can still open the new file after a case-only
-				// rename. WalkDir observes its canonical directory-entry name.
-				if op&(fsnotify.Remove|fsnotify.Rename) != 0 {
-					if _, err := os.Lstat(p); err == nil {
-						full = true
-					} else if !errors.Is(err, fs.ErrNotExist) {
+				if !full && op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+					changedSpelling, err := watchPathSpellingChanged(p, directories)
+					if err != nil {
 						return err
 					}
+					full = changedSpelling
 				}
 				paths = append(paths, filepath.ToSlash(rel))
 			}
@@ -222,6 +222,34 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 		}
 	}
 	return errors.New("filesystem watcher closed")
+}
+
+// A case-only rename may leave the old spelling openable. An atomic
+// replacement also leaves the path openable, with the same directory entry.
+func watchPathSpellingChanged(path string, directories map[string][]os.DirEntry) (bool, error) {
+	if _, err := os.Lstat(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	parent := filepath.Dir(path)
+	entries, ok := directories[parent]
+	if !ok {
+		var err error
+		entries, err = os.ReadDir(parent)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		directories[parent] = entries
+	}
+	_, exact := slices.BinarySearchFunc(entries, filepath.Base(path), func(entry os.DirEntry, name string) int {
+		return strings.Compare(entry.Name(), name)
+	})
+	return !exact, nil
 }
 
 type watchBatch struct {

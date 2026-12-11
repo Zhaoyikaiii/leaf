@@ -104,6 +104,34 @@ func TestWatchDirectorySchemaAndReplacement(t *testing.T) {
 	w.wait(t, "replacement.md")
 }
 
+func TestWatchAtomicEditRequestsOnlyChangedPath(t *testing.T) {
+	s, root := fixture(t)
+	const path = "inbox/note.md"
+	const original = "# Original"
+	write(t, root, path, original)
+	syncNow(t, s, root)
+	w := startTestWatch(t, root)
+	if err := <-w.status; err != nil {
+		t.Fatal(err)
+	}
+	hash := digest([]byte(original))
+	for _, content := range []string{"# First replacement", "# Second replacement"} {
+		result, err := s.EditNote(t.Context(), root, EditRequest{Path: path, ExpectedHash: hash, Content: &content})
+		if err != nil || !result.Updated {
+			t.Fatal(result, err)
+		}
+		select {
+		case paths := <-w.changes:
+			if !slices.Equal(paths, []string{path}) {
+				t.Fatalf("atomic edit requested full=%t, paths=%v", paths == nil, paths)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("watcher did not report the edit")
+		}
+		hash = result.ContentHash
+	}
+}
+
 func TestWatchRecoversFromRegistrationFailure(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "temporarily-missing")
 	w := startTestWatch(t, root)
