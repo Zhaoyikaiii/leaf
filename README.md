@@ -28,8 +28,12 @@ go build -o bin/leaf.exe .
 | GET | `/api/ancestors?path=...&scope=...` | 沿标记为 `is_hierarchy` 的边向上最多六层，返回 `items` 中的路径、标题、最短深度，由远及近排列。省略作用域时跨树查询 |
 | GET | `/api/parent-cycle?path=...&scope=...` | 返回指定树中一条首尾相同的环路路径 `cycle`，无环时返回空数组。省略路径检查整棵树，省略作用域检查未指定 `tree_scope` 的关系 |
 | GET | `/api/note?path=...` | 取已索引的正文、`content_hash`、标题位置与逐处链接 |
-| POST | `/api/note` | 按 `expected_hash` 更新现有 Markdown 文件，磁盘内容有变化时返回 409 |
+| POST | `/api/note` | 按 `expected_hash` 更新现有 Markdown 文件，支持全文或精确文本替换 |
+| POST | `/api/note/create` | 在未占用的库内路径创建 Markdown，成功返回 201 |
+| POST | `/api/note/archive` | 按 `expected_hash` 将现有笔记移到未占用的归档路径 |
 | POST | `/api/query` | 统一查询。请求体指定召回模式、拓扑范围、过滤条件和关联上下文 |
+| POST | `/api/context` | 按字符预算打包命中摘要、祖先和关联证据 |
+| GET | `/api/diagnose?limit=100` | 查看当前索引快照的知识库巡检报告 |
 | POST | `/api/vectors` | 使用本机模型异步建立缺失的分块向量；可在中断后续建 |
 
 所有 POST 携带 `X-Leaf-Request: 1`。客户端应按 URL 查询参数规则编码路径或搜索词。打开目录或重新扫描后，等待 `indexing=false` 并检查 `error`。每轮扫描以同一事务提交。语义检索可在部分分块完成后使用，当前覆盖见 `vectors.indexed/total`，尚无向量时返回 409。
@@ -50,9 +54,11 @@ Invoke-RestMethod -Method Post "$api/query" -Headers $headers -ContentType 'appl
 
 ### 笔记写入
 
-从笔记详情取得 `content_hash`，用作 `POST /api/note` 的 `expected_hash`。请求同时提供库内相对 `path` 和完整的 UTF-8 Markdown `content`。成功返回 `path`、新 `content_hash` 和 `updated`，随后可通过 SSE 等待索引更新。
+从笔记详情取得 `content_hash`，用作 `POST /api/note` 的 `expected_hash`。请求携带库内相对 `path`，并选择完整的 UTF-8 Markdown `content` 或一组 `old_text`、`new_text`。局部编辑逐字节查找，`old_text` 需恰好出现一次，`new_text` 可以为空字符串以删除匹配片段。成功返回 `path`、新 `content_hash` 和 `updated`。
 
-Leaf 在准备临时文件前和替换前都读取磁盘并核对哈希。发现冲突时，HTTP 返回 `409`，响应带有 `current_content`、最新的 `content_hash` 及 `difference`。`difference` 给出从 `start_line` 开始的提案和磁盘差异行。合并修改后用最新哈希重新提交。同一缓存的 Leaf 进程串行写入。外部编辑器恰好在最后一次校验与替换之间保存时仍有竞态窗口。
+Leaf 在准备临时文件前和替换前都读取磁盘并核对哈希。哈希冲突返回 `409` 和当前 `content_hash`。全文替换还返回 `current_content` 和从 `start_line` 开始的 `difference`。同一缓存的 Leaf 进程串行替换或归档，外部编辑器与最后一次磁盘校验之间仍有竞态窗口。
+
+创建请求携带 `path` 和 `content`。归档请求携带源 `path`、`destination` 和 `expected_hash`，返回目标 `path`、原 `source_path` 及 `content_hash`。两者都会校验目标路径和忽略规则，创建缺失的父目录，目标已存在时返回 `409`。安全发布需要文件系统支持硬链接。归档先创建目标再移除源路径，操作中断时可能保留两条路径。成功写入后可通过 SSE 等待索引更新。
 
 ## MCP 接入
 
@@ -74,7 +80,11 @@ Leaf 在准备临时文件前和替换前都读取磁盘并核对哈希。发现
 | `query_vault` | 参数和 `POST /api/query` 一致 |
 | `read_note` | 按 `path` 读取索引正文与 `content_hash` |
 | `inspect_graph` | 输入 `center`，可选 `hops`、`limit` 和边筛选字段，查看局部图 |
-| `edit_note` | 参数和 `POST /api/note` 一致，哈希冲突返回带最新内容和差异的工具错误 |
+| `create_note` | 参数和 `POST /api/note/create` 一致 |
+| `edit_note` | 参数和 `POST /api/note` 一致，支持全文与局部编辑 |
+| `archive_note` | 参数和 `POST /api/note/archive` 一致 |
+| `pack_context` | 参数和 `POST /api/context` 一致 |
+| `diagnose_vault` | 可选 `limit`，返回和 `GET /api/diagnose` 相同的报告 |
 
 ## 索引行为
 
@@ -180,6 +190,12 @@ hierarchies:
 - `include_types` 匹配任一列出的类型，`exclude_types` 排除指定类型。`tags` 要求全部匹配。默认排除 `supersedes` 边的目标，`include_superseded: true` 可纳入这些笔记。限定范围、标签和类型时使用当前已索引路径；不限范围的 `grep` 也能命中尚未建立索引的新文件。
 - 响应为 `{mode, items}`。每项包含路径、标题、得分、锚点距离及命中摘要。`semantic` 的基础分是最佳分块的余弦相似度，`hybrid` 按名次做 RRF 融合（常数 60），`keyword` 取全文检索名次的倒数（从 1 开始），`grep` 与 `graph_only` 的基础分为 1。限定拓扑或目录范围时，正分乘以 `1 + 1/(1+depth)`，负的语义分数除以同一系数，零分保持为零。限定范围后的语义正分可能超过 1。`limit` 默认 25，可取 1–100，同分时按路径排序。
 - `enrich.ancestors` 附最多六层逻辑面包屑。`enrich.related` 可取 0、1、2，返回最多 50 个关联节点。每一跳都跳过已被替代的笔记，传 `include_superseded: true` 可纳入。`enrich.relations` 可以在边筛选的基础上进一步限定关联关系。关联项的 `via` 是到达该项的上一跳。每条 `evidence` 包含声明文件、关系、层级规则名、作用域和原文片段，`direction: "out"` 表示从 `via` 指向关联笔记，`"in"` 表示关联笔记指向 `via`。
+
+### 上下文打包与巡检
+
+`pack_context` 接受 `{"query":{"q":"索引","mode":"keyword"},"max_chars":4000}`。它自动补充祖先和关联证据，默认查询一跳，沿用 `query.enrich.related: 2` 查询两跳。返回的 Markdown `context` 按命中、祖先和关联证据排布，重复引文只出现一次。`max_chars` 默认 6000，可取 1–50000，按 Unicode 字符计量 `context`，响应附 `characters` 和 `truncated`。
+
+`diagnose_vault` 返回 `link_issues`、`hierarchy_cycles`、`isolated_notes` 和 `stale_links`，以及检查所用的 `graph_revision`。链接问题包括缺失、歧义、越界或无效引用，以及缺失或歧义的标题锚点。环路按 `tree_scope` 分组，每项列出同一环路组中相互可达的路径。孤立笔记与其他已索引笔记之间没有已解析的有向边。过时链接指活跃笔记指向了已被 `supersedes` 替代的笔记。每组的 `total` 给出完整数量，`items` 至多返回 `limit` 条，默认 100，可取 1–1000。
 
 ## 后端开发
 

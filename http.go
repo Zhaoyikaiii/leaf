@@ -165,11 +165,15 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 	mux.HandleFunc("GET /api/events", host.events)
 	mux.HandleFunc("GET /api/graph", host.using((*application).graph))
 	mux.HandleFunc("GET /api/note", host.using((*application).note))
-	mux.HandleFunc("POST /api/note", host.using((*application).edit))
+	mux.HandleFunc("POST /api/note", host.using(noteMutation((*application).saveNote, http.StatusOK)))
+	mux.HandleFunc("POST /api/note/create", host.using(noteMutation((*application).createNote, http.StatusCreated)))
+	mux.HandleFunc("POST /api/note/archive", host.using(noteMutation((*application).archiveNote, http.StatusOK)))
 	mux.HandleFunc("GET /api/neighbors", host.using((*application).neighbors))
 	mux.HandleFunc("GET /api/ancestors", host.using((*application).ancestors))
 	mux.HandleFunc("GET /api/parent-cycle", host.using((*application).parentCycle))
 	mux.HandleFunc("POST /api/query", host.using((*application).query))
+	mux.HandleFunc("POST /api/context", host.using((*application).packContext))
+	mux.HandleFunc("GET /api/diagnose", host.using((*application).diagnose))
 	mux.HandleFunc("POST /api/reindex", host.using(func(a *application, w http.ResponseWriter, r *http.Request) {
 		a.startIndex()
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
@@ -401,13 +405,45 @@ func (a *application) query(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, result)
 }
+
+func (a *application) packContext(w http.ResponseWriter, r *http.Request) {
+	var req index.ContextRequest
+	if !decodeRequest(w, r, &req, 64<<10, "上下文请求格式错误") {
+		return
+	}
+	result, err := a.store.PackContext(r.Context(), a.root, req, a.vectors)
+	if err != nil {
+		reportError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *application) diagnose(w http.ResponseWriter, r *http.Request) {
+	var req index.DiagnoseRequest
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > 1000 {
+			apiError(w, http.StatusBadRequest, errors.New("limit must be between 1 and 1000"))
+			return
+		}
+		req.Limit = limit
+	}
+	result, err := a.store.DiagnoseVault(r.Context(), req)
+	if err != nil {
+		reportError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func reportError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, index.ErrInvalidQuery), errors.Is(err, index.ErrInvalidEdit):
 		apiError(w, http.StatusBadRequest, err)
 	case errors.Is(err, sql.ErrNoRows):
 		apiError(w, http.StatusNotFound, errors.New("索引中找不到这篇笔记"))
-	case errors.Is(err, semantic.ErrUnavailable), errors.Is(err, semantic.ErrNotReady):
+	case errors.Is(err, index.ErrNoteExists), errors.Is(err, semantic.ErrUnavailable), errors.Is(err, semantic.ErrNotReady):
 		apiError(w, http.StatusConflict, err)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		apiError(w, http.StatusRequestTimeout, err)

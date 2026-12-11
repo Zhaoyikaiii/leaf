@@ -69,29 +69,61 @@ func newMCPServer(a *application) *mcp.Server {
 		graph, err := a.store.InspectGraph(ctx, index.GraphRequest{Center: req.Center, Hops: hops, Limit: limit, EdgeFilter: req.EdgeFilter})
 		return nil, graph, err
 	})
-	destructive := true
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "edit_note", Description: "Replace an existing note with UTF-8 Markdown if its live hash matches expected_hash.",
-		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &local},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, req index.EditRequest) (*mcp.CallToolResult, index.EditResult, error) {
+		Name: "pack_context", Description: "Pack ranked notes, hierarchy and link evidence within a Unicode character budget.", Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, req index.ContextRequest) (*mcp.CallToolResult, index.PackedContext, error) {
 		if err := a.awaitIndex(ctx); err != nil {
-			return nil, index.EditResult{}, err
+			return nil, index.PackedContext{}, err
 		}
-		result, err := a.saveNote(ctx, req)
-		var conflict *index.EditConflict
-		if errors.As(err, &conflict) {
-			reply := editConflictResponse{Error: conflict.Error(), EditConflict: conflict}
+		result, err := a.store.PackContext(ctx, a.root, req, a.vectors)
+		return nil, result, err
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "diagnose_vault", Description: "Report link problems, hierarchy cycles, isolated notes and references to superseded notes.", Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, req index.DiagnoseRequest) (*mcp.CallToolResult, index.Diagnosis, error) {
+		if err := a.awaitIndex(ctx); err != nil {
+			return nil, index.Diagnosis{}, err
+		}
+		result, err := a.store.DiagnoseVault(ctx, req)
+		return nil, result, err
+	})
+	destructive := true
+	mutation := &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &local}
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "create_note", Description: "Create a UTF-8 Markdown note at an unused vault path.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &local, IdempotentHint: true, OpenWorldHint: &local},
+	}, mcpNoteMutation(a, (*application).createNote, false))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "edit_note", Description: "Edit an existing note with content or a unique old_text/new_text patch guarded by expected_hash.",
+		Annotations: mutation,
+	}, mcpNoteMutation(a, (*application).saveNote, true))
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "archive_note", Description: "Move a note to an unused destination inside the vault if expected_hash matches.",
+		Annotations: mutation,
+	}, mcpNoteMutation(a, (*application).archiveNote, true))
+	return server
+}
+
+func mcpNoteMutation[Req, Res any](a *application, write func(*application, context.Context, Req) (Res, error), waitForIndex bool) func(context.Context, *mcp.CallToolRequest, Req) (*mcp.CallToolResult, Res, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, req Req) (*mcp.CallToolResult, Res, error) {
+		var zero Res
+		if waitForIndex {
+			if err := a.awaitIndex(ctx); err != nil {
+				return nil, zero, err
+			}
+		}
+		result, err := write(a, ctx, req)
+		if reply, ok := noteConflict(err); ok {
 			body, err := json.Marshal(reply)
 			if err != nil {
-				return nil, index.EditResult{}, err
+				return nil, zero, err
 			}
 			return &mcp.CallToolResult{
 				IsError: true, StructuredContent: reply, Content: []mcp.Content{&mcp.TextContent{Text: string(body)}},
-			}, index.EditResult{}, nil
+			}, zero, nil
 		}
 		return nil, result, err
-	})
-	return server
+	}
 }
 
 func (a *application) awaitIndex(ctx context.Context) error {

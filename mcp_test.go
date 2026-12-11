@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func testMCPStdioTools(t *testing.T, version string) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"edit_note", "inspect_graph", "query_vault", "read_note"}) {
+	if !slices.Equal(names, []string{"archive_note", "create_note", "diagnose_vault", "edit_note", "inspect_graph", "pack_context", "query_vault", "read_note"}) {
 		t.Fatal(names)
 	}
 	call := func(name string, args any, wantError bool, out any) {
@@ -73,6 +74,9 @@ func testMCPStdioTools(t *testing.T, version string) {
 		if res.IsError != wantError {
 			details, _ := json.Marshal(res.Content)
 			t.Fatalf("%s: isError=%v: %s", name, res.IsError, details)
+		}
+		if out == nil {
+			return
 		}
 		raw, err := json.Marshal(res.StructuredContent)
 		if err != nil {
@@ -86,6 +90,11 @@ func testMCPStdioTools(t *testing.T, version string) {
 	call("query_vault", map[string]any{"q": "whales", "mode": "keyword"}, false, &query)
 	if len(query.Items) != 1 || query.Items[0].Path != "a.md" {
 		t.Fatal(query)
+	}
+	var packed index.PackedContext
+	call("pack_context", map[string]any{"query": map[string]any{"q": "whales", "mode": "keyword"}, "max_chars": 500}, false, &packed)
+	if packed.Characters > 500 || !strings.Contains(packed.Context, "Whales") || !strings.Contains(packed.Context, "a.md → b.md") {
+		t.Fatal(packed)
 	}
 	var graph index.Graph
 	call("inspect_graph", map[string]any{"center": "a.md", "hops": 1}, false, &graph)
@@ -122,5 +131,29 @@ func testMCPStdioTools(t *testing.T, version string) {
 	call("read_note", noteInput{Path: "a.md"}, false, &note)
 	if note.Content != content || note.ContentHash != saved.ContentHash {
 		t.Fatal(note)
+	}
+	body := "# 草稿\n\n待处理"
+	var created index.EditResult
+	call("create_note", index.CreateRequest{Path: "inbox/draft.md", Content: &body}, false, &created)
+	call("create_note", index.CreateRequest{Path: "inbox/draft.md", Content: &body}, true, nil)
+	old, replacement := "待处理", "已完成"
+	patch := index.EditRequest{Path: created.Path, ExpectedHash: created.ContentHash, OldText: &old, NewText: &replacement}
+	call("edit_note", patch, false, &saved)
+	var stale index.HashConflict
+	call("edit_note", patch, true, &stale)
+	if stale.ContentHash != saved.ContentHash {
+		t.Fatal(stale)
+	}
+	var archived index.ArchiveResult
+	call("archive_note", index.ArchiveRequest{Path: saved.Path, Destination: "archive/draft.md", ExpectedHash: saved.ContentHash}, false, &archived)
+	call("read_note", noteInput{Path: archived.Path}, false, &note)
+	if note.Content != "# 草稿\n\n已完成" || note.ContentHash != archived.ContentHash {
+		t.Fatal(note)
+	}
+	call("read_note", noteInput{Path: archived.SourcePath}, true, nil)
+	var diagnosis index.Diagnosis
+	call("diagnose_vault", map[string]any{"limit": 1}, false, &diagnosis)
+	if diagnosis.IsolatedNotes.Total != 3 || len(diagnosis.IsolatedNotes.Items) != 1 {
+		t.Fatal(diagnosis)
 	}
 }

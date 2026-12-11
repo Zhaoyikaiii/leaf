@@ -61,3 +61,24 @@ WHERE NOT EXISTS (
     SELECT 1 FROM json_each(requested.tags) t
     WHERE t.value NOT IN (SELECT value FROM json_each(n.tags))
 );
+
+-- name: DiagnosticLinks :many
+WITH replaced(path) AS (
+    SELECT DISTINCT target FROM links
+    WHERE relation = 'supersedes' AND status = 'resolved' AND source <> '' AND target <> ''
+      AND (source <> target OR is_hierarchy = 1)
+),
+findings AS (
+    SELECT l.origin, l.ordinal, l.source, l.raw_source, l.raw, l.target, l.relation,
+           l.status, l.fragment, l.fragment_status,
+           CAST(l.status = 'resolved' AND l.relation <> 'supersedes' AND l.source <> ''
+                AND replacement.path IS NOT NULL AND source_replaced.path IS NULL AS INTEGER) AS stale
+    FROM links l
+    LEFT JOIN replaced replacement ON replacement.path = l.target
+    LEFT JOIN replaced source_replaced ON source_replaced.path = l.source
+)
+SELECT origin, ordinal, source, raw_source, raw, target, relation, status, fragment, fragment_status, stale
+FROM findings
+WHERE status IN ('missing', 'ambiguous', 'outside', 'invalid')
+   OR fragment_status IN ('missing', 'ambiguous') OR stale = 1
+ORDER BY origin, ordinal;

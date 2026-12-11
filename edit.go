@@ -15,6 +15,23 @@ type editConflictResponse struct {
 	*index.EditConflict
 }
 
+type hashConflictResponse struct {
+	Error string `json:"error"`
+	*index.HashConflict
+}
+
+func noteConflict(err error) (any, bool) {
+	var full *index.EditConflict
+	if errors.As(err, &full) {
+		return editConflictResponse{Error: full.Error(), EditConflict: full}, true
+	}
+	var hash *index.HashConflict
+	if errors.As(err, &hash) {
+		return hashConflictResponse{Error: hash.Error(), HashConflict: hash}, true
+	}
+	return nil, false
+}
+
 func (a *application) saveNote(ctx context.Context, req index.EditRequest) (index.EditResult, error) {
 	result, err := a.store.EditNote(ctx, a.root, req)
 	if err == nil && result.Updated {
@@ -23,11 +40,26 @@ func (a *application) saveNote(ctx context.Context, req index.EditRequest) (inde
 	return result, err
 }
 
-func (a *application) edit(w http.ResponseWriter, r *http.Request) {
-	var req index.EditRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20))
+func (a *application) createNote(ctx context.Context, req index.CreateRequest) (index.EditResult, error) {
+	result, err := a.store.CreateNote(ctx, a.root, req)
+	if err == nil {
+		a.scheduleIndex([]string{result.Path})
+	}
+	return result, err
+}
+
+func (a *application) archiveNote(ctx context.Context, req index.ArchiveRequest) (index.ArchiveResult, error) {
+	result, err := a.store.ArchiveNote(ctx, a.root, req)
+	if result.Path != "" {
+		a.scheduleIndex([]string{result.SourcePath, result.Path})
+	}
+	return result, err
+}
+
+func decodeRequest(w http.ResponseWriter, r *http.Request, dest any, maxBytes int64, message string) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
 	dec.DisallowUnknownFields()
-	err := dec.Decode(&req)
+	err := dec.Decode(dest)
 	if err == nil {
 		switch err = dec.Decode(&struct{}{}); err {
 		case io.EOF:
@@ -41,18 +73,26 @@ func (a *application) edit(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &tooLarge) {
 			apiError(w, http.StatusRequestEntityTooLarge, tooLarge)
 		} else {
-			apiError(w, http.StatusBadRequest, errors.New("笔记写入请求格式错误"))
+			apiError(w, http.StatusBadRequest, errors.New(message))
 		}
-		return
+		return false
 	}
-	result, err := a.saveNote(r.Context(), req)
-	var conflict *index.EditConflict
-	switch {
-	case errors.As(err, &conflict):
-		writeJSON(w, http.StatusConflict, editConflictResponse{Error: conflict.Error(), EditConflict: conflict})
-	case err != nil:
-		reportError(w, err)
-	default:
-		writeJSON(w, http.StatusOK, result)
+	return true
+}
+
+func noteMutation[Req, Res any](write func(*application, context.Context, Req) (Res, error), status int) func(*application, http.ResponseWriter, *http.Request) {
+	return func(a *application, w http.ResponseWriter, r *http.Request) {
+		var req Req
+		if !decodeRequest(w, r, &req, 16<<20, "笔记写入请求格式错误") {
+			return
+		}
+		result, err := write(a, r.Context(), req)
+		if conflict, ok := noteConflict(err); ok {
+			writeJSON(w, http.StatusConflict, conflict)
+		} else if err != nil {
+			reportError(w, err)
+		} else {
+			writeJSON(w, status, result)
+		}
 	}
 }

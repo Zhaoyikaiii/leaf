@@ -351,6 +351,16 @@ func (s *Store) addRelated(ctx context.Context, items []QueryItem, hops int, fil
 }
 
 func (s *Store) relatedPairs(ctx context.Context, tx *sql.Tx, items []QueryItem, hops int, matches edgeMatch, includeSuperseded bool) ([]edgePair, error) {
+	var pairs []edgePair
+	err := s.readGraphSnapshot(ctx, tx, func(g *adjacency, _ int64) error {
+		var err error
+		pairs, err = g.collectRelatedPairs(ctx, items, hops, matches, includeSuperseded)
+		return err
+	})
+	return pairs, err
+}
+
+func (s *Store) readGraphSnapshot(ctx context.Context, tx *sql.Tx, visit func(*adjacency, int64) error) error {
 	g := s.graph
 	g.mu.RLock()
 	// The first read pins the SQLite snapshot while local graph publishers
@@ -358,20 +368,20 @@ func (s *Store) relatedPairs(ctx context.Context, tx *sql.Tx, items []QueryItem,
 	revision, err := dbsql.New(tx).GraphRevision(ctx)
 	if err != nil {
 		g.mu.RUnlock()
-		return nil, err
+		return err
 	}
 	if revision == g.revision {
 		defer g.mu.RUnlock()
-		return g.collectRelatedPairs(ctx, items, hops, matches, includeSuperseded)
+		return visit(&g.adjacency, revision)
 	}
 	g.mu.RUnlock()
-	// Another process advanced the shared index. Use its graph from the same
-	// snapshot as the evidence until the local watcher reconciles.
+	// Another process advanced the index. Read its graph from this snapshot
+	// until the local watcher reconciles.
 	snapshot, err := loadGraph(ctx, tx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return snapshot.collectRelatedPairs(ctx, items, hops, matches, includeSuperseded)
+	return visit(&snapshot.adjacency, revision)
 }
 
 func (g *adjacency) collectRelatedPairs(ctx context.Context, items []QueryItem, hops int, matches edgeMatch, includeSuperseded bool) ([]edgePair, error) {

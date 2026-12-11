@@ -2,10 +2,113 @@ package index
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestCreateAndArchiveNeverOverwrite(t *testing.T) {
+	s, root := fixture(t)
+	ctx := t.Context()
+	write(t, root, schemaFilename, "ignore: {paths: ['private']}")
+	content := "# Created"
+	for _, path := range []string{"../outside.md", "private/new.md", "note.txt"} {
+		if _, err := s.CreateNote(ctx, root, CreateRequest{Path: path, Content: &content}); !errors.Is(err, ErrInvalidEdit) {
+			t.Fatalf("created invalid path %q: %v", path, err)
+		}
+	}
+	result, err := s.CreateNote(ctx, root, CreateRequest{Path: "inbox/new.md", Content: &content})
+	if err != nil || !result.Updated {
+		t.Fatal(result, err)
+	}
+	other := "different"
+	if _, err := s.CreateNote(ctx, root, CreateRequest{Path: result.Path, Content: &other}); !errors.Is(err, ErrNoteExists) {
+		t.Fatal(err)
+	}
+	write(t, root, "archive/existing.md", other)
+	syncNow(t, s, root)
+	archive := ArchiveRequest{Path: result.Path, ExpectedHash: result.ContentHash, Destination: "archive/existing.md"}
+	if _, err := s.ArchiveNote(ctx, root, archive); !errors.Is(err, ErrNoteExists) {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "archive", "existing.md")); err != nil || string(raw) != other {
+		t.Fatal(string(raw), err)
+	}
+	archive.Destination = "archive/new.md"
+	archive.ExpectedHash = digest([]byte(other))
+	var conflict *HashConflict
+	if _, err := s.ArchiveNote(ctx, root, archive); !errors.As(err, &conflict) || conflict.ContentHash != result.ContentHash {
+		t.Fatal(err)
+	}
+	archive.ExpectedHash = result.ContentHash
+	moved, err := s.ArchiveNote(ctx, root, archive)
+	if err != nil || moved.Path != archive.Destination || moved.SourcePath != archive.Path {
+		t.Fatal(moved, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(archive.Path))); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(moved.Path))); err != nil || string(raw) != content {
+		t.Fatal(string(raw), err)
+	}
+}
+
+func TestConcurrentCreatePublishesOneCompleteNote(t *testing.T) {
+	s, root := fixture(t)
+	type outcome struct {
+		content string
+		result  EditResult
+		err     error
+	}
+	start, done := make(chan struct{}), make(chan outcome, 2)
+	for _, content := range []string{"# First", "# Second"} {
+		go func() {
+			<-start
+			got, err := s.CreateNote(t.Context(), root, CreateRequest{Path: "inbox/draft.md", Content: &content})
+			done <- outcome{content, got, err}
+		}()
+	}
+	close(start)
+	first, second := <-done, <-done
+	if first.err != nil {
+		first, second = second, first
+	}
+	if first.err != nil || !first.result.Updated || !errors.Is(second.err, ErrNoteExists) {
+		t.Fatal(first, second)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "inbox", "draft.md"))
+	if err != nil || string(raw) != first.content {
+		t.Fatal(string(raw), err)
+	}
+}
+
+func TestPatchRejectsAmbiguousTextAndPreservesLineEndings(t *testing.T) {
+	s, root := fixture(t)
+	original := "# Note\r\nbanana\r\nunique\r\n"
+	write(t, root, "note.md", original)
+	syncNow(t, s, root)
+	newText := "changed"
+	for _, old := range []string{"ana", "missing"} {
+		edit := EditRequest{Path: "note.md", ExpectedHash: digest([]byte(original)), OldText: &old, NewText: &newText}
+		if _, err := s.EditNote(t.Context(), root, edit); !errors.Is(err, ErrInvalidEdit) {
+			t.Fatal(err)
+		}
+	}
+	old := "unique"
+	edit := EditRequest{Path: "note.md", ExpectedHash: digest([]byte(original)), OldText: &old, NewText: &newText}
+	result, err := s.EditNote(t.Context(), root, edit)
+	if err != nil || !result.Updated {
+		t.Fatal(result, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "note.md")); err != nil || string(raw) != "# Note\r\nbanana\r\nchanged\r\n" {
+		t.Fatal(string(raw), err)
+	}
+	var conflict *HashConflict
+	if _, err := s.EditNote(t.Context(), root, edit); !errors.As(err, &conflict) || conflict.ContentHash != result.ContentHash {
+		t.Fatal(err)
+	}
+}
 
 func TestEditSerializesAcrossStoresSharingCache(t *testing.T) {
 	root, cache := t.TempDir(), filepath.Join(t.TempDir(), "notes.sqlite")

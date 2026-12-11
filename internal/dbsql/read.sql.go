@@ -84,6 +84,77 @@ func (q *Queries) BatchEdgeSnippets(ctx context.Context, arg BatchEdgeSnippetsPa
 	return items, nil
 }
 
+const DiagnosticLinks = `-- name: DiagnosticLinks :many
+WITH replaced(path) AS (
+    SELECT DISTINCT target FROM links
+    WHERE relation = 'supersedes' AND status = 'resolved' AND source <> '' AND target <> ''
+      AND (source <> target OR is_hierarchy = 1)
+),
+findings AS (
+    SELECT l.origin, l.ordinal, l.source, l.raw_source, l.raw, l.target, l.relation,
+           l.status, l.fragment, l.fragment_status,
+           CAST(l.status = 'resolved' AND l.relation <> 'supersedes' AND l.source <> ''
+                AND replacement.path IS NOT NULL AND source_replaced.path IS NULL AS INTEGER) AS stale
+    FROM links l
+    LEFT JOIN replaced replacement ON replacement.path = l.target
+    LEFT JOIN replaced source_replaced ON source_replaced.path = l.source
+)
+SELECT origin, ordinal, source, raw_source, raw, target, relation, status, fragment, fragment_status, stale
+FROM findings
+WHERE status IN ('missing', 'ambiguous', 'outside', 'invalid')
+   OR fragment_status IN ('missing', 'ambiguous') OR stale = 1
+ORDER BY origin, ordinal
+`
+
+type DiagnosticLinksRow struct {
+	Origin         string
+	Ordinal        int64
+	Source         string
+	RawSource      string
+	Raw            string
+	Target         string
+	Relation       string
+	Status         string
+	Fragment       string
+	FragmentStatus string
+	Stale          int64
+}
+
+func (q *Queries) DiagnosticLinks(ctx context.Context) ([]DiagnosticLinksRow, error) {
+	rows, err := q.db.QueryContext(ctx, DiagnosticLinks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DiagnosticLinksRow
+	for rows.Next() {
+		var i DiagnosticLinksRow
+		if err := rows.Scan(
+			&i.Origin,
+			&i.Ordinal,
+			&i.Source,
+			&i.RawSource,
+			&i.Raw,
+			&i.Target,
+			&i.Relation,
+			&i.Status,
+			&i.Fragment,
+			&i.FragmentStatus,
+			&i.Stale,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const PathsWithTags = `-- name: PathsWithTags :many
 WITH requested(tags) AS (SELECT CAST(?1 AS TEXT))
 SELECT n.path FROM notes n CROSS JOIN requested

@@ -66,3 +66,52 @@ func TestEditChecksLiveHashAndReturnsDifference(t *testing.T) {
 		t.Fatal(read.Body, err)
 	}
 }
+
+func TestNoteLifecycleAndReportHTTP(t *testing.T) {
+	h := testLibrary(t, map[string]string{"index.md": "[[Missing]]"}, "", false)
+	handler := h.handler("4317", "")
+	call := func(method, endpoint string, args, result any, want int) {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(method, "http://127.0.0.1:4317"+endpoint, strings.NewReader(string(raw)))
+		r.Header.Set("X-Leaf-Request", "1")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Fatalf("%s: %s (%d), want %d", endpoint, rec.Body, rec.Code, want)
+		}
+		if result != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), result); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	content := "# Draft\n待归档"
+	var created index.EditResult
+	req := index.CreateRequest{Path: "inbox/draft.md", Content: &content}
+	call(http.MethodPost, "/api/note/create", req, &created, http.StatusCreated)
+	call(http.MethodPost, "/api/note/create", req, nil, http.StatusConflict)
+	waitForIndex(t, h.current)
+	var packed index.PackedContext
+	call(http.MethodPost, "/api/context", index.ContextRequest{Query: index.QueryRequest{Mode: "keyword", Q: "待归档"}, MaxChars: 120}, &packed, http.StatusOK)
+	if !strings.Contains(packed.Context, req.Path) {
+		t.Fatal(packed)
+	}
+	var archived index.ArchiveResult
+	call(http.MethodPost, "/api/note/archive", index.ArchiveRequest{Path: req.Path, Destination: "archived/draft.md", ExpectedHash: created.ContentHash}, &archived, http.StatusOK)
+	waitForIndex(t, h.current)
+	call(http.MethodGet, "/api/note?path=inbox/draft.md", nil, nil, http.StatusNotFound)
+	var note index.Note
+	call(http.MethodGet, "/api/note?path="+archived.Path, nil, &note, http.StatusOK)
+	if note.Content != content {
+		t.Fatal(note)
+	}
+	var diagnosis index.Diagnosis
+	call(http.MethodGet, "/api/diagnose?limit=1", nil, &diagnosis, http.StatusOK)
+	if diagnosis.LinkIssues.Total != 1 || diagnosis.LinkIssues.Items[0].Raw != "Missing" {
+		t.Fatal(diagnosis)
+	}
+}
