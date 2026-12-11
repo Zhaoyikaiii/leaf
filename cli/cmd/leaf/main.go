@@ -381,6 +381,18 @@ func (o *options) queryCommand() *cobra.Command {
 func (o *options) taskCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "task", Short: "Manage task context, evidence, handoffs, and approvals"}
 	cmd.AddCommand(o.listCommand(true), o.evidenceCommand(), o.handoffCommand(), o.requestApprovalCommand(), o.approveCommand())
+	var target string
+	notify := o.indexed("notify-handoff <HANDOFF>", "Deliver a saved Leaf handoff from the current Orca agent shell", cobra.ExactArgs(1),
+		func(ctx context.Context, v vault, args []string) (any, error) {
+			note, err := workflow.ReadNoteContent(ctx, v.root, v.st, args[0], "")
+			if err != nil {
+				return nil, err
+			}
+			return mcpserver.NotifyOrcaHandoff(ctx, v.root, target, note.Note)
+		})
+	notify.Flags().StringVar(&target, "to", "", "Recipient address from list_handoff_targets")
+	required(notify, "to")
+	cmd.AddCommand(notify)
 	cmd.AddCommand(o.indexed("context <IDENTIFIER>", "Read the scope, rules, and related work for a task, sprint, or kanban", cobra.ExactArgs(1),
 		func(ctx context.Context, v vault, args []string) (any, error) {
 			return workflow.BuildTaskContext(ctx, v.st, args[0])
@@ -501,7 +513,7 @@ func (o *options) kanbanCommand() *cobra.Command {
 
 func (o *options) mcpCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "mcp", Short: "Connect MCP clients to this vault"}
-	var bound bool
+	var bound, orcaHandoffs bool
 	serve := &cobra.Command{
 		Use: "serve", Short: "Serve MCP over standard input and output", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -518,10 +530,11 @@ func (o *options) mcpCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return mcpserver.ServeStdio(cmd.Context(), root)
+			return mcpserver.ServeStdio(cmd.Context(), root, orcaHandoffs)
 		},
 	}
 	serve.Flags().BoolVar(&bound, "bound-vault", false, "Use the vault saved by leaf mcp bind")
+	serve.Flags().BoolVar(&orcaHandoffs, "orca-handoffs", false, "Let create_handoff notify a named, open Orca agent")
 	cmd.AddCommand(serve, &cobra.Command{
 		Use: "bind", Short: "Save this vault for MCP clients launched from other directories", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

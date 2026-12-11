@@ -102,10 +102,10 @@ The Leaf plugin supports Orca 1.4.276 and later. It lets agents in different cod
    leaf --vault-root . mcp bind
    ```
 
-2. With Orca running, install the plugin from its public release and review the local command Orca displays. For a local source checkout, use `orca plugin install ./cli/plugins/orca --json` instead. [Leaf for Orca](https://github.com/Zhaoyikaiii/leaf-orca-plugin)
+2. With Orca running, install the plugin bundled with this CLI and review the local command Orca displays. Its `create_handoff` tool accepts an optional `orca_target` from `list_handoff_targets` to notify an open agent. [Leaf for Orca](cli/plugins/orca/README.md)
 
    ```sh
-   orca plugin install Zhaoyikaiii/leaf-orca-plugin@v0.1.0 --json
+   orca plugin install ./cli/plugins/orca --json
    ```
 
 3. Under **Settings → MCP servers**, find the plugin's `leaf` server and select the workspaces that may access it. Open a new agent session and ask it to call `vault_config`. Check that `vault_root` is the vault you bound, then call `task_context` with an existing task ID. Agents with access can write evidence, handoffs, and approval requests to that vault.

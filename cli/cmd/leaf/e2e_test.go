@@ -49,6 +49,7 @@ func TestLeafEndToEnd(t *testing.T) {
 		testMCP(t, binary)
 	})
 	t.Run("MCPBinding", func(t *testing.T) { testMCPBinding(t, binary) })
+	t.Run("OrcaHandoff", func(t *testing.T) { testOrcaHandoff(t, binary) })
 	t.Run("ConcurrentCLI", func(t *testing.T) { testConcurrentCLI(t, binary) })
 	t.Run("ReadyAndAutoApprove", func(t *testing.T) { testReadyAndAutoApprove(t, binary) })
 	t.Run("SyncPullWithHook", func(t *testing.T) { testSyncPullWithHook(t, binary) })
@@ -526,7 +527,7 @@ func testMCP(t *testing.T, binary string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "--vault-root", root, "mcp", "serve")
-	checkMCPVault(t, ctx, root, cmd)
+	checkMCPVault(t, ctx, root, cmd, false)
 }
 
 func testMCPBinding(t *testing.T, binary string) {
@@ -603,7 +604,7 @@ func testMCPBinding(t *testing.T, binary string) {
 	t.Setenv("PATH", filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	server := exec.CommandContext(ctx, servers[0].Command, servers[0].Args...)
 	server.Dir = workspace
-	checkMCPVault(t, ctx, vault, server)
+	checkMCPVault(t, ctx, vault, server, true)
 
 	if err := os.Rename(vault, filepath.Join(t.TempDir(), "moved")); err != nil {
 		t.Fatal(err)
@@ -614,7 +615,7 @@ func testMCPBinding(t *testing.T, binary string) {
 	}
 }
 
-func checkMCPVault(t *testing.T, ctx context.Context, root string, cmd *exec.Cmd) {
+func connectMCP(t *testing.T, ctx context.Context, cmd *exec.Cmd) *mcp.ClientSession {
 	t.Helper()
 	cmd.Stderr = os.Stderr
 	client := mcp.NewClient(&mcp.Implementation{Name: "leaf-e2e", Version: "1"}, nil)
@@ -622,6 +623,12 @@ func checkMCPVault(t *testing.T, ctx context.Context, root string, cmd *exec.Cmd
 	if err != nil {
 		t.Fatalf("connect to leaf: %v", err)
 	}
+	return session
+}
+
+func checkMCPVault(t *testing.T, ctx context.Context, root string, cmd *exec.Cmd, orcaPlugin bool) {
+	t.Helper()
+	session := connectMCP(t, ctx, cmd)
 	defer func() {
 		if err := session.Close(); err != nil {
 			t.Errorf("close stdio session: %v", err)
@@ -638,6 +645,10 @@ func checkMCPVault(t *testing.T, ctx context.Context, root string, cmd *exec.Cmd
 	slices.Sort(names)
 	want := []string{"create_handoff", "get_note", "kanban_apply", "kanban_sync", "query_graph", "query_sql", "record_evidence",
 		"request_approval", "search_notes", "task_context", "vault_config", "vault_sync"}
+	if orcaPlugin {
+		want = append(want, "list_handoff_targets")
+		slices.Sort(want)
+	}
 	if !slices.Equal(names, want) {
 		t.Fatalf("ListTools = %v, want %v", names, want)
 	}

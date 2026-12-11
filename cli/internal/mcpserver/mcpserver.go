@@ -70,12 +70,15 @@ func (s *Server) Close() error {
 }
 
 // ServeStdio serves a single MCP session until EOF or context cancellation.
-func ServeStdio(ctx context.Context, vaultRoot string) (err error) {
+func ServeStdio(ctx context.Context, vaultRoot string, orcaHandoffs bool) (err error) {
 	s, err := Open(ctx, vaultRoot)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, s.Close()) }()
+	if orcaHandoffs {
+		s.registerOrcaHandoff()
+	}
 	return s.MCP().Run(ctx, &mcp.StdioTransport{})
 }
 
@@ -174,35 +177,47 @@ func addTool[In, Out any](s *Server, name, description string, readOnly bool, ru
 			out, err := run(ctx, in)
 			return nil, out, err
 		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		ctx, unlock, err := vaultlock.Acquire(ctx, s.vaultRoot)
-		if err != nil {
-			return nil, zero, err
-		}
-		defer unlock()
-		// Explicit sync/apply need their pre-edit index. Other mutations
-		// resolve task IDs and render boards from the current file set.
-		if err := s.reloadConfig(ctx); err != nil {
-			return nil, zero, err
-		}
-		if name != "vault_sync" && (name != "kanban_apply" || s.snapshot == nil) {
-			if err := s.refreshLocked(ctx, name == "request_approval"); err != nil {
-				return nil, zero, err
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, zero, err
-		}
-		ctx, publish := s.trackIndex(ctx, &s.snapshot)
-		out, err := run(ctx, in)
-		if err == nil {
-			publish()
-		} else if errors.Is(err, store.ErrIndexCommitted) {
-			s.snapshot = nil // retry unfinished embeddings even when file stats match
-		}
+		out, err := withMutation(ctx, s, name, func(ctx context.Context) (Out, error) {
+			return run(ctx, in)
+		})
 		return nil, out, err
 	})
+}
+
+func withMutation[Out any](ctx context.Context, s *Server, name string, run func(context.Context) (Out, error)) (Out, error) {
+	var zero Out
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, unlock, err := vaultlock.Acquire(ctx, s.vaultRoot)
+	if err != nil {
+		return zero, err
+	}
+	defer unlock()
+	// Explicit sync/apply need their pre-edit index. Other mutations
+	// resolve task IDs and render boards from the current file set.
+	if err := s.reloadConfig(ctx); err != nil {
+		return zero, err
+	}
+	if name != "vault_sync" && (name != "kanban_apply" || s.snapshot == nil) {
+		if err := s.refreshLocked(ctx, name == "request_approval"); err != nil {
+			return zero, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	ctx, publish := s.trackIndex(ctx, &s.snapshot)
+	out, err := run(ctx)
+	if err == nil {
+		publish()
+	} else if errors.Is(err, store.ErrIndexCommitted) {
+		s.snapshot = nil // retry unfinished embeddings even when file stats match
+	}
+	return out, err
+}
+
+func (s *Server) writeHandoff(ctx context.Context, in handoffInput) (workflow.MutationResult, error) {
+	return workflow.CreateHandoff(ctx, s.vaultRoot, s.cfg, s.st, workflow.CreateHandoffInput(in))
 }
 
 func (s *Server) registerTools() {
@@ -260,10 +275,7 @@ func (s *Server) registerTools() {
 		func(ctx context.Context, in evidenceInput) (workflow.MutationResult, error) {
 			return workflow.RecordEvidence(ctx, s.vaultRoot, s.cfg, s.st, workflow.RecordEvidenceInput(in))
 		})
-	addTool(s, "create_handoff", "Write a task handoff with completed work, blockers, next steps, suggested files, and evidence.", false,
-		func(ctx context.Context, in handoffInput) (workflow.MutationResult, error) {
-			return workflow.CreateHandoff(ctx, s.vaultRoot, s.cfg, s.st, workflow.CreateHandoffInput(in))
-		})
+	addTool(s, "create_handoff", "Write a task handoff with completed work, blockers, next steps, suggested files, and evidence.", false, s.writeHandoff)
 	addTool(s, "request_approval", "Submit a task with existing evidence for review. If the vault's auto-approve policy matches, record the approval, advance the task, and return auto_approved.", false,
 		func(ctx context.Context, in approvalInput) (workflow.MutationResult, error) {
 			return workflow.RequestApproval(ctx, s.vaultRoot, s.cfg, s.st, workflow.RequestApprovalInput(in))
