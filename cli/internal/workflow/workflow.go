@@ -79,6 +79,7 @@ type RequestApprovalInput struct {
 type ApprovalDecisionInput struct {
 	TaskOrApprovalID string `json:"task_or_approval_id"`
 	Decision         string `json:"decision"`
+	ReviewRevision   string `json:"review_revision,omitempty"`
 	Reviewer         string `json:"reviewer"`
 	Comment          string `json:"comment"`
 	UpdateTaskStatus bool   `json:"update_task_status"`
@@ -909,6 +910,18 @@ func SetApprovalDecision(ctx context.Context, vaultRoot string, cfg model.VaultC
 		return MutationResult{}, err
 	}
 	defer unlock()
+	if in.ReviewRevision != "" {
+		if _, err := st.SyncVault(store.DeferEmbeddings(ctx), vaultRoot, cfg, false); err != nil {
+			return MutationResult{}, err
+		}
+		review, err := readApprovalReview(ctx, vaultRoot, cfg, st, in.TaskOrApprovalID)
+		if err != nil {
+			return MutationResult{}, err
+		}
+		if review.Decision != model.ApprovalPending || review.Revision != in.ReviewRevision {
+			return MutationResult{}, errors.New("approval review changed; refresh before approving")
+		}
+	}
 	g, err := st.GraphNeighbors(ctx, in.TaskOrApprovalID, 1)
 	if err != nil {
 		return MutationResult{}, err

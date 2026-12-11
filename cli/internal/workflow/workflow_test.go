@@ -810,6 +810,56 @@ func TestApprovalReviewHistory(t *testing.T) {
 	}
 }
 
+func TestApprovalPanelReviewsCurrentEvidenceBeforeUnlockingReadyTask(t *testing.T) {
+	v := newVault(t, true, true)
+	ctx := t.Context()
+	review := func() workflow.ApprovalQueue {
+		t.Helper()
+		queue, err := workflow.ReviewApprovals(ctx, v.root, v.cfg, v.st, "APR-DEMO-01")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return queue
+	}
+	before := review()
+	if len(before.Pending) != 1 || len(before.Ready) != 0 || len(before.Review.Evidence) != 1 {
+		t.Fatalf("initial queue: %+v", before)
+	}
+	decision := workflow.ApprovalDecisionInput{TaskOrApprovalID: before.Review.Path, Decision: "approved",
+		ReviewRevision: before.Review.Revision, UpdateTaskStatus: true}
+	// A second reviewer adds evidence to the task after the approval form was opened.
+	_, err := workflow.RecordEvidence(ctx, v.root, v.cfg, v.st, workflow.RecordEvidenceInput{
+		TaskID: "DEMO-01", ID: "EV-INDEPENDENT", Title: "Independent review", Producer: "Codex B",
+		Summary: "Confirmed graph relationships", Result: "passed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflow.SetApprovalDecision(ctx, v.root, v.cfg, v.st, decision); err == nil {
+		t.Fatal("stale review approved the task")
+	}
+	current := review()
+	if len(current.Review.Evidence) != 2 || current.Review.Decision != model.ApprovalPending || len(current.Ready) != 0 {
+		t.Fatalf("refreshed queue: %+v", current)
+	}
+	e := current.Review.Evidence[0]
+	if e.ID != "EV-INDEPENDENT" || e.Producer != "Codex B" || !strings.Contains(e.Body, e.Summary) || strings.HasPrefix(e.Body, "---") {
+		t.Fatalf("newest evidence: %+v", e)
+	}
+	decision.ReviewRevision = current.Review.Revision
+	if _, err := workflow.SetApprovalDecision(ctx, v.root, v.cfg, v.st, decision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflow.SetApprovalDecision(ctx, v.root, v.cfg, v.st, decision); err == nil {
+		t.Fatal("duplicate submission was accepted")
+	}
+	after := review()
+	if len(after.Pending) != 0 || len(after.Ready) != 1 || after.Ready[0].ID != "DEMO-02" ||
+		after.Review.Decision != model.ApprovalApproved || strings.Count(after.Review.Body, "## Approval decision") != 1 {
+		t.Fatalf("after approval: %+v", after)
+	}
+}
+
 func TestAutoApprovalPolicy(t *testing.T) {
 	const legacyPass = "- 结果：PaSSeD\n"
 	for _, tc := range []struct {

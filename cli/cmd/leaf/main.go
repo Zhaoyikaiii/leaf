@@ -39,8 +39,9 @@ func main() {
 }
 
 type options struct {
-	vaultRoot string
-	json      bool
+	vaultRoot  string
+	boundVault bool
+	json       bool
 }
 
 func newRootCommand() *cobra.Command {
@@ -50,8 +51,20 @@ func newRootCommand() *cobra.Command {
 		Short:         "Manage a Markdown vault, its index, and task workflows",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if !opts.boundVault {
+				return nil
+			}
+			if cmd.Flags().Changed("vault-root") {
+				return errors.New("--vault-root and --bound-vault cannot be used together")
+			}
+			var err error
+			opts.vaultRoot, err = readMCPVaultBinding()
+			return err
+		},
 	}
 	root.PersistentFlags().StringVar(&opts.vaultRoot, "vault-root", "", "Vault directory (discovered from the working directory by default)")
+	root.PersistentFlags().BoolVar(&opts.boundVault, "bound-vault", false, "Use the vault saved by leaf mcp bind")
 	root.PersistentFlags().BoolVar(&opts.json, "json", false, "Print compact JSON")
 	root.AddCommand(opts.initCommand(), opts.syncCommand(), opts.indexCommand(), opts.listCommand(false),
 		opts.readCommand(), opts.graphCommand(), opts.queryCommand(), opts.taskCommand(), opts.kanbanCommand(), opts.mcpCommand())
@@ -381,6 +394,14 @@ func (o *options) queryCommand() *cobra.Command {
 func (o *options) taskCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "task", Short: "Manage task context, evidence, handoffs, and approvals"}
 	cmd.AddCommand(o.listCommand(true), o.evidenceCommand(), o.handoffCommand(), o.requestApprovalCommand(), o.approveCommand())
+	cmd.AddCommand(o.indexed("review [APPROVAL]", "Read an approval, its task evidence, the pending queue and ready tasks", cobra.MaximumNArgs(1),
+		func(ctx context.Context, v vault, args []string) (any, error) {
+			var identifier string
+			if len(args) > 0 {
+				identifier = args[0]
+			}
+			return workflow.ReviewApprovals(ctx, v.root, v.cfg, v.st, identifier)
+		}))
 	var target string
 	notify := o.indexed("notify-handoff <HANDOFF>", "Deliver a saved Leaf handoff from the current Orca agent shell", cobra.ExactArgs(1),
 		func(ctx context.Context, v vault, args []string) (any, error) {
@@ -487,6 +508,7 @@ func (o *options) approveCommand() *cobra.Command {
 	flags.StringVar(&in.Decision, "decision", "", "Review decision (approved or changes_requested)")
 	flags.StringVar(&in.Reviewer, "reviewer", "", "Reviewer making this decision")
 	flags.StringVar(&in.Comment, "comment", "", "Review comment")
+	flags.StringVar(&in.ReviewRevision, "review-revision", "", "Require the pending approval, task and evidence from this task review revision")
 	flags.BoolVar(&noUpdate, "no-update-task", false, "Keep the task's current status")
 	required(cmd, "decision")
 	return cmd
@@ -513,27 +535,17 @@ func (o *options) kanbanCommand() *cobra.Command {
 
 func (o *options) mcpCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "mcp", Short: "Connect MCP clients to this vault"}
-	var bound, orcaHandoffs bool
+	var orcaHandoffs bool
 	serve := &cobra.Command{
 		Use: "serve", Short: "Serve MCP over standard input and output", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			var root string
-			var err error
-			if bound {
-				if cmd.Flags().Changed("vault-root") {
-					return errors.New("--vault-root and --bound-vault cannot be used together")
-				}
-				root, err = readMCPVaultBinding()
-			} else {
-				root, err = config.ResolveVaultRoot(o.vaultRoot)
-			}
+			root, err := config.ResolveVaultRoot(o.vaultRoot)
 			if err != nil {
 				return err
 			}
 			return mcpserver.ServeStdio(cmd.Context(), root, orcaHandoffs)
 		},
 	}
-	serve.Flags().BoolVar(&bound, "bound-vault", false, "Use the vault saved by leaf mcp bind")
 	serve.Flags().BoolVar(&orcaHandoffs, "orca-handoffs", false, "Let create_handoff notify a named, open Orca agent")
 	cmd.AddCommand(serve, &cobra.Command{
 		Use: "bind", Short: "Save this vault for MCP clients launched from other directories", Args: cobra.NoArgs,

@@ -71,6 +71,12 @@ func splitFrontmatter(raw string) (string, int) {
 	return "", base
 }
 
+// MarkdownBody returns the original Markdown following any YAML frontmatter.
+func MarkdownBody(raw string) string {
+	_, start := splitFrontmatter(raw)
+	return raw[start:]
+}
+
 func readFrontmatter(raw string) (map[string]any, int, error) {
 	header, base := splitFrontmatter(raw)
 	fields := make(map[string]any)

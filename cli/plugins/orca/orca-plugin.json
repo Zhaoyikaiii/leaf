@@ -4,14 +4,19 @@
   "id": "leaf",
   "publisher": "zhaoyikaiii",
   "name": "Leaf",
-  "version": "0.2.1",
-  "description": "Search your Leaf vault, read task context, and pass a saved handoff to another open Orca agent.",
+  "version": "0.3.0",
+  "description": "Review evidence and approve Leaf tasks in Orca, see ready work, and hand tasks to another open agent.",
   "repository": "https://github.com/Zhaoyikaiii/leaf-orca-plugin",
   "homepage": "https://github.com/Zhaoyikaiii/leaf",
   "license": "MIT",
   "engines": { "orca": ">=1.4.276" },
-  "execution": "declarative",
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
   "contributes": {
+    "panels": [
+      { "id": "approvals", "title": "Leaf 审批", "icon": "check", "entry": "src/approvals.tsx", "ui": "components" }
+    ],
     "mcpServers": [
       {
         "name": "leaf",
