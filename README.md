@@ -14,6 +14,8 @@ go build -o bin/leaf.exe .
 
 服务监听 `http://127.0.0.1:4317`。`-root` 可省略，之后用 `POST /api/library` 选择本机绝对路径。`-data` 指定源目录以外的缓存目录，缺省位于用户缓存中。每个源目录有独立数据库。可选的 `-viewer-origin http://127.0.0.1:5173` 允许该本机来源的独立浏览器客户端访问 API。加上 `-auto-vectors` 会在首次索引完成及后续分块发生变化后，使用可用的本地模型后台补齐向量。
 
+Linux 和 macOS 上可用 `SIGTERM` 触发正常关闭。
+
 ## 接入 API
 
 | 方法 | 路径 | 用途 |
@@ -58,7 +60,7 @@ Invoke-RestMethod -Method Post "$api/query" -Headers $headers -ContentType 'appl
 
 Leaf 在准备临时文件前和替换前都读取磁盘并核对哈希。哈希冲突返回 `409` 和当前 `content_hash`。全文替换还返回 `current_content` 和从 `start_line` 开始的 `difference`。同一缓存的 Leaf 进程串行替换或归档，外部编辑器与最后一次磁盘校验之间仍有竞态窗口。
 
-创建请求携带 `path` 和 `content`。归档请求携带源 `path`、`destination` 和 `expected_hash`，返回目标 `path`、原 `source_path` 及 `content_hash`。两者都会校验目标路径和忽略规则，创建缺失的父目录，目标已存在时返回 `409`。安全发布需要文件系统支持硬链接。归档先创建目标再移除源路径，操作中断时可能保留两条路径。成功写入后可通过 SSE 等待索引更新。
+创建请求携带 `path` 和 `content`。归档请求携带源 `path`、`destination` 和 `expected_hash`，返回目标 `path`、原 `source_path` 及 `content_hash`。两者都会校验目标路径和忽略规则，创建缺失的父目录，目标已存在时返回 `409`。创建在文件系统明确拒绝硬链接时改用独占创建，其他程序可能看到尚未写完的文件。归档需要硬链接支持，先创建目标再移除源路径，操作中断时可能保留两条路径。成功写入后可通过 SSE 等待索引更新。
 
 ## MCP 接入
 

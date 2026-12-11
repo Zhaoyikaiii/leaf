@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"leaf.local/app/internal/dbsql"
@@ -75,7 +76,11 @@ func run(args []string) error {
 		}
 		data = filepath.Join(cache, "Leaf", "indexes")
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	exitSignals := []os.Signal{os.Interrupt}
+	if runtime.GOOS != "windows" {
+		exitSignals = append(exitSignals, syscall.SIGTERM)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), exitSignals...)
 	defer cancel()
 	libraries := &libraryHost{ctx: ctx, data: data, modelDir: *modelDir, autoVectors: *autoVectors}
 	defer libraries.close()

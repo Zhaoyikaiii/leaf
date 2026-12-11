@@ -39,8 +39,14 @@ func (s *Store) PackContext(ctx context.Context, root string, req ContextRequest
 
 func packQuery(result QueryResult, budget int) PackedContext {
 	var out strings.Builder
-	remaining, truncated := budget, false
-	add := func(line string) {
+	remaining := budget
+	done := func(truncated bool) PackedContext {
+		return PackedContext{Mode: result.Mode, Context: out.String(), Characters: budget - remaining, Truncated: truncated}
+	}
+	add := func(line string) bool {
+		if remaining == 0 {
+			return false
+		}
 		if out.Len() > 0 {
 			line = "\n" + line
 		}
@@ -48,15 +54,12 @@ func packQuery(result QueryResult, budget int) PackedContext {
 		if size <= remaining {
 			out.WriteString(line)
 			remaining -= size
-			return
+			return true
 		}
-		if remaining > 0 {
-			cut := rangePrefix(line, remaining-1)
-			out.WriteString(cut)
-			out.WriteRune('…')
-			remaining = 0
-		}
-		truncated = true
+		out.WriteString(rangePrefix(line, remaining-1))
+		out.WriteRune('…')
+		remaining = 0
+		return false
 	}
 	noteLabel := func(path, title string) string {
 		if title == "" {
@@ -65,8 +68,8 @@ func packQuery(result QueryResult, budget int) PackedContext {
 		return fmt.Sprintf("%s (%s)", strings.Join(strings.Fields(title), " "), path)
 	}
 
-	if len(result.Items) > 0 {
-		add("## Matches")
+	if len(result.Items) > 0 && !add("## Matches") {
+		return done(true)
 	}
 	seen := make(map[string]bool)
 	for _, item := range result.Items {
@@ -75,7 +78,9 @@ func packQuery(result QueryResult, budget int) PackedContext {
 			if item.Snippet != "" {
 				label += " — " + strings.Join(strings.Fields(item.Snippet), " ")
 			}
-			add(label)
+			if !add(label) {
+				return done(true)
+			}
 			seen[item.Path] = true
 		}
 	}
@@ -90,7 +95,9 @@ func packQuery(result QueryResult, budget int) PackedContext {
 			}
 			ancestorsSeen[key] = true
 			if !hasAncestors {
-				add("## Ancestors")
+				if !add("## Ancestors") {
+					return done(true)
+				}
 				hasAncestors = true
 			}
 			label := ancestor.Path
@@ -98,7 +105,9 @@ func packQuery(result QueryResult, budget int) PackedContext {
 				label = noteLabel(ancestor.Path, ancestor.Title)
 				seen[ancestor.Path] = true
 			}
-			add(fmt.Sprintf("- %s ← %s (depth %d)", item.Path, label, ancestor.Depth))
+			if !add(fmt.Sprintf("- %s ← %s (depth %d)", item.Path, label, ancestor.Depth)) {
+				return done(true)
+			}
 		}
 	}
 
@@ -113,15 +122,19 @@ func packQuery(result QueryResult, budget int) PackedContext {
 				}
 				evidenceSeen[evidence] = true
 				if !hasEvidence {
-					add("## Related evidence")
+					if !add("## Related evidence") {
+						return done(true)
+					}
 					hasEvidence = true
 				}
-				add(fmt.Sprintf("- %s → %s [%s, %s] — %s", evidence.Source, evidence.Target,
-					evidence.Relation, evidence.Origin, strings.Join(strings.Fields(evidence.Snippet), " ")))
+				if !add(fmt.Sprintf("- %s → %s [%s, %s] — %s", evidence.Source, evidence.Target,
+					evidence.Relation, evidence.Origin, strings.Join(strings.Fields(evidence.Snippet), " "))) {
+					return done(true)
+				}
 			}
 		}
 	}
-	return PackedContext{Mode: result.Mode, Context: out.String(), Characters: budget - remaining, Truncated: truncated}
+	return done(false)
 }
 
 func rangePrefix(text string, runes int) string {

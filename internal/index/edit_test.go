@@ -1,10 +1,12 @@
 package index
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -79,6 +81,37 @@ func TestConcurrentCreatePublishesOneCompleteNote(t *testing.T) {
 	}
 	raw, err := os.ReadFile(filepath.Join(root, "inbox", "draft.md"))
 	if err != nil || string(raw) != first.content {
+		t.Fatal(string(raw), err)
+	}
+}
+
+func TestCreateFallbackRequiresAnUnsupportedLink(t *testing.T) {
+	s, root := fixture(t)
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	linkErr := &os.LinkError{Op: "link", Old: "staged.tmp", New: "note.md", Err: syscall.ENOTSUP}
+	const path, content = "note.md", "# 笔记"
+	if err := s.createOnLinkError(t.Context(), dir, path, content, fs.ErrPermission); !errors.Is(err, fs.ErrPermission) {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.createOnLinkError(ctx, dir, path, content, linkErr); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := dir.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := s.createOnLinkError(t.Context(), dir, path, content, linkErr); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.createOnLinkError(t.Context(), dir, path, "overwritten", linkErr); !errors.Is(err, ErrNoteExists) {
+		t.Fatal(err)
+	}
+	if raw, err := dir.ReadFile(path); err != nil || string(raw) != content {
 		t.Fatal(string(raw), err)
 	}
 }

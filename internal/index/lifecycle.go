@@ -68,9 +68,61 @@ func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) 
 		return EditResult{}, err
 	}
 	if err := linkNote(dir, temp, local); err != nil {
-		return EditResult{}, err
+		if err := s.createOnLinkError(ctx, dir, local, *req.Content, err); err != nil {
+			return EditResult{}, err
+		}
 	}
 	return EditResult{Path: req.Path, ContentHash: digest([]byte(*req.Content)), Updated: true}, nil
+}
+
+func (s *Store) createOnLinkError(ctx context.Context, dir *os.Root, local, content string, linkErr error) error {
+	if !errors.Is(linkErr, errors.ErrUnsupported) {
+		return linkErr
+	}
+	// The final path is visible during the fallback write. Keep indexers
+	// using this cache out until the file is complete or cleaned up.
+	lockCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	// Cancellation may interrupt lock acquisition. Keep the lock during I/O.
+	stop := context.AfterFunc(ctx, cancel)
+	tx, err := s.db.BeginTx(lockCtx, nil)
+	stop()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	f, err := dir.OpenFile(local, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, fs.ErrExist) {
+		return ErrNoteExists
+	}
+	if err != nil {
+		return err
+	}
+	created, infoErr := f.Stat()
+	_, err = f.WriteString(content)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		if infoErr != nil {
+			return errors.Join(err, infoErr)
+		}
+		current, statErr := dir.Lstat(local)
+		switch {
+		case errors.Is(statErr, fs.ErrNotExist):
+			return err
+		case statErr != nil:
+			return errors.Join(err, statErr)
+		case os.SameFile(created, current):
+			return errors.Join(err, dir.Remove(local))
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *Store) ArchiveNote(ctx context.Context, root string, req ArchiveRequest) (ArchiveResult, error) {

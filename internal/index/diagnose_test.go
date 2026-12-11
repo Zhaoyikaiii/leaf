@@ -56,6 +56,12 @@ func TestPackQueryDeduplicatesEvidenceAndHonorsBudget(t *testing.T) {
 		strings.Count(got.Context, "同一处原文") != 1 || !strings.Contains(got.Context, "x.md ← y.md") {
 		t.Fatal(got)
 	}
+	if exact := packQuery(query, got.Characters); exact != got {
+		t.Fatalf("exact budget changed the complete result: %+v", exact)
+	}
+	if short := packQuery(query, got.Characters-1); !short.Truncated || short.Characters != got.Characters-1 {
+		t.Fatalf("missing truncation at the budget boundary: %+v", short)
+	}
 	for _, budget := range []int{1, 12, 28} {
 		got := packQuery(query, budget)
 		if !got.Truncated || got.Characters != budget || !utf8.ValidString(got.Context) || utf8.RuneCountInString(got.Context) != budget {
