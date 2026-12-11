@@ -11,18 +11,19 @@ import (
 
 const GraphEdges = `-- name: GraphEdges :many
 SELECT DISTINCT CAST(src.rowid AS INTEGER) AS source_id,
-       CAST(dst.rowid AS INTEGER) AS target_id, l.relation, l.tree_scope, l.is_hierarchy
+       CAST(dst.rowid AS INTEGER) AS target_id, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
 FROM links AS l
 JOIN notes AS src ON src.path = l.source
 JOIN notes AS dst ON dst.path = l.target
 WHERE l.source <> l.target OR l.is_hierarchy = 1
-ORDER BY l.source, l.target, l.relation, l.tree_scope, l.is_hierarchy
+ORDER BY l.source, l.target, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
 `
 
 type GraphEdgesRow struct {
 	SourceID    int64
 	TargetID    int64
 	Relation    string
+	Hierarchy   string
 	TreeScope   string
 	IsHierarchy int64
 }
@@ -40,6 +41,7 @@ func (q *Queries) GraphEdges(ctx context.Context) ([]GraphEdgesRow, error) {
 			&i.SourceID,
 			&i.TargetID,
 			&i.Relation,
+			&i.Hierarchy,
 			&i.TreeScope,
 			&i.IsHierarchy,
 		); err != nil {
@@ -57,15 +59,16 @@ func (q *Queries) GraphEdges(ctx context.Context) ([]GraphEdgesRow, error) {
 }
 
 const GraphEdgesFrom = `-- name: GraphEdgesFrom :many
-SELECT DISTINCT CAST(dst.rowid AS INTEGER) AS target_id, l.relation, l.tree_scope, l.is_hierarchy
+SELECT DISTINCT CAST(dst.rowid AS INTEGER) AS target_id, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
 FROM links AS l JOIN notes AS dst ON dst.path = l.target
 WHERE l.source = ? AND (l.source <> l.target OR l.is_hierarchy = 1)
-ORDER BY l.target, l.relation, l.tree_scope, l.is_hierarchy
+ORDER BY l.target, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
 `
 
 type GraphEdgesFromRow struct {
 	TargetID    int64
 	Relation    string
+	Hierarchy   string
 	TreeScope   string
 	IsHierarchy int64
 }
@@ -82,6 +85,7 @@ func (q *Queries) GraphEdgesFrom(ctx context.Context, source string) ([]GraphEdg
 		if err := rows.Scan(
 			&i.TargetID,
 			&i.Relation,
+			&i.Hierarchy,
 			&i.TreeScope,
 			&i.IsHierarchy,
 		); err != nil {

@@ -33,6 +33,7 @@ type Edge struct {
 	Source      string `json:"source"`
 	Target      string `json:"target"`
 	Relation    string `json:"relation"`
+	Hierarchy   string `json:"hierarchy,omitempty"`
 	TreeScope   string `json:"tree_scope,omitempty"`
 }
 type Graph struct {
@@ -52,6 +53,7 @@ type Link struct {
 	Snippet        string `json:"snippet,omitempty"`
 	Kind           string `json:"kind"`
 	Relation       string `json:"relation"`
+	Hierarchy      string `json:"hierarchy,omitempty"`
 	TreeScope      string `json:"tree_scope,omitempty"`
 	Label          string `json:"label"`
 	Raw            string `json:"raw"`
@@ -62,13 +64,14 @@ type Link struct {
 	TargetLine     int    `json:"targetLine,omitempty"`
 }
 type Note struct {
-	Tags     []string  `json:"tags"`
-	Path     string    `json:"path"`
-	Title    string    `json:"title"`
-	NodeType string    `json:"node_type"`
-	Content  string    `json:"content"`
-	Headings []Heading `json:"headings"`
-	Links    []Link    `json:"links"`
+	Tags        []string  `json:"tags"`
+	Path        string    `json:"path"`
+	Title       string    `json:"title"`
+	NodeType    string    `json:"node_type"`
+	Content     string    `json:"content"`
+	ContentHash string    `json:"content_hash"`
+	Headings    []Heading `json:"headings"`
+	Links       []Link    `json:"links"`
 }
 type Hit struct {
 	Score   float64 `json:"score"`
@@ -145,7 +148,7 @@ func (s *Schema) metadata(name, content string) (Note, int) {
 			if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" {
 				continue
 			}
-			key := strings.TrimSpace(k.Value)
+			key := strings.ToLower(strings.TrimSpace(k.Value))
 			if v.Kind == yaml.ScalarNode {
 				props[key] = v.Value
 			}
@@ -170,7 +173,7 @@ func (s *Schema) metadata(name, content string) (Note, int) {
 					continue
 				}
 				rel, hier := s.ResolveRelation(key)
-				appendProperty(&n, key, rel, hier, item.Value)
+				appendProperty(&n, k.Value, rel, hier, item.Value)
 			}
 		}
 		for i := range n.Links {
@@ -263,7 +266,7 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 	}
 	lineBase := bytes.Count(raw[:base], []byte("\n"))
 	section, heading := 0, ""
-	outline := rules.outlines[""] || rules.outlines[note.NodeType]
+	outlineNames := rules.outlineNames(note.NodeType)
 	itemRefs := make(map[*ast.ListItem]string)
 	ast.Walk(doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
 		if !enter {
@@ -313,10 +316,10 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 			block, item := linkContext(n)
 			link.Snippet = declarationSnippet(block, n, src)
 			link.Label = inlineText(n, src)
-			link.Relation = "links_to"
+			link.Relation = relationLinksTo
 			link.Fragment = linkFragment(link.Raw)
 			result.note.Links = append(result.note.Links, link)
-			if outline && item != nil && itemRefs[item] == "" {
+			if len(outlineNames) > 0 && item != nil && itemRefs[item] == "" {
 				ref := link.Raw
 				if link.Kind == "markdown" {
 					dest, frag, hasFrag := strings.Cut(ref, "#")
@@ -338,10 +341,14 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 				for parent := item.Parent(); parent != nil; parent = parent.Parent() {
 					if ancestor, ok := parent.(*ast.ListItem); ok && itemRefs[ancestor] != "" {
 						target := itemRefs[ancestor]
-						result.note.Links = append(result.note.Links, Link{
-							Origin: name, Kind: "outline", RawSource: ref, Raw: target, Fragment: linkFragment(target), Relation: "parent",
+						outline := Link{
+							Origin: name, Kind: "outline", RawSource: ref, Raw: target, Fragment: linkFragment(target), Relation: relationParent,
 							TreeScope: "moc:" + name, IsHierarchy: true, Label: link.Label, Snippet: link.Snippet,
-						})
+						}
+						for _, hierarchy := range outlineNames {
+							outline.Hierarchy = hierarchy
+							result.note.Links = append(result.note.Links, outline)
+						}
 						break
 					}
 				}

@@ -28,14 +28,14 @@ func (q *Queries) BindVault(ctx context.Context, root string) error {
 }
 
 const BoundVault = `-- name: BoundVault :one
-SELECT root, schema_hash, folder_tree, graph_revision FROM vaults WHERE id = 1
+SELECT root, schema_hash, folder_hierarchies, graph_revision FROM vaults WHERE id = 1
 `
 
 type BoundVaultRow struct {
-	Root          string
-	SchemaHash    string
-	FolderTree    int64
-	GraphRevision int64
+	Root              string
+	SchemaHash        string
+	FolderHierarchies string
+	GraphRevision     int64
 }
 
 func (q *Queries) BoundVault(ctx context.Context) (BoundVaultRow, error) {
@@ -44,7 +44,7 @@ func (q *Queries) BoundVault(ctx context.Context) (BoundVaultRow, error) {
 	err := row.Scan(
 		&i.Root,
 		&i.SchemaHash,
-		&i.FolderTree,
+		&i.FolderHierarchies,
 		&i.GraphRevision,
 	)
 	return i, err
@@ -115,8 +115,8 @@ func (q *Queries) InsertChunk(ctx context.Context, arg InsertChunkParams) error 
 }
 
 const InsertLink = `-- name: InsertLink :exec
-INSERT INTO links(origin,source,ordinal,kind,label,raw,raw_source,fragment,relation,tree_scope,is_hierarchy,snippet)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO links(origin,source,ordinal,kind,label,raw,raw_source,fragment,relation,hierarchy,tree_scope,is_hierarchy,snippet)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 `
 
 type InsertLinkParams struct {
@@ -129,6 +129,7 @@ type InsertLinkParams struct {
 	RawSource   string
 	Fragment    string
 	Relation    string
+	Hierarchy   string
 	TreeScope   string
 	IsHierarchy int64
 	Snippet     string
@@ -145,6 +146,7 @@ func (q *Queries) InsertLink(ctx context.Context, arg InsertLinkParams) error {
 		arg.RawSource,
 		arg.Fragment,
 		arg.Relation,
+		arg.Hierarchy,
 		arg.TreeScope,
 		arg.IsHierarchy,
 		arg.Snippet,
@@ -186,7 +188,7 @@ func (q *Queries) LinkDestinations(ctx context.Context) ([]LinkDestinationsRow, 
 }
 
 const LinksToResolve = `-- name: LinksToResolve :many
-SELECT id, origin, source, ordinal, kind, relation, tree_scope, is_hierarchy, label, raw, raw_source, fragment, snippet, target, status, fragment_status, target_line FROM links WHERE id > ?1 ORDER BY id LIMIT 512
+SELECT id, origin, source, ordinal, kind, relation, hierarchy, tree_scope, is_hierarchy, label, raw, raw_source, fragment, snippet, target, status, fragment_status, target_line FROM links WHERE id > ?1 ORDER BY id LIMIT 512
 `
 
 func (q *Queries) LinksToResolve(ctx context.Context, afterID int64) ([]Link, error) {
@@ -205,6 +207,7 @@ func (q *Queries) LinksToResolve(ctx context.Context, afterID int64) ([]Link, er
 			&i.Ordinal,
 			&i.Kind,
 			&i.Relation,
+			&i.Hierarchy,
 			&i.TreeScope,
 			&i.IsHierarchy,
 			&i.Label,
@@ -231,7 +234,7 @@ func (q *Queries) LinksToResolve(ctx context.Context, afterID int64) ([]Link, er
 }
 
 const NewLinksToResolve = `-- name: NewLinksToResolve :many
-SELECT id, origin, source, ordinal, kind, relation, tree_scope, is_hierarchy, label, raw, raw_source, fragment, snippet, target, status, fragment_status, target_line FROM links WHERE status = '' AND id > ?1 ORDER BY id LIMIT 512
+SELECT id, origin, source, ordinal, kind, relation, hierarchy, tree_scope, is_hierarchy, label, raw, raw_source, fragment, snippet, target, status, fragment_status, target_line FROM links WHERE status = '' AND id > ?1 ORDER BY id LIMIT 512
 `
 
 func (q *Queries) NewLinksToResolve(ctx context.Context, afterID int64) ([]Link, error) {
@@ -250,6 +253,7 @@ func (q *Queries) NewLinksToResolve(ctx context.Context, afterID int64) ([]Link,
 			&i.Ordinal,
 			&i.Kind,
 			&i.Relation,
+			&i.Hierarchy,
 			&i.TreeScope,
 			&i.IsHierarchy,
 			&i.Label,
@@ -404,16 +408,16 @@ func (q *Queries) SameDestination(ctx context.Context, arg SameDestinationParams
 }
 
 const SetSchemaHash = `-- name: SetSchemaHash :exec
-UPDATE vaults SET schema_hash = ?, folder_tree = ? WHERE id = 1
+UPDATE vaults SET schema_hash = ?, folder_hierarchies = ? WHERE id = 1
 `
 
 type SetSchemaHashParams struct {
-	SchemaHash string
-	FolderTree int64
+	SchemaHash        string
+	FolderHierarchies string
 }
 
 func (q *Queries) SetSchemaHash(ctx context.Context, arg SetSchemaHashParams) error {
-	_, err := q.db.ExecContext(ctx, SetSchemaHash, arg.SchemaHash, arg.FolderTree)
+	_, err := q.db.ExecContext(ctx, SetSchemaHash, arg.SchemaHash, arg.FolderHierarchies)
 	return err
 }
 

@@ -1,6 +1,6 @@
 # Leaf
 
-Leaf 是本地 Markdown 索引服务。给它一个目录，它从 Markdown 语法树中提取标题和链接，在 SQLite 保存可重建的索引，对本机客户端提供 JSON API。笔记以仓库相对路径标识，标题取正文第一个一级标题，缺省使用文件名。用户可以沿用自己的目录、文件名和 frontmatter。
+Leaf 是本地 Markdown 索引服务。给它一个目录，它从 Markdown 语法树中提取标题和链接，在 SQLite 保存可重建的索引，对本机客户端提供 HTTP JSON API 和 stdio MCP。笔记以仓库相对路径标识，标题取正文第一个一级标题，缺省使用文件名。用户可以沿用自己的目录、文件名和 frontmatter。
 
 ## 启动
 
@@ -12,7 +12,7 @@ go build -o bin/leaf.exe .
 .\bin\leaf.exe -root 'D:\notes'
 ```
 
-服务监听 `http://127.0.0.1:4317`。`-root` 可省略，之后用 `POST /api/library` 选择本机绝对路径。`-data` 指定源目录以外的缓存目录，缺省位于用户缓存中。每个源目录有独立数据库。可选的 `-viewer-origin http://127.0.0.1:5173` 允许该本机来源的独立浏览器客户端访问 API。
+服务监听 `http://127.0.0.1:4317`。`-root` 可省略，之后用 `POST /api/library` 选择本机绝对路径。`-data` 指定源目录以外的缓存目录，缺省位于用户缓存中。每个源目录有独立数据库。可选的 `-viewer-origin http://127.0.0.1:5173` 允许该本机来源的独立浏览器客户端访问 API。加上 `-auto-vectors` 会在首次索引完成及后续分块发生变化后，使用可用的本地模型后台补齐向量。
 
 ## 接入 API
 
@@ -20,13 +20,15 @@ go build -o bin/leaf.exe .
 | --- | --- | --- |
 | POST | `/api/library` | 传 `{"root":"D:/notes"}` 打开目录并开始索引。成功返回 202 |
 | GET | `/api/status` | 查看当前目录、索引状态、错误、修订号和向量覆盖数。`watchError` 记录文件监听错误 |
+| GET | `/api/events` | SSE 订阅当前笔记库的索引完成与失败事件 |
 | POST | `/api/reindex` | 扫描当前目录的新增、修改和删除。成功返回 202 |
-| GET | `/api/graph` | 返回全部节点（含 `path`、`title`、`node_type`）和去重的有向边（含 `source`、`target`、`relation` 和 `is_hierarchy`，有树作用域时附 `tree_scope`） |
+| GET | `/api/graph` | 返回全部节点和符合筛选条件的有向边。大纲边包含层级规则名 `hierarchy`，有树作用域时附 `tree_scope` |
 | GET | `/api/graph?center=...&hops=2&limit=500` | 沿出链和入链广度优先遍历，返回选中节点之间的边。跳数范围 0–6，节点上限 1–5000，含中心笔记 |
 | GET | `/api/neighbors?path=...&offset=0&limit=50` | 分页返回一跳邻居。方向为 `in`、`out` 或 `both`，`total` 为邻居文件数 |
 | GET | `/api/ancestors?path=...&scope=...` | 沿标记为 `is_hierarchy` 的边向上最多六层，返回 `items` 中的路径、标题、最短深度，由远及近排列。省略作用域时跨树查询 |
 | GET | `/api/parent-cycle?path=...&scope=...` | 返回指定树中一条首尾相同的环路路径 `cycle`，无环时返回空数组。省略路径检查整棵树，省略作用域检查未指定 `tree_scope` 的关系 |
-| GET | `/api/note?path=...` | 取正文、标题位置与逐处链接。可区分路径歧义、目标缺失、标题片段状态和目标行号 |
+| GET | `/api/note?path=...` | 取已索引的正文、`content_hash`、标题位置与逐处链接 |
+| POST | `/api/note` | 按 `expected_hash` 更新现有 Markdown 文件，磁盘内容有变化时返回 409 |
 | POST | `/api/query` | 统一查询。请求体指定召回模式、拓扑范围、过滤条件和关联上下文 |
 | POST | `/api/vectors` | 使用本机模型异步建立缺失的分块向量；可在中断后续建 |
 
@@ -40,22 +42,56 @@ Invoke-RestMethod "$api/status"
 Invoke-RestMethod -Method Post "$api/query" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body '{"q":"索引","mode":"hybrid"}'
 ```
 
+### 索引事件流
+
+打开库后可用 `EventSource` 连接 `GET /api/events`。首次连接和重连收到 `status` 快照。每轮扫描提交 SQLite 并更新内存图后收到 `index`，重试失败时收到 `index_error`。切换库会关闭旧连接，重连后重新读取当前库状态。
+
+事件提供 `root`、本次打开库以来的扫描修订号 `revision`、持久化修订号 `graph_revision`、是否还有扫描排队的 `indexing`，以及本轮已提交的路径列表 `paths`。节点增删、边变化或目录树开关变动时，`topology_changed` 为 true。一次列出最多 1024 个路径。超出上限或检测到另一进程已更新共享缓存时，`paths_incomplete: true` 提示客户端刷新完整视图。重连通过新快照恢复状态。
+
+### 笔记写入
+
+从笔记详情取得 `content_hash`，用作 `POST /api/note` 的 `expected_hash`。请求同时提供库内相对 `path` 和完整的 UTF-8 Markdown `content`。成功返回 `path`、新 `content_hash` 和 `updated`，随后可通过 SSE 等待索引更新。
+
+Leaf 在准备临时文件前和替换前都读取磁盘并核对哈希。发现冲突时，HTTP 返回 `409`，响应带有 `current_content`、最新的 `content_hash` 及 `difference`。`difference` 给出从 `start_line` 开始的提案和磁盘差异行。合并修改后用最新哈希重新提交。同一缓存的 Leaf 进程串行写入。外部编辑器恰好在最后一次校验与替换之间保存时仍有竞态窗口。
+
+## MCP 接入
+
+将以下配置加入支持 stdio 的 MCP 客户端，替换可执行文件和笔记库的路径。`leaf mcp` 也接受 `-data`、`-model` 和 `-auto-vectors`。
+
+```json
+{
+  "mcpServers": {
+    "leaf": {
+      "command": "D:/workspace/leaf/bin/leaf.exe",
+      "args": ["mcp", "-root", "D:/notes"]
+    }
+  }
+}
+```
+
+| 工具 | 用途 |
+| --- | --- |
+| `query_vault` | 参数和 `POST /api/query` 一致 |
+| `read_note` | 按 `path` 读取索引正文与 `content_hash` |
+| `inspect_graph` | 输入 `center`，可选 `hops`、`limit` 和边筛选字段，查看局部图 |
+| `edit_note` | 参数和 `POST /api/note` 一致，哈希冲突返回带最新内容和差异的工具错误 |
+
 ## 索引行为
 
 - 递归读取 UTF-8 Markdown。识别普通 Markdown 链接、引用式链接、Wiki 链接和 Markdown 嵌入。代码示例中的链接不会生成图边。文件名或标题有多个候选时保留歧义状态。反链从实际解析成功的有向链接取得。
-- 文档、链接、分块和向量保存在同一个 SQLite 缓存库中。切换到此格式时先停服、清空旧的派生缓存，下次打开库会从 Markdown 重建，模型向量可通过 `POST /api/vectors` 重新生成。全文检索使用 FTS5 trigram，短于三个字符的查询使用子串匹配。
+- 文档、链接、分块和向量保存在同一个 SQLite 缓存库中。缓存文件名带格式版本，首次打开会为新版格式从 Markdown 建立缓存。模型向量可通过 `POST /api/vectors` 重新生成。全文检索使用 FTS5 trigram，短于三个字符的查询使用子串匹配。
 - Linux 和 macOS 通过 fsnotify 监听目录。Windows 使用单个 `ReadDirectoryChangesW` 句柄递归监听笔记库，让编辑器可以重命名含有子目录的文件夹。各平台都会合并事件，普通编辑按路径核对内容哈希，目录结构变更和事件溢出触发全量核对。`POST /api/reindex` 可随时手动核对整个目录。
 - SQLite 使用 WAL、单写连接及最多四个并发读连接。每个连接的页缓存目标约为 4 MiB。进程启动时从 SQLite 装入节点元数据和双向邻接表，后续在索引事务提交时发布图更新。大库可用带 `center` 的图接口限制返回范围。
 - 如需保留已生成的向量，可在服务正常关闭、WAL 写回后复制对应的 `.sqlite` 文件。运行中备份请使用 SQLite 的在线备份接口。
-- 向量模型通过 `-model`、`LEAF_MODEL_DIR` 或本机默认模型目录指定；已验证 BAAI/bge-small-zh-v1.5 的 ONNX 导出。仅在显式请求后生成向量。精确检索时间随已生成的分块数增长。
+- 向量模型通过 `-model`、`LEAF_MODEL_DIR` 或本机默认模型目录指定。已验证 BAAI/bge-small-zh-v1.5 的 ONNX 导出。默认使用 `POST /api/vectors` 手动生成向量，也可用 `-auto-vectors` 自动补齐。精确检索时间随已生成的分块数增长。
 
 ## 笔记库规则
 
-在笔记库根目录放置可选的 `schema.yaml`。节点类型取第一条命中的规则，同一条规则中的条件须全部满足，未命中时为 `note`。文件名正则匹配含扩展名的文件名。路径使用相对于库根的正斜杠，标签取自顶层 `tags` 标量或列表。
+在笔记库根目录放置可选的 `schema.yaml`。节点类型取第一条命中的规则，同一条规则中的条件须全部满足，未命中时为 `note`。文件名正则匹配含扩展名的文件名。路径使用相对于库根的正斜杠，标签取自顶层 `tags` 标量或列表。Frontmatter 键名忽略大小写，属性值和标签保留原始大小写。
 
 ```yaml
 ignore:
-  paths: ["templates/**", "**/.git/**"]
+  paths: ["templates/**"]
 node_types:
   - type: daily
     match: {filename_regex: '^\d{4}-\d{2}-\d{2}\.md$'}
@@ -80,9 +116,36 @@ hierarchies:
     enabled: true
 ```
 
-省略的配置段沿用内置设置。关系规则按键覆盖内置别名，其余显式列表替换对应列表。`hierarchies: []` 可关闭大纲提取和目录范围查询。属性值中的完整 Wiki 链接（如 `up: "[[Roadmap]]"`）使用配置的关系。未配置的键以自身的小写名称作为普通关系。可用顶层 `tree_scope` 指定属性边所属的树。[内置设置](internal/index/default.yaml)
+省略的配置段沿用内置设置。`ignore.paths` 追加到内置忽略规则，扫描、监听和实时 grep 都会跳过匹配路径。关系规则按键覆盖内置别名。显式的 `node_types` 和 `hierarchies` 列表各自替换默认列表，`hierarchies: []` 可关闭大纲提取和目录范围查询。属性值中的完整 Wiki 链接（如 `up: "[[Roadmap]]"`）使用配置的关系。未配置的键以自身的小写名称作为普通关系。可用顶层 `tree_scope` 指定属性边所属的树。[内置设置](internal/index/default.yaml)
 
 对于启用大纲的笔记，每个列表项的首个笔记链接代表该项。嵌套项向最近有链接的上级项生成层级边。例如 `MOC.md` 的 `[[Parent]]` 下缩进一个 `[[Child]]`，即声明 `Child → Parent`，作用域为 `moc:MOC.md`。笔记详情按声明文件 `origin` 列出链接。任一端尚未建立时保留原始引用；两端都能解析后，边进入图。修改或删除 MOC 会清理相应声明。修改规则会重算类型、标签和边，字节未变的文件继续使用原分块和向量。
+
+### 图筛选
+
+每条 `hierarchies` 规则需要唯一的 `name`，`source` 可取 `indented_list` 或 `filesystem_path`。`indented_list` 生成的边以 `hierarchy` 标出规则名。一个大纲命中多条规则时，可以按各自的规则名选择。同一个规则生成的多棵 MOC 树可通过 `tree_scope` 区分，例如 `moc:导航.md`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `include_relations` / `exclude_relations` | 按归一化后的关系名称选择，例如 `parent`、`depends_on` 或 `links_to` |
+| `include_hierarchies` / `exclude_hierarchies` | 按 `hierarchies[].name` 选择，例如 `moc_outline` 或自定义规则名 |
+| `is_hierarchy` | 传 `true` 只使用层级边，传 `false` 只使用普通边。层级属性边也有此标记 |
+
+同一包含列表中的名称满足任一即可，不同字段的条件同时成立，排除优先。省略字段或传空列表时沿用全部候选。HTTP 图、邻居、祖先和环路接口用重复的查询参数表示列表，例如 `GET /api/graph?center=Roadmap.md&include_relations=parent&exclude_hierarchies=moc_outline`。有中心节点时，遍历和输出都使用筛选条件。全库图保留节点目录，并按条件筛边。
+
+`POST /api/query` 和 MCP `query_vault` 把同名字段放入 `scope`，MCP `inspect_graph` 放在参数顶层。以下查询沿 `moc_outline` 规则找后代。
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["Roadmap.md"],
+    "direction": "descendants",
+    "include_hierarchies": ["moc_outline"]
+  }
+}
+```
+
+目录层级以已启用的 `filesystem_path` 规则名作为 `scope.tree_scope`，配合目录锚点和 `direction: "descendants"`，例如 `tree_scope: "folder_tree"` 与 `anchors: ["projects"]`。用 `scope.folder` 可以给逻辑遍历叠加目录裁剪。
 
 ## 统一查询
 
@@ -100,7 +163,7 @@ hierarchies:
   "include_types": ["project"],
   "tags": ["work/backend"],
   "limit": 10,
-  "enrich": {"ancestors": true, "related": 2}
+  "enrich": {"ancestors": true, "related": 2, "relations": ["depends_on", "parent"]}
 }
 ```
 
@@ -109,14 +172,14 @@ hierarchies:
 | `hybrid`（默认） | 融合全文和语义结果。本地模型或向量不可用时使用全文结果 |
 | `keyword` | 在 SQLite 索引中搜索路径、标题、正文，支持 FTS5 和短词子串匹配 |
 | `semantic` | 在允许的路径内按最佳分块的余弦相似度召回。模型或向量未就绪返回 409 |
-| `grep` | 从磁盘逐行区分大小写匹配最新 UTF-8 Markdown。可传 `regex: true` 使用 Go 正则，每篇返回首个匹配的行号和片段 |
+| `grep` | 从磁盘逐行区分大小写匹配最新 UTF-8 Markdown。可传 `regex: true` 使用 Go 正则，每篇返回首个匹配的行号和片段。已索引笔记使用索引标题，新文件使用文件名去掉扩展名 |
 | `graph_only` | 直接返回满足范围和过滤条件的节点。可省略 `q` |
 
 - 省略 `scope` 时查询全库。`direction` 支持 `self`、`ancestors`、`descendants`、`siblings` 和 `neighbors`。后四种默认只返回可达的其他节点，可用 `include_self: true` 加入锚点。`max_depth` 限制跳数；邻居默认一跳，兄弟通过共同父节点计算为两跳。层级遍历会去重并识别已访问节点。
-- 多个锚点默认取并集，`combine: "intersect"` 取交集。`tree_scope` 选择某棵逻辑树。`folder: "projects"` 可叠加目录裁剪；启用 `filesystem_path` 时，也可指定 `tree_scope: "folder_tree"`，以目录为锚点按 `descendants` 遍历。
+- 多个锚点默认取并集，`combine: "intersect"` 取交集。`tree_scope` 选择一棵树。边筛选字段作用于锚点遍历，也用于补充祖先与关联证据。
 - `include_types` 匹配任一列出的类型，`exclude_types` 排除指定类型。`tags` 要求全部匹配。默认排除 `supersedes` 边的目标，`include_superseded: true` 可纳入这些笔记。限定范围、标签和类型时使用当前已索引路径；不限范围的 `grep` 也能命中尚未建立索引的新文件。
-- 响应为 `{mode, items}`。每项包含路径、标题、得分、锚点距离及命中摘要。文本召回按名次使用 RRF（常数 60），限定范围时按最短距离乘以 `1 + 1/(1+depth)`。`limit` 默认 25，可取 1–100，同分时按路径排序。
-- `enrich.ancestors` 附最多六层逻辑面包屑；`enrich.related` 可取 0、1、2，返回最多 50 个上下文节点。关联项的 `via` 是实际经过的笔记，`evidence` 给出边的方向、声明文件、关系、作用域及原文片段。上下文从命中的笔记向外扩展。
+- 响应为 `{mode, items}`。每项包含路径、标题、得分、锚点距离及命中摘要。`semantic` 的基础分是最佳分块的余弦相似度，`hybrid` 按名次做 RRF 融合（常数 60），`keyword` 取全文检索名次的倒数（从 1 开始），`grep` 与 `graph_only` 的基础分为 1。限定拓扑或目录范围时，得分乘以 `1 + 1/(1+depth)`，此时语义得分可能超过 1。`limit` 默认 25，可取 1–100，同分时按路径排序。
+- `enrich.ancestors` 附最多六层逻辑面包屑。`enrich.related` 可取 0、1、2，返回最多 50 个关联节点。每一跳都跳过已被替代的笔记，传 `include_superseded: true` 可纳入。`enrich.relations` 可以在边筛选的基础上进一步限定关联关系。关联项的 `via` 是到达该项的上一跳。每条 `evidence` 包含声明文件、关系、层级规则名、作用域和原文片段，`direction: "out"` 表示从 `via` 指向关联笔记，`"in"` 表示关联笔记指向 `via`。
 
 ## 后端开发
 

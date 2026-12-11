@@ -45,7 +45,7 @@ func TestSubgraphCyclesAndScopedRelations(t *testing.T) {
 			t.Fatalf("lost property relation: %v", g.Edges)
 		}
 	}
-	page, err := s.Neighbors(ctx, "A.md", 0, 20)
+	page, err := s.Neighbors(ctx, "A.md", 0, 20, EdgeFilter{})
 	if err != nil || !slices.Equal(page.Items, []Neighbor{{"B.md", "B", "both"}, {"C.md", "C", "in"}}) {
 		t.Fatal(page, err)
 	}
@@ -71,7 +71,7 @@ func TestGraphPublishesCommittedChangesAndReloads(t *testing.T) {
 	syncNow(t, s, root)
 	assertHub := func(total int) {
 		t.Helper()
-		p, err := s.Neighbors(ctx, "Hub.md", 0, 200)
+		p, err := s.Neighbors(ctx, "Hub.md", 0, 200, EdgeFilter{})
 		if err != nil || p.Total != total || len(p.Items) != total {
 			t.Fatal(p, err)
 		}
@@ -115,12 +115,12 @@ func TestGraphPublishesCommittedChangesAndReloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	syncNow(t, s, root)
-	if _, err := s.Neighbors(ctx, "Hub.md", 0, 10); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := s.Neighbors(ctx, "Hub.md", 0, 10, EdgeFilter{}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
 	write(t, root, "sub/Hub.md", "# Hub")
 	syncNow(t, s, root)
-	p, err := s.Neighbors(ctx, "sub/Hub.md", 0, 10)
+	p, err := s.Neighbors(ctx, "sub/Hub.md", 0, 10, EdgeFilter{})
 	if err != nil || p.Total != 23 {
 		t.Fatal(p, err)
 	}
@@ -146,7 +146,7 @@ func TestSyncGraphAfterAnotherWriter(t *testing.T) {
 	syncNow(t, second, root)
 	// Files already match the database when the first store scans again.
 	syncNow(t, first, root)
-	p, err := first.Neighbors(ctx, "A.md", 0, 10)
+	p, err := first.Neighbors(ctx, "A.md", 0, 10, EdgeFilter{})
 	if err != nil || !slices.Equal(p.Items, []Neighbor{{"B.md", "B", "out"}}) {
 		t.Fatal(p, err)
 	}
@@ -177,7 +177,7 @@ func TestParentCycleScopeAndSelfReference(t *testing.T) {
 		{"A.md", "private", nil},
 		{"", "", nil},
 	} {
-		got, err := s.ParentCycle(ctx, tc.root, tc.scope)
+		got, err := s.ParentCycle(ctx, tc.root, tc.scope, EdgeFilter{})
 		if err != nil || got == nil || !slices.Equal(got, tc.want) {
 			t.Fatalf("%#v: got %v, err %v", tc, got, err)
 		}
@@ -186,16 +186,16 @@ func TestParentCycleScopeAndSelfReference(t *testing.T) {
 	if err != nil || len(sub.Edges) != 0 || len(sub.Nodes) != 1 {
 		t.Fatal(sub, err)
 	}
-	p, err := s.Neighbors(ctx, "Self.md", 0, 10)
+	p, err := s.Neighbors(ctx, "Self.md", 0, 10, EdgeFilter{})
 	if err != nil || p.Total != 0 {
 		t.Fatal(p, err)
 	}
-	if _, err := s.ParentCycle(ctx, "missing.md", "work"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := s.ParentCycle(ctx, "missing.md", "work", EdgeFilter{}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
 	write(t, root, "C.md", "[[B]]")
 	syncNow(t, s, root)
-	if got, err := s.ParentCycle(ctx, "", "work"); err != nil || len(got) != 0 {
+	if got, err := s.ParentCycle(ctx, "", "work", EdgeFilter{}); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
 }

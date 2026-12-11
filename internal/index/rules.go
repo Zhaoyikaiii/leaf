@@ -15,6 +15,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"gopkg.in/yaml.v3"
+	"leaf.local/app/internal/enum"
 )
 
 const schemaFilename = "schema.yaml"
@@ -30,8 +31,8 @@ type Schema struct {
 	Relations   []RelationRule  `yaml:"relations"`
 	Hierarchies []HierarchyRule `yaml:"hierarchies"`
 	aliases     map[string]RelationRule
-	outlines    map[string]bool
-	folderTree  bool
+	outlines    []HierarchyRule
+	folders     []string
 }
 type NodeTypeRule struct {
 	Type  string `yaml:"type"`
@@ -53,7 +54,7 @@ type RelationRule struct {
 }
 type HierarchyRule struct {
 	Name            string
-	Source          string
+	Source          enum.HierarchySource
 	OnlyInNodeTypes []string `yaml:"only_in_node_types"`
 	Enabled         *bool
 }
@@ -74,17 +75,17 @@ func loadSchema(root *os.Root) (*Schema, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", schemaFilename, err)
 	}
-	if len(raw) == 0 {
-		return s, "", nil
-	}
-	return s, digest(raw), nil
+	// Both layers affect persisted metadata, including when the vault has no
+	// schema.yaml. A change to the effective rules must reclassify old notes.
+	return s, digest(bytes.Join([][]byte{defaults, raw}, []byte{0})), nil
 }
 func compileSchema(raw []byte) (*Schema, error) {
-	s := &Schema{aliases: map[string]RelationRule{}, outlines: map[string]bool{}}
+	s := &Schema{aliases: map[string]RelationRule{}}
 	if err := yaml.Unmarshal(defaults, s); err != nil {
 		return nil, err
 	}
 	defaultRelations := s.Relations
+	defaultIgnore := s.Ignore.Paths
 	if len(raw) > 0 {
 		dec := yaml.NewDecoder(bytes.NewReader(raw))
 		dec.KnownFields(true)
@@ -94,6 +95,11 @@ func compileSchema(raw []byte) (*Schema, error) {
 		var extra yaml.Node
 		if err := dec.Decode(&extra); err != io.EOF {
 			return nil, fmt.Errorf("expected one YAML document")
+		}
+		for _, glob := range defaultIgnore {
+			if !slices.Contains(s.Ignore.Paths, glob) {
+				s.Ignore.Paths = append(s.Ignore.Paths, glob)
+			}
 		}
 	}
 	validGlob := func(glob string) bool {
@@ -113,8 +119,11 @@ func compileSchema(raw []byte) (*Schema, error) {
 		if m.Path != "" && !validGlob(m.Path) {
 			return nil, fmt.Errorf("invalid path glob %q", m.Path)
 		}
-		if m.Frontmatter != nil && m.Frontmatter.Key == "" {
-			return nil, fmt.Errorf("empty frontmatter match key")
+		if fm := m.Frontmatter; fm != nil {
+			fm.Key = strings.ToLower(strings.TrimSpace(fm.Key))
+			if fm.Key == "" {
+				return nil, fmt.Errorf("empty frontmatter match key")
+			}
 		}
 		if m.FilenameRegex != "" {
 			var err error
@@ -144,25 +153,40 @@ func compileSchema(raw []byte) (*Schema, error) {
 			s.aliases[k] = r
 		}
 	}
-	for _, h := range s.Hierarchies {
-		if h.Enabled != nil && !*h.Enabled {
-			continue
+	hierarchyNames := make(map[string]bool, len(s.Hierarchies))
+	for i := range s.Hierarchies {
+		h := &s.Hierarchies[i]
+		h.Name = strings.TrimSpace(h.Name)
+		if h.Name == "" || hierarchyNames[h.Name] {
+			return nil, fmt.Errorf("empty or duplicate hierarchy name %q", h.Name)
 		}
+		hierarchyNames[h.Name] = true
+		enabled := h.Enabled == nil || *h.Enabled
 		switch h.Source {
-		case "filesystem_path":
-			s.folderTree = true
-		case "indented_list":
-			if len(h.OnlyInNodeTypes) == 0 {
-				s.outlines[""] = true
+		case enum.FilesystemPath:
+			if enabled {
+				s.folders = append(s.folders, h.Name)
 			}
-			for _, t := range h.OnlyInNodeTypes {
-				s.outlines[t] = true
+		case enum.IndentedList:
+			if enabled {
+				s.outlines = append(s.outlines, *h)
 			}
 		default:
 			return nil, fmt.Errorf("unknown hierarchy source %q", h.Source)
 		}
 	}
+	slices.Sort(s.folders)
 	return s, nil
+}
+
+func (s *Schema) outlineNames(nodeType string) []string {
+	var names []string
+	for _, h := range s.outlines {
+		if len(h.OnlyInNodeTypes) == 0 || slices.Contains(h.OnlyInNodeTypes, nodeType) {
+			names = append(names, h.Name)
+		}
+	}
+	return names
 }
 func (s *Schema) IsIgnored(p string) bool {
 	for cur := p; cur != "." && cur != "/"; cur = path.Dir(cur) {

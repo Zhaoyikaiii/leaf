@@ -33,20 +33,20 @@ func TestPropertyLinksAndScopedAncestors(t *testing.T) {
 		t.Fatal(n.Links)
 	}
 	want := []Ancestor{{"P6.md", "P6", 6}, {"P5.md", "P5", 5}, {"P4.md", "P4", 4}, {"P3.md", "P3", 3}, {"P2.md", "P2", 2}, {"Other.md", "Other", 1}, {"P1.md", "P1", 1}}
-	items, err := store.Ancestors(ctx, "leaf.md", "work")
+	items, err := store.Ancestors(ctx, "leaf.md", "work", EdgeFilter{})
 	if err != nil || !slices.Equal(items, want) {
 		t.Fatal(items, err)
 	}
-	items, err = store.Ancestors(ctx, "leaf.md", "")
+	items, err = store.Ancestors(ctx, "leaf.md", "", EdgeFilter{})
 	want = slices.Insert(want, 5, Ancestor{"Shared.md", "Shared", 2})
 	if err != nil || !slices.Equal(items, want) {
 		t.Fatal(items, err)
 	}
-	empty, err := store.Ancestors(ctx, "leaf.md", "personal")
+	empty, err := store.Ancestors(ctx, "leaf.md", "personal", EdgeFilter{})
 	if err != nil || empty == nil || len(empty) != 0 {
 		t.Fatal(empty, err)
 	}
-	if _, err = store.Ancestors(ctx, "missing.md", ""); !errors.Is(err, sql.ErrNoRows) {
+	if _, err = store.Ancestors(ctx, "missing.md", "", EdgeFilter{}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
 }

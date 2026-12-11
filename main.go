@@ -16,33 +16,57 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"leaf.local/app/internal/dbsql"
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
-	rootArg := flag.String("root", "", "Markdown directory to index; alternatively POST /api/library")
-	dataArg := flag.String("data", "", "Index cache directory (default: per-user cache)")
-	port := flag.Int("port", 4317, "Local browser port")
-	modelDir := flag.String("model", "", "Optional local BGE model directory")
-	viewer := flag.String("viewer-origin", "", "Exact local HTTP origin allowed to access the API from a browser")
-	flag.Parse()
-	trustedOrigin, err := viewerOrigin(*viewer)
-	if err != nil {
+func run(args []string) error {
+	stdio := len(args) > 0 && args[0] == "mcp"
+	command := "leaf"
+	if stdio {
+		args, command = args[1:], "leaf mcp"
+	}
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	rootHelp := "Markdown directory to index; alternatively POST /api/library"
+	if stdio {
+		rootHelp = "Markdown directory to expose via MCP (required)"
+	}
+	rootArg := flags.String("root", "", rootHelp)
+	dataArg := flags.String("data", "", "Index cache directory (default: per-user cache)")
+	modelDir := flags.String("model", "", "Optional local BGE model directory")
+	autoVectors := flags.Bool("auto-vectors", false, "Build missing vectors in the background after indexing")
+	var port int
+	var viewer string
+	if !stdio {
+		flags.IntVar(&port, "port", 4317, "Local browser port")
+		flags.StringVar(&viewer, "viewer-origin", "", "Exact local HTTP origin allowed to access the API from a browser")
+	}
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
-	if *port < 1 || *port > 65535 {
-		return errors.New("port must be between 1 and 65535")
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
-	if err != nil {
-		return err
+	if stdio && *rootArg == "" {
+		return errors.New("leaf mcp requires -root")
 	}
-	defer listener.Close()
+	root := *rootArg
+	if root != "" {
+		var err error
+		root, err = filepath.Abs(root)
+		if err != nil {
+			return err
+		}
+	}
 	data := *dataArg
 	if data == "" {
 		cache, err := os.UserCacheDir()
@@ -53,19 +77,33 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	libraries := &libraryHost{ctx: ctx, data: data, modelDir: *modelDir}
+	libraries := &libraryHost{ctx: ctx, data: data, modelDir: *modelDir, autoVectors: *autoVectors}
 	defer libraries.close()
-	if *rootArg != "" {
-		root, err := filepath.Abs(*rootArg)
-		if err != nil {
+	if stdio {
+		if _, err := libraries.open(root); err != nil {
 			return err
 		}
-		if _, err = libraries.open(root); err != nil {
+		return serveMCP(ctx, libraries.current)
+	}
+	trustedOrigin, err := viewerOrigin(viewer)
+	if err != nil {
+		return err
+	}
+	if port < 1 || port > 65535 {
+		return errors.New("port must be between 1 and 65535")
+	}
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	if root != "" {
+		if _, err := libraries.open(root); err != nil {
 			return err
 		}
 	}
 	server := &http.Server{
-		Handler: libraries.handler(strconv.Itoa(*port), trustedOrigin), ReadHeaderTimeout: 5 * time.Second,
+		Handler: libraries.handler(strconv.Itoa(port), trustedOrigin), ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout: 90 * time.Second,
 	}
 	log.Printf("Leaf  http://%s", listener.Addr())
@@ -125,7 +163,7 @@ func indexLocation(root, directory string) (string, error) {
 		identity = strings.ToLower(identity)
 	}
 	key := sha256.Sum256([]byte(identity))
-	path := filepath.Join(dir, fmt.Sprintf("%x.sqlite", key[:16]))
+	path := filepath.Join(dir, fmt.Sprintf("%x-v%d.sqlite", key[:16], dbsql.CacheVersion))
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}

@@ -3,14 +3,16 @@ package index
 import (
 	"context"
 	"database/sql"
+
+	"leaf.local/app/internal/enum"
 )
 
 // Neighbor is one adjacent file regardless of the number of mentions. Direction
 // is relative to the requested file: out, in, or both.
 type Neighbor struct {
-	Path      string `json:"path"`
-	Title     string `json:"title"`
-	Direction string `json:"direction"`
+	Path      string             `json:"path"`
+	Title     string             `json:"title"`
+	Direction enum.EdgeDirection `json:"direction"`
 }
 
 type Neighbors struct {
@@ -20,7 +22,7 @@ type Neighbors struct {
 	Limit  int        `json:"limit"`
 }
 
-func (s *Store) Neighbors(ctx context.Context, path string, offset, limit int) (Neighbors, error) {
+func (s *Store) Neighbors(ctx context.Context, path string, offset, limit int, filter EdgeFilter) (Neighbors, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -35,7 +37,7 @@ func (s *Store) Neighbors(ctx context.Context, path string, offset, limit int) (
 	if !found {
 		return page, sql.ErrNoRows
 	}
-	for neighbor, direction := range g.adjacent(id) {
+	for neighbor, direction := range g.adjacent(id, filter.matcher()) {
 		if page.Total >= page.Offset && len(page.Items) < page.Limit {
 			node := g.nodes[neighbor]
 			page.Items = append(page.Items, Neighbor{Path: node.Path, Title: node.Title, Direction: direction})

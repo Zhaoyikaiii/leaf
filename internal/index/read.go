@@ -21,7 +21,7 @@ func (s *Store) Note(ctx context.Context, path string) (Note, error) {
 	if err != nil {
 		return Note{}, err
 	}
-	n := Note{Path: row.Path, Title: row.Title, NodeType: row.NodeType, Content: row.Content, Links: []Link{}}
+	n := Note{Path: row.Path, Title: row.Title, NodeType: row.NodeType, Content: row.Content, ContentHash: row.ContentHash, Links: []Link{}}
 	if err := json.Unmarshal([]byte(row.Tags), &n.Tags); err != nil {
 		return Note{}, err
 	}
@@ -33,8 +33,12 @@ func (s *Store) Note(ctx context.Context, path string) (Note, error) {
 		return Note{}, err
 	}
 	for _, l := range links {
-		n.Links = append(n.Links, Link{Origin: l.Origin, Source: l.Source, RawSource: l.RawSource, Snippet: l.Snippet, IsHierarchy: l.IsHierarchy != 0, Kind: l.Kind, Relation: l.Relation, TreeScope: l.TreeScope, Label: l.Label,
-			Raw: l.Raw, Fragment: l.Fragment, Target: l.Target, Status: l.Status, FragmentStatus: l.FragmentStatus, TargetLine: int(l.TargetLine)})
+		n.Links = append(n.Links, Link{
+			Origin: l.Origin, Source: l.Source, RawSource: l.RawSource, Snippet: l.Snippet, Kind: l.Kind,
+			Relation: l.Relation, Hierarchy: l.Hierarchy, IsHierarchy: l.IsHierarchy != 0, TreeScope: l.TreeScope,
+			Label: l.Label, Raw: l.Raw, Fragment: l.Fragment, Target: l.Target,
+			Status: l.Status, FragmentStatus: l.FragmentStatus, TargetLine: int(l.TargetLine),
+		})
 	}
 	return n, tx.Commit()
 }
@@ -110,7 +114,11 @@ type Ancestor struct {
 
 // Ancestors returns each parent at its shortest distance, ordered from farthest
 // to nearest. An empty scope traverses parent links in all trees.
-func (s *Store) Ancestors(ctx context.Context, path, scope string) ([]Ancestor, error) {
+func (s *Store) Ancestors(ctx context.Context, path, scope string, filter EdgeFilter) ([]Ancestor, error) {
+	arg, err := filter.sqlArg()
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -120,7 +128,7 @@ func (s *Store) Ancestors(ctx context.Context, path, scope string) ([]Ancestor, 
 	if _, err := q.RequirePath(ctx, path); err != nil {
 		return nil, err
 	}
-	rows, err := q.ParentAncestors(ctx, dbsql.ParentAncestorsParams{Origin: path, Scope: scope})
+	rows, err := q.ParentAncestors(ctx, dbsql.ParentAncestorsParams{Origin: path, Scope: scope, EdgeFilter: arg})
 	if err != nil {
 		return nil, err
 	}

@@ -3,7 +3,9 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -182,6 +184,8 @@ func TestGrepLiveAndSplitBlocks(t *testing.T) {
 	write(t, root, "a.md", body)
 	write(t, root, "b.md", "live "+needle)
 	write(t, root, "private/c.md", needle)
+	write(t, root, ".git/hidden.md", needle)
+	write(t, root, "nested/.obsidian/hidden.md", needle)
 	for _, regex := range []bool{false, true} {
 		req := QueryRequest{Mode: "grep", Q: needle, Regex: regex}
 		if regex {
@@ -190,6 +194,9 @@ func TestGrepLiveAndSplitBlocks(t *testing.T) {
 		res, err := s.Query(ctx, root, req, nil)
 		if err != nil || len(res.Items) != 2 || res.Items[0].Line != 2 || !strings.Contains(res.Items[0].Snippet, needle) {
 			t.Fatal(res, err)
+		}
+		if res.Items[0].Title != "A" || res.Items[1].Title != "b" {
+			t.Fatalf("indexed and live-only titles: %+v", res.Items)
 		}
 		req.Scope = ScopeSpec{Anchors: []string{"a.md"}}
 		res, err = s.Query(ctx, root, req, nil)
@@ -203,6 +210,84 @@ func TestGrepLiveAndSplitBlocks(t *testing.T) {
 	}
 }
 
+func TestSemanticScores(t *testing.T) {
+	s, root := fixture(t)
+	for _, p := range []string{"a.md", "b.md", "c.md"} {
+		write(t, root, p, "common")
+	}
+	syncNow(t, s, root)
+	vectors := &stubVectors{hits: []Hit{{Path: "b.md", Score: .86}, {Path: "a.md", Score: .21}, {Path: "c.md", Score: -.4}}}
+	req := QueryRequest{Mode: "semantic", Q: "common"}
+	for _, scoped := range []bool{false, true} {
+		factor := 1.0
+		if scoped {
+			req.Scope = ScopeSpec{Folder: "."}
+			factor = 1.5
+		}
+		res, err := s.Query(t.Context(), root, req, vectors)
+		if err != nil || len(res.Items) != len(vectors.hits) {
+			t.Fatal(res, err)
+		}
+		for i, hit := range vectors.hits {
+			if res.Items[i].Path != hit.Path || math.Abs(res.Items[i].Score-hit.Score*factor) > 1e-12 {
+				t.Fatalf("semantic result %d: %+v", i, res.Items[i])
+			}
+		}
+	}
+	req.Mode, req.Scope = "hybrid", ScopeSpec{}
+	res, err := s.Query(t.Context(), root, req, vectors)
+	if err != nil || len(res.Items) != 3 || math.Abs(res.Items[0].Score-(1.0/61+1.0/62)) > 1e-12 {
+		t.Fatalf("hybrid ranking: %+v, %v", res, err)
+	}
+}
+
+func TestRelatedFiltersEachHopAndItsEvidence(t *testing.T) {
+	s, root := fixture(t)
+	write(t, root, "Root.md", "---\nmentions:\n"+strings.Repeat("  - '[[Keep]]'\n", 6)+"depends_on: ['[[Keep]]', '[[Old]]']\n---")
+	write(t, root, "Keep.md", "---\nparent: '[[Root]]'\n---\n[[Other]]")
+	write(t, root, "Other.md", "# Other")
+	write(t, root, "Second.md", "---\nparent: '[[Keep]]'\n---")
+	write(t, root, "New.md", "---\nsupersedes: '[[Old]]'\n---")
+	write(t, root, "Old.md", "---\nparent: '[[Beyond]]'\n---")
+	write(t, root, "Beyond.md", "# Beyond")
+	for i := range 51 {
+		write(t, root, fmt.Sprintf("A%02d.md", i), "[[Root]]")
+	}
+	syncNow(t, s, root)
+	req := QueryRequest{Mode: "graph_only", Scope: ScopeSpec{Anchors: []string{"Root.md"}}}
+	req.Enrich.Related = 2
+	req.Enrich.Relations = []string{"depends_on", "parent"}
+	query := func() map[string]RelatedNote {
+		t.Helper()
+		res, err := s.Query(t.Context(), root, req, nil)
+		if err != nil || len(res.Items) != 1 {
+			t.Fatal(res, err)
+		}
+		notes := make(map[string]RelatedNote)
+		for _, n := range res.Items[0].Related {
+			notes[n.Path] = n
+		}
+		return notes
+	}
+	notes := query()
+	keep, second := notes["Keep.md"], notes["Second.md"]
+	if len(notes) != 2 || keep.Via != "Root.md" || keep.Depth != 1 || second.Via != "Keep.md" || second.Depth != 2 {
+		t.Fatal(notes)
+	}
+	if len(keep.Evidence) != 2 || keep.Evidence[0].Relation != "depends_on" || keep.Evidence[0].Direction != "out" ||
+		keep.Evidence[1].Relation != "parent" || keep.Evidence[1].Direction != "in" {
+		t.Fatal(keep.Evidence)
+	}
+	if len(second.Evidence) != 1 || second.Evidence[0].Direction != "in" || second.Evidence[0].Source != second.Path || second.Evidence[0].Target != second.Via {
+		t.Fatal(second.Evidence)
+	}
+	req.IncludeSuperseded = true
+	notes = query()
+	if len(notes) != 4 || notes["Old.md"].Depth != 1 || notes["Beyond.md"].Via != "Old.md" {
+		t.Fatal(notes)
+	}
+}
+
 func TestHierarchyFlagControlsCyclesAndAncestors(t *testing.T) {
 	s, root := fixture(t)
 	ctx := t.Context()
@@ -211,15 +296,19 @@ func TestHierarchyFlagControlsCyclesAndAncestors(t *testing.T) {
 	write(t, root, "B.md", "---\nwithin: '[[A]]'\nparent: '[[C]]'\n---")
 	write(t, root, "C.md", "---\nparent: '[[C]]'\n---")
 	syncNow(t, s, root)
-	cycle, err := s.ParentCycle(ctx, "A.md", "")
+	cycle, err := s.ParentCycle(ctx, "A.md", "", EdgeFilter{})
 	if err != nil || !slices.Equal(cycle, []string{"A.md", "B.md", "A.md"}) {
 		t.Fatal(cycle, err)
 	}
-	cycle, err = s.ParentCycle(ctx, "C.md", "")
+	cycle, err = s.ParentCycle(ctx, "A.md", "", EdgeFilter{ExcludeRelations: []string{"contains_inverse"}})
 	if err != nil || len(cycle) != 0 {
 		t.Fatal(cycle, err)
 	}
-	items, err := s.Ancestors(ctx, "A.md", "")
+	cycle, err = s.ParentCycle(ctx, "C.md", "", EdgeFilter{})
+	if err != nil || len(cycle) != 0 {
+		t.Fatal(cycle, err)
+	}
+	items, err := s.Ancestors(ctx, "A.md", "", EdgeFilter{})
 	if err != nil || len(items) != 1 || items[0].Path != "B.md" {
 		t.Fatal(items, err)
 	}

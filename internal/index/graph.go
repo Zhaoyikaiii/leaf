@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"iter"
 	"maps"
@@ -12,13 +13,14 @@ import (
 	"unique"
 
 	"leaf.local/app/internal/dbsql"
+	"leaf.local/app/internal/enum"
 )
 
 // An edge shares its relation and scope with other occurrences. The reverse
 // index records a source once even if it has several relations to one target.
 type edgeKind struct {
-	relation, scope string
-	isHierarchy     bool
+	relation, hierarchy, scope string
+	isHierarchy                bool
 }
 type graphEdge struct {
 	target int64
@@ -26,11 +28,11 @@ type graphEdge struct {
 }
 
 type adjacency struct {
-	folderTree bool
-	nodes      map[int64]Node
-	paths      map[string]int64
-	out        map[int64][]graphEdge
-	in         map[int64][]int64
+	folderHierarchies []string
+	nodes             map[int64]Node
+	paths             map[string]int64
+	out               map[int64][]graphEdge
+	in                map[int64][]int64
 }
 
 type memoryGraph struct {
@@ -49,10 +51,20 @@ func loadGraph(ctx context.Context, tx *sql.Tx) (*memoryGraph, error) {
 		out: make(map[int64][]graphEdge), in: make(map[int64][]int64),
 	}}
 	vault, err := q.BoundVault(ctx)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		rules, err := compileSchema(nil)
+		if err != nil {
+			return nil, err
+		}
+		g.folderHierarchies = rules.folders
+	case err != nil:
 		return nil, err
+	default:
+		if err := json.Unmarshal([]byte(vault.FolderHierarchies), &g.folderHierarchies); err != nil {
+			return nil, err
+		}
 	}
-	g.folderTree = errors.Is(err, sql.ErrNoRows) || vault.FolderTree != 0
 	for _, n := range nodes {
 		g.nodes[n.NodeID] = Node{Path: n.Path, Title: n.Title, NodeType: unique.Make(n.NodeType).Value()}
 		g.paths[n.Path] = n.NodeID
@@ -64,18 +76,18 @@ func loadGraph(ctx context.Context, tx *sql.Tx) (*memoryGraph, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	// The SQL order is (source path, target path, relation, scope), so both
-	// directions start in path order and duplicate endpoints are consecutive.
+	// The SQL order starts with source and target paths, so both directions
+	// start in path order and duplicate endpoints are consecutive.
 	var e dbsql.GraphEdgesRow
 	for rows.Next() {
-		if err := rows.Scan(&e.SourceID, &e.TargetID, &e.Relation, &e.TreeScope, &e.IsHierarchy); err != nil {
+		if err := rows.Scan(&e.SourceID, &e.TargetID, &e.Relation, &e.Hierarchy, &e.TreeScope, &e.IsHierarchy); err != nil {
 			return nil, err
 		}
 		in := g.in[e.TargetID]
 		if len(in) == 0 || in[len(in)-1] != e.SourceID {
 			g.in[e.TargetID] = append(in, e.SourceID)
 		}
-		g.out[e.SourceID] = append(g.out[e.SourceID], graphEdge{e.TargetID, unique.Make(edgeKind{e.Relation, e.TreeScope, e.IsHierarchy != 0})})
+		g.out[e.SourceID] = append(g.out[e.SourceID], graphEdge{e.TargetID, unique.Make(edgeKind{e.Relation, e.Hierarchy, e.TreeScope, e.IsHierarchy != 0})})
 	}
 	return g, rows.Err()
 }
@@ -86,22 +98,23 @@ type graphChange struct {
 	out  []graphEdge
 }
 
-func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]bool, refresh bool) error {
+func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]bool, refresh bool) (bool, error) {
 	g := s.graph
 	// For an initial import or a bulk rewrite, scan the catalog and edges once.
 	// syncMu serializes publishers; graph readers only read the current maps.
 	if refresh || len(changed) > 16 && len(changed) > len(g.nodes)/2 {
 		next, err := loadGraph(ctx, tx)
 		if err != nil {
-			return err
+			return false, err
 		}
+		topologyChanged := !g.sameTopology(&next.adjacency)
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if err := tx.Commit(); err != nil {
-			return err
+			return false, err
 		}
 		g.adjacency = next.adjacency
-		return nil
+		return topologyChanged, nil
 	}
 	q := dbsql.New(tx)
 	updates := make([]graphChange, 0, len(changed))
@@ -111,25 +124,48 @@ func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]
 			continue // Deleted paths have no replacement.
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		edges, err := q.GraphEdgesFrom(ctx, path)
 		if err != nil {
-			return err
+			return false, err
 		}
 		u := graphChange{id: n.NodeID, node: Node{Path: path, Title: n.Title, NodeType: unique.Make(n.NodeType).Value()}}
 		for _, e := range edges {
-			u.out = append(u.out, graphEdge{e.TargetID, unique.Make(edgeKind{e.Relation, e.TreeScope, e.IsHierarchy != 0})})
+			u.out = append(u.out, graphEdge{e.TargetID, unique.Make(edgeKind{e.Relation, e.Hierarchy, e.TreeScope, e.IsHierarchy != 0})})
 		}
 		updates = append(updates, u)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err := tx.Commit(); err != nil {
-		return err
+		return false, err
+	}
+	topologyChanged := len(changed) != len(updates) // A changed path with no replacement was deleted.
+	for _, u := range updates {
+		id, ok := g.paths[u.node.Path]
+		if !ok || !slices.Equal(g.out[id], u.out) {
+			topologyChanged = true
+			break
+		}
 	}
 	g.apply(changed, updates)
-	return nil
+	return topologyChanged, nil
+}
+
+func (g *adjacency) sameTopology(next *adjacency) bool {
+	if !slices.Equal(g.folderHierarchies, next.folderHierarchies) || len(g.paths) != len(next.paths) {
+		return false
+	}
+	for path, id := range g.paths {
+		other, ok := next.paths[path]
+		if !ok || !slices.EqualFunc(g.out[id], next.out[other], func(a, b graphEdge) bool {
+			return a.kind == b.kind && g.nodes[a.target].Path == next.nodes[b.target].Path
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *adjacency) apply(changed map[string]bool, updates []graphChange) {
@@ -178,65 +214,97 @@ func (g *adjacency) comparePaths(a, b int64) int {
 
 // adjacent merges the two path-ordered lists without allocating a set or a
 // result slice. Multiple relations on an outbound edge yield one neighbor.
-func (g *adjacency) adjacent(id int64) iter.Seq2[int64, string] {
-	return func(yield func(int64, string) bool) {
+func (g *adjacency) adjacent(id int64, matches edgeMatch) iter.Seq2[int64, enum.EdgeDirection] {
+	return func(yield func(int64, enum.EdgeDirection) bool) {
 		out, in := g.out[id], g.in[id]
 		for len(out) > 0 || len(in) > 0 {
 			var neighbor int64
-			var direction string
-			switch {
-			case len(in) == 0 || len(out) > 0 && g.comparePaths(out[0].target, in[0]) < 0:
-				neighbor, direction = out[0].target, "out"
-			case len(out) == 0 || in[0] != out[0].target:
-				neighbor, direction = in[0], "in"
-			default:
-				neighbor, direction = in[0], "both"
+			if len(in) == 0 || (len(out) > 0 && g.comparePaths(out[0].target, in[0]) < 0) {
+				neighbor = out[0].target
+			} else {
+				neighbor = in[0]
 			}
-			if neighbor != id && !yield(neighbor, direction) {
-				return
-			}
-			if len(in) > 0 && in[0] == neighbor {
+			incoming := len(in) > 0 && in[0] == neighbor
+			if incoming {
 				in = in[1:]
 			}
+			outgoing := false
 			for len(out) > 0 && out[0].target == neighbor {
+				outgoing = outgoing || matches == nil || matches(out[0].kind.Value())
 				out = out[1:]
+			}
+			if neighbor == id {
+				continue
+			}
+			if incoming && matches != nil {
+				incoming = slices.ContainsFunc(g.edgesTo(neighbor, id), func(e graphEdge) bool { return matches(e.kind.Value()) })
+			}
+			var direction enum.EdgeDirection
+			switch {
+			case incoming && outgoing:
+				direction = enum.EdgeBoth
+			case incoming:
+				direction = enum.EdgeIn
+			case outgoing:
+				direction = enum.EdgeOut
+			default:
+				continue
+			}
+			if !yield(neighbor, direction) {
+				return
 			}
 		}
 	}
 }
 
 func (s *Store) Graph(ctx context.Context) (Graph, error) {
-	g := s.graph
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	return g.export(ctx, slices.Collect(maps.Keys(g.nodes)), nil)
+	return s.InspectGraph(ctx, GraphRequest{})
 }
 
 // Subgraph returns the induced graph on at most limit nodes within hops of
 // center, walking both directions. Equal-distance neighbors of a given node
 // are visited in path order so truncation is deterministic.
 func (s *Store) Subgraph(ctx context.Context, center string, hops, limit int) (Graph, error) {
+	if center == "" {
+		return Graph{}, sql.ErrNoRows
+	}
+	return s.InspectGraph(ctx, GraphRequest{Center: center, Hops: hops, Limit: limit})
+}
+
+type GraphRequest struct {
+	Center string
+	Hops   int
+	Limit  int
+	EdgeFilter
+}
+
+// InspectGraph applies the same edge filter during traversal and export.
+func (s *Store) InspectGraph(ctx context.Context, req GraphRequest) (Graph, error) {
+	matches := req.EdgeFilter.matcher()
 	g := s.graph
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return Graph{}, err
 	}
-	id, found := g.paths[center]
+	if req.Center == "" {
+		return g.export(ctx, slices.Collect(maps.Keys(g.nodes)), nil, matches)
+	}
+	id, found := g.paths[req.Center]
 	if !found {
 		return Graph{}, sql.ErrNoRows
 	}
-	limit = max(1, min(limit, 5000))
+	limit := max(1, min(req.Limit, 5000))
 	order := []int64{id}
 	seen := map[int64]bool{id: true}
 	start := 0
-	for depth := 0; depth < min(hops, 6) && start < len(order) && len(order) < limit; depth++ {
+	for depth := 0; depth < min(req.Hops, 6) && start < len(order) && len(order) < limit; depth++ {
 		end := len(order)
 		for _, current := range order[start:end] {
 			if err := ctx.Err(); err != nil {
 				return Graph{}, err
 			}
-			for neighbor := range g.adjacent(current) {
+			for neighbor := range g.adjacent(current, matches) {
 				if !seen[neighbor] {
 					seen[neighbor] = true
 					order = append(order, neighbor)
@@ -251,10 +319,10 @@ func (s *Store) Subgraph(ctx context.Context, center string, hops, limit int) (G
 		}
 		start = end
 	}
-	return g.export(ctx, order, seen)
+	return g.export(ctx, order, seen, matches)
 }
 
-func (g *adjacency) export(ctx context.Context, ids []int64, included map[int64]bool) (Graph, error) {
+func (g *adjacency) export(ctx context.Context, ids []int64, included map[int64]bool, matches edgeMatch) (Graph, error) {
 	if err := ctx.Err(); err != nil {
 		return Graph{}, err
 	}
@@ -267,9 +335,15 @@ func (g *adjacency) export(ctx context.Context, ids []int64, included map[int64]
 		node := g.nodes[id]
 		result.Nodes = append(result.Nodes, node)
 		for _, e := range g.out[id] {
-			if e.target != id && (included == nil || included[e.target]) {
-				kind := e.kind.Value()
-				result.Edges = append(result.Edges, Edge{Source: node.Path, Target: g.nodes[e.target].Path, Relation: kind.relation, TreeScope: kind.scope, IsHierarchy: kind.isHierarchy})
+			if e.target == id || (included != nil && !included[e.target]) {
+				continue
+			}
+			kind := e.kind.Value()
+			if matches.allows(kind) {
+				result.Edges = append(result.Edges, Edge{
+					Source: node.Path, Target: g.nodes[e.target].Path, Relation: kind.relation,
+					Hierarchy: kind.hierarchy, TreeScope: kind.scope, IsHierarchy: kind.isHierarchy,
+				})
 			}
 		}
 	}
@@ -279,7 +353,8 @@ func (g *adjacency) export(ctx context.Context, ids []int64, included map[int64]
 // ParentCycle finds a cycle reachable from path, or in any component when
 // path is empty. Each tree scope is independent, including the default "".
 // The repeated last path makes the closing edge explicit for callers.
-func (s *Store) ParentCycle(ctx context.Context, path, scope string) ([]string, error) {
+func (s *Store) ParentCycle(ctx context.Context, path, scope string, filter EdgeFilter) ([]string, error) {
+	matches := filter.matcher()
 	g := s.graph
 	g.mu.RLock()
 	defer g.mu.RUnlock()
@@ -322,7 +397,7 @@ func (s *Store) ParentCycle(ctx context.Context, path, scope string) ([]string, 
 			}
 			e := out[top.next]
 			top.next++
-			if kind := e.kind.Value(); !kind.isHierarchy || kind.scope != scope {
+			if kind := e.kind.Value(); !kind.isHierarchy || kind.scope != scope || !matches.allows(kind) {
 				continue
 			}
 			if start, seen := position[e.target]; seen {

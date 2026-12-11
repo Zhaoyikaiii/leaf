@@ -15,6 +15,9 @@ var baseSQL string
 //go:embed sql/search.sql
 var searchSQL string
 
+// CacheVersion identifies the baseline format and the corresponding file name.
+const CacheVersion = 2
+
 func Initialize(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -26,7 +29,15 @@ func Initialize(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {
 		return err
 	}
-	if id != appID {
+	if id == appID {
+		var version int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+			return err
+		}
+		if version != CacheVersion {
+			return fmt.Errorf("incompatible index cache version %d, expected %d", version, CacheVersion)
+		}
+	} else {
 		var occupied bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema)").Scan(&occupied); err != nil {
 			return err
@@ -38,6 +49,9 @@ func Initialize(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id=%d", appID)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", CacheVersion)); err != nil {
 			return err
 		}
 	}

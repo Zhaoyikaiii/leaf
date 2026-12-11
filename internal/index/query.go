@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"leaf.local/app/internal/dbsql"
+	"leaf.local/app/internal/enum"
 )
 
 var (
@@ -24,8 +25,8 @@ type VectorSearcher interface {
 }
 
 type QueryRequest struct {
-	Q                 string    `json:"q"`
-	Mode              string    `json:"mode"`
+	Q                 string    `json:"q,omitempty" jsonschema:"Search text, optional in graph_only mode"`
+	Mode              string    `json:"mode,omitempty" jsonschema:"Retrieval mode, defaults to hybrid"`
 	Scope             ScopeSpec `json:"scope,omitempty"`
 	IncludeTypes      []string  `json:"include_types,omitempty"`
 	ExcludeTypes      []string  `json:"exclude_types,omitempty"`
@@ -34,8 +35,9 @@ type QueryRequest struct {
 	Regex             bool      `json:"regex,omitempty"`
 	Limit             int       `json:"limit,omitempty"`
 	Enrich            struct {
-		Ancestors bool `json:"ancestors,omitempty"`
-		Related   int  `json:"related,omitempty"`
+		Ancestors bool     `json:"ancestors,omitempty"`
+		Related   int      `json:"related,omitempty"`
+		Relations []string `json:"relations,omitempty"`
 	} `json:"enrich,omitempty"`
 }
 type QueryResult struct {
@@ -49,12 +51,14 @@ type QueryItem struct {
 	Related   []RelatedNote `json:"related,omitempty"`
 }
 type Evidence struct {
-	Origin    string `json:"origin"`
-	Source    string `json:"source"`
-	Target    string `json:"target"`
-	Relation  string `json:"relation"`
-	TreeScope string `json:"tree_scope,omitempty"`
-	Snippet   string `json:"snippet"`
+	Origin    string             `json:"origin"`
+	Source    string             `json:"source"`
+	Target    string             `json:"target"`
+	Direction enum.EdgeDirection `json:"direction"` // Relative to RelatedNote.Via.
+	Relation  string             `json:"relation"`
+	Hierarchy string             `json:"hierarchy,omitempty"`
+	TreeScope string             `json:"tree_scope,omitempty"`
+	Snippet   string             `json:"snippet"`
 }
 type RelatedNote struct {
 	Path     string     `json:"path"`
@@ -164,17 +168,24 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 	recall := min(req.Limit*4, 400)
 	ranked := make(map[string]QueryItem)
 	const rrfK = 60
-	fuse := func(list []Hit) {
+	collect := func(list []Hit) {
 		for i, h := range list {
 			if c.allowed != nil && !c.allowed[h.Path] || c.superseded[h.Path] {
 				continue
 			}
-			item, exists := ranked[h.Path]
-			if !exists {
-				h.Score = 0
-				item = QueryItem{Hit: h, Depth: c.depth[h.Path]}
+			item := QueryItem{Hit: h, Depth: c.depth[h.Path]}
+			switch req.Mode {
+			case "hybrid":
+				item.Score = 0
+				if prior, exists := ranked[h.Path]; exists {
+					item = prior
+				}
+				item.Score += 1 / float64(rrfK+i+1)
+			case "keyword":
+				item.Score = 1 / float64(i+1)
+			case "grep":
+				item.Score = 1
 			}
-			item.Score += 1 / float64(rrfK+i+1)
 			ranked[h.Path] = item
 		}
 	}
@@ -187,7 +198,7 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 		if err != nil {
 			return result, err
 		}
-		fuse(list)
+		collect(list)
 	}
 	if req.Mode == "hybrid" || req.Mode == "keyword" {
 		var allowed sql.NullString
@@ -202,7 +213,7 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 		if err != nil {
 			return result, err
 		}
-		fuse(hits)
+		collect(hits)
 	}
 	if req.Mode == "hybrid" || req.Mode == "semantic" {
 		var hits []Hit
@@ -216,7 +227,7 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 				return result, err
 			}
 		} else {
-			fuse(hits)
+			collect(hits)
 		}
 	}
 	if req.Mode == "graph_only" {
@@ -256,16 +267,15 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 			g.mu.RUnlock()
 		}
 		if req.Enrich.Ancestors {
-			item.Ancestors, err = s.Ancestors(ctx, item.Path, req.Scope.TreeScope)
+			item.Ancestors, err = s.Ancestors(ctx, item.Path, req.Scope.TreeScope, req.Scope.EdgeFilter)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return result, err
 			}
 		}
-		if req.Enrich.Related > 0 {
-			item.Related, err = s.related(ctx, item.Path, req.Enrich.Related)
-			if err != nil {
-				return result, err
-			}
+	}
+	if req.Enrich.Related > 0 {
+		if err := s.addRelated(ctx, result.Items, req.Enrich.Related, req.Scope.EdgeFilter, req.Enrich.Relations, c.superseded); err != nil {
+			return result, err
 		}
 	}
 	return result, ctx.Err()
@@ -273,25 +283,64 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 
 // Record the edge leading to each BFS discovery so a two-hop snippet cites
 // its actual declaration, including edges owned by a separate outline note.
-func (s *Store) related(ctx context.Context, root string, hops int) ([]RelatedNote, error) {
-	notes := s.graph.related(root, hops)
-	q := dbsql.New(s.readDB)
-	for i := range notes {
-		n := &notes[i]
-		for _, edge := range [][2]string{{n.Via, n.Path}, {n.Path, n.Via}} {
-			rows, err := q.EdgeSnippets(ctx, dbsql.EdgeSnippetsParams{Source: edge[0], Target: edge[1]})
-			if err != nil {
-				return nil, err
+func (s *Store) addRelated(ctx context.Context, items []QueryItem, hops int, filter EdgeFilter, relations []string, excluded map[string]bool) error {
+	if len(relations) > 0 {
+		if len(filter.IncludeRelations) == 0 {
+			filter.IncludeRelations = relations
+		} else {
+			allowed := make([]string, 0, len(relations))
+			for _, relation := range relations {
+				if slices.Contains(filter.IncludeRelations, relation) {
+					allowed = append(allowed, relation)
+				}
 			}
-			for _, r := range rows {
-				n.Evidence = append(n.Evidence, Evidence{Origin: r.Origin, Source: edge[0], Target: edge[1], Relation: r.Relation, TreeScope: r.TreeScope, Snippet: r.Snippet})
+			if len(allowed) == 0 {
+				return nil
 			}
+			filter.IncludeRelations = allowed
 		}
 	}
-	return notes, nil
+	arg, err := filter.sqlArg()
+	if err != nil {
+		return err
+	}
+	matches := filter.matcher()
+	q := dbsql.New(s.readDB)
+	for i := range items {
+		notes := s.graph.related(items[i].Path, hops, matches, excluded)
+		for j := range notes {
+			evidence, err := edgeEvidence(ctx, q, notes[j].Via, notes[j].Path, arg)
+			if err != nil {
+				return err
+			}
+			notes[j].Evidence = evidence
+		}
+		items[i].Related = notes
+	}
+	return nil
 }
 
-func (g *memoryGraph) related(root string, hops int) []RelatedNote {
+func edgeEvidence(ctx context.Context, q *dbsql.Queries, via, peer string, filter sql.NullString) ([]Evidence, error) {
+	var evidence []Evidence
+	for _, edge := range []struct {
+		source, target string
+		direction      enum.EdgeDirection
+	}{{via, peer, enum.EdgeOut}, {peer, via, enum.EdgeIn}} {
+		rows, err := q.EdgeSnippets(ctx, dbsql.EdgeSnippetsParams{Source: edge.source, Target: edge.target, EdgeFilter: filter})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			evidence = append(evidence, Evidence{
+				Origin: r.Origin, Source: edge.source, Target: edge.target, Direction: edge.direction,
+				Relation: r.Relation, Hierarchy: r.Hierarchy, TreeScope: r.TreeScope, Snippet: r.Snippet,
+			})
+		}
+	}
+	return evidence, nil
+}
+
+func (g *memoryGraph) related(root string, hops int, matches edgeMatch, excluded map[string]bool) []RelatedNote {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	id, ok := g.paths[root]
@@ -304,8 +353,8 @@ func (g *memoryGraph) related(root string, hops int) []RelatedNote {
 	for depth := 1; depth <= hops && len(frontier) > 0; depth++ {
 		var next []int64
 		for _, id := range frontier {
-			for peer := range g.adjacent(id) {
-				if seen[peer] {
+			for peer := range g.adjacent(id, matches) {
+				if seen[peer] || excluded[g.nodes[peer].Path] {
 					continue
 				}
 				seen[peer] = true

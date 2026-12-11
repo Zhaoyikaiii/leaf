@@ -89,6 +89,12 @@ func (s *Store) Databases() (reader, writer *sql.DB) {
 	return s.readDB, s.db
 }
 
+func (s *Store) GraphRevision() int64 {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	return s.graphRevision
+}
+
 func (s *Store) Close() error {
 	if s.readDB != nil && s.readDB != s.db {
 		return errors.Join(s.readDB.Close(), s.db.Close())

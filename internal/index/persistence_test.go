@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -107,7 +108,7 @@ func TestIncrementalResolverTracksBodyAndHeadingEdits(t *testing.T) {
 	link("B.md", 3)
 	change("A.md", "# A\n\n[[C#Area]]")
 	link("C.md", 3)
-	p, err := s.Neighbors(ctx, "B.md", 0, 10)
+	p, err := s.Neighbors(ctx, "B.md", 0, 10, EdgeFilter{})
 	if err != nil || p.Total != 0 {
 		t.Fatal(p, err)
 	}
@@ -129,5 +130,25 @@ func TestOccupiedDatabaseRequiresRebuild(t *testing.T) {
 	if store, err := Open(path); err == nil {
 		store.Close()
 		t.Fatal("accepted incompatible cache")
+	}
+}
+
+func TestRejectsPriorLeafCacheFormat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.sqlite")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, versionErr := s.db.Exec("PRAGMA user_version = 0")
+	if err := errors.Join(versionErr, s.Close()); err != nil {
+		t.Fatal(err)
+	}
+	older, err := Open(path)
+	if err == nil {
+		older.Close()
+		t.Fatal("opened an index with a different cache format")
+	}
+	if !strings.Contains(err.Error(), "incompatible index cache version") {
+		t.Fatal(err)
 	}
 }

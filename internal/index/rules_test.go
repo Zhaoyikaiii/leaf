@@ -4,9 +4,54 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestIgnorePathsAndCaseInsensitiveMetadata(t *testing.T) {
+	s, root := fixture(t)
+	ctx := t.Context()
+	const schema = `ignore: {paths: ["templates/**"]}
+node_types:
+  - type: moc
+    match: {frontmatter: {key: " tYpE ", equals: Map}, tag_prefix: "Work"}
+`
+	write(t, root, schemaFilename, schema)
+	write(t, root, "map.md", "---\nType: Map\nTaGs: [Work/One]\nTREE_SCOPE: Design\nUP: '[[Target]]'\n---\n# Map")
+	write(t, root, "Target.md", "# Target")
+	ignored := []string{"templates/x.md", ".git/x.md", "nested/.obsidian/x.md", "dir/node_modules/x.md"}
+	for _, p := range ignored {
+		write(t, root, p, "# Hidden")
+	}
+	syncNow(t, s, root)
+	if err := s.SyncPaths(ctx, root, ignored); err != nil {
+		t.Fatal(err)
+	}
+	graph, err := s.Graph(ctx)
+	if err != nil || len(graph.Nodes) != 2 {
+		t.Fatal(graph, err)
+	}
+	// Existing caches used a hash of the vault YAML alone. Unchanged
+	// Markdown must also pick up the new key matching on its next sync.
+	if _, err := s.db.Exec("UPDATE vaults SET schema_hash = ?", digest([]byte(schema))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE notes SET node_type='note', tags='[]' WHERE path='map.md'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncPaths(ctx, root, []string{"Target.md"}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.Note(ctx, "map.md")
+	if err != nil || n.NodeType != "moc" || !slices.Equal(n.Tags, []string{"Work/One"}) || len(n.Links) != 1 {
+		t.Fatal(n, err)
+	}
+	link := n.Links[0]
+	if link.Relation != "parent" || link.TreeScope != "Design" || link.Target != "Target.md" || !strings.Contains(link.Snippet, "UP:") {
+		t.Fatal(link)
+	}
+}
 
 func TestNodeRulesReclassifyUnchangedFiles(t *testing.T) {
 	s, root := fixture(t)

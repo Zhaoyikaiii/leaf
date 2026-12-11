@@ -69,7 +69,11 @@ func TestBrowserAPIWithPlainMarkdown(t *testing.T) {
 	if err := json.Unmarshal(got.Body.Bytes(), &graph); err != nil || len(graph.Nodes) != 1 || len(graph.Edges) != 0 {
 		t.Fatalf("subgraph: %s (%v)", got.Body, err)
 	}
-	var result struct{ Items []struct{ Path string } }
+	got = request("GET", "/api/graph?center=a.md&exclude_relations=links_to", false)
+	if err := json.Unmarshal(got.Body.Bytes(), &graph); err != nil || got.Code != http.StatusOK || len(graph.Nodes) != 1 || len(graph.Edges) != 0 {
+		t.Fatalf("filtered subgraph: %s (%v)", got.Body, err)
+	}
+	var result index.QueryResult
 	query := func(body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "http://127.0.0.1:4317/api/query", strings.NewReader(body))
 		r.Header.Set("X-Leaf-Request", "1")
@@ -81,11 +85,24 @@ func TestBrowserAPIWithPlainMarkdown(t *testing.T) {
 	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil || len(result.Items) != 1 || result.Items[0].Path != "b.md" {
 		t.Fatalf("search: %s (%v)", got.Body, err)
 	}
+	got = query(`{"mode":"graph_only","scope":{"anchors":["b.md"]},"enrich":{"related":1,"relations":["links_to"]}}`)
+	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil || got.Code != http.StatusOK || len(result.Items) != 1 || len(result.Items[0].Related) != 1 {
+		t.Fatalf("related query: %s (%v)", got.Body, err)
+	}
+	neighbor := result.Items[0].Related[0]
+	if neighbor.Path != "a.md" || neighbor.Via != "b.md" || len(neighbor.Evidence) != 1 || neighbor.Evidence[0].Direction != "in" {
+		t.Fatalf("incoming reference: %+v", neighbor)
+	}
+	got = query(`{"mode":"graph_only","scope":{"anchors":["b.md"],"direction":"neighbors","exclude_relations":["links_to"]}}`)
+	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil || got.Code != http.StatusOK || len(result.Items) != 0 {
+		t.Fatalf("filtered query: %s (%v)", got.Body, err)
+	}
 	for target, want := range map[string]int{
 		"/": http.StatusOK, "/api/note?path=b.md": http.StatusOK,
 		"/api/neighbors?path=b.md&limit=1": http.StatusOK,
 		"/api/neighbors?path=b.md&limit=0": http.StatusBadRequest,
 		"/api/graph?hops=2":                http.StatusBadRequest,
+		"/api/graph?is_hierarchy=invalid":  http.StatusBadRequest,
 		"/api/graph?center=b.md&hops=-1":   http.StatusBadRequest,
 		"/api/graph?center=missing.md":     http.StatusNotFound,
 		"/api/ancestors?path=b.md":         http.StatusOK,

@@ -9,6 +9,8 @@ import (
 	"iter"
 	"slices"
 	"strings"
+
+	"leaf.local/app/internal/enum"
 )
 
 var ErrInvalidQuery = errors.New("invalid query")
@@ -18,13 +20,14 @@ func invalid(format string, args ...any) error {
 }
 
 type ScopeSpec struct {
-	Anchors     []string `json:"anchors,omitempty"`
-	Direction   string   `json:"direction,omitempty"`
-	Combine     string   `json:"combine,omitempty"`
-	TreeScope   string   `json:"tree_scope,omitempty"`
-	Folder      string   `json:"folder,omitempty"`
-	MaxDepth    int      `json:"max_depth,omitempty"`
-	IncludeSelf bool     `json:"include_self,omitempty"`
+	Anchors     []string              `json:"anchors,omitempty"`
+	Direction   enum.ScopeDirection   `json:"direction,omitempty"`
+	Combine     enum.ScopeCombination `json:"combine,omitempty"`
+	TreeScope   string                `json:"tree_scope,omitempty"`
+	Folder      string                `json:"folder,omitempty"`
+	MaxDepth    int                   `json:"max_depth,omitempty"`
+	IncludeSelf bool                  `json:"include_self,omitempty"`
+	EdgeFilter
 }
 
 func (s *Store) ResolveScope(spec ScopeSpec) (map[string]int, error) {
@@ -36,25 +39,31 @@ func (s *Store) ResolveScope(spec ScopeSpec) (map[string]int, error) {
 
 // nil denotes the whole vault. An allocated empty map is an empty result.
 func (g *adjacency) scope(ctx context.Context, spec ScopeSpec) (map[string]int, error) {
-	if spec.Combine != "" && spec.Combine != "union" && spec.Combine != "intersect" {
+	if spec.Combine != "" && spec.Combine != enum.ScopeUnion && spec.Combine != enum.ScopeIntersect {
 		return nil, invalid("unknown scope combination %q", spec.Combine)
 	}
 	if spec.MaxDepth < 0 {
 		return nil, invalid("negative max_depth")
 	}
 	if spec.Direction == "" {
-		spec.Direction = "self"
+		spec.Direction = enum.ScopeSelf
 	}
 	switch spec.Direction {
-	case "self", "ancestors", "descendants", "siblings", "neighbors":
+	case enum.ScopeSelf, enum.ScopeAncestors, enum.ScopeDescendants, enum.ScopeSiblings, enum.ScopeNeighbors:
 	default:
 		return nil, invalid("unknown scope direction %q", spec.Direction)
 	}
-	if len(spec.Anchors) == 0 && (spec.Direction != "self" || spec.Combine != "" || spec.TreeScope != "") {
+	if len(spec.Anchors) == 0 && (spec.Direction != enum.ScopeSelf || spec.Combine != "" || spec.TreeScope != "") {
 		return nil, invalid("scope traversal requires anchors")
 	}
-	if spec.Folder != "" && (!g.folderTree || !validFolder(spec.Folder)) {
+	if spec.Folder != "" && (len(g.folderHierarchies) == 0 || !validFolder(spec.Folder)) {
 		return nil, invalid("invalid or disabled folder scope %q", spec.Folder)
+	}
+	matches := spec.EdgeFilter.matcher()
+	folderScope := slices.Contains(g.folderHierarchies, spec.TreeScope)
+	treeMatches := matches
+	if spec.TreeScope != "" {
+		treeMatches = func(k edgeKind) bool { return k.scope == spec.TreeScope && matches.allows(k) }
 	}
 	var result map[string]int
 	for _, p := range spec.Anchors {
@@ -62,18 +71,21 @@ func (g *adjacency) scope(ctx context.Context, spec ScopeSpec) (map[string]int, 
 			return nil, err
 		}
 		var part map[string]int
-		if spec.TreeScope == "folder_tree" {
-			if !g.folderTree || spec.Direction != "descendants" || !validFolder(p) {
-				return nil, invalid("folder_tree requires an enabled directory descendants scope")
+		if folderScope {
+			if spec.Direction != enum.ScopeDescendants || !validFolder(p) {
+				return nil, invalid("filesystem hierarchy %q requires directory anchors and descendants", spec.TreeScope)
 			}
-			part = g.folderPaths(p, spec.MaxDepth)
+			part = map[string]int{}
+			if matches.allows(edgeKind{hierarchy: spec.TreeScope, isHierarchy: true}) {
+				part = g.folderPaths(p, spec.MaxDepth)
+			}
 		} else {
 			id, ok := g.paths[p]
 			if !ok {
 				return nil, fmt.Errorf("%s: %w", p, sql.ErrNoRows)
 			}
 			var err error
-			part, err = g.reachable(ctx, id, spec)
+			part, err = g.reachable(ctx, id, spec, treeMatches)
 			if err != nil {
 				return nil, err
 			}
@@ -82,7 +94,7 @@ func (g *adjacency) scope(ctx context.Context, spec ScopeSpec) (map[string]int, 
 			result = part
 			continue
 		}
-		if spec.Combine == "intersect" {
+		if spec.Combine == enum.ScopeIntersect {
 			for p, d := range result {
 				other, ok := part[p]
 				if !ok {
@@ -132,15 +144,15 @@ func (g *adjacency) folderPaths(folder string, maxDepth int) map[string]int {
 	}
 	return result
 }
-func (g *adjacency) hierarchy(id int64, up bool, scope string) iter.Seq[int64] {
+func (g *adjacency) hierarchy(id int64, up bool, matches edgeMatch) iter.Seq[int64] {
 	return func(yield func(int64) bool) {
-		matches := func(e graphEdge) bool {
+		hierarchyMatch := func(e graphEdge) bool {
 			k := e.kind.Value()
-			return k.isHierarchy && (scope == "" || scope == k.scope)
+			return k.isHierarchy && matches.allows(k)
 		}
 		if up {
 			for _, e := range g.out[id] {
-				if matches(e) && !yield(e.target) {
+				if hierarchyMatch(e) && !yield(e.target) {
 					return
 				}
 			}
@@ -148,7 +160,7 @@ func (g *adjacency) hierarchy(id int64, up bool, scope string) iter.Seq[int64] {
 		}
 		for _, child := range g.in[id] {
 			for _, e := range g.edgesTo(child, id) {
-				if matches(e) {
+				if hierarchyMatch(e) {
 					if !yield(child) {
 						return
 					}
@@ -158,18 +170,18 @@ func (g *adjacency) hierarchy(id int64, up bool, scope string) iter.Seq[int64] {
 		}
 	}
 }
-func (g *adjacency) reachable(ctx context.Context, start int64, s ScopeSpec) (map[string]int, error) {
+func (g *adjacency) reachable(ctx context.Context, start int64, s ScopeSpec, matches edgeMatch) (map[string]int, error) {
 	result := map[string]int{}
-	if s.Direction == "self" || s.IncludeSelf {
+	if s.Direction == enum.ScopeSelf || s.IncludeSelf {
 		result[g.nodes[start].Path] = 0
 	}
-	if s.Direction == "self" {
+	if s.Direction == enum.ScopeSelf {
 		return result, nil
 	}
-	if s.Direction == "siblings" {
+	if s.Direction == enum.ScopeSiblings {
 		if s.MaxDepth == 0 || s.MaxDepth >= 2 {
-			for parent := range g.hierarchy(start, true, s.TreeScope) {
-				for child := range g.hierarchy(parent, false, s.TreeScope) {
+			for parent := range g.hierarchy(start, true, matches) {
+				for child := range g.hierarchy(parent, false, matches) {
 					if child != start {
 						result[g.nodes[child].Path] = 2
 					}
@@ -179,7 +191,7 @@ func (g *adjacency) reachable(ctx context.Context, start int64, s ScopeSpec) (ma
 		return result, ctx.Err()
 	}
 	depthLimit := s.MaxDepth
-	if depthLimit == 0 && s.Direction == "neighbors" {
+	if depthLimit == 0 && s.Direction == enum.ScopeNeighbors {
 		depthLimit = 1
 	}
 	queue := []int64{start}
@@ -197,14 +209,12 @@ func (g *adjacency) reachable(ctx context.Context, start int64, s ScopeSpec) (ma
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if s.Direction == "neighbors" {
-				for n := range g.adjacent(id) {
-					if s.TreeScope == "" || g.connectedInScope(id, n, s.TreeScope) {
-						visit(n)
-					}
+			if s.Direction == enum.ScopeNeighbors {
+				for n := range g.adjacent(id, matches) {
+					visit(n)
 				}
 			} else {
-				for n := range g.hierarchy(id, s.Direction == "ancestors", s.TreeScope) {
+				for n := range g.hierarchy(id, s.Direction == enum.ScopeAncestors, matches) {
 					visit(n)
 				}
 			}
@@ -212,19 +222,6 @@ func (g *adjacency) reachable(ctx context.Context, start int64, s ScopeSpec) (ma
 		queue = next
 	}
 	return result, nil
-}
-func (g *adjacency) connectedInScope(a, b int64, scope string) bool {
-	for _, e := range g.edgesTo(a, b) {
-		if e.kind.Value().scope == scope {
-			return true
-		}
-	}
-	for _, e := range g.edgesTo(b, a) {
-		if e.kind.Value().scope == scope {
-			return true
-		}
-	}
-	return false
 }
 func (s *Store) SupersededPaths() map[string]bool {
 	g := s.graph
@@ -236,7 +233,7 @@ func (g *adjacency) superseded() map[string]bool {
 	out := map[string]bool{}
 	for _, edges := range g.out {
 		for _, e := range edges {
-			if e.kind.Value().relation == "supersedes" {
+			if e.kind.Value().relation == relationSupersedes {
 				out[g.nodes[e.target].Path] = true
 			}
 		}
@@ -244,7 +241,7 @@ func (g *adjacency) superseded() map[string]bool {
 	return out
 }
 
-// Outgoing edges are ordered by target path, then by relation and tree.
+// Outgoing edges with the same target path are consecutive.
 func (g *adjacency) edgesTo(from, to int64) []graphEdge {
 	edges := g.out[from]
 	start, ok := slices.BinarySearchFunc(edges, to, func(e graphEdge, id int64) int { return g.comparePaths(e.target, id) })

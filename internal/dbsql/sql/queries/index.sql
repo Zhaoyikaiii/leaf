@@ -2,10 +2,10 @@
 INSERT INTO vaults(id, root) VALUES (1, ?) ON CONFLICT(id) DO NOTHING;
 
 -- name: BoundVault :one
-SELECT root, schema_hash, folder_tree, graph_revision FROM vaults WHERE id = 1;
+SELECT root, schema_hash, folder_hierarchies, graph_revision FROM vaults WHERE id = 1;
 
 -- name: SetSchemaHash :exec
-UPDATE vaults SET schema_hash = ?, folder_tree = ? WHERE id = 1;
+UPDATE vaults SET schema_hash = ?, folder_hierarchies = ? WHERE id = 1;
 
 -- name: GraphRevision :one
 SELECT CAST(COALESCE((SELECT graph_revision FROM vaults WHERE id = 1), 0) AS INTEGER);
@@ -43,8 +43,8 @@ DELETE FROM links WHERE origin = ?;
 DELETE FROM chunks WHERE path = ?;
 
 -- name: InsertLink :exec
-INSERT INTO links(origin,source,ordinal,kind,label,raw,raw_source,fragment,relation,tree_scope,is_hierarchy,snippet)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?);
+INSERT INTO links(origin,source,ordinal,kind,label,raw,raw_source,fragment,relation,hierarchy,tree_scope,is_hierarchy,snippet)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?);
 
 -- name: InsertChunk :exec
 INSERT INTO chunks(path,ordinal,heading,content,content_hash) VALUES(?,?,?,?,?);

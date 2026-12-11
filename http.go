@@ -22,21 +22,25 @@ import (
 )
 
 type application struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	root    string
-	store   *index.Store
-	vectors *semantic.Service
+	ctx         context.Context
+	cancel      context.CancelFunc
+	root        string
+	store       *index.Store
+	vectors     *semantic.Service
+	autoVectors bool
 
-	mu        sync.RWMutex
-	indexing  bool
-	fullScan  bool
-	pending   map[string]struct{}
-	indexErr  string
-	watchErr  string
-	watchDone <-chan struct{}
-	revision  uint64
-	jobs      sync.WaitGroup
+	mu            sync.RWMutex
+	indexing      bool
+	fullScan      bool
+	pending       map[string]struct{}
+	indexErr      string
+	watchErr      string
+	watchDone     <-chan struct{}
+	indexDone     chan struct{}
+	revision      uint64
+	graphRevision int64
+	subscribers   map[chan indexUpdate]struct{}
+	jobs          sync.WaitGroup
 }
 
 func (a *application) startIndex() {
@@ -64,6 +68,7 @@ func (a *application) scheduleIndex(paths []string) {
 	if !a.indexing {
 		a.indexing = true
 		a.indexErr = ""
+		a.indexDone = make(chan struct{})
 		a.jobs.Add(1)
 		go a.runIndex()
 	}
@@ -72,24 +77,35 @@ func (a *application) scheduleIndex(paths []string) {
 func (a *application) runIndex() {
 	defer a.jobs.Done()
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer func() {
+		a.indexing = false
+		close(a.indexDone)
+		a.mu.Unlock()
+	}()
 	retry := true
 	for a.ctx.Err() == nil && (a.fullScan || len(a.pending) > 0) {
 		full, pending := a.fullScan, a.pending
 		a.fullScan, a.pending = false, nil
+		initial := a.revision == 0
 		a.mu.Unlock()
-		var err error
-		if full {
-			err = a.store.Sync(a.ctx, a.root)
-		} else {
-			paths := make([]string, 0, len(pending))
+		var paths []string
+		if !full {
+			paths = make([]string, 0, len(pending))
 			for p := range pending {
 				paths = append(paths, p)
 			}
-			err = a.store.SyncPaths(a.ctx, a.root, paths)
+		}
+		result, err := a.store.Reconcile(a.ctx, a.root, paths)
+		if err == nil && a.autoVectors && (result.ChunksChanged || result.ExternalChanges || initial) {
+			if err := a.vectors.Start(a.ctx); err != nil && !errors.Is(err, semantic.ErrUnavailable) && a.ctx.Err() == nil {
+				log.Printf("auto-vectors: %v", err)
+			}
 		}
 		a.mu.Lock()
 		if err != nil {
+			if a.ctx.Err() != nil {
+				return
+			}
 			log.Printf("index: %v", err)
 			a.indexErr = err.Error()
 			// The entire transaction rolled back. Reconcile all files once,
@@ -97,6 +113,7 @@ func (a *application) runIndex() {
 			arrived := a.fullScan || len(a.pending) != 0
 			a.fullScan, a.pending = true, nil
 			if !retry && !arrived {
+				a.publishIndex("index_error", index.SyncResult{}, false)
 				break
 			}
 			retry = false
@@ -109,10 +126,11 @@ func (a *application) runIndex() {
 		} else {
 			a.indexErr = ""
 			a.revision++
+			a.graphRevision = result.GraphRevision
+			a.publishIndex("index", result, a.fullScan || len(a.pending) > 0)
 			retry = true
 		}
 	}
-	a.indexing = false
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -144,8 +162,10 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/library", host.choose)
 	mux.HandleFunc("GET /api/status", host.using((*application).status))
+	mux.HandleFunc("GET /api/events", host.events)
 	mux.HandleFunc("GET /api/graph", host.using((*application).graph))
 	mux.HandleFunc("GET /api/note", host.using((*application).note))
+	mux.HandleFunc("POST /api/note", host.using((*application).edit))
 	mux.HandleFunc("GET /api/neighbors", host.using((*application).neighbors))
 	mux.HandleFunc("GET /api/ancestors", host.using((*application).ancestors))
 	mux.HandleFunc("GET /api/parent-cycle", host.using((*application).parentCycle))
@@ -170,7 +190,7 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 	}))
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"service": "leaf", "status": "/api/status", "graph": "/api/graph", "query": "/api/query"})
+		writeJSON(w, http.StatusOK, map[string]string{"service": "leaf", "status": "/api/status", "events": "/api/events", "graph": "/api/graph", "query": "/api/query"})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, requestPort, err := net.SplitHostPort(r.Host)
@@ -216,42 +236,42 @@ func (a *application) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.RLock()
-	indexing, message, revision, watchError := a.indexing, a.indexErr, a.revision, a.watchErr
+	indexing, message, revision, graphRevision, watchError := a.indexing, a.indexErr, a.revision, a.graphRevision, a.watchErr
 	a.mu.RUnlock()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"root": a.root, "name": filepath.Base(a.root), "indexing": indexing,
-		"error": message, "revision": revision, "vectors": vectors, "watchError": watchError,
+		"error": message, "revision": revision, "graph_revision": graphRevision, "vectors": vectors, "watchError": watchError,
 	})
 }
 
 func (a *application) graph(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	var data index.Graph
-	var err error
-	if center := q.Get("center"); center != "" {
-		hops, limit := 2, 500
+	filter, err := graphEdgeFilter(q)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	req := index.GraphRequest{Center: q.Get("center"), Hops: 2, Limit: 500, EdgeFilter: filter}
+	if req.Center != "" {
 		if q.Has("hops") {
-			hops, err = strconv.Atoi(q.Get("hops"))
-			if err != nil || hops < 0 || hops > 6 {
+			req.Hops, err = strconv.Atoi(q.Get("hops"))
+			if err != nil || req.Hops < 0 || req.Hops > 6 {
 				apiError(w, http.StatusBadRequest, errors.New("hops must be between 0 and 6"))
 				return
 			}
 		}
 		if q.Has("limit") {
-			limit, err = strconv.Atoi(q.Get("limit"))
-			if err != nil || limit < 1 || limit > 5000 {
+			req.Limit, err = strconv.Atoi(q.Get("limit"))
+			if err != nil || req.Limit < 1 || req.Limit > 5000 {
 				apiError(w, http.StatusBadRequest, errors.New("limit must be between 1 and 5000"))
 				return
 			}
 		}
-		data, err = a.store.Subgraph(r.Context(), center, hops, limit)
-	} else {
-		if q.Has("center") || q.Has("hops") || q.Has("limit") {
-			apiError(w, http.StatusBadRequest, errors.New("subgraph queries require a center path"))
-			return
-		}
-		data, err = a.store.Graph(r.Context())
+	} else if q.Has("center") || q.Has("hops") || q.Has("limit") {
+		apiError(w, http.StatusBadRequest, errors.New("subgraph queries require a center path"))
+		return
 	}
+	data, err := a.store.InspectGraph(r.Context(), req)
 	if err != nil {
 		reportError(w, err)
 		return
@@ -268,13 +288,33 @@ func (a *application) graph(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, data)
 }
 
+func graphEdgeFilter(q url.Values) (index.EdgeFilter, error) {
+	f := index.EdgeFilter{
+		IncludeRelations: q["include_relations"], ExcludeRelations: q["exclude_relations"],
+		IncludeHierarchies: q["include_hierarchies"], ExcludeHierarchies: q["exclude_hierarchies"],
+	}
+	if q.Has("is_hierarchy") {
+		hierarchy, err := strconv.ParseBool(q.Get("is_hierarchy"))
+		if err != nil {
+			return f, errors.New("is_hierarchy must be a boolean")
+		}
+		f.IsHierarchy = &hierarchy
+	}
+	return f, nil
+}
+
 func (a *application) ancestors(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Get("path") == "" {
 		apiError(w, http.StatusBadRequest, errors.New("missing note path"))
 		return
 	}
-	items, err := a.store.Ancestors(r.Context(), q.Get("path"), q.Get("scope"))
+	filter, err := graphEdgeFilter(q)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	items, err := a.store.Ancestors(r.Context(), q.Get("path"), q.Get("scope"), filter)
 	if err != nil {
 		reportError(w, err)
 		return
@@ -284,7 +324,12 @@ func (a *application) ancestors(w http.ResponseWriter, r *http.Request) {
 
 func (a *application) parentCycle(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	cycle, err := a.store.ParentCycle(r.Context(), q.Get("path"), q.Get("scope"))
+	filter, err := graphEdgeFilter(q)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	cycle, err := a.store.ParentCycle(r.Context(), q.Get("path"), q.Get("scope"), filter)
 	if err != nil {
 		reportError(w, err)
 		return
@@ -314,7 +359,11 @@ func (a *application) neighbors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	offset, limit := 0, 50
-	var err error
+	filter, err := graphEdgeFilter(query)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
 	if raw := query.Get("offset"); raw != "" {
 		offset, err = strconv.Atoi(raw)
 		if err != nil || offset < 0 {
@@ -329,7 +378,7 @@ func (a *application) neighbors(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	page, err := a.store.Neighbors(r.Context(), path, offset, limit)
+	page, err := a.store.Neighbors(r.Context(), path, offset, limit, filter)
 	if err != nil {
 		reportError(w, err)
 		return
@@ -354,7 +403,7 @@ func (a *application) query(w http.ResponseWriter, r *http.Request) {
 }
 func reportError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, index.ErrInvalidQuery):
+	case errors.Is(err, index.ErrInvalidQuery), errors.Is(err, index.ErrInvalidEdit):
 		apiError(w, http.StatusBadRequest, err)
 	case errors.Is(err, sql.ErrNoRows):
 		apiError(w, http.StatusNotFound, errors.New("索引中找不到这篇笔记"))

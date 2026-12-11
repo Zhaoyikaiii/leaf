@@ -1,9 +1,9 @@
 CREATE TABLE vaults (
-    id             INTEGER PRIMARY KEY,
-    root           TEXT NOT NULL,
-    schema_hash    TEXT NOT NULL DEFAULT '',
-    folder_tree    INTEGER NOT NULL DEFAULT 1,
-    graph_revision INTEGER NOT NULL DEFAULT 0
+    id                 INTEGER PRIMARY KEY,
+    root               TEXT NOT NULL,
+    schema_hash        TEXT NOT NULL DEFAULT '',
+    folder_hierarchies TEXT NOT NULL DEFAULT '[]',
+    graph_revision     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE notes (
@@ -23,6 +23,7 @@ CREATE TABLE links (
     ordinal         INTEGER NOT NULL,
     kind            TEXT NOT NULL, -- wikilink | markdown | embed | property | outline
     relation        TEXT NOT NULL, -- 经 schema.yaml 归一化后的标准关系名
+    hierarchy       TEXT NOT NULL DEFAULT '', -- 声明该边的可选层级规则名
     tree_scope      TEXT NOT NULL DEFAULT '',
     is_hierarchy    INTEGER NOT NULL DEFAULT 0,
     label           TEXT NOT NULL,

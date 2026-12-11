@@ -20,6 +20,7 @@ type Link struct {
 	Ordinal        int64
 	Kind           string
 	Relation       string
+	Hierarchy      string
 	TreeScope      string
 	IsHierarchy    int64
 	Label          string
@@ -57,9 +58,9 @@ type SemanticVector struct {
 }
 
 type Vault struct {
-	ID            int64
-	Root          string
-	SchemaHash    string
-	FolderTree    int64
-	GraphRevision int64
+	ID                int64
+	Root              string
+	SchemaHash        string
+	FolderHierarchies string
+	GraphRevision     int64
 }

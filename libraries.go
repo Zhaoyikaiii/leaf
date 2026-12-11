@@ -20,13 +20,14 @@ import (
 // Each directory owns a separate database and a cancellable indexer. Readers
 // finish against their original database before it is released on a switch.
 type libraryHost struct {
-	ctx      context.Context
-	data     string
-	modelDir string
-	switchMu sync.Mutex
-	mu       sync.RWMutex
-	current  *application
-	retiring sync.WaitGroup
+	ctx         context.Context
+	data        string
+	modelDir    string
+	autoVectors bool
+	switchMu    sync.Mutex
+	mu          sync.RWMutex
+	current     *application
+	retiring    sync.WaitGroup
 }
 
 func (h *libraryHost) open(root string) (string, error) {
@@ -70,7 +71,10 @@ func (h *libraryHost) open(root string) (string, error) {
 	reader, writer := store.Databases()
 	vectors := semantic.New(reader, writer, h.modelDir)
 	ctx, cancel := context.WithCancel(h.ctx)
-	next := &application{ctx: ctx, cancel: cancel, root: dir, store: store, vectors: vectors}
+	next := &application{
+		ctx: ctx, cancel: cancel, root: dir, store: store, vectors: vectors,
+		autoVectors: h.autoVectors, graphRevision: store.GraphRevision(),
+	}
 	next.watchDone, err = index.Watch(ctx, dir, next.scheduleIndex, next.watchStatus)
 	if err != nil {
 		next.watchStatus(err)
@@ -150,7 +154,7 @@ func (h *libraryHost) using(fn func(*application, http.ResponseWriter, *http.Req
 		}
 		switch r.URL.Path {
 		case "/api/status":
-			writeJSON(w, http.StatusOK, map[string]any{"root": "", "name": "", "indexing": false, "revision": 0, "vectors": semantic.Status{}})
+			writeJSON(w, http.StatusOK, map[string]any{"root": "", "name": "", "indexing": false, "revision": 0, "graph_revision": 0, "vectors": semantic.Status{}})
 		case "/api/graph":
 			writeJSON(w, http.StatusOK, map[string]any{"nodes": []string{}, "edges": []string{}})
 		default:

@@ -36,6 +36,7 @@ type Service struct {
 	stop         context.CancelFunc
 	mu           sync.Mutex
 	busy, closed bool
+	buildPending bool
 	problem      string
 	work         sync.WaitGroup
 	once         sync.Once
@@ -100,22 +101,34 @@ func (s *Service) Start(ctx context.Context) error {
 		return ErrUnavailable
 	}
 	if s.busy {
+		// The current scan may have reached its final missing-vector check.
+		s.buildPending = true
 		return nil
 	}
 	s.busy = true
 	s.problem = ""
 	s.work.Add(1)
-	go func() {
-		defer s.work.Done()
+	go s.runBuild()
+	return nil
+}
+
+func (s *Service) runBuild() {
+	defer s.work.Done()
+	for {
 		err := s.build(s.life)
 		s.mu.Lock()
-		defer s.mu.Unlock()
+		if s.buildPending && s.life.Err() == nil {
+			s.buildPending = false
+			s.mu.Unlock()
+			continue
+		}
 		s.busy = false
 		if err != nil && !errors.Is(err, context.Canceled) {
 			s.problem = err.Error()
 		}
-	}()
-	return nil
+		s.mu.Unlock()
+		return
+	}
 }
 
 func (s *Service) build(ctx context.Context) error {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -19,50 +20,66 @@ import (
 // Sync checks content hashes, so an editor preserving timestamps cannot hide
 // an edit. Unchanged bytes never go through Goldmark or full-text tokenization.
 func (s *Store) Sync(ctx context.Context, root string) error {
-	return s.sync(ctx, root, nil, true)
+	_, err := s.Reconcile(ctx, root, nil)
+	return err
 }
 
 // SyncPaths reconciles the current state of individual vault-relative Markdown
 // files. A remove/create pair for an atomic save needs only the final path.
 func (s *Store) SyncPaths(ctx context.Context, root string, paths []string) error {
-	return s.sync(ctx, root, paths, false)
+	_, err := s.sync(ctx, root, paths, false)
+	return err
 }
 
-func (s *Store) sync(ctx context.Context, root string, paths []string, full bool) error {
+type SyncResult struct {
+	Paths           []string
+	GraphRevision   int64
+	TopologyChanged bool
+	ChunksChanged   bool
+	ExternalChanges bool // Another process advanced the shared cache.
+}
+
+// Reconcile returns the changes after the SQLite transaction and the graph
+// update have both succeeded. A nil path list requests a full scan.
+func (s *Store) Reconcile(ctx context.Context, root string, paths []string) (SyncResult, error) {
+	return s.sync(ctx, root, paths, paths == nil)
+}
+
+func (s *Store) sync(ctx context.Context, root string, paths []string, full bool) (SyncResult, error) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return err
+		return SyncResult{}, err
 	}
 	abs, err = filepath.EvalSymlinks(abs)
 	if err != nil {
-		return err
+		return SyncResult{}, err
 	}
 	dir, err := os.OpenRoot(abs)
 	if err != nil {
-		return err
+		return SyncResult{}, err
 	}
 	defer dir.Close()
 	rules, schemaHash, err := loadSchema(dir)
 	if err != nil {
-		return err
+		return SyncResult{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return SyncResult{}, err
 	}
 	defer tx.Rollback()
 	q := dbsql.New(tx)
 	if err = q.BindVault(ctx, abs); err != nil {
-		return err
+		return SyncResult{}, err
 	}
 	bound, err := q.BoundVault(ctx)
 	if err != nil {
-		return err
+		return SyncResult{}, err
 	}
 	if bound.Root != abs && !(runtime.GOOS == "windows" && strings.EqualFold(bound.Root, abs)) {
-		return fmt.Errorf("index belongs to %q; requested %q", bound.Root, abs)
+		return SyncResult{}, fmt.Errorf("index belongs to %q; requested %q", bound.Root, abs)
 	}
 	batch := scanBatch{
 		dir: dir, q: q, known: map[string]string{}, changed: map[string]bool{},
@@ -74,44 +91,59 @@ func (s *Store) sync(ctx context.Context, root string, paths []string, full bool
 		err = batch.scanPaths(ctx, paths)
 	}
 	if err != nil {
-		return err
+		return SyncResult{}, err
 	}
 	for p := range batch.known {
 		if err = batch.markOwned(ctx, p); err != nil {
-			return err
+			return SyncResult{}, err
 		}
 		if _, err = q.DeleteNote(ctx, p); err != nil {
-			return err
+			return SyncResult{}, err
 		}
 		batch.changed[p] = true
+		batch.paths = append(batch.paths, p)
+		batch.chunksChanged = true
 		batch.destinationsChanged = true
 	}
 	if batch.reclassify {
-		if err = q.SetSchemaHash(ctx, dbsql.SetSchemaHashParams{SchemaHash: schemaHash, FolderTree: flag(rules.folderTree)}); err != nil {
-			return err
+		folders, err := json.Marshal(rules.folders)
+		if err != nil {
+			return SyncResult{}, err
+		}
+		if err := q.SetSchemaHash(ctx, dbsql.SetSchemaHashParams{SchemaHash: schemaHash, FolderHierarchies: string(folders)}); err != nil {
+			return SyncResult{}, err
 		}
 	}
 	revision := bound.GraphRevision
-	refresh := revision != s.graphRevision || batch.reclassify
+	external := revision != s.graphRevision
+	refresh := external || batch.reclassify
 	if len(batch.changed) == 0 && !refresh {
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return SyncResult{}, err
+		}
+		return SyncResult{GraphRevision: revision}, nil
 	}
 	if len(batch.changed) != 0 {
 		if err = relink(ctx, q, batch.changed, batch.destinationsChanged); err != nil {
-			return err
+			return SyncResult{}, err
 		}
 	}
 	if len(batch.changed) > 0 || batch.reclassify {
 		if err = q.AdvanceGraphRevision(ctx); err != nil {
-			return err
+			return SyncResult{}, err
 		}
 		revision++
 	}
-	if err = s.commitGraph(ctx, tx, batch.changed, refresh); err != nil {
-		return err
+	topologyChanged, err := s.commitGraph(ctx, tx, batch.changed, refresh)
+	if err != nil {
+		return SyncResult{}, err
 	}
 	s.graphRevision = revision
-	return nil
+	slices.Sort(batch.paths)
+	return SyncResult{
+		Paths: batch.paths, GraphRevision: revision, TopologyChanged: topologyChanged,
+		ChunksChanged: batch.chunksChanged, ExternalChanges: external,
+	}, nil
 }
 
 func flag(v bool) int64 {
@@ -126,6 +158,8 @@ type scanBatch struct {
 	q                   *dbsql.Queries
 	known               map[string]string // Remaining entries after the scan are removed.
 	changed             map[string]bool
+	paths               []string
+	chunksChanged       bool
 	rules               *Schema
 	reclassify          bool
 	destinationsChanged bool
@@ -233,6 +267,8 @@ func (b *scanBatch) read(ctx context.Context, p string) error {
 		return fmt.Errorf("index %s: %w", p, err)
 	}
 	b.changed[p] = true
+	b.paths = append(b.paths, p)
+	b.chunksChanged = b.chunksChanged || hash != old
 	return nil
 }
 
@@ -283,7 +319,7 @@ func (b *scanBatch) putNote(ctx context.Context, p parsed, hash string, exists, 
 	for i, l := range n.Links {
 		if err = q.InsertLink(ctx, dbsql.InsertLinkParams{
 			Origin: n.Path, Source: l.Source, RawSource: l.RawSource, Snippet: l.Snippet, IsHierarchy: flag(l.IsHierarchy), Ordinal: int64(i), Kind: l.Kind, Label: l.Label, Raw: l.Raw,
-			Fragment: l.Fragment, Relation: l.Relation, TreeScope: l.TreeScope,
+			Fragment: l.Fragment, Relation: l.Relation, Hierarchy: l.Hierarchy, TreeScope: l.TreeScope,
 		}); err != nil {
 			return err
 		}

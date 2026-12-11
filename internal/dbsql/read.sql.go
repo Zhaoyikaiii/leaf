@@ -11,24 +11,37 @@ import (
 )
 
 const EdgeSnippets = `-- name: EdgeSnippets :many
-SELECT relation, tree_scope, snippet, origin FROM links
-WHERE source=? AND target=? AND snippet<>'' ORDER BY origin, ordinal LIMIT 5
+WITH edge_filter(spec) AS (SELECT CAST(?3 AS TEXT))
+SELECT l.relation, l.hierarchy, l.tree_scope, l.snippet, l.origin FROM links l CROSS JOIN edge_filter f
+WHERE l.source = ?1 AND l.target = ?2 AND l.snippet <> ''
+  AND (f.spec IS NULL OR (
+      l.is_hierarchy = COALESCE(json_extract(f.spec, '$.is_hierarchy'), l.is_hierarchy)
+      AND (COALESCE(json_array_length(f.spec, '$.include_relations'), 0) = 0
+           OR l.relation IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_relations')))
+      AND l.relation NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_relations'))
+      AND (COALESCE(json_array_length(f.spec, '$.include_hierarchies'), 0) = 0
+           OR l.hierarchy IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_hierarchies')))
+      AND l.hierarchy NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_hierarchies'))
+  ))
+ORDER BY l.origin, l.ordinal LIMIT 5
 `
 
 type EdgeSnippetsParams struct {
-	Source string
-	Target string
+	Source     string
+	Target     string
+	EdgeFilter sql.NullString
 }
 
 type EdgeSnippetsRow struct {
 	Relation  string
+	Hierarchy string
 	TreeScope string
 	Snippet   string
 	Origin    string
 }
 
 func (q *Queries) EdgeSnippets(ctx context.Context, arg EdgeSnippetsParams) ([]EdgeSnippetsRow, error) {
-	rows, err := q.db.QueryContext(ctx, EdgeSnippets, arg.Source, arg.Target)
+	rows, err := q.db.QueryContext(ctx, EdgeSnippets, arg.Source, arg.Target, arg.EdgeFilter)
 	if err != nil {
 		return nil, err
 	}
@@ -38,6 +51,7 @@ func (q *Queries) EdgeSnippets(ctx context.Context, arg EdgeSnippetsParams) ([]E
 		var i EdgeSnippetsRow
 		if err := rows.Scan(
 			&i.Relation,
+			&i.Hierarchy,
 			&i.TreeScope,
 			&i.Snippet,
 			&i.Origin,
@@ -56,13 +70,24 @@ func (q *Queries) EdgeSnippets(ctx context.Context, arg EdgeSnippetsParams) ([]E
 }
 
 const ParentAncestors = `-- name: ParentAncestors :many
-WITH RECURSIVE ancestors(path, depth) AS (
-    SELECT CAST(?1 AS TEXT), 0
+WITH RECURSIVE edge_filter(spec) AS (SELECT CAST(?1 AS TEXT)),
+ancestors(path, depth) AS (
+    SELECT CAST(?2 AS TEXT), 0
     UNION
     SELECT l.target, a.depth + 1 FROM ancestors a
     JOIN links l ON l.source = a.path
-    WHERE l.is_hierarchy = 1 AND l.target <> '' AND l.target <> ?1
-      AND (CAST(?2 AS TEXT) = '' OR l.tree_scope = ?2)
+    CROSS JOIN edge_filter f
+    WHERE l.is_hierarchy = 1 AND l.target <> '' AND l.target <> ?2
+      AND (CAST(?3 AS TEXT) = '' OR l.tree_scope = ?3)
+      AND (f.spec IS NULL OR (
+          l.is_hierarchy = COALESCE(json_extract(f.spec, '$.is_hierarchy'), l.is_hierarchy)
+          AND (COALESCE(json_array_length(f.spec, '$.include_relations'), 0) = 0
+               OR l.relation IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_relations')))
+          AND l.relation NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_relations'))
+          AND (COALESCE(json_array_length(f.spec, '$.include_hierarchies'), 0) = 0
+               OR l.hierarchy IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.include_hierarchies')))
+          AND l.hierarchy NOT IN (SELECT value FROM json_each((SELECT spec FROM edge_filter), '$.exclude_hierarchies'))
+      ))
       AND a.depth < 6
 )
 SELECT n.path, n.title, CAST(min(a.depth) AS INTEGER) AS depth
@@ -73,8 +98,9 @@ ORDER BY depth DESC, n.path
 `
 
 type ParentAncestorsParams struct {
-	Origin string
-	Scope  string
+	EdgeFilter sql.NullString
+	Origin     string
+	Scope      string
 }
 
 type ParentAncestorsRow struct {
@@ -84,7 +110,7 @@ type ParentAncestorsRow struct {
 }
 
 func (q *Queries) ParentAncestors(ctx context.Context, arg ParentAncestorsParams) ([]ParentAncestorsRow, error) {
-	rows, err := q.db.QueryContext(ctx, ParentAncestors, arg.Origin, arg.Scope)
+	rows, err := q.db.QueryContext(ctx, ParentAncestors, arg.EdgeFilter, arg.Origin, arg.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +166,7 @@ func (q *Queries) PathsWithTags(ctx context.Context, tags string) ([]string, err
 
 const ReadLinks = `-- name: ReadLinks :many
 SELECT origin, source, raw_source, snippet, is_hierarchy, kind, label, raw, fragment, target, status, fragment_status, target_line,
-       relation, tree_scope
+       relation, hierarchy, tree_scope
 FROM links WHERE origin = ? ORDER BY ordinal
 `
 
@@ -159,6 +185,7 @@ type ReadLinksRow struct {
 	FragmentStatus string
 	TargetLine     int64
 	Relation       string
+	Hierarchy      string
 	TreeScope      string
 }
 
@@ -186,6 +213,7 @@ func (q *Queries) ReadLinks(ctx context.Context, origin string) ([]ReadLinksRow,
 			&i.FragmentStatus,
 			&i.TargetLine,
 			&i.Relation,
+			&i.Hierarchy,
 			&i.TreeScope,
 		); err != nil {
 			return nil, err
@@ -202,27 +230,19 @@ func (q *Queries) ReadLinks(ctx context.Context, origin string) ([]ReadLinksRow,
 }
 
 const ReadNote = `-- name: ReadNote :one
-SELECT path, title, node_type, tags, content, headings FROM notes WHERE path = ?
+SELECT path, title, node_type, tags, content, content_hash, headings FROM notes WHERE path = ?
 `
 
-type ReadNoteRow struct {
-	Path     string
-	Title    string
-	NodeType string
-	Tags     string
-	Content  string
-	Headings string
-}
-
-func (q *Queries) ReadNote(ctx context.Context, path string) (ReadNoteRow, error) {
+func (q *Queries) ReadNote(ctx context.Context, path string) (Note, error) {
 	row := q.db.QueryRowContext(ctx, ReadNote, path)
-	var i ReadNoteRow
+	var i Note
 	err := row.Scan(
 		&i.Path,
 		&i.Title,
 		&i.NodeType,
 		&i.Tags,
 		&i.Content,
+		&i.ContentHash,
 		&i.Headings,
 	)
 	return i, err
