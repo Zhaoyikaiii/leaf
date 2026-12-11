@@ -1,0 +1,158 @@
+package index
+
+import (
+	"context"
+
+	"leaf.local/app/ent"
+	"leaf.local/app/ent/note"
+	"net/url"
+	"path"
+	"strings"
+	"unicode"
+)
+
+// A key with two different destinations is ambiguous even if a later note
+// happens to have the same name. Never pick the first directory visited.
+type names map[string]string
+
+func (m names) add(key, p string) {
+	if key == "" {
+		return
+	}
+	if previous, exists := m[key]; exists && previous != p {
+		m[key] = ""
+		return
+	}
+	m[key] = p
+}
+
+type lookup struct {
+	paths, folded, stems, titles names
+	headings                     map[string][]Heading
+}
+
+func (idx lookup) byPath(p string) (string, string) {
+	if result, ok := idx.paths[p]; ok {
+		return choice(result)
+	}
+	if result, ok := idx.folded[strings.ToLower(p)]; ok {
+		return choice(result)
+	}
+	return "", "missing"
+}
+func choice(p string) (string, string) {
+	if p == "" {
+		return "", "ambiguous"
+	}
+	return p, "resolved"
+}
+func (idx lookup) resolve(source, kind, raw string) (string, string) {
+	raw = strings.TrimSpace(raw)
+	name, _, _ := strings.Cut(raw, "#")
+	if kind == "markdown" {
+		name, _, _ = strings.Cut(name, "?")
+		decoded, err := url.PathUnescape(name)
+		if err != nil {
+			return "", "invalid"
+		}
+		name = decoded
+	}
+	name = strings.TrimSpace(strings.ReplaceAll(name, "\\", "/"))
+	if name == "" {
+		return source, "resolved"
+	}
+	if externalURL.MatchString(name) || strings.HasPrefix(name, "//") {
+		return "", "external"
+	}
+	if kind == "markdown" || strings.Contains(name, "/") {
+		var p string
+		switch {
+		case strings.HasPrefix(name, "/"):
+			p = path.Clean(strings.TrimPrefix(name, "/"))
+		case kind == "markdown" || strings.HasPrefix(name, "./") || strings.HasPrefix(name, "../"):
+			p = path.Join(path.Dir(source), name)
+		default:
+			p = path.Clean(name)
+		}
+		if p == ".." || strings.HasPrefix(p, "../") {
+			return "", "outside"
+		}
+		return idx.byPath(p)
+	}
+	if found, ok := idx.stems[strings.ToLower(stem(name))]; ok {
+		return choice(found)
+	}
+	if found, ok := idx.titles[strings.ToLower(name)]; ok {
+		return choice(found)
+	}
+	return "", "missing"
+}
+func slug(s string) string {
+	var out strings.Builder
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case unicode.IsSpace(r):
+			out.WriteByte('-')
+		case unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || r == '-' || r == '_':
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+func fragmentLocation(headings []Heading, frag string) (string, int) {
+	if frag == "" {
+		return "", 0
+	}
+	// Block references and nested Obsidian selectors are preserved verbatim.
+	if strings.HasPrefix(frag, "^") || strings.Contains(frag, "#") {
+		return "unverified", 0
+	}
+	line := 0
+	for _, h := range headings {
+		if strings.EqualFold(h.Text, frag) || slug(h.Text) == strings.ToLower(frag) {
+			if line != 0 {
+				return "ambiguous", 0
+			}
+			line = h.Line
+		}
+	}
+	if line == 0 {
+		return "missing", 0
+	}
+	return "resolved", line
+}
+func relink(ctx context.Context, tx *ent.Tx) error {
+	idx := lookup{names{}, names{}, names{}, names{}, map[string][]Heading{}}
+	ns, err := tx.Note.Query().Select(note.FieldID, note.FieldTitle, note.FieldHeadings).All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range ns {
+		p := n.ID
+		idx.headings[p] = n.Headings
+		idx.paths.add(p, p)
+		idx.paths.add(stem(p), p)
+		idx.folded.add(strings.ToLower(p), p)
+		idx.folded.add(strings.ToLower(stem(p)), p)
+		idx.stems.add(strings.ToLower(stem(path.Base(p))), p)
+		idx.titles.add(strings.ToLower(n.Title), p)
+	}
+	links, err := tx.Link.Query().All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, l := range links {
+		target, status := idx.resolve(l.Source, l.Kind, l.Raw)
+		frag, line := "", 0
+		if target != "" {
+			frag, line = fragmentLocation(idx.headings[target], l.Fragment)
+		}
+		if l.Target == target && l.Status == status && l.FragmentStatus == frag && l.TargetLine == line {
+			continue
+		}
+		if err = tx.Link.UpdateOne(l).SetTarget(target).SetStatus(status).SetFragmentStatus(frag).SetTargetLine(line).Exec(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
