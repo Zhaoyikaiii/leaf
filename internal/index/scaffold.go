@@ -1,10 +1,10 @@
 package index
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
-	"os"
 	"path"
 	"slices"
 	"strings"
@@ -13,17 +13,13 @@ import (
 )
 
 func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string, error) {
-	dir, err := os.OpenRoot(root)
+	dir, s, err := openVault(root)
 	if err != nil {
 		return "", err
 	}
 	defer dir.Close()
-	s, _, err := loadSchema(dir)
-	if err != nil {
-		return "", err
-	}
 	targetEntity = normalizeKey(targetEntity)
-	if targetEntity != "" && !slices.Contains(s.entityNames(), targetEntity) {
+	if targetEntity != "" && !slices.Contains(s.entityNames, targetEntity) {
 		return "", fmt.Errorf("unknown entity %q", targetEntity)
 	}
 	selected := make(map[string]bool, len(selectedRelations))
@@ -116,20 +112,16 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 }
 
 func SchemaSummary(root string) (string, error) {
-	dir, err := os.OpenRoot(root)
+	dir, s, err := openVault(root)
 	if err != nil {
 		return "", err
 	}
 	defer dir.Close()
-	s, _, err := loadSchema(dir)
-	if err != nil {
-		return "", err
-	}
 	var out strings.Builder
 	if guidelines := strings.Join(strings.Fields(s.Guidelines), " "); guidelines != "" {
 		fmt.Fprintf(&out, "Vault guidelines: %s\n", truncateRunes(guidelines, 500))
 	}
-	fmt.Fprintf(&out, "Entities: %s\n", strings.Join(s.entityNames(), ", "))
+	fmt.Fprintf(&out, "Entities: %s\n", strings.Join(s.entityNames, ", "))
 	for _, r := range s.Relations {
 		s.writeRelationLine(&out, r)
 	}
@@ -189,21 +181,14 @@ func (s *Store) Scaffold(ctx context.Context, root string, req ScaffoldRequest) 
 	if err := validateNotePath(req.Path); err != nil {
 		return EditResult{}, err
 	}
-	req.Entity = normalizeKey(req.Entity)
-	if req.Entity == "" {
-		req.Entity = "note"
-	}
-	dir, err := os.OpenRoot(root)
+	req.Entity = cmp.Or(normalizeKey(req.Entity), "note")
+	dir, rules, err := openVault(root)
 	if err != nil {
 		return EditResult{}, err
 	}
 	defer dir.Close()
-	rules, _, err := loadSchema(dir)
-	if err != nil {
-		return EditResult{}, err
-	}
-	if !slices.Contains(rules.entityNames(), req.Entity) {
-		return EditResult{}, fmt.Errorf("unknown entity %q. Use one of %s", req.Entity, strings.Join(rules.entityNames(), ", "))
+	if !slices.Contains(rules.entityNames, req.Entity) {
+		return EditResult{}, fmt.Errorf("unknown entity %q. Use one of %s", req.Entity, strings.Join(rules.entityNames, ", "))
 	}
 	properties := make(map[string]string, len(req.Properties))
 	for key, value := range req.Properties {
@@ -220,12 +205,7 @@ func (s *Store) Scaffold(ctx context.Context, root string, req ScaffoldRequest) 
 		if !strings.HasPrefix(parent, "[[") {
 			parent = "[[" + parent + "]]"
 		}
-		var keys []string
-		for _, rule := range rules.Relations {
-			if rule.IsHierarchy && allowsEntity(rule.From, req.Entity) {
-				keys = append(keys, rule.Name)
-			}
-		}
+		keys := rules.relationNames(req.Entity, func(r RelationRule) bool { return r.IsHierarchy })
 		if len(keys) != 1 {
 			return EditResult{}, fmt.Errorf("entity %q needs exactly one outgoing hierarchy relation to use parent. Set the relation property explicitly", req.Entity)
 		}
@@ -235,10 +215,7 @@ func (s *Store) Scaffold(ctx context.Context, root string, req ScaffoldRequest) 
 		}
 		properties[key] = parent
 	}
-	title := strings.Join(strings.Fields(req.Title), " ")
-	if title == "" {
-		title = stem(path.Base(req.Path))
-	}
+	title := cmp.Or(strings.Join(strings.Fields(req.Title), " "), stem(path.Base(req.Path)))
 	var content string
 	for _, rule := range rules.Entities {
 		if rule.Entity != req.Entity {
@@ -249,24 +226,18 @@ func (s *Store) Scaffold(ctx context.Context, root string, req ScaffoldRequest) 
 			if v, ok := props[fm.Key]; ok && v != fm.Equals {
 				continue
 			}
-			props[fm.Key] = fm.Equals
 		}
-		if prefix := strings.TrimPrefix(rule.Match.TagPrefix, "#"); prefix != "" && props["tags"] == "" {
-			props["tags"] = prefix
-		}
-		proposed, err := rules.renderScaffold(title, props, rule.ProtectedBlocks)
+		rule.fillMatch(props)
+		proposed, err := rules.renderScaffold(title, props, nil)
 		if err != nil {
 			return EditResult{}, err
 		}
-		p := rules.parseNote(req.Path, []byte(proposed), false)
+		p, _ := rules.metadata(req.Path, proposed)
 		if p.entityRule == nil || p.note.Entity != req.Entity {
 			continue
 		}
 		// The first matching entity rule owns the template.
-		content, err = rules.renderScaffold(title, props, p.entityRule.ProtectedBlocks)
-		if err != nil {
-			return EditResult{}, err
-		}
+		content = addBlocks(proposed, p.entityRule.ProtectedBlocks)
 		break
 	}
 	if content == "" {
@@ -277,27 +248,29 @@ func (s *Store) Scaffold(ctx context.Context, root string, req ScaffoldRequest) 
 		if err != nil {
 			return EditResult{}, err
 		}
-	}
-	p := rules.parseNote(req.Path, []byte(content), false)
-	if p.note.Entity != req.Entity {
-		return EditResult{}, fmt.Errorf("schema classifies %q as %q. Choose a matching path or properties for %q", req.Path, p.note.Entity, req.Entity)
-	}
-	// Strict creates validate the whole draft vault under the writer lock.
-	// With enforcement disabled, scaffolding still validates its own note.
-	if !rules.Lint.Enforce {
-		if _, err := dir.Lstat(req.Path); err == nil {
-			return EditResult{}, ErrNoteExists
+		if p, _ := rules.metadata(req.Path, content); p.note.Entity != req.Entity {
+			return EditResult{}, fmt.Errorf("schema classifies %q as %q. Choose a matching path or properties for %q", req.Path, p.note.Entity, req.Entity)
 		}
-		issues, err := rules.lintDraft(ctx, dir, req.Path, content)
-		if err != nil {
+	}
+	// Strict creates perform this check under the writer lock.
+	if !rules.Lint.Enforce {
+		if err := requireUnused(dir, req.Path); err != nil {
 			return EditResult{}, err
 		}
-		issues = slices.DeleteFunc(issues, func(issue LintIssue) bool { return issue.Path != req.Path })
-		if err := lintErrors(issues); err != nil {
+		if err := rules.checkDraft(ctx, dir, req.Path, content); err != nil {
 			return EditResult{}, err
 		}
 	}
 	return s.CreateNote(ctx, root, CreateRequest{Path: req.Path, Content: &content})
+}
+
+func (r *EntityRule) fillMatch(properties map[string]string) {
+	if fm := r.Match.Frontmatter; fm != nil {
+		properties[fm.Key] = fm.Equals
+	}
+	if prefix := strings.TrimPrefix(r.Match.TagPrefix, "#"); prefix != "" && properties["tags"] == "" {
+		properties["tags"] = prefix
+	}
 }
 
 func (rules *Schema) renderScaffold(title string, properties, blocks map[string]string) (string, error) {
@@ -309,11 +282,7 @@ func (rules *Schema) renderScaffold(title string, properties, blocks map[string]
 		}
 	}
 	for key, value := range properties {
-		if r, ok := rules.Properties[key]; ok {
-			fields[key] = r.scaffoldValue(value)
-		} else {
-			fields[key] = value
-		}
+		fields[key] = rules.Properties[key].scaffoldValue(value)
 	}
 	if len(fields) > 0 {
 		header, err := yaml.Marshal(fields)
@@ -323,8 +292,17 @@ func (rules *Schema) renderScaffold(title string, properties, blocks map[string]
 		fmt.Fprintf(&out, "---\n%s---\n\n", header)
 	}
 	fmt.Fprintf(&out, "# %s\n", title)
+	return addBlocks(out.String(), blocks), nil
+}
+
+func addBlocks(content string, blocks map[string]string) string {
+	if len(blocks) == 0 {
+		return content
+	}
+	var out strings.Builder
+	out.WriteString(content)
 	for _, name := range slices.Sorted(maps.Keys(blocks)) {
 		fmt.Fprintf(&out, "\n%s\n", protectedBlock(name, blocks[name]))
 	}
-	return out.String(), nil
+	return out.String()
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,117 +49,82 @@ func newMCPServer(a *application) *mcp.Server {
 		instructions += "\n\n" + summary
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "leaf", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: instructions})
-	local := false
-	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &local}
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "query_vault", Description: "Search the vault by text, vector similarity, or graph scope. Call describe_schema before your first query. Use include_entities to narrow results and scope.max_depth to bound graph traversal.", Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, req index.QueryRequest) (*mcp.CallToolResult, index.QueryResult, error) {
-		if err := a.awaitIndex(ctx); err != nil {
-			return nil, index.QueryResult{}, err
-		}
-		result, err := a.store.Query(ctx, a.root, req, a.vectors)
-		return nil, result, err
-	})
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "read_note", Description: "Read an indexed note and its content_hash for guarded edits. An index_warning marks the last accepted snapshot after lint rejection.", Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, req noteInput) (*mcp.CallToolResult, indexedNote, error) {
-		warning, err := a.awaitSnapshot(ctx)
-		if err != nil {
-			return nil, indexedNote{}, err
-		}
-		note, err := a.store.Note(ctx, req.Path)
-		return nil, indexedNote{Note: note, IndexWarning: warning}, err
-	})
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "inspect_graph", Description: "Return a bounded subgraph around a note.", Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, req graphInput) (*mcp.CallToolResult, index.Graph, error) {
-		hops, limit := 2, req.Limit
-		if req.Hops != nil {
-			hops = *req.Hops
-		}
-		if limit == 0 {
-			limit = 500
-		}
-		if req.Center == "" || hops < 0 || hops > 6 || limit < 1 || limit > 5000 {
-			return nil, index.Graph{}, errors.New("center is required, hops must be 0–6 and limit 1–5000")
-		}
-		if err := a.awaitIndex(ctx); err != nil {
-			return nil, index.Graph{}, err
-		}
-		graph, err := a.store.InspectGraph(ctx, index.GraphRequest{Center: req.Center, Hops: hops, Limit: limit, EdgeFilter: req.EdgeFilter})
-		return nil, graph, err
-	})
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "pack_context", Description: "Pack ranked notes, hierarchy and link evidence within a Unicode character budget.", Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, req index.ContextRequest) (*mcp.CallToolResult, index.PackedContext, error) {
-		if err := a.awaitIndex(ctx); err != nil {
-			return nil, index.PackedContext{}, err
-		}
-		result, err := a.store.PackContext(ctx, a.root, req, a.vectors)
-		return nil, result, err
-	})
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "diagnose_vault", Description: "Report link problems, hierarchy cycles, cycles in acyclic relations, isolated notes and references to superseded notes.", Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, req index.DiagnoseRequest) (*mcp.CallToolResult, index.Diagnosis, error) {
-		if err := a.awaitIndex(ctx); err != nil {
-			return nil, index.Diagnosis{}, err
-		}
-		result, err := a.store.DiagnoseVault(ctx, a.root, req)
-		return nil, result, err
-	})
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "describe_schema", Description: "Read the vault's entity rules, allowed properties and relation constraints for editing notes.", Annotations: readOnly,
-	}, func(_ context.Context, _ *mcp.CallToolRequest, req schemaInput) (*mcp.CallToolResult, schemaResult, error) {
-		prompt, err := index.SchemaPrompt(a.root, req.Entity, req.Relations)
-		return nil, schemaResult{Prompt: prompt}, err
-	})
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "lint_vault", Description: "Check Markdown on disk or preview a draft without writing it. Returns schema diagnostics with paths and lines.", Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, req index.LintRequest) (*mcp.CallToolResult, lintResult, error) {
-		issues, err := index.LintVault(ctx, a.root, req)
-		if err != nil {
-			return nil, lintResult{}, err
-		}
-		if issues == nil {
-			issues = []index.LintIssue{}
-		}
-		return nil, lintResult{Issues: issues}, nil
-	})
-	destructive := true
-	mutation := &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &local}
-	create := &mcp.ToolAnnotations{DestructiveHint: &local, IdempotentHint: true, OpenWorldHint: &local}
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "create_note", Description: "Create a UTF-8 Markdown note at an unused vault path. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", Annotations: create,
-	}, mcpNoteMutation(a, (*application).createNote, false))
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "scaffold_note", Description: "Validate and create a note using schema.yaml, including entity metadata and protected blocks.", Annotations: create,
-	}, mcpNoteMutation(a, (*application).scaffoldNote, false))
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "edit_note", Description: "Edit an existing note with content or a unique old_text/new_text patch guarded by expected_hash. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.",
-		Annotations: mutation,
-	}, mcpNoteMutation(a, (*application).saveNote, true))
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "archive_note", Description: "Move a note if expected_hash matches. Strict vaults reject moves that would violate lint, including broken wikilinks.",
-		Annotations: mutation,
-	}, mcpNoteMutation(a, (*application).archiveNote, true))
+	read := toolSet{a, server, &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}, nil}
+	indexed := read
+	indexed.ready = a.awaitIndex
+	create := toolSet{a, server, &mcp.ToolAnnotations{DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)}, nil}
+	edit := toolSet{a, server, &mcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)}, func(ctx context.Context) error {
+		_, err := a.awaitSnapshot(ctx)
+		return err
+	}}
+
+	addTool(indexed, "query_vault", "Search the vault by text, vector similarity, or graph scope. Call describe_schema before your first query. Use include_entities to narrow results and scope.max_depth to bound graph traversal.", query)
+	addTool(indexed, "pack_context", "Pack ranked notes, hierarchy and link evidence within a Unicode character budget.", packContext)
+	addTool(indexed, "diagnose_vault", "Report link problems, hierarchy cycles, cycles in acyclic relations, isolated notes and references to superseded notes.",
+		func(a *application, ctx context.Context, req index.DiagnoseRequest) (index.Diagnosis, error) {
+			return a.store.DiagnoseVault(ctx, a.root, req)
+		})
+	addTool(read, "read_note", "Read an indexed note and its content_hash for guarded edits. An index_warning marks the last accepted snapshot after lint rejection.",
+		func(a *application, ctx context.Context, req noteInput) (indexedNote, error) {
+			warning, err := a.awaitSnapshot(ctx)
+			if err != nil {
+				return indexedNote{}, err
+			}
+			note, err := a.store.Note(ctx, req.Path)
+			return indexedNote{Note: note, IndexWarning: warning}, err
+		})
+	addTool(read, "inspect_graph", "Return a bounded subgraph around a note.",
+		func(a *application, ctx context.Context, req graphInput) (index.Graph, error) {
+			hops, limit := *cmp.Or(req.Hops, new(2)), cmp.Or(req.Limit, 500)
+			if req.Center == "" || hops < 0 || hops > 6 || limit < 1 || limit > 5000 {
+				return index.Graph{}, errors.New("center is required, hops must be 0–6 and limit 1–5000")
+			}
+			if err := a.awaitIndex(ctx); err != nil {
+				return index.Graph{}, err
+			}
+			return a.store.InspectGraph(ctx, index.GraphRequest{Center: req.Center, Hops: hops, Limit: limit, EdgeFilter: req.EdgeFilter})
+		})
+	addTool(read, "describe_schema", "Read the vault's entity rules, allowed properties and relation constraints for editing notes.",
+		func(a *application, _ context.Context, req schemaInput) (schemaResult, error) {
+			prompt, err := index.SchemaPrompt(a.root, req.Entity, req.Relations)
+			return schemaResult{Prompt: prompt}, err
+		})
+	addTool(read, "lint_vault", "Check Markdown on disk or preview a draft without writing it. Returns schema diagnostics with paths and lines.",
+		func(a *application, ctx context.Context, req index.LintRequest) (lintResult, error) {
+			issues, err := index.LintVault(ctx, a.root, req)
+			if issues == nil {
+				issues = []index.LintIssue{}
+			}
+			return lintResult{Issues: issues}, err
+		})
+	addTool(create, "create_note", "Create a UTF-8 Markdown note at an unused vault path. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).CreateNote))
+	addTool(create, "scaffold_note", "Validate and create a note using schema.yaml, including entity metadata and protected blocks.", writeNote((*index.Store).Scaffold))
+	addTool(edit, "edit_note", "Edit an existing note with content or a unique old_text/new_text patch guarded by expected_hash. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).EditNote))
+	addTool(edit, "archive_note", "Move a note if expected_hash matches. Strict vaults reject moves that would violate lint, including broken wikilinks.", archiveNote)
 	return server
 }
 
-func mcpNoteMutation[Req, Res any](a *application, write func(*application, context.Context, Req) (Res, error), waitForIndex bool) func(context.Context, *mcp.CallToolRequest, Req) (*mcp.CallToolResult, Res, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, req Req) (*mcp.CallToolResult, Res, error) {
+type toolSet struct {
+	app         *application
+	server      *mcp.Server
+	annotations *mcp.ToolAnnotations
+	ready       func(context.Context) error
+}
+
+func addTool[Req, Res any](set toolSet, name, description string, run operation[Req, Res]) {
+	tool := &mcp.Tool{Name: name, Description: description, Annotations: set.annotations}
+	mcp.AddTool(set.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, req Req) (*mcp.CallToolResult, Res, error) {
 		var zero Res
-		if waitForIndex {
-			if _, err := a.awaitSnapshot(ctx); err != nil {
+		if set.ready != nil {
+			if err := set.ready(ctx); err != nil {
 				return nil, zero, err
 			}
 		}
-		result, err := write(a, ctx, req)
-		reply, conflict := noteConflict(err)
-		var lintErr *index.LintError
-		if errors.As(err, &lintErr) {
-			reply = lintResult{Issues: lintErr.Issues}
+		result, err := run(set.app, ctx, req)
+		if err == nil || set.annotations.ReadOnlyHint {
+			return nil, result, err
 		}
-		if conflict || lintErr != nil {
+		if _, reply := noteProblem(err); reply != nil {
 			body, err := json.Marshal(reply)
 			if err != nil {
 				return nil, zero, err
@@ -168,7 +134,7 @@ func mcpNoteMutation[Req, Res any](a *application, write func(*application, cont
 			}, zero, nil
 		}
 		return nil, result, err
-	}
+	})
 }
 
 func (a *application) awaitIndex(ctx context.Context) error {
@@ -183,9 +149,9 @@ func (a *application) awaitIndex(ctx context.Context) error {
 // Only a lint rejection is recoverable here. Propagate all other failures.
 func (a *application) awaitSnapshot(ctx context.Context) (string, error) {
 	a.mu.RLock()
-	done := a.indexDone
-	a.mu.RUnlock()
-	if done != nil {
+	if a.indexing {
+		done := a.indexDone
+		a.mu.RUnlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
@@ -193,8 +159,8 @@ func (a *application) awaitSnapshot(ctx context.Context) (string, error) {
 		case <-a.ctx.Done():
 			return "", a.ctx.Err()
 		}
+		a.mu.RLock()
 	}
-	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if a.indexErr != "" {
 		if a.lintRejected {

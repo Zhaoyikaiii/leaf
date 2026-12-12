@@ -7,8 +7,6 @@ import (
 	"fmt"
 )
 
-//go:generate sqlc generate -f ../../sqlc.yaml
-
 //go:embed sql/migrations/001_base.sql
 var baseSQL string
 

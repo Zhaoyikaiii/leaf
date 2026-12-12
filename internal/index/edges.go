@@ -1,10 +1,5 @@
 package index
 
-import (
-	"database/sql"
-	"encoding/json"
-)
-
 const (
 	relationLinksTo = "links_to"
 	relationParent  = "parent"
@@ -57,12 +52,4 @@ func (f EdgeFilter) matcher() edgeMatch {
 			(len(relations) == 0 || relations[kind.relation]) && !excludedRelations[kind.relation] &&
 			(len(hierarchies) == 0 || hierarchies[kind.hierarchy]) && !excludedHierarchies[kind.hierarchy]
 	}
-}
-
-func (f EdgeFilter) sqlArg() (sql.NullString, error) {
-	if !f.active() {
-		return sql.NullString{}, nil
-	}
-	raw, err := json.Marshal(f)
-	return sql.NullString{String: string(raw), Valid: err == nil}, err
 }

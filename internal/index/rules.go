@@ -2,6 +2,7 @@ package index
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"gopkg.in/yaml.v3"
@@ -40,8 +42,12 @@ type Schema struct {
 	} `yaml:"lint"`
 	relations   map[string]RelationRule
 	allowedKeys map[string]bool
+	entityNames []string
 	outlines    []HierarchyRule
 	folders     []string
+	ignoreParts map[string]bool
+	ignoreGlobs []string
+	digest      string
 }
 type EntityRule struct {
 	Entity          string            `yaml:"entity"`
@@ -107,16 +113,39 @@ type HierarchyRule struct {
 	Enabled        *bool
 }
 
+func openVault(root string) (*os.Root, *Schema, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	rules, _, err := loadSchema(dir)
+	if err != nil {
+		dir.Close()
+		return nil, nil, err
+	}
+	return dir, rules, nil
+}
+
+// Compiled schemas are immutable. Share just the last one by content across
+// readers, always checking the actual YAML bytes (even after an atomic save).
+var lastSchema atomic.Pointer[Schema]
+
 func loadSchema(root *os.Root) (*Schema, string, error) {
 	raw, err := readSchema(root)
 	if err != nil {
 		return nil, "", err
 	}
+	hash := schemaDigest(raw)
+	if s := lastSchema.Load(); s != nil && s.digest == hash {
+		return s, hash, nil
+	}
 	s, err := compileSchema(raw)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", schemaFilename, err)
 	}
-	return s, schemaDigest(raw), nil
+	s.digest = hash
+	lastSchema.Store(s)
+	return s, hash, nil
 }
 
 func readSchema(root *os.Root) ([]byte, error) {
@@ -171,9 +200,18 @@ func compileSchema(raw []byte) (*Schema, error) {
 	validGlob := func(glob string) bool {
 		return fs.ValidPath(glob) && !strings.Contains(glob, "\\") && doublestar.ValidatePattern(glob)
 	}
+	s.ignoreParts = make(map[string]bool)
 	for _, glob := range s.Ignore.Paths {
 		if !validGlob(glob) {
 			return nil, fmt.Errorf("invalid ignore glob %q", glob)
+		}
+		// **/literal/** excludes a path containing that whole component.
+		part, prefix := strings.CutPrefix(glob, "**/")
+		part, suffix := strings.CutSuffix(part, "/**")
+		if prefix && suffix && !strings.ContainsAny(part, "/*?{[") {
+			s.ignoreParts[part] = true
+		} else {
+			s.ignoreGlobs = append(s.ignoreGlobs, glob)
 		}
 	}
 	entities := map[string]bool{"note": true}
@@ -217,6 +255,7 @@ func compileSchema(raw []byte) (*Schema, error) {
 			}
 		}
 	}
+	s.entityNames = slices.Sorted(maps.Keys(entities))
 	for i := range s.Relations {
 		r := &s.Relations[i]
 		r.Name = normalizeKey(r.Name)
@@ -278,15 +317,20 @@ func compileSchema(raw []byte) (*Schema, error) {
 func (s *Schema) outlineNames(entity string) []string {
 	var names []string
 	for _, h := range s.outlines {
-		if len(h.OnlyInEntities) == 0 || slices.Contains(h.OnlyInEntities, entity) {
+		if allowsEntity(h.OnlyInEntities, entity) {
 			names = append(names, h.Name)
 		}
 	}
 	return names
 }
 func (s *Schema) IsIgnored(p string) bool {
-	for cur := p; cur != "." && cur != "/"; cur = path.Dir(cur) {
-		for _, glob := range s.Ignore.Paths {
+	for part := range strings.SplitSeq(p, "/") {
+		if s.ignoreParts[part] {
+			return true
+		}
+	}
+	for cur := p; len(s.ignoreGlobs) != 0 && cur != "." && cur != "/"; cur = path.Dir(cur) {
+		for _, glob := range s.ignoreGlobs {
 			if doublestar.MatchUnvalidated(glob, cur) {
 				return true
 			}
@@ -301,11 +345,15 @@ func (s *Schema) Classify(p, base string, props map[string]string, tags []string
 	return "note"
 }
 
+func (r *EntityRule) matchesPath(p, base string) bool {
+	return (r.Match.Path == "" || doublestar.MatchUnvalidated(r.Match.Path, p)) && (r.re == nil || r.re.MatchString(base))
+}
+
 func (s *Schema) matchEntity(p, base string, props map[string]string, tags []string) *EntityRule {
 	for i := range s.Entities {
 		r := &s.Entities[i]
 		m := r.Match
-		if m.Path != "" && !doublestar.MatchUnvalidated(m.Path, p) || r.re != nil && !r.re.MatchString(base) {
+		if !r.matchesPath(p, base) {
 			continue
 		}
 		if fm := m.Frontmatter; fm != nil {
@@ -323,25 +371,21 @@ func (s *Schema) matchEntity(p, base string, props map[string]string, tags []str
 }
 func (s *Schema) ResolveRelation(key string) (string, bool) {
 	key = normalizeKey(key)
-	if r, ok := s.relations[key]; ok {
-		return r.Name, r.IsHierarchy
-	}
-	return key, false
+	return key, s.relations[key].IsHierarchy
 }
 
 func (s *Schema) propertyScope(relation, fallback string) string {
-	if scope := s.relations[relation].TreeScope; scope != "" {
-		return scope
-	}
-	return fallback
+	return cmp.Or(s.relations[relation].TreeScope, fallback)
 }
 
-func (s *Schema) entityNames() []string {
-	names := map[string]bool{"note": true}
-	for _, r := range s.Entities {
-		names[r.Entity] = true
+func (s *Schema) relationNames(from string, match func(RelationRule) bool) []string {
+	var names []string
+	for _, r := range s.Relations {
+		if allowsEntity(r.From, from) && match(r) {
+			names = append(names, r.Name)
+		}
 	}
-	return slices.Sorted(maps.Keys(names))
+	return names
 }
 
 func normalizeKey(key string) string { return strings.ToLower(strings.TrimSpace(key)) }

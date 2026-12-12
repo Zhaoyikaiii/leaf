@@ -63,52 +63,40 @@ func LintVault(ctx context.Context, root string, req LintRequest) ([]LintIssue, 
 	if req.Content != nil && !utf8.ValidString(*req.Content) {
 		return nil, fmt.Errorf("%w: content must be UTF-8 Markdown", ErrInvalidEdit)
 	}
-	dir, err := os.OpenRoot(root)
+	dir, rules, err := openVault(root)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	rules, _, err := loadSchema(dir)
-	if err != nil {
-		return nil, err
-	}
 	if req.Path != "" {
 		if err := checkDestination(rules, req.Path); err != nil {
 			return nil, err
 		}
 	}
-	if req.Content != nil {
-		return rules.lintDraft(ctx, dir, req.Path, *req.Content)
-	}
-	notes, err := readVaultNotes(ctx, dir, rules)
+	return rules.lintVault(ctx, dir, req, req.Path != "" && req.Content == nil)
+}
+
+func (s *Schema) lintVault(ctx context.Context, dir *os.Root, req LintRequest, onlyPath bool) ([]LintIssue, error) {
+	notes, err := readVaultNotes(ctx, dir, s)
 	if err != nil {
 		return nil, err
 	}
-	if _, found := notes[req.Path]; req.Path != "" && !found {
+	if req.Content != nil {
+		notes[req.Path] = s.parseNote(req.Path, []byte(*req.Content), false)
+	} else if _, found := notes[req.Path]; req.Path != "" && !found {
 		return nil, &fs.PathError{Op: "lint", Path: req.Path, Err: fs.ErrNotExist}
 	}
-
-	issues, err := rules.lintNotes(ctx, notes)
-	if err == nil && req.Path != "" && req.Content == nil {
+	issues, err := s.lintNotes(ctx, notes)
+	if onlyPath {
 		issues = slices.DeleteFunc(issues, func(issue LintIssue) bool { return issue.Path != req.Path })
 	}
 	return issues, err
 }
 
-func (s *Schema) lintDraft(ctx context.Context, dir *os.Root, path, content string) ([]LintIssue, error) {
-	notes, err := readVaultNotes(ctx, dir, s)
-	if err != nil {
-		return nil, err
-	}
-	notes[path] = s.parseNote(path, []byte(content), false)
-	return s.lintNotes(ctx, notes)
-}
-
-func (s *Schema) enforceDraft(ctx context.Context, dir *os.Root, path, content string) error {
-	if !s.Lint.Enforce {
-		return nil
-	}
-	issues, err := s.lintDraft(ctx, dir, path, content)
+// Strict writes validate the entire draft vault. With enforcement disabled,
+// scaffolding still validates its own note.
+func (s *Schema) checkDraft(ctx context.Context, dir *os.Root, path, content string) error {
+	issues, err := s.lintVault(ctx, dir, LintRequest{Path: path, Content: &content}, !s.Lint.Enforce)
 	if err != nil {
 		return err
 	}
@@ -116,19 +104,14 @@ func (s *Schema) enforceDraft(ctx context.Context, dir *os.Root, path, content s
 }
 
 func lintErrors(issues []LintIssue) error {
-	var blocked []LintIssue
-	for _, issue := range issues {
-		if !issue.Warning {
-			blocked = append(blocked, issue)
-		}
-	}
+	blocked := slices.DeleteFunc(slices.Clone(issues), func(i LintIssue) bool { return i.Warning })
 	if len(blocked) != 0 {
 		return &LintError{Issues: blocked}
 	}
 	return nil
 }
 
-func walkMarkdown(ctx context.Context, dir *os.Root, rules *Schema, visit func(string) error) error {
+func walkMarkdown(ctx context.Context, dir *os.Root, ignore func(string) bool, visit func(string) error) error {
 	return fs.WalkDir(dir.FS(), ".", func(name string, d fs.DirEntry, scanErr error) error {
 		if name != "." && errors.Is(scanErr, fs.ErrNotExist) {
 			return nil
@@ -139,7 +122,7 @@ func walkMarkdown(ctx context.Context, dir *os.Root, rules *Schema, visit func(s
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if rules.IsIgnored(name) {
+		if ignore(name) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -154,7 +137,7 @@ func walkMarkdown(ctx context.Context, dir *os.Root, rules *Schema, visit func(s
 
 func readVaultNotes(ctx context.Context, dir *os.Root, rules *Schema) (map[string]parsed, error) {
 	notes := make(map[string]parsed)
-	err := walkMarkdown(ctx, dir, rules, func(name string) error {
+	err := walkMarkdown(ctx, dir, rules.IsIgnored, func(name string) error {
 		raw, err := readScanNote(dir, name)
 		if raw != nil && err == nil {
 			notes[name] = rules.parseNote(name, raw, false)
@@ -172,7 +155,7 @@ func noteDestinations(notes map[string]parsed) lookup {
 	return idx
 }
 
-func resolveDeclaration(idx lookup, link Link) (source, target, status string) {
+func resolveDeclaration(idx lookup, link *Link) (source, target, status string) {
 	source = link.Origin
 	target, status = idx.resolve(source, link.Kind, link.Raw)
 	if link.Kind == "outline" {
@@ -235,34 +218,16 @@ func (s *Schema) enforceArchive(ctx context.Context, dir *os.Root, req ArchiveRe
 
 func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx lookup) ([]LintIssue, error) {
 	var issues []LintIssue
-	// A hierarchy is one graph per scope, even when different relation
-	// names contribute to it. Explicit acyclic constraints are vault-wide.
-	type cycleKey struct{ relation, scope string }
-	type cycleCheck struct {
-		graph     *diagnosticGraph
-		locations map[[2]string]Link
-	}
-	checks := make(map[cycleKey]*cycleCheck)
-	add := func(key cycleKey, source, target string, link Link) {
-		check := checks[key]
-		if check == nil {
-			check = &cycleCheck{newDiagnosticGraph(), make(map[[2]string]Link)}
-			checks[key] = check
-		}
-		edge := [2]string{source, target}
-		if _, ok := check.locations[edge]; !ok {
-			check.graph.addEdge(source, target)
-			check.locations[edge] = link
-		}
-	}
+	checks := make(cycleChecks)
 	for _, name := range slices.Sorted(maps.Keys(notes)) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		p := notes[name]
 		issues = append(issues, s.lintFields(p)...)
-		exclusiveLinks := make(map[string][]Link)
-		for _, link := range p.note.Links {
+		exclusiveLinks := make(map[string][]*Link)
+		for i := range p.note.Links {
+			link := &p.note.Links[i]
 			// Markdown URLs and embeds can point to assets outside the note graph.
 			if link.Kind == "markdown" || link.Kind == "embed" {
 				continue
@@ -280,48 +245,36 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 				continue
 			}
 			if link.IsHierarchy {
-				add(cycleKey{scope: link.TreeScope}, source, target, link)
+				checks.add(cycleKey{scope: link.TreeScope}, source, target, link)
 			}
 			rule, defined := s.relations[link.Relation]
 			if !defined {
 				continue
 			}
 			from, to := notes[source].note.Entity, notes[target].note.Entity
-			for _, endpoint := range []struct {
-				entity  string
-				allowed StringOrSlice
-				action  string
-				label   string
-			}{
-				{from, rule.From, "originate from", "sources"},
-				{to, rule.To, "target", "targets"},
-			} {
-				if !allowsEntity(endpoint.allowed, endpoint.entity) {
+			checkEndpoint := func(entity string, allowed StringOrSlice, action, label string) {
+				if !allowsEntity(allowed, entity) {
 					issues = append(issues, LintIssue{Path: name, Line: link.line, Code: "relation_endpoint",
 						Message: fmt.Sprintf("relation %q cannot %s entity %q (allowed %s: %s). %s",
-							rule.Name, endpoint.action, endpoint.entity, endpoint.label, strings.Join(endpoint.allowed, ", "), s.endpointAlternatives(from, to))})
+							rule.Name, action, entity, label, strings.Join(allowed, ", "), s.endpointAlternatives(from, to))})
 				}
 			}
+			checkEndpoint(from, rule.From, "originate from", "sources")
+			checkEndpoint(to, rule.To, "target", "targets")
 			if rule.ExclusiveGroup != "" && link.Kind == "property" && source == name {
 				exclusiveLinks[rule.ExclusiveGroup] = append(exclusiveLinks[rule.ExclusiveGroup], link)
 			}
 			if rule.Acyclic {
-				add(cycleKey{relation: link.Relation}, source, target, link)
+				checks.add(cycleKey{relation: link.Relation}, source, target, link)
 			}
 		}
-		for _, group := range slices.Sorted(maps.Keys(exclusiveLinks)) {
-			links := exclusiveLinks[group]
+		for group, links := range exclusiveLinks {
 			if len(links) > 1 {
 				names := make([]string, 0, len(links))
 				for _, link := range links {
 					names = append(names, link.Relation)
 				}
-				var options []string
-				for _, rule := range s.Relations {
-					if rule.ExclusiveGroup == group && allowsEntity(rule.From, p.note.Entity) {
-						options = append(options, rule.Name)
-					}
-				}
+				options := s.relationNames(p.note.Entity, func(r RelationRule) bool { return r.ExclusiveGroup == group })
 				correction := "Remove the links in this group."
 				if len(options) > 0 {
 					correction = fmt.Sprintf("Keep at most one link using [%s].", strings.Join(options, ", "))
@@ -331,24 +284,22 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 			}
 		}
 	}
-	for key, check := range checks {
-		err := check.graph.visitCyclicComponents(ctx, func(component []string) error {
-			cycle, err := check.graph.cyclePath(ctx, component)
-			if err != nil {
-				return err
-			}
-			link := check.locations[[2]string{cycle[0], cycle[1]}]
-			message := fmt.Sprintf("%s cycle %s.", link.Relation, strings.Join(cycle, " -> "))
-			if key.scope != "" {
-				message += fmt.Sprintf(" Tree scope: %q.", key.scope)
-			}
-			issues = append(issues, LintIssue{Path: link.Origin, Line: link.line, Code: "cycle",
-				Message: message + " Remove or redirect a declaration on the cycle."})
-			return nil
-		})
+	err := checks.visit(ctx, func(key cycleKey, graph *diagnosticGraph, component []string) error {
+		cycle, err := graph.cyclePath(ctx, component)
 		if err != nil {
-			return nil, err
+			return err
 		}
+		link := graph.locations[[2]string{cycle[0], cycle[1]}]
+		message := fmt.Sprintf("%s cycle %s.", link.Relation, strings.Join(cycle, " -> "))
+		if key.scope != "" {
+			message += fmt.Sprintf(" Tree scope: %q.", key.scope)
+		}
+		issues = append(issues, LintIssue{Path: link.Origin, Line: link.line, Code: "cycle",
+			Message: message + " Remove or redirect a declaration on the cycle."})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortFunc(issues, func(a, b LintIssue) int {
 		return cmp.Or(strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), strings.Compare(a.Message, b.Message))
@@ -357,12 +308,7 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 }
 
 func (s *Schema) endpointAlternatives(from, to string) string {
-	var names []string
-	for _, rule := range s.Relations {
-		if rule.allows(from, to) {
-			names = append(names, rule.Name)
-		}
-	}
+	names := s.relationNames(from, func(r RelationRule) bool { return allowsEntity(r.To, to) })
 	if len(names) == 0 {
 		return fmt.Sprintf("Choose a permitted endpoint entity. The schema declares no relations from %q to %q.", from, to)
 	}
@@ -387,10 +333,11 @@ func (s *Schema) lintFields(p parsed) []LintIssue {
 	}
 	for _, field := range p.fields {
 		key := normalizeKey(field.key)
-		if _, seen := fields[key]; seen && field.value != nil {
+		_, seen := fields[key]
+		if seen && field.value != nil {
 			add(field.line, "duplicate_key", fmt.Sprintf("duplicate frontmatter key %q. Combine its values into one field.", field.key))
 		}
-		if _, seen := fields[key]; field.value != nil || !seen {
+		if field.value != nil || !seen {
 			fields[key] = field
 		}
 		if _, typed := s.Properties[key]; typed && field.value == nil {
@@ -411,7 +358,7 @@ func (s *Schema) lintFields(p parsed) []LintIssue {
 		value := field.value.Value
 		if normalizeKey(value) != p.note.Entity && (p.entityRule == nil || p.entityRule.Match.Frontmatter == nil ||
 			p.entityRule.Match.Frontmatter.Key != "entity" || p.entityRule.Match.Frontmatter.Equals != value) {
-			add(field.line, "entity", fmt.Sprintf("no matching entity for %q. Check the allowed entities and their match conditions: %s.", value, strings.Join(s.entityNames(), ", ")))
+			add(field.line, "entity", fmt.Sprintf("no matching entity for %q. Check the allowed entities and their match conditions: %s.", value, strings.Join(s.entityNames, ", ")))
 		}
 	}
 	if r := p.entityRule; r != nil {
@@ -422,11 +369,14 @@ func (s *Schema) lintFields(p parsed) []LintIssue {
 				add(1, "required_key", fmt.Sprintf("%s requires a nonempty frontmatter key %q.", r.Entity, key))
 			}
 		}
-		body := strings.ReplaceAll(p.note.Content, "\r\n", "\n")
-		for _, name := range slices.Sorted(maps.Keys(r.ProtectedBlocks)) {
-			block := protectedBlock(name, r.ProtectedBlocks[name])
+		if len(r.ProtectedBlocks) == 0 {
+			return issues
+		}
+		body := "\n" + strings.ReplaceAll(p.note.Content, "\r\n", "\n") + "\n"
+		for name, content := range r.ProtectedBlocks {
+			block := protectedBlock(name, content)
 			begin, end := blockMarkers(name)
-			if !strings.Contains("\n"+body+"\n", "\n"+block+"\n") || p.protectedMarkers[begin] != 1 || p.protectedMarkers[end] != 1 {
+			if !strings.Contains(body, "\n"+block+"\n") || p.protectedMarkers[begin] != 1 || p.protectedMarkers[end] != 1 {
 				add(1, "protected_block", fmt.Sprintf("missing or modified protected block %q. Restore it from schema.yaml.", name))
 			}
 		}
@@ -491,10 +441,6 @@ func blockMarkers(name string) (string, string) {
 func protectedBlock(name, content string) string {
 	begin, end := blockMarkers(name)
 	return begin + "\n" + strings.TrimRight(content, "\n") + "\n" + end
-}
-
-func newDiagnosticGraph() *diagnosticGraph {
-	return &diagnosticGraph{out: make(map[string][]string), in: make(map[string][]string)}
 }
 
 // Match a plausible unclosed frontmatter header without treating an ordinary

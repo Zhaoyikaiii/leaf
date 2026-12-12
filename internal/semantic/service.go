@@ -10,6 +10,7 @@ import (
 	"math"
 	"sync"
 
+	"leaf.local/app/internal/cache"
 	"leaf.local/app/internal/dbsql"
 	"leaf.local/app/internal/index"
 )
@@ -32,6 +33,7 @@ type Service struct {
 	reader       *sql.DB
 	writer       *sql.DB
 	model        *localModel
+	embeddings   cache.Recent[string, []float32]
 	life         context.Context
 	stop         context.CancelFunc
 	mu           sync.Mutex
@@ -166,6 +168,7 @@ func (s *Service) write(ctx context.Context, batch []dbsql.MissingVectorsRow, ve
 		return err
 	}
 	defer tx.Rollback()
+	q := dbsql.New(tx)
 	for i, c := range batch {
 		vector := make([]byte, 4*len(vectors[i]))
 		for j, x := range vectors[i] {
@@ -173,7 +176,7 @@ func (s *Service) write(ctx context.Context, batch []dbsql.MissingVectorsRow, ve
 		}
 		// A sync can edit or remove the input during inference. Check its
 		// current content hash inside the same write that saves the vector.
-		err = dbsql.New(tx).SaveLiveVector(ctx, dbsql.SaveLiveVectorParams{
+		err = q.SaveLiveVector(ctx, dbsql.SaveLiveVectorParams{
 			ModelKey: s.model.key, ContentHash: c.ContentHash, Vector: vector,
 		})
 		if err != nil {

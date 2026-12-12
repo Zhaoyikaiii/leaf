@@ -459,6 +459,8 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 ## 索引运行与开发
 
 - Linux 和 macOS 通过 fsnotify 监听库，Windows 通过 `ReadDirectoryChangesW` 递归监听。各平台都会合并事件，普通编辑按路径和内容哈希核对，目录结构变化和事件溢出触发全量核对。Linux 和 macOS 可使用 `SIGTERM` 正常关闭。
-- 笔记、链接、分块和向量共用带格式版本的 SQLite 缓存。Leaf 使用 WAL、一个写连接和最多四个读连接，每个连接的页缓存目标约为 4 MiB。启动时从 SQLite 加载内存邻接表，每轮扫描提交后发布图更新。缓存格式更新后会从 Markdown 重建索引。如需保留向量，运行中可使用 SQLite 的在线备份接口，也可在服务正常关闭并写回 WAL 后复制缓存。
-- 数据库基线见 [001_base.sql](internal/dbsql/sql/migrations/001_base.sql)，全文索引定义见 [search.sql](internal/dbsql/sql/search.sql)，查询见 [internal/dbsql/sql/queries](internal/dbsql/sql/queries)。修改 SQL 后，用 sqlc v1.30.0 运行 `go generate ./internal/dbsql` 并提交生成的 Go 文件。交叉构建时使用 `CGO_ENABLED=0` 并设置目标 `GOOS` 和 `GOARCH`。
+- 笔记、链接、分块和向量共用带格式版本的 SQLite 缓存。Leaf 使用 WAL、一个写连接和最多四个读连接，每个连接的页缓存目标约为 4 MiB。启动时从 SQLite 加载有序路径、图边、标签和类型化属性到内存。扫描成功提交后才会发布更新。缓存格式更新后会从 Markdown 重建索引。如需保留向量，运行中可使用 SQLite 的在线备份接口，也可在服务正常关闭并写回 WAL 后复制缓存。
+- 数据库基线见 [001_base.sql](internal/dbsql/sql/migrations/001_base.sql)，全文索引定义见 [search.sql](internal/dbsql/sql/search.sql)，查询和对应的 Go 字段映射在 [internal/dbsql](internal/dbsql) 中一同维护，无需生成代码。交叉构建时使用 `CGO_ENABLED=0` 并设置目标 `GOOS` 和 `GOARCH`。
+- 每个已打开的库在内存中最多保留 64 组关键词检索结果（每组最多约 64 KiB）和 64 个查询向量。关键词缓存按已提交的索引版本、查询文本、候选路径和召回上限区分。语义检索每次都对当前分块重新排名，实时 grep 直接读取磁盘文件。
 - 用 `go test ./...` 运行后端测试。已安装本机模型时，设置 `LEAF_TEST_BGE_DIR` 后运行 `go test -count=1 ./internal/semantic` 可验证真实推理。
+- 用 `go test ./internal/index -run '^$' -bench '^BenchmarkQuery$' -benchmem -benchtime=600ms -count=3` 运行[检索基准](internal/index/benchmark_test.go)。基准生成一万篇笔记，计时范围为建索引后的 `Store.Query`。两项 `Repeated` 包含缓存命中，`Unique` 轮换标识符，`Scoped` 同时切换短语和目录。耗时不含网络传输和模型推理。

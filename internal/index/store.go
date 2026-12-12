@@ -13,15 +13,17 @@ import (
 	"strings"
 	"sync"
 
+	"leaf.local/app/internal/cache"
 	"leaf.local/app/internal/dbsql"
 	_ "modernc.org/sqlite"
 )
 
 type Store struct {
-	db     *sql.DB // Single writer, shared with the semantic indexer.
-	readDB *sql.DB
-	syncMu sync.Mutex
-	graph  *memoryGraph
+	db       *sql.DB // Single writer, shared with the semantic indexer.
+	readDB   *sql.DB
+	syncMu   sync.Mutex
+	graph    *memoryGraph
+	keywords cache.Recent[keywordKey, []Hit]
 }
 
 func Open(dbPath string) (*Store, error) {

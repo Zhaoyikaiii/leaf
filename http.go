@@ -8,10 +8,12 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,8 +36,7 @@ type application struct {
 
 	mu            sync.RWMutex
 	indexing      bool
-	fullScan      bool
-	pending       map[string]struct{}
+	pending       map[string]struct{} // nil: idle, empty: full scan, populated: changed paths
 	indexErr      string
 	lintRejected  bool
 	watchErr      string
@@ -43,7 +44,7 @@ type application struct {
 	indexDone     chan struct{}
 	revision      uint64
 	graphRevision int64
-	subscribers   map[chan indexUpdate]struct{}
+	subscribers   map[chan string]struct{}
 	jobs          sync.WaitGroup
 }
 
@@ -60,10 +61,10 @@ func (a *application) scheduleIndex(paths []string) {
 		return
 	}
 	if paths == nil {
-		a.fullScan, a.pending = true, nil
-	} else if !a.fullScan {
+		a.pending = map[string]struct{}{}
+	} else if len(paths) > 0 && (a.pending == nil || len(a.pending) > 0) {
 		if a.pending == nil {
-			a.pending = make(map[string]struct{})
+			a.pending = make(map[string]struct{}, len(paths))
 		}
 		for _, path := range paths {
 			a.pending[path] = struct{}{}
@@ -73,13 +74,11 @@ func (a *application) scheduleIndex(paths []string) {
 		a.indexing = true
 		a.indexErr, a.lintRejected = "", false
 		a.indexDone = make(chan struct{})
-		a.jobs.Add(1)
-		go a.runIndex()
+		a.jobs.Go(a.runIndex)
 	}
 }
 
 func (a *application) runIndex() {
-	defer a.jobs.Done()
 	a.mu.Lock()
 	defer func() {
 		a.indexing = false
@@ -87,18 +86,13 @@ func (a *application) runIndex() {
 		a.mu.Unlock()
 	}()
 	retry := true
-	for a.ctx.Err() == nil && (a.fullScan || len(a.pending) > 0) {
-		full, pending := a.fullScan, a.pending
-		a.fullScan, a.pending = false, nil
+	for a.ctx.Err() == nil && a.pending != nil {
+		pending := a.pending
+		a.pending = nil
 		initial := a.revision == 0
 		a.mu.Unlock()
-		var paths []string
-		if !full {
-			paths = make([]string, 0, len(pending))
-			for p := range pending {
-				paths = append(paths, p)
-			}
-		}
+		// A full scan clears pending, so collecting its keys yields nil.
+		paths := slices.Collect(maps.Keys(pending))
 		result, err := a.store.Reconcile(a.ctx, a.root, paths)
 		if err == nil && a.autoVectors && (result.ChunksChanged || result.ExternalChanges || initial) {
 			if err := a.vectors.Start(a.ctx); err != nil && !errors.Is(err, semantic.ErrUnavailable) && a.ctx.Err() == nil {
@@ -112,12 +106,11 @@ func (a *application) runIndex() {
 			}
 			log.Printf("index: %v", err)
 			a.indexErr = err.Error()
-			var lint *index.LintError
-			a.lintRejected = errors.As(err, &lint)
+			_, a.lintRejected = errors.AsType[*index.LintError](err)
 			// The entire transaction rolled back. Reconcile all files once,
 			// including the failed batch; retry on the next event if it persists.
-			arrived := a.fullScan || len(a.pending) != 0
-			a.fullScan, a.pending = true, nil
+			arrived := a.pending != nil
+			a.pending = map[string]struct{}{}
 			if !retry && !arrived {
 				a.publishIndex("index_error", index.SyncResult{}, false)
 				break
@@ -133,7 +126,7 @@ func (a *application) runIndex() {
 			a.indexErr, a.lintRejected = "", false
 			a.revision++
 			a.graphRevision = result.GraphRevision
-			a.publishIndex("index", result, a.fullScan || len(a.pending) > 0)
+			a.publishIndex("index", result, a.pending != nil)
 			retry = true
 		}
 	}
@@ -167,19 +160,15 @@ func viewerOrigin(value string) (string, error) {
 func (host *libraryHost) handler(port, viewer string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/library", host.choose)
-	mux.HandleFunc("GET /api/status", host.using((*application).status))
 	mux.HandleFunc("GET /api/events", host.events)
-	mux.HandleFunc("GET /api/graph", host.using((*application).graph))
-	mux.HandleFunc("GET /api/note", host.using((*application).note))
-	mux.HandleFunc("POST /api/note", host.using(noteMutation((*application).saveNote, http.StatusOK)))
-	mux.HandleFunc("POST /api/note/create", host.using(noteMutation((*application).createNote, http.StatusCreated)))
-	mux.HandleFunc("POST /api/note/archive", host.using(noteMutation((*application).archiveNote, http.StatusOK)))
-	mux.HandleFunc("GET /api/neighbors", host.using((*application).neighbors))
-	mux.HandleFunc("GET /api/ancestors", host.using((*application).ancestors))
-	mux.HandleFunc("GET /api/parent-cycle", host.using((*application).parentCycle))
-	mux.HandleFunc("POST /api/query", host.using((*application).query))
-	mux.HandleFunc("POST /api/context", host.using((*application).packContext))
-	mux.HandleFunc("GET /api/diagnose", host.using((*application).diagnose))
+	for _, route := range []string{"status", "note", "diagnose", "graph", "neighbors", "ancestors", "parent-cycle"} {
+		mux.HandleFunc("GET /api/"+route, host.using((*application).read))
+	}
+	mux.HandleFunc("POST /api/note", host.using(post(writeNote((*index.Store).EditNote), noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/note/create", host.using(post(writeNote((*index.Store).CreateNote), noteBody, http.StatusCreated)))
+	mux.HandleFunc("POST /api/note/archive", host.using(post(archiveNote, noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/query", host.using(post(query, requestBody{64 << 10, "查询请求格式错误", false}, http.StatusOK)))
+	mux.HandleFunc("POST /api/context", host.using(post(packContext, requestBody{64 << 10, "上下文请求格式错误", true}, http.StatusOK)))
 	mux.HandleFunc("POST /api/reindex", host.using(func(a *application, w http.ResponseWriter, r *http.Request) {
 		a.startIndex()
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
@@ -228,224 +217,187 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 				}
 			}
 			w.Header().Set("Cache-Control", "no-store")
-			if r.Method == http.MethodPost {
-				if r.Header.Get("X-Leaf-Request") != "1" {
-					apiError(w, http.StatusForbidden, errors.New("写入请求须包含 X-Leaf-Request: 1"))
-					return
-				}
+			if r.Method == http.MethodPost && r.Header.Get("X-Leaf-Request") != "1" {
+				apiError(w, http.StatusForbidden, errors.New("写入请求须包含 X-Leaf-Request: 1"))
+				return
 			}
 		}
 		mux.ServeHTTP(w, r)
 	})
 }
 
-func (a *application) status(w http.ResponseWriter, r *http.Request) {
-	vectors, err := a.vectors.Status(r.Context())
-	if err != nil {
-		reportError(w, err)
-		return
-	}
-	a.mu.RLock()
-	indexing, message, revision, graphRevision, watchError := a.indexing, a.indexErr, a.revision, a.graphRevision, a.watchErr
-	a.mu.RUnlock()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"root": a.root, "name": filepath.Base(a.root), "indexing": indexing,
-		"error": message, "revision": revision, "graph_revision": graphRevision, "vectors": vectors, "watchError": watchError,
-	})
+type requestBody struct {
+	limit          int64
+	message        string
+	reportTooLarge bool // The original query and library endpoints return 400 for all malformed bodies.
 }
 
-func (a *application) graph(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	filter, err := graphEdgeFilter(q)
+var noteBody = requestBody{16 << 20, "笔记写入请求格式错误", true}
+
+func (b requestBody) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, b.limit))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(dst)
+	if err == nil {
+		err = dec.Decode(&struct{}{})
+		if err == io.EOF {
+			return true
+		}
+	}
+	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok && b.reportTooLarge {
+		apiError(w, http.StatusRequestEntityTooLarge, tooLarge)
+	} else {
+		apiError(w, http.StatusBadRequest, errors.New(b.message))
+	}
+	return false
+}
+
+func post[Req, Res any](run operation[Req, Res], body requestBody, status int) func(*application, http.ResponseWriter, *http.Request) {
+	return func(a *application, w http.ResponseWriter, r *http.Request) {
+		var req Req
+		if !body.decode(w, r, &req) {
+			return
+		}
+		result, err := run(a, r.Context(), req)
+		if err == nil {
+			writeJSON(w, status, result)
+		} else if code, problem := noteProblem(err); code != 0 {
+			writeJSON(w, code, problem)
+		} else {
+			reportError(w, err)
+		}
+	}
+}
+
+func (a *application) status(ctx context.Context) (any, error) {
+	vectors, err := a.vectors.Status(ctx)
 	if err != nil {
-		apiError(w, http.StatusBadRequest, err)
-		return
+		return nil, err
 	}
-	req := index.GraphRequest{Center: q.Get("center"), Hops: 2, Limit: 500, EdgeFilter: filter}
-	if req.Center != "" {
-		if q.Has("hops") {
-			req.Hops, err = strconv.Atoi(q.Get("hops"))
-			if err != nil || req.Hops < 0 || req.Hops > 6 {
-				apiError(w, http.StatusBadRequest, errors.New("hops must be between 0 and 6"))
-				return
-			}
-		}
-		if q.Has("limit") {
-			req.Limit, err = strconv.Atoi(q.Get("limit"))
-			if err != nil || req.Limit < 1 || req.Limit > 5000 {
-				apiError(w, http.StatusBadRequest, errors.New("limit must be between 1 and 5000"))
-				return
-			}
-		}
-	} else if q.Has("center") || q.Has("hops") || q.Has("limit") {
-		apiError(w, http.StatusBadRequest, errors.New("subgraph queries require a center path"))
-		return
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return map[string]any{
+		"root": a.root, "name": filepath.Base(a.root), "indexing": a.indexing, "error": a.indexErr,
+		"revision": a.revision, "graph_revision": a.graphRevision, "vectors": vectors, "watchError": a.watchErr,
+	}, nil
+}
+
+// All numeric URL parameters are nonnegative. An invalid integer must fail
+// the caller's range check, including an explicitly empty graph bound.
+func parameter(q url.Values, name string, fallback int, allowEmpty bool) int {
+	if !q.Has(name) || allowEmpty && q.Get(name) == "" {
+		return fallback
 	}
-	data, err := a.store.InspectGraph(r.Context(), req)
+	n, err := strconv.Atoi(q.Get(name))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+type badParameter string
+
+func (e badParameter) Error() string { return string(e) }
+
+var graphCompressors = sync.Pool{New: func() any {
+	w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	return w
+}}
+
+func (a *application) read(w http.ResponseWriter, r *http.Request) {
+	data, err := a.get(r.Context(), r.URL.Path, r.URL.Query())
 	if err != nil {
 		reportError(w, err)
 		return
 	}
-	w.Header().Add("Vary", "Accept-Encoding")
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Content-Encoding", "gzip")
-		zip, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
-		defer zip.Close()
-		_ = json.NewEncoder(zip).Encode(data)
-		return
+	if r.URL.Path == "/api/graph" {
+		w.Header().Add("Vary", "Accept-Encoding")
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
+			zip := graphCompressors.Get().(*gzip.Writer)
+			zip.Reset(w)
+			_ = json.NewEncoder(zip).Encode(data)
+			_ = zip.Close()
+			zip.Reset(io.Discard) // Release the response and its request before pooling.
+			graphCompressors.Put(zip)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, data)
 }
 
-func graphEdgeFilter(q url.Values) (index.EdgeFilter, error) {
-	f := index.EdgeFilter{
+func (a *application) get(ctx context.Context, route string, q url.Values) (any, error) {
+	path := q.Get("path")
+	switch route {
+	case "/api/status":
+		return a.status(ctx)
+	case "/api/diagnose":
+		limit := parameter(q, "limit", 100, true)
+		if limit < 1 || limit > 1000 {
+			return nil, badParameter("limit must be between 1 and 1000")
+		}
+		return a.store.DiagnoseVault(ctx, a.root, index.DiagnoseRequest{Limit: limit})
+	case "/api/note", "/api/neighbors":
+		if path == "" {
+			return nil, badParameter("缺少笔记路径")
+		}
+		if route == "/api/note" {
+			return a.store.Note(ctx, path)
+		}
+	case "/api/ancestors":
+		if path == "" {
+			return nil, badParameter("missing note path")
+		}
+	}
+
+	filter := index.EdgeFilter{
 		IncludeRelations: q["include_relations"], ExcludeRelations: q["exclude_relations"],
 		IncludeHierarchies: q["include_hierarchies"], ExcludeHierarchies: q["exclude_hierarchies"],
 	}
 	if q.Has("is_hierarchy") {
 		hierarchy, err := strconv.ParseBool(q.Get("is_hierarchy"))
 		if err != nil {
-			return f, errors.New("is_hierarchy must be a boolean")
+			return nil, badParameter("is_hierarchy must be a boolean")
 		}
-		f.IsHierarchy = &hierarchy
+		filter.IsHierarchy = &hierarchy
 	}
-	return f, nil
-}
-
-func (a *application) ancestors(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	if q.Get("path") == "" {
-		apiError(w, http.StatusBadRequest, errors.New("missing note path"))
-		return
-	}
-	filter, err := graphEdgeFilter(q)
-	if err != nil {
-		apiError(w, http.StatusBadRequest, err)
-		return
-	}
-	items, err := a.store.Ancestors(r.Context(), q.Get("path"), q.Get("scope"), filter)
-	if err != nil {
-		reportError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (a *application) parentCycle(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	filter, err := graphEdgeFilter(q)
-	if err != nil {
-		apiError(w, http.StatusBadRequest, err)
-		return
-	}
-	cycle, err := a.store.ParentCycle(r.Context(), q.Get("path"), q.Get("scope"), filter)
-	if err != nil {
-		reportError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"cycle": cycle})
-}
-
-func (a *application) note(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("path")
-	if path == "" {
-		apiError(w, http.StatusBadRequest, errors.New("缺少笔记路径"))
-		return
-	}
-	note, err := a.store.Note(r.Context(), path)
-	if err != nil {
-		reportError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, note)
-}
-
-func (a *application) neighbors(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
-	path := query.Get("path")
-	if path == "" {
-		apiError(w, http.StatusBadRequest, errors.New("缺少笔记路径"))
-		return
-	}
-	offset, limit := 0, 50
-	filter, err := graphEdgeFilter(query)
-	if err != nil {
-		apiError(w, http.StatusBadRequest, err)
-		return
-	}
-	if raw := query.Get("offset"); raw != "" {
-		offset, err = strconv.Atoi(raw)
-		if err != nil || offset < 0 {
-			apiError(w, http.StatusBadRequest, errors.New("offset 必须为非负整数"))
-			return
+	switch route {
+	case "/api/graph":
+		center := q.Get("center")
+		hops, limit := parameter(q, "hops", 2, false), parameter(q, "limit", 500, false)
+		switch {
+		case center == "" && (q.Has("center") || q.Has("hops") || q.Has("limit")):
+			return nil, badParameter("subgraph queries require a center path")
+		case hops < 0 || hops > 6:
+			return nil, badParameter("hops must be between 0 and 6")
+		case limit < 1 || limit > 5000:
+			return nil, badParameter("limit must be between 1 and 5000")
 		}
-	}
-	if raw := query.Get("limit"); raw != "" {
-		limit, err = strconv.Atoi(raw)
-		if err != nil || limit < 1 || limit > 200 {
-			apiError(w, http.StatusBadRequest, errors.New("limit 必须为 1 到 200 之间的整数"))
-			return
+		return a.store.InspectGraph(ctx, index.GraphRequest{Center: center, Hops: hops, Limit: limit, EdgeFilter: filter})
+	case "/api/neighbors":
+		offset, limit := parameter(q, "offset", 0, true), parameter(q, "limit", 50, true)
+		if offset < 0 {
+			return nil, badParameter("offset 必须为非负整数")
 		}
-	}
-	page, err := a.store.Neighbors(r.Context(), path, offset, limit, filter)
-	if err != nil {
-		reportError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
-}
-
-func (a *application) query(w http.ResponseWriter, r *http.Request) {
-	var req index.QueryRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || dec.Decode(&struct{}{}) != io.EOF {
-		apiError(w, http.StatusBadRequest, errors.New("查询请求格式错误"))
-		return
-	}
-	result, err := a.store.Query(r.Context(), a.root, req, a.vectors)
-	if err != nil {
-		reportError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
-}
-
-func (a *application) packContext(w http.ResponseWriter, r *http.Request) {
-	var req index.ContextRequest
-	if !decodeRequest(w, r, &req, 64<<10, "上下文请求格式错误") {
-		return
-	}
-	result, err := a.store.PackContext(r.Context(), a.root, req, a.vectors)
-	if err != nil {
-		reportError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
-}
-
-func (a *application) diagnose(w http.ResponseWriter, r *http.Request) {
-	var req index.DiagnoseRequest
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		limit, err := strconv.Atoi(raw)
-		if err != nil || limit < 1 || limit > 1000 {
-			apiError(w, http.StatusBadRequest, errors.New("limit must be between 1 and 1000"))
-			return
+		if limit < 1 || limit > 200 {
+			return nil, badParameter("limit 必须为 1 到 200 之间的整数")
 		}
-		req.Limit = limit
+		return a.store.Neighbors(ctx, path, offset, limit, filter)
+	case "/api/ancestors":
+		items, err := a.store.Ancestors(ctx, path, q.Get("scope"), filter)
+		return map[string]any{"items": items}, err
+	case "/api/parent-cycle":
+		cycle, err := a.store.ParentCycle(ctx, path, q.Get("scope"), filter)
+		return map[string]any{"cycle": cycle}, err
 	}
-	result, err := a.store.DiagnoseVault(r.Context(), a.root, req)
-	if err != nil {
-		reportError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
+	return nil, sql.ErrNoRows
 }
 
 func reportError(w http.ResponseWriter, err error) {
+	_, invalid := err.(badParameter)
 	switch {
-	case errors.Is(err, index.ErrInvalidQuery), errors.Is(err, index.ErrInvalidEdit):
+	case invalid, errors.Is(err, index.ErrInvalidQuery), errors.Is(err, index.ErrInvalidEdit):
 		apiError(w, http.StatusBadRequest, err)
 	case errors.Is(err, sql.ErrNoRows):
 		apiError(w, http.StatusNotFound, errors.New("索引中找不到这篇笔记"))
@@ -463,15 +415,11 @@ func reportError(w http.ResponseWriter, err error) {
 }
 
 func isSQLiteLockError(err error) bool {
-	var sqliteErr *sqlite.Error
-	if !errors.As(err, &sqliteErr) {
+	sqliteErr, ok := errors.AsType[*sqlite.Error](err)
+	if !ok {
 		return false
 	}
 	// The low byte holds the primary code even for extended result codes.
-	switch sqliteErr.Code() & 0xff {
-	case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
-		return true
-	default:
-		return false
-	}
+	code := sqliteErr.Code() & 0xff
+	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -47,7 +48,7 @@ func (s *Service) Search(ctx context.Context, q string, limit int, allowedPaths 
 	if ready == 0 {
 		return nil, ErrNotReady
 	}
-	vectors, err := s.model.embed(ctx, s.life, []string{prefix(q, inputRunes)})
+	v, err := s.queryVector(ctx, prefix(q, inputRunes))
 	if err != nil {
 		return nil, err
 	}
@@ -56,21 +57,59 @@ func (s *Service) Search(ctx context.Context, q string, limit int, allowedPaths 
 		return nil, err
 	}
 	defer tx.Rollback()
-	best, err := s.rank(ctx, tx, vectors[0], limit, allowedPaths)
+	best, err := s.rank(ctx, tx, v, limit, allowedPaths)
 	if err != nil {
 		return nil, err
 	}
 	if len(best) == 0 && allowedPaths == nil {
 		return nil, ErrNotReady
 	}
+	return previews(ctx, tx, best)
+}
+
+// A query vector depends only on the loaded model and input. Reuse it across
+// scopes and revisions, but always rank against the live chunks.
+func (s *Service) queryVector(ctx context.Context, q string) ([]float32, error) {
+	if v := s.embeddings.Get(q); v != nil {
+		return v, nil
+	}
+	vectors, err := s.model.embed(ctx, s.life, []string{q})
+	if err != nil {
+		return nil, err
+	}
+	s.embeddings.Put(strings.Clone(q), vectors[0])
+	return vectors[0], nil
+}
+
+func previews(ctx context.Context, tx *sql.Tx, best []rankedChunk) ([]Hit, error) {
+	keys := make([][2]any, len(best))
+	for i, b := range best {
+		keys[i] = [2]any{b.path, b.ordinal}
+	}
+	raw, err := json.Marshal(keys)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, dbsql.ChunkPreviews, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	results := make([]Hit, 0, len(best))
-	for _, b := range best {
-		preview, err := dbsql.New(tx).ChunkPreview(ctx, dbsql.ChunkPreviewParams{Path: b.path, Ordinal: int64(b.ordinal)})
-		if err != nil {
+	for rows.Next() {
+		b := best[len(results)]
+		h := Hit{Path: b.path, Score: b.score}
+		if err := rows.Scan(&h.Title, &h.Snippet); err != nil {
 			return nil, err
 		}
-		snippet := strings.Join(strings.Fields(preview.Snippet), " ")
-		results = append(results, Hit{Path: b.path, Score: b.score, Title: preview.Title, Snippet: snippet})
+		h.Snippet = strings.Join(strings.Fields(h.Snippet), " ")
+		results = append(results, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(results) != len(best) {
+		return nil, sql.ErrNoRows
 	}
 	return results, nil
 }
@@ -79,20 +118,13 @@ func (s *Service) Search(ctx context.Context, q string, limit int, allowedPaths 
 // ordered result slice. Memory for ranking is proportional to limit, not to
 // the corpus size, and large note bodies are read only for returned snippets.
 func (s *Service) rank(ctx context.Context, tx *sql.Tx, query []float32, limit int, allowedPaths map[string]bool) ([]rankedChunk, error) {
-	const maxSQLPaths = 256
 	rankSQL, args := dbsql.RankVectors, []any{s.model.key}
-	if allowedPaths != nil && len(allowedPaths) <= maxSQLPaths {
-		paths := make([]string, 0, len(allowedPaths))
-		for path, allowed := range allowedPaths {
-			if allowed {
-				paths = append(paths, path)
-			}
-		}
-		raw, err := json.Marshal(paths)
+	if allowedPaths != nil {
+		paths, err := dbsql.PathList(allowedPaths)
 		if err != nil {
 			return nil, err
 		}
-		rankSQL, args = dbsql.RankScopedVectors, []any{s.model.key, string(raw)}
+		rankSQL, args = dbsql.RankScopedVectors, []any{s.model.key, paths}
 	}
 	rows, err := tx.QueryContext(ctx, rankSQL, args...)
 	if err != nil {
@@ -110,11 +142,7 @@ func (s *Service) rank(ctx context.Context, tx *sql.Tx, query []float32, limit i
 		if i == limit {
 			return
 		}
-		if len(best) < limit {
-			best = append(best, rankedChunk{})
-		}
-		copy(best[i+1:], best[i:])
-		best[i] = current
+		best = slices.Insert(best[:min(len(best), limit-1)], i, current)
 	}
 	for rows.Next() {
 		var path string
@@ -122,9 +150,6 @@ func (s *Service) rank(ctx context.Context, tx *sql.Tx, query []float32, limit i
 		var blob sql.RawBytes
 		if err := rows.Scan(&path, &ordinal, &blob); err != nil {
 			return nil, err
-		}
-		if allowedPaths != nil && !allowedPaths[path] {
-			continue
 		}
 		if len(blob) != len(query)*4 {
 			return nil, errors.New("向量维度与当前模型不一致")

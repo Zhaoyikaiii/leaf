@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -151,12 +152,15 @@ func (s *Store) commitScan(ctx context.Context, root string, plan *scanPlan, beg
 func (s *Store) applyScan(ctx context.Context, tx *sql.Tx, plan *scanPlan) (SyncResult, error) {
 	q := dbsql.New(tx)
 	batch := scanBatch{q: q, changed: make(map[string]bool, len(plan.changes))}
-	for p, change := range plan.changes {
+	// Inserting neighboring paths together also keeps their FTS rowids close.
+	paths := slices.Sorted(maps.Keys(plan.changes))
+	for _, p := range paths {
+		change := plan.changes[p]
 		if change.hash == "" {
 			if err := batch.markOwned(ctx, p); err != nil {
 				return SyncResult{}, err
 			}
-			if _, err := q.DeleteNote(ctx, p); err != nil {
+			if err := q.DeleteNote(ctx, p); err != nil {
 				return SyncResult{}, err
 			}
 			batch.destinationsChanged = true
@@ -164,8 +168,12 @@ func (s *Store) applyScan(ctx context.Context, tx *sql.Tx, plan *scanPlan) (Sync
 			return SyncResult{}, fmt.Errorf("index %s: %w", p, err)
 		}
 		batch.changed[p] = true
-		batch.paths = append(batch.paths, p)
 		batch.chunksChanged = batch.chunksChanged || change.hash != change.previous
+	}
+	if plan.baseline.Root == "" && len(paths) >= 1000 {
+		if err := q.OptimizeFTS(ctx); err != nil {
+			return SyncResult{}, err
+		}
 	}
 	reclassify := plan.schemaHash != plan.baseline.SchemaHash
 	if reclassify {
@@ -207,18 +215,10 @@ func (s *Store) applyScan(ctx context.Context, tx *sql.Tx, plan *scanPlan) (Sync
 	if err != nil {
 		return SyncResult{}, err
 	}
-	slices.Sort(batch.paths)
 	return SyncResult{
-		Paths: batch.paths, GraphRevision: revision, TopologyChanged: topologyChanged,
+		Paths: paths, GraphRevision: revision, TopologyChanged: topologyChanged,
 		ChunksChanged: batch.chunksChanged, ExternalChanges: external,
 	}, nil
-}
-
-func flag(v bool) int64 {
-	if v {
-		return 1
-	}
-	return 0
 }
 
 type scanPlan struct {
@@ -299,37 +299,34 @@ func (s *Store) readScanBaseline(ctx context.Context, root string, plan *scanPla
 	}
 	plan.full = full || plan.rules.Lint.Enforce || plan.schemaHash != plan.baseline.SchemaHash
 	known := make(map[string]string)
-	if plan.full {
-		previous, err := q.NoteHashes(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range previous {
-			known[p.Path] = p.ContentHash
-		}
-	} else {
+	var scope string
+	if !plan.full {
 		for _, p := range paths {
 			if !fs.ValidPath(p) || filepath.ToSlash(p) != p || !filepath.IsLocal(filepath.FromSlash(p)) {
 				return nil, fmt.Errorf("invalid relative Markdown path %q", p)
 			}
-			if _, seen := known[p]; seen || !markdownPath(p) || plan.rules.IsIgnored(p) {
-				continue
+			if markdownPath(p) && !plan.rules.IsIgnored(p) {
+				known[p] = "" // New files have no stored hash.
 			}
-			hash, err := q.NoteHash(ctx, p)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return nil, err
-			}
-			known[p] = hash
 		}
+		raw, err := json.Marshal(slices.Collect(maps.Keys(known)))
+		if err != nil {
+			return nil, err
+		}
+		scope = string(raw)
 	}
-	if err := tx.Commit(); err != nil {
+	previous, err := q.NoteHashes(ctx, scope)
+	if err != nil {
 		return nil, err
 	}
-	return known, nil
+	for _, p := range previous {
+		known[p.Path] = p.ContentHash
+	}
+	return known, tx.Commit()
 }
 
 func (p *scanPlan) scanAll(ctx context.Context, known map[string]string) error {
-	err := walkMarkdown(ctx, p.dir, p.rules, func(name string) error {
+	err := walkMarkdown(ctx, p.dir, p.rules.IsIgnored, func(name string) error {
 		raw, err := readScanNote(p.dir, name)
 		if err != nil {
 			return err
@@ -348,33 +345,27 @@ func (p *scanPlan) scanAll(ctx context.Context, known map[string]string) error {
 }
 
 func (p *scanPlan) stage(name, previous string, raw []byte) {
-	hash := ""
-	var note parsed
+	change := noteChange{previous: previous}
 	if raw != nil {
-		hash = digest(raw)
+		change.hash = digest(raw)
+	}
+	changed := change.hash != previous || raw != nil && p.schemaHash != p.baseline.SchemaHash
+	if raw != nil && (p.lintNotes != nil || changed) {
+		change.note = p.rules.parseNote(name, raw, change.hash != previous)
+	}
+	if changed {
+		p.changes[name] = change
+	} else {
+		delete(p.changes, name)
 	}
 	if p.lintNotes != nil {
 		if raw == nil {
 			delete(p.lintNotes, name)
 		} else {
-			note = p.rules.parseNote(name, raw, hash != previous)
-			metadata := note
-			metadata.chunks = nil
-			p.lintNotes[name] = metadata
+			change.note.chunks = nil
+			p.lintNotes[name] = change.note
 		}
 	}
-	if hash == previous && (raw == nil || p.schemaHash == p.baseline.SchemaHash) {
-		delete(p.changes, name)
-		return
-	}
-	change := noteChange{previous: previous, hash: hash}
-	if raw != nil {
-		if p.lintNotes == nil {
-			note = p.rules.parseNote(name, raw, hash != previous)
-		}
-		change.note = note
-	}
-	p.changes[name] = change
 }
 
 func (p *scanPlan) analyzeLint(ctx context.Context) error {
@@ -445,25 +436,33 @@ func (p *scanPlan) readPath(name string, exact map[string][]fs.DirEntry) ([]byte
 	return readScanNote(p.dir, name)
 }
 
+func exactName(directories map[string][]fs.DirEntry, parent, name string, read func(string) ([]fs.DirEntry, error)) (bool, error) {
+	entries, ok := directories[parent]
+	if !ok {
+		var err error
+		entries, err = read(parent)
+		if err != nil {
+			return false, err
+		}
+		directories[parent] = entries
+	}
+	_, found := slices.BinarySearchFunc(entries, name, func(entry fs.DirEntry, base string) int {
+		return strings.Compare(entry.Name(), base)
+	})
+	return found, nil
+}
+
 func hasExactScanPath(fsys fs.FS, name string, directories map[string][]fs.DirEntry) (bool, error) {
 	for name != "." {
 		parent := path.Dir(name)
-		entries, ok := directories[parent]
-		if !ok {
-			var err error
-			entries, err = fs.ReadDir(fsys, parent)
-			if errors.Is(err, fs.ErrNotExist) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			directories[parent] = entries
-		}
-		if _, found := slices.BinarySearchFunc(entries, path.Base(name), func(entry fs.DirEntry, base string) int {
-			return strings.Compare(entry.Name(), base)
-		}); !found {
+		found, err := exactName(directories, parent, path.Base(name), func(dir string) ([]fs.DirEntry, error) {
+			return fs.ReadDir(fsys, dir)
+		})
+		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
+		}
+		if err != nil || !found {
+			return false, err
 		}
 		name = parent
 	}
@@ -487,18 +486,18 @@ func readScanNote(dir *os.Root, name string) ([]byte, error) {
 // Match WalkDir's treatment of symlinks, including
 // intermediate directory components replaced since fsnotify reported the event.
 func regularNote(dir *os.Root, p string) (bool, error) {
-	parts := strings.Split(p, "/")
-	var prefix string
-	for i, part := range parts {
-		prefix = filepath.Join(prefix, part)
-		info, err := dir.Lstat(prefix)
+	for i := range len(p) + 1 {
+		if i < len(p) && p[i] != '/' {
+			continue
+		}
+		info, err := dir.Lstat(filepath.FromSlash(p[:i]))
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
 		}
 		if err != nil {
 			return false, err
 		}
-		if i == len(parts)-1 {
+		if i == len(p) {
 			return info.Mode().IsRegular(), nil
 		}
 		if !info.IsDir() {
@@ -512,7 +511,6 @@ func regularNote(dir *os.Root, p string) (bool, error) {
 type scanBatch struct {
 	q                   *dbsql.Queries
 	changed             map[string]bool
-	paths               []string
 	chunksChanged       bool
 	destinationsChanged bool
 }
@@ -571,7 +569,7 @@ func (b *scanBatch) putNote(ctx context.Context, p parsed, hash string, exists, 
 	}
 	for i, l := range n.Links {
 		if err = q.InsertLink(ctx, dbsql.InsertLinkParams{
-			Origin: n.Path, Source: l.Source, RawSource: l.RawSource, Snippet: l.Snippet, IsHierarchy: flag(l.IsHierarchy), Ordinal: int64(i), Kind: l.Kind, Label: l.Label, Raw: l.Raw,
+			Origin: n.Path, Source: l.Source, RawSource: l.RawSource, Snippet: l.Snippet, IsHierarchy: l.IsHierarchy, Ordinal: int64(i), Kind: l.Kind, Label: l.Label, Raw: l.Raw,
 			Fragment: l.Fragment, Relation: l.Relation, Hierarchy: l.Hierarchy, TreeScope: l.TreeScope,
 		}); err != nil {
 			return err

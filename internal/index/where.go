@@ -1,19 +1,40 @@
 package index
 
 import (
-	"context"
-	"database/sql"
-	"encoding/json"
+	"cmp"
 	"maps"
 	"slices"
-
-	"leaf.local/app/internal/dbsql"
 )
 
 type propertyPredicate struct {
-	Key   string `json:"key"`
-	Op    string `json:"op"`
-	Value any    `json:"value"`
+	key, op string
+	value   any
+}
+
+func (p propertyPredicate) matches(properties map[string]any) bool {
+	v, ok := properties[p.key]
+	if !ok {
+		return false // Missing keys also fail ne.
+	}
+	switch p.op {
+	case "eq":
+		return v == p.value
+	case "ne":
+		return v != p.value
+	}
+	// Ordered rules normalize dates to fixed-width UTC strings.
+	var d int
+	switch x := v.(type) {
+	case float64:
+		d = cmp.Compare(x, p.value.(float64))
+	case string:
+		d = cmp.Compare(x, p.value.(string))
+	default:
+		return false
+	}
+	return d < 0 && (p.op == "lt" || p.op == "lte") ||
+		d > 0 && (p.op == "gt" || p.op == "gte") ||
+		d == 0 && (p.op == "gte" || p.op == "lte")
 }
 
 func propertyPredicates(rules map[string]PropertyRule, where map[string]any) ([]propertyPredicate, error) {
@@ -52,47 +73,13 @@ func propertyPredicates(rules map[string]PropertyRule, where map[string]any) ([]
 			if err != nil {
 				return nil, invalid("where.%s.%s: %v", key, op, err)
 			}
+			// JSON stores numeric values as float64. Schema validation
+			// restricts integers to the exactly representable range.
+			if n, ok := operand.(int64); ok {
+				operand = float64(n)
+			}
 			filters = append(filters, propertyPredicate{key, op, operand})
 		}
 	}
 	return filters, nil
-}
-
-// Validate against the same committed schema as the indexed values. An
-// unaccepted disk edit must not change the meaning of a running query.
-func (s *Store) propertyPaths(ctx context.Context, where map[string]any) (map[string]bool, error) {
-	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	q := dbsql.New(tx)
-	schema, err := q.PropertySchema(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var rules map[string]PropertyRule
-	if err := json.Unmarshal([]byte(schema), &rules); err != nil {
-		return nil, err
-	}
-	filters, err := propertyPredicates(rules, where)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(filters)
-	if err != nil {
-		return nil, err
-	}
-	paths, err := q.PathsWithProperties(ctx, string(raw))
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	matches := make(map[string]bool, len(paths))
-	for _, p := range paths {
-		matches[p] = true
-	}
-	return matches, nil
 }

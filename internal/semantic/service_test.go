@@ -185,3 +185,34 @@ func TestLocalBGE(t *testing.T) {
 		t.Fatal("closing the semantic service must release the model and preserve the shared database")
 	}
 }
+
+func TestSearchReusesEmbeddingButRanksLiveChunks(t *testing.T) {
+	s := fixture(t, t.TempDir())
+	s.model.key = "test"
+	s.embeddings.Put("测试", []float32{1})
+	for _, p := range []string{"a.md", "b.md", "c.md"} {
+		setText(t, s, p, 0, "unused")
+	}
+	for i, p := range []string{"c.md", "a.md", "b.md"} {
+		h := setText(t, s, p, 1, "excerpt   "+p)
+		if err := s.write(t.Context(), []dbsql.MissingVectorsRow{{ContentHash: h}}, [][]float32{{1 - float32(i)/4}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(allowed map[string]bool, want ...string) {
+		t.Helper()
+		hits, err := s.Search(t.Context(), " 测试 ", 2, allowed)
+		if err != nil || len(hits) != len(want) {
+			t.Fatal(hits, err)
+		}
+		for i, h := range hits {
+			if h.Path != want[i] || h.Snippet != "excerpt "+h.Path || h.Title != strings.TrimSuffix(h.Path, ".md") {
+				t.Fatal(hits)
+			}
+		}
+	}
+	check(nil, "c.md", "a.md")
+	check(map[string]bool{"a.md": true, "b.md": true}, "a.md", "b.md")
+	setText(t, s, "c.md", 1, "changed")
+	check(nil, "a.md", "b.md")
+}

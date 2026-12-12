@@ -93,23 +93,7 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 		return EditResult{}, sql.ErrNoRows
 	}
 
-	check := func() ([]byte, fs.FileMode, error) {
-		current, mode, err := readEditableNote(dir, req.Path)
-		if err != nil {
-			return nil, 0, err
-		}
-		if hash := digest(current); hash != expected {
-			if req.Content == nil {
-				return nil, 0, &HashConflict{Path: req.Path, ContentHash: hash}
-			}
-			text := string(current)
-			return nil, 0, &EditConflict{
-				Path: req.Path, ContentHash: hash, CurrentContent: text, Difference: lineDifference(*req.Content, text),
-			}
-		}
-		return current, mode, nil
-	}
-	current, mode, err := check()
+	current, mode, err := readEditableNote(dir, req.Path, expected, req.Content)
 	if err != nil {
 		return EditResult{}, err
 	}
@@ -141,8 +125,10 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 	if _, err := dbsql.New(tx).RequirePath(ctx, req.Path); err != nil {
 		return EditResult{}, err
 	}
-	if err := rules.enforceDraft(ctx, dir, req.Path, proposed); err != nil {
-		return EditResult{}, err
+	if rules.Lint.Enforce {
+		if err := rules.checkDraft(ctx, dir, req.Path, proposed); err != nil {
+			return EditResult{}, err
+		}
 	}
 	local := filepath.FromSlash(req.Path)
 	temp, err := stageNote(dir, local, proposed, mode)
@@ -150,7 +136,7 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 		return EditResult{}, err
 	}
 	defer dir.Remove(temp)
-	if _, _, err := check(); err != nil {
+	if _, _, err := readEditableNote(dir, req.Path, expected, req.Content); err != nil {
 		return EditResult{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -172,13 +158,12 @@ func validateNotePath(path string) error {
 
 func validateNoteHash(hash string) (string, error) {
 	var decoded [32]byte
-	if len(hash) != 64 {
-		return "", fmt.Errorf("%w: expected_hash must be a SHA-256 hex digest", ErrInvalidEdit)
+	if len(hash) == 64 {
+		if _, err := hex.Decode(decoded[:], []byte(hash)); err == nil {
+			return strings.ToLower(hash), nil
+		}
 	}
-	if _, err := hex.Decode(decoded[:], []byte(hash)); err != nil {
-		return "", fmt.Errorf("%w: expected_hash must be a SHA-256 hex digest", ErrInvalidEdit)
-	}
-	return strings.ToLower(hash), nil
+	return "", fmt.Errorf("%w: expected_hash must be a SHA-256 hex digest", ErrInvalidEdit)
 }
 
 func stageNote(dir *os.Root, local, content string, mode fs.FileMode) (string, error) {
@@ -201,7 +186,7 @@ func stageNote(dir *os.Root, local, content string, mode fs.FileMode) (string, e
 	return temp, nil
 }
 
-func readEditableNote(dir *os.Root, path string) ([]byte, fs.FileMode, error) {
+func readEditableNote(dir *os.Root, path, expected string, proposed *string) ([]byte, fs.FileMode, error) {
 	regular, err := regularNote(dir, path)
 	if err != nil {
 		return nil, 0, err
@@ -225,7 +210,17 @@ func readEditableNote(dir *os.Root, path string) ([]byte, fs.FileMode, error) {
 		return nil, 0, sql.ErrNoRows
 	}
 	raw, err := io.ReadAll(f)
-	return raw, info.Mode(), err
+	if err != nil {
+		return nil, 0, err
+	}
+	if hash := digest(raw); hash != expected {
+		if proposed == nil {
+			return nil, 0, &HashConflict{Path: path, ContentHash: hash}
+		}
+		text := string(raw)
+		return nil, 0, &EditConflict{Path: path, ContentHash: hash, CurrentContent: text, Difference: lineDifference(*proposed, text)}
+	}
+	return raw, info.Mode(), nil
 }
 
 // Report the range between the common leading and trailing lines.

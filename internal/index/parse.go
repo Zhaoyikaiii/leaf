@@ -311,15 +311,14 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 }
 
 func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed {
-	starts := lineStarts(raw)
 	result, base := rules.metadata(name, string(raw))
-	if base < starts[min(1, len(starts)-1)] && unclosedFrontmatter(raw) {
+	lineBase := bytes.Count(raw[:base], []byte{'\n'})
+	if lineBase == 0 && bytes.IndexByte(raw, '\n') >= 0 && unclosedFrontmatter(raw) {
 		result.frontmatterIssue = &LintIssue{Path: name, Line: 1, Code: "frontmatter", Message: "invalid or unclosed YAML frontmatter. Close the mapping with --- on its own line."}
 	}
 	src := raw[base:]
 	doc := markdown.Parser().Parse(text.NewReader(src))
-	lineBase := sort.SearchInts(starts, base+1) - 1
-	starts = lineStarts(src)
+	starts := lineStarts(src)
 	inlineFields := make(map[int]string)
 	treeScope := ""
 	for _, field := range result.fields {

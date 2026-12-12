@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"slices"
 	"time"
 
 	"leaf.local/app/internal/index"
@@ -22,9 +22,10 @@ type indexEvent struct {
 	Error           string   `json:"error,omitempty"`
 }
 
-type indexUpdate struct {
-	name string
-	data indexEvent
+func (e indexEvent) frame(name string) string {
+	// An indexEvent contains only strings, integers and booleans.
+	body, _ := json.Marshal(e)
+	return fmt.Sprintf("event: %s\ndata: %s\n\n", name, body)
 }
 
 // The caller holds a.mu. A slow reader reconnects and gets a fresh snapshot.
@@ -37,11 +38,12 @@ func (a *application) publishIndex(name string, result index.SyncResult, indexin
 	event.TopologyChanged = result.TopologyChanged
 	event.PathsIncomplete = result.ExternalChanges || len(result.Paths) > maxPaths
 	if len(result.Paths) > 0 {
-		event.Paths = slices.Clone(result.Paths[:min(len(result.Paths), maxPaths)])
+		event.Paths = result.Paths[:min(len(result.Paths), maxPaths)]
 	}
+	frame := event.frame(name)
 	for ch := range a.subscribers {
 		select {
-		case ch <- indexUpdate{name, event}:
+		case ch <- frame:
 		default:
 			close(ch)
 			delete(a.subscribers, ch)
@@ -68,10 +70,10 @@ func (h *libraryHost) events(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
-	updates := make(chan indexUpdate, 8)
+	updates := make(chan string, 8)
 	a.mu.Lock()
 	if a.subscribers == nil {
-		a.subscribers = make(map[chan indexUpdate]struct{})
+		a.subscribers = make(map[chan string]struct{})
 	}
 	a.subscribers[updates] = struct{}{}
 	snapshot := a.indexEvent(a.indexing)
@@ -86,19 +88,12 @@ func (h *libraryHost) events(w http.ResponseWriter, r *http.Request) {
 	send := func(frame string) error {
 		_ = response.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		defer response.SetWriteDeadline(time.Time{})
-		if _, err := fmt.Fprint(w, frame); err != nil {
+		if _, err := io.WriteString(w, frame); err != nil {
 			return err
 		}
 		return response.Flush()
 	}
-	sendUpdate := func(update indexUpdate) error {
-		body, err := json.Marshal(update.data)
-		if err != nil {
-			return err
-		}
-		return send(fmt.Sprintf("event: %s\ndata: %s\n\n", update.name, body))
-	}
-	if err := sendUpdate(indexUpdate{"status", snapshot}); err != nil {
+	if err := send(snapshot.frame("status")); err != nil {
 		return
 	}
 	heartbeat := time.NewTicker(15 * time.Second)
@@ -110,7 +105,7 @@ func (h *libraryHost) events(w http.ResponseWriter, r *http.Request) {
 		case <-a.ctx.Done():
 			return
 		case update, ok := <-updates:
-			if !ok || sendUpdate(update) != nil {
+			if !ok || send(update) != nil {
 				return
 			}
 		case <-heartbeat.C:

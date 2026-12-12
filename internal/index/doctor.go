@@ -3,20 +3,15 @@ package index
 import (
 	"context"
 	"maps"
-	"os"
 	"slices"
 )
 
 func Doctor(ctx context.Context, root string) ([]LintIssue, error) {
-	dir, err := os.OpenRoot(root)
+	dir, rules, err := openVault(root)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	rules, _, err := loadSchema(dir)
-	if err != nil {
-		return nil, err
-	}
 	notes, err := readVaultNotes(ctx, dir, rules)
 	if err != nil {
 		return nil, err
@@ -27,8 +22,8 @@ func Doctor(ctx context.Context, root string) ([]LintIssue, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		for _, link := range p.note.Links {
-			source, target, status := resolveDeclaration(idx, link)
+		for i := range p.note.Links {
+			source, target, status := resolveDeclaration(idx, &p.note.Links[i])
 			if status == "resolved" && source != "" && source != target {
 				connected[source], connected[target] = true, true
 			}

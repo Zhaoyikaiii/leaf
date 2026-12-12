@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,9 +48,8 @@ func (h *libraryHost) open(root string) (string, error) {
 	if !info.IsDir() {
 		return "", errors.New("请选择文件夹")
 	}
-	h.mu.RLock()
+	// Writers hold both switchMu and mu. Readers only need one of them.
 	old := h.current
-	h.mu.RUnlock()
 	if old != nil && (old.root == dir || runtime.GOOS == "windows" && strings.EqualFold(old.root, dir)) {
 		old.startIndex()
 		return old.root, nil
@@ -85,11 +82,7 @@ func (h *libraryHost) open(root string) (string, error) {
 	h.mu.Unlock()
 	if old != nil {
 		old.cancel()
-		h.retiring.Add(1)
-		go func() {
-			defer h.retiring.Done()
-			old.close()
-		}()
+		h.retiring.Go(old.close)
 	}
 	return dir, nil
 }
@@ -130,10 +123,8 @@ func (h *libraryHost) choose(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Root string `json:"root"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
-		apiError(w, http.StatusBadRequest, errors.New("请输入 Markdown 文件夹路径"))
+	body := requestBody{32 << 10, "请输入 Markdown 文件夹路径", false}
+	if !body.decode(w, r, &input) {
 		return
 	}
 	root, err := h.open(input.Root)

@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -488,5 +489,71 @@ func TestHierarchyFlagControlsCyclesAndAncestors(t *testing.T) {
 	items, err = s.Ancestors(ctx, "A.md", "", EdgeFilter{ExcludeRelations: []string{"within"}})
 	if err != nil || items == nil || len(items) != 0 {
 		t.Fatal(items, err)
+	}
+}
+
+func TestQuerySnapshotsAndKeywordCache(t *testing.T) {
+	root, db := t.TempDir(), filepath.Join(t.TempDir(), "shared.db")
+	s, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	req := QueryRequest{Mode: "keyword", Q: "cache", Where: map[string]any{"priority": 1}}
+	if _, err := s.Query(ctx, root, req, nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("before initial sync: %v", err)
+	}
+	write(t, root, schemaFilename, "properties: {priority: {type: integer}}\n")
+	write(t, root, "A.md", "---\npriority: 1\ntags: [a]\n---\n# Before\ncache")
+	write(t, root, "B.md", "---\npriority: 2\ntags: [b]\n---\n# Other\ncache")
+	syncNow(t, s, root)
+	check := func(want string) {
+		t.Helper()
+		r, err := s.Query(ctx, root, req, nil)
+		if err != nil || len(r.Items) != 1 || r.Items[0].Title != want || r.Items[0].Score != 1 {
+			t.Fatalf("query %+v = %+v, %v", req, r, err)
+		}
+		r.Items[0].Score = -1
+		r.Items[0].Title = "caller changed"
+	}
+	check("Before")
+	check("Before")
+	req.Where["priority"] = 2
+	check("Other")
+	req.Where = nil
+	req.Tags = []string{"a"}
+	check("Before")
+	peer, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	write(t, root, "A.md", "---\npriority: 2\ntags: [a]\n---\n# After\ncache")
+	if err := peer.SyncPaths(ctx, root, []string{"A.md"}); err != nil {
+		t.Fatal(err)
+	}
+	check("After")
+	req.Where = map[string]any{"priority": 2}
+	check("After")
+}
+
+func TestLiveGrepCutoffAndReplacedDirectory(t *testing.T) {
+	s, root := fixture(t)
+	write(t, root, schemaFilename, "relations: [{name: replaces}]\nsupersession_relation: replaces\n")
+	write(t, root, "old.md", "ignored")
+	write(t, root, "new.md", "---\nreplaces: '[[old]]'\n---")
+	syncNow(t, s, root)
+	if err := os.Remove(filepath.Join(root, "old.md")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "old.md/child.md", "new match")
+	write(t, root, "a/deep.md", "match")
+	write(t, root, "a.md", "match")
+	for _, tc := range []struct{ q, want string }{{"match", "a.md"}, {"new match", "old.md/child.md"}} {
+		res, err := s.Query(t.Context(), root, QueryRequest{Mode: "grep", Q: tc.q, Limit: 1}, nil)
+		if err != nil || len(res.Items) != 1 || res.Items[0].Path != tc.want {
+			t.Fatal(res, err)
+		}
 	}
 }

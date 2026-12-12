@@ -1,6 +1,7 @@
 package index
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -200,11 +201,8 @@ func (r PropertyRule) example() string {
 	case "enum":
 		return r.Values[0]
 	case "number", "integer":
-		if r.Min != nil {
-			return strconv.FormatFloat(*r.Min, 'f', -1, 64)
-		}
-		if r.Max != nil {
-			return strconv.FormatFloat(*r.Max, 'f', -1, 64)
+		if bound := cmp.Or(r.Min, r.Max); bound != nil {
+			return strconv.FormatFloat(*bound, 'f', -1, 64)
 		}
 		return "0"
 	case "boolean":

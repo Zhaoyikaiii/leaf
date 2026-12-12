@@ -1,16 +1,11 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
-	"runtime"
 	"strings"
-	"syscall"
 
 	"leaf.local/app/internal/index"
 )
@@ -20,8 +15,7 @@ type cliFailure int
 func (e cliFailure) Error() string { return "schema checks failed" }
 
 func runWorkflow(args []string, out io.Writer) error {
-	command := args[0]
-	args = args[1:]
+	command, args := args[0], args[1:]
 	if command == "schema" {
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 			fmt.Fprintln(out, "Usage: leaf schema prompt [--entity ENTITY] [--relations RELATION,...] [--root DIR]")
@@ -72,11 +66,7 @@ func runWorkflow(args []string, out io.Writer) error {
 	if command != "new" && flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	signals := []os.Signal{os.Interrupt}
-	if runtime.GOOS != "windows" {
-		signals = append(signals, syscall.SIGTERM)
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	ctx, stop := commandContext()
 	defer stop()
 	switch command {
 	case "schema":
@@ -91,13 +81,11 @@ func runWorkflow(args []string, out io.Writer) error {
 		_, err = fmt.Fprint(out, prompt)
 		return err
 	case "lint", "doctor":
-		var issues []index.LintIssue
-		var err error
-		if command == "lint" {
-			issues, err = index.Lint(ctx, *root)
-		} else {
-			issues, err = index.Doctor(ctx, *root)
+		check := index.Lint
+		if command == "doctor" {
+			check = index.Doctor
 		}
+		issues, err := check(ctx, *root)
 		if err != nil {
 			return err
 		}

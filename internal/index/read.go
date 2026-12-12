@@ -43,12 +43,18 @@ func (s *Store) Note(ctx context.Context, path string) (Note, error) {
 	for _, l := range links {
 		n.Links = append(n.Links, Link{
 			Origin: l.Origin, Source: l.Source, RawSource: l.RawSource, Snippet: l.Snippet, Kind: l.Kind,
-			Relation: l.Relation, Hierarchy: l.Hierarchy, IsHierarchy: l.IsHierarchy != 0, TreeScope: l.TreeScope,
+			Relation: l.Relation, Hierarchy: l.Hierarchy, IsHierarchy: l.IsHierarchy, TreeScope: l.TreeScope,
 			Label: l.Label, Raw: l.Raw, Fragment: l.Fragment, Target: l.Target,
 			Status: l.Status, FragmentStatus: l.FragmentStatus, TargetLine: int(l.TargetLine),
 		})
 	}
 	return n, tx.Commit()
+}
+
+type keywordKey struct {
+	revision      int64
+	needle, paths string
+	limit         int
 }
 
 func (s *Store) keyword(ctx context.Context, query string, limit int, allowedPaths map[string]bool) ([]Hit, error) {
@@ -61,70 +67,59 @@ func (s *Store) keyword(ctx context.Context, query string, limit int, allowedPat
 		return nil, err
 	}
 	defer tx.Rollback()
-	paths, err := keywordPaths(ctx, tx, needle, limit, allowedPaths)
+	// The revision and results must come from one snapshot, even when
+	// another Leaf process writes the same index.
+	rev, err := dbsql.New(tx).GraphRevision(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// Fetch one body at a time so matching many long notes does not keep them all in memory.
-	q := dbsql.New(tx)
-	hits := make([]Hit, 0, len(paths))
-	for _, p := range paths {
-		n, err := q.SearchResultContent(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		hits = append(hits, Hit{Path: p, Title: n.Title, Snippet: searchSnippet(n.Content, needle)})
-	}
-	return hits, tx.Commit()
-}
-
-func keywordPaths(ctx context.Context, tx *sql.Tx, needle string, limit int, allowedPaths map[string]bool) ([]string, error) {
-	const maxSQLPaths = 256
-	var allowed sql.NullString
-	maxHits := limit
-	switch {
-	case len(allowedPaths) > maxSQLPaths:
-		// Read ranked paths until enough allowed matches have been found.
-		// An unfiltered SQL limit could hide every match in the requested scope.
-		maxHits = -1
-	case allowedPaths != nil:
-		paths := make([]string, 0, len(allowedPaths))
-		for path, include := range allowedPaths {
-			if include {
-				paths = append(paths, path)
-			}
-		}
-		raw, err := json.Marshal(paths)
-		if err != nil {
-			return nil, err
-		}
-		allowed = sql.NullString{String: string(raw), Valid: true}
-	}
-
-	query, args := dbsql.SearchSubstringPaths, []any{maxHits, needle, allowed}
+	key := keywordKey{revision: rev, needle: needle, limit: limit}
+	stmt, scoped := dbsql.SearchSubstringPaths, dbsql.SearchScopedSubstringPaths
+	args := []any{limit, needle}
 	if utf8.RuneCountInString(needle) >= 3 && !strings.ContainsRune(needle, '\x00') {
 		phrase := `"` + strings.ReplaceAll(needle, `"`, `""`) + `"`
-		query, args = dbsql.SearchFtsPaths, []any{phrase, maxHits, needle, allowed}
+		stmt, scoped = dbsql.SearchFtsPaths, dbsql.SearchScopedFtsPaths
+		args = []any{phrase, limit, needle}
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	if allowedPaths != nil {
+		key.paths, err = dbsql.PathList(allowedPaths)
+		if err != nil {
+			return nil, err
+		}
+		stmt, args = scoped, append(args, key.paths)
+	}
+	if hits := s.keywords.Get(key); hits != nil {
+		return slices.Clone(hits), ctx.Err()
+	}
+	rows, err := tx.QueryContext(ctx, stmt, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	paths := make([]string, 0, limit)
-	for len(paths) < limit && rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
+	hits := make([]Hit, 0, min(limit, 25))
+	for rows.Next() {
+		var h Hit
+		var content string
+		if err := rows.Scan(&h.Path, &h.Title, &content); err != nil {
 			return nil, err
 		}
-		if allowedPaths == nil || allowedPaths[path] {
-			paths = append(paths, path)
-		}
+		h.Snippet = searchSnippet(content, needle)
+		hits = append(hits, h)
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return paths, rows.Err()
+	// Retain only small lists of excerpts. Callers mutate scores for
+	// ranking, so each gets its own slice.
+	size := len(needle) + len(key.paths)
+	for _, h := range hits {
+		size += len(h.Title) + len(h.Snippet) + len(h.Path) + 80
+	}
+	if size <= 64<<10 {
+		key.needle = strings.Clone(needle)
+		s.keywords.Put(key, slices.Clone(hits))
+	}
+	return hits, ctx.Err()
 }
 
 func searchSnippet(content, needle string) string {
@@ -136,20 +131,9 @@ func searchSnippet(content, needle string) string {
 	if at > 0 {
 		start = max(0, utf8.RuneCountInString(folded[:at])-45)
 	}
-	// Find the short excerpt on UTF-8 boundaries without making a []rune
-	// copy of the entire note.
-	first, last, runes := 0, len(body), 0
-	for pos := range body {
-		if runes == start {
-			first = pos
-		}
-		if runes == start+135 {
-			last = pos
-			break
-		}
-		runes++
-	}
-	words := strings.Fields(body[first:last])
+	// Locate only the excerpt, without copying a long note into []rune.
+	body = body[len(rangePrefix(body, start)):]
+	words := strings.Fields(rangePrefix(body, 135))
 	if len(words) == 1 {
 		// A CJK paragraph often has no whitespace. Keep only the excerpt.
 		return strings.Clone(words[0])
@@ -172,24 +156,16 @@ func (s *Store) Ancestors(ctx context.Context, path, scope string, filter EdgeFi
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	start, ok := g.paths[path]
-	if !ok {
+	if _, ok := g.nodes[path]; !ok {
 		return nil, sql.ErrNoRows
 	}
-	spec := ScopeSpec{Direction: enum.ScopeAncestors, MaxDepth: 6}
-	depths, err := g.reachable(ctx, start, spec, filter.matcher().inTree(scope))
-	if err != nil {
-		return nil, err
-	}
-	items := make([]Ancestor, 0, len(depths))
-	for path, depth := range depths {
-		items = append(items, Ancestor{Path: path, Title: g.nodes[g.paths[path]].Title, Depth: depth})
-	}
+	items := []Ancestor{}
+	g.walk(ctx, path, enum.ScopeAncestors, 6, filter.matcher().inTree(scope), true, func(_, p string, depth int) bool {
+		items = append(items, Ancestor{Path: p, Title: g.nodes[p].Title, Depth: depth})
+		return true
+	})
 	slices.SortFunc(items, func(a, b Ancestor) int {
-		if order := cmp.Compare(b.Depth, a.Depth); order != 0 {
-			return order
-		}
-		return cmp.Compare(a.Path, b.Path)
+		return cmp.Or(cmp.Compare(b.Depth, a.Depth), strings.Compare(a.Path, b.Path))
 	})
 	return items, ctx.Err()
 }

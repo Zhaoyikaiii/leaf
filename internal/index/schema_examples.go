@@ -140,8 +140,14 @@ func (s *Schema) examplePaths(entity string, rule *EntityRule) []exampleNote {
 			candidates = append(candidates, path.Join(path.Dir(pattern), file))
 		}
 		for _, candidate := range candidates {
-			if !seen[candidate] && validateNotePath(candidate) == nil && !s.IsIgnored(candidate) {
-				seen[candidate] = true
+			if seen[candidate] || validateNotePath(candidate) != nil || s.IsIgnored(candidate) {
+				continue
+			}
+			seen[candidate] = true
+			// Skip impossible paths before generating and parsing pairs of notes.
+			if entity == "note" || slices.ContainsFunc(s.Entities, func(r EntityRule) bool {
+				return r.Entity == entity && r.matchesPath(candidate, path.Base(candidate))
+			}) {
 				notes = append(notes, exampleNote{path: candidate, entity: entity, rule: rule})
 			}
 		}
@@ -195,20 +201,12 @@ func (s *Schema) renderExample(example exampleNote, links map[string]string, tar
 	var blocks map[string]string
 	if r := example.rule; r != nil {
 		for _, key := range r.RequiredKeys {
-			properties[key] = "example"
-			if rule, ok := s.Properties[key]; ok {
-				properties[key] = rule.example()
-			}
+			properties[key] = s.Properties[key].example()
 			if rule, ok := s.relations[key]; ok && target.path != "" && rule.allows(example.entity, target.entity) {
 				properties[key] = "[[/" + target.path + "]]"
 			}
 		}
-		if fm := r.Match.Frontmatter; fm != nil {
-			properties[fm.Key] = fm.Equals
-		}
-		if prefix := strings.TrimPrefix(r.Match.TagPrefix, "#"); prefix != "" && properties["tags"] == "" {
-			properties["tags"] = prefix
-		}
+		r.fillMatch(properties)
 		blocks = r.ProtectedBlocks
 	}
 	for relation, dest := range links {

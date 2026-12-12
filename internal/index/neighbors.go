@@ -33,11 +33,10 @@ func (s *Store) Neighbors(ctx context.Context, path string, offset, limit int, f
 	if err := ctx.Err(); err != nil {
 		return page, err
 	}
-	id, found := g.paths[path]
-	if !found {
+	if _, found := g.nodes[path]; !found {
 		return page, sql.ErrNoRows
 	}
-	for neighbor, direction := range g.adjacent(id, filter.matcher()) {
+	for neighbor, direction := range g.adjacent(path, filter.matcher()) {
 		if page.Total >= page.Offset && len(page.Items) < page.Limit {
 			node := g.nodes[neighbor]
 			page.Items = append(page.Items, Neighbor{Path: node.Path, Title: node.Title, Direction: direction})

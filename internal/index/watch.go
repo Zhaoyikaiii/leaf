@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -233,23 +232,11 @@ func watchPathSpellingChanged(path string, directories map[string][]os.DirEntry)
 		}
 		return false, err
 	}
-	parent := filepath.Dir(path)
-	entries, ok := directories[parent]
-	if !ok {
-		var err error
-		entries, err = os.ReadDir(parent)
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		directories[parent] = entries
+	found, err := exactName(directories, filepath.Dir(path), filepath.Base(path), os.ReadDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	_, exact := slices.BinarySearchFunc(entries, filepath.Base(path), func(entry os.DirEntry, name string) int {
-		return strings.Compare(entry.Name(), name)
-	})
-	return !exact, nil
+	return !found, err
 }
 
 type watchBatch struct {

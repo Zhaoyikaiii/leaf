@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"iter"
+	"maps"
 	"slices"
 	"strings"
 
@@ -77,12 +78,11 @@ func (g *adjacency) scope(ctx context.Context, spec ScopeSpec) (map[string]int, 
 				part = g.folderPaths(p, spec.MaxDepth)
 			}
 		} else {
-			id, ok := g.paths[p]
-			if !ok {
+			if _, ok := g.nodes[p]; !ok {
 				return nil, fmt.Errorf("%s: %w", p, sql.ErrNoRows)
 			}
 			var err error
-			part, err = g.reachable(ctx, id, spec, treeMatches)
+			part, err = g.reachable(ctx, p, spec, treeMatches)
 			if err != nil {
 				return nil, err
 			}
@@ -134,53 +134,58 @@ func folderDistance(folder, p string) (int, bool) {
 }
 func (g *adjacency) folderPaths(folder string, maxDepth int) map[string]int {
 	result := map[string]int{}
-	for p := range g.paths {
-		if d, ok := folderDistance(folder, p); ok && (maxDepth == 0 || d <= maxDepth) {
+	start := 0
+	if folder != "." {
+		start, _ = slices.BinarySearch(g.ordered, folder+"/")
+	}
+	for _, p := range g.ordered[start:] {
+		d, ok := folderDistance(folder, p)
+		if !ok {
+			break
+		}
+		if maxDepth == 0 || d <= maxDepth {
 			result[p] = d
 		}
 	}
 	return result
 }
-func (g *adjacency) hierarchy(id int64, up bool, matches edgeMatch) iter.Seq[int64] {
-	return func(yield func(int64) bool) {
-		hierarchyMatch := func(e graphEdge) bool {
-			k := e.kind.Value()
-			return k.isHierarchy && matches.allows(k)
-		}
-		if up {
-			for _, e := range g.out[id] {
-				if hierarchyMatch(e) && !yield(e.target) {
+func (g *adjacency) step(id string, direction enum.ScopeDirection, matches edgeMatch) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if direction == enum.ScopeNeighbors {
+			for p := range g.adjacent(id, matches) {
+				if !yield(p) {
 					return
 				}
 			}
 			return
 		}
-		for _, child := range g.in[id] {
-			for _, e := range g.edgesTo(child, id) {
-				if hierarchyMatch(e) {
-					if !yield(child) {
-						return
-					}
-					break
-				}
+		edges := g.out[id]
+		if direction == enum.ScopeDescendants {
+			edges = g.in[id]
+		}
+		for _, e := range edges {
+			k := e.kind.Value()
+			if k.isHierarchy && matches.allows(k) && !yield(e.target) {
+				return
 			}
 		}
 	}
 }
-func (g *adjacency) reachable(ctx context.Context, start int64, s ScopeSpec, matches edgeMatch) (map[string]int, error) {
+
+func (g *adjacency) reachable(ctx context.Context, start string, s ScopeSpec, matches edgeMatch) (map[string]int, error) {
 	result := map[string]int{}
 	if s.Direction == enum.ScopeSelf || s.IncludeSelf {
-		result[g.nodes[start].Path] = 0
+		result[start] = 0
 	}
 	if s.Direction == enum.ScopeSelf {
 		return result, nil
 	}
 	if s.Direction == enum.ScopeSiblings {
 		if s.MaxDepth == 0 || s.MaxDepth >= 2 {
-			for parent := range g.hierarchy(start, true, matches) {
-				for child := range g.hierarchy(parent, false, matches) {
+			for parent := range g.step(start, enum.ScopeAncestors, matches) {
+				for child := range g.step(parent, enum.ScopeDescendants, matches) {
 					if child != start {
-						result[g.nodes[child].Path] = 2
+						result[child] = 2
 					}
 				}
 			}
@@ -191,61 +196,46 @@ func (g *adjacency) reachable(ctx context.Context, start int64, s ScopeSpec, mat
 	if depthLimit == 0 && s.Direction == enum.ScopeNeighbors {
 		depthLimit = 1
 	}
-	queue := []int64{start}
-	seen := map[int64]bool{start: true}
-	for depth := 1; len(queue) > 0 && (depthLimit == 0 || depth <= depthLimit); depth++ {
-		var next []int64
-		visit := func(id int64) {
-			if !seen[id] {
-				seen[id] = true
-				result[g.nodes[id].Path] = depth
-				next = append(next, id)
+	if depthLimit == 0 {
+		depthLimit = len(g.nodes)
+	}
+	g.walk(ctx, start, s.Direction, depthLimit, matches, true, func(_, peer string, depth int) bool {
+		result[peer] = depth
+		return true
+	})
+	return result, ctx.Err()
+}
+
+// Visit each shortest path once. Related evidence needs the actual previous hop.
+func (g *adjacency) walk(ctx context.Context, start string, direction enum.ScopeDirection, limit int, matches edgeMatch, includeSuperseded bool, visit func(string, string, int) bool) {
+	queue := []string{start}
+	seen := map[string]bool{start: true}
+	for depth := 1; len(queue) > 0 && depth <= limit; depth++ {
+		var next []string
+		for _, p := range queue {
+			if ctx.Err() != nil {
+				return
 			}
-		}
-		for _, id := range queue {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if s.Direction == enum.ScopeNeighbors {
-				for n := range g.adjacent(id, matches) {
-					visit(n)
+			for peer := range g.step(p, direction, matches) {
+				if seen[peer] || !includeSuperseded && g.superseded[peer] {
+					continue
 				}
-			} else {
-				for n := range g.hierarchy(id, s.Direction == enum.ScopeAncestors, matches) {
-					visit(n)
+				if !visit(p, peer, depth) {
+					return
+				}
+				seen[peer] = true
+				if depth < limit {
+					next = append(next, peer)
 				}
 			}
 		}
 		queue = next
 	}
-	return result, nil
 }
+
 func (s *Store) SupersededPaths() map[string]bool {
 	g := s.graph
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return g.superseded()
-}
-func (g *adjacency) superseded() map[string]bool {
-	out := make(map[string]bool, len(g.supersededCount))
-	for id := range g.supersededCount {
-		if node, ok := g.nodes[id]; ok {
-			out[node.Path] = true
-		}
-	}
-	return out
-}
-
-// Outgoing edges with the same target path are consecutive.
-func (g *adjacency) edgesTo(from, to int64) []graphEdge {
-	edges := g.out[from]
-	start, ok := slices.BinarySearchFunc(edges, to, func(e graphEdge, id int64) int { return g.comparePaths(e.target, id) })
-	if !ok {
-		return nil
-	}
-	end := start + 1
-	for end < len(edges) && edges[end].target == to {
-		end++
-	}
-	return edges[start:end]
+	return maps.Clone(g.superseded)
 }

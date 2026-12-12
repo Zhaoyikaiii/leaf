@@ -1,12 +1,13 @@
 package index
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
 	"io/fs"
-	"os"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -38,110 +39,73 @@ func matcher(q string, regex bool) (textMatcher, error) {
 	return textMatcher{[]byte(prefix), re}, nil
 }
 
-// Read whole blocks, keeping the unfinished line across reads. A literal
-// prefix eliminates irrelevant blocks before per-line regex work.
+// Keep validating after the first hit. Invalid UTF-8 or an oversized line
+// anywhere in a file disqualifies it, including after a matching line.
 func (m textMatcher) find(ctx context.Context, r io.Reader) (line int, snippet string, err error) {
-	const maxLineBytes = 1 << 20
 	buf := grepBuffers.Get().(*[64 << 10]byte)
 	defer grepBuffers.Put(buf)
-	var tail []byte
-	number := 1
-	inspect := func(lines []byte) {
-		// Keep validating the whole file after a hit so invalid UTF-8
-		// later in the file cannot turn a binary file into a grep result.
-		if line != 0 {
-			return
-		}
-		if !bytes.Contains(lines, m.literal) {
-			number += bytes.Count(lines, []byte{'\n'})
-			return
-		}
-		for len(lines) > 0 {
-			row, rest, _ := bytes.Cut(lines, []byte{'\n'})
-			row = bytes.TrimSuffix(row, []byte{'\r'})
-			at := -1
-			if m.re != nil {
-				if loc := m.re.FindIndex(row); loc != nil {
-					at = loc[0]
-				}
-			} else {
-				at = bytes.Index(row, m.literal)
-			}
-			if at >= 0 {
-				start := max(0, at-100)
-				for start < at && !utf8.RuneStart(row[start]) {
-					start++
-				}
-				line, snippet = number, shortSnippet(string(row[start:min(len(row), start+768)]))
-				return
-			}
-			number++
-			lines = rest
-		}
-	}
-	for {
-		if err = ctx.Err(); err != nil {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(buf[:], (1<<20)+1) // Allow the newline following a 1 MiB line.
+	for number := 1; sc.Scan(); number++ {
+		if err := ctx.Err(); err != nil {
 			return 0, "", err
 		}
-		n, readErr := r.Read(buf[:])
-		block := buf[:n]
-		if end := bytes.LastIndexByte(block, '\n'); end >= 0 {
-			first := bytes.IndexByte(block, '\n') + 1
-			if len(tail) > 0 {
-				if len(tail)+first-1 > maxLineBytes {
-					return 0, "", nil
-				}
-				tail = append(tail, block[:first]...)
-				if !utf8.Valid(tail) {
-					return 0, "", nil
-				}
-				inspect(tail)
-				tail = nil
-				block = block[first:]
-				end -= first
-			}
-			complete := block[:end+1]
-			if !utf8.Valid(complete) {
-				return 0, "", nil
-			}
-			inspect(complete)
-			block = block[end+1:]
-		}
-		if len(tail)+len(block) > maxLineBytes {
+		row := sc.Bytes()
+		if !utf8.Valid(row) {
 			return 0, "", nil
 		}
-		tail = append(tail, block...)
-		if readErr != nil {
-			if readErr != io.EOF {
-				return 0, "", readErr
-			}
-			if !utf8.Valid(tail) {
-				return 0, "", nil
-			}
-			inspect(tail)
-			return line, snippet, nil
+		if line != 0 {
+			continue
 		}
+		at := bytes.Index(row, m.literal)
+		if at < 0 {
+			continue
+		}
+		if m.re != nil {
+			loc := m.re.FindIndex(row)
+			if loc == nil {
+				continue
+			}
+			at = loc[0]
+		}
+		start := max(0, at-100)
+		for start < at && !utf8.RuneStart(row[start]) {
+			start++
+		}
+		line, snippet = number, shortSnippet(string(row[start:min(len(row), start+768)]))
 	}
+	if errors.Is(sc.Err(), bufio.ErrTooLong) {
+		return 0, "", nil
+	}
+	return line, snippet, sc.Err()
 }
+
 func (s *Store) grep(ctx context.Context, root string, m textMatcher, allowed, excluded map[string]bool, limit int) ([]Hit, error) {
-	dir, err := os.OpenRoot(root)
+	dir, rules, err := openVault(root)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	rules, _, err := loadSchema(dir)
-	if err != nil {
-		return nil, err
-	}
 	if rules.Lint.Enforce {
 		return s.grepAccepted(ctx, m, allowed, excluded, limit)
 	}
 	group, ctx := errgroup.WithContext(ctx)
+	workers := min(8, runtime.GOMAXPROCS(0))
 	jobs := make(chan string)
+	var mu sync.Mutex
+	best := make([]Hit, 0, limit)
+	// WalkDir is depth first, not globally path ordered (a/b.md vs a.md).
+	// Prune only paths that cannot precede the worst confirmed hit.
+	ignore := func(p string) bool {
+		mu.Lock()
+		full := len(best) == limit && p >= best[limit-1].Path
+		mu.Unlock()
+		return full || rules.IsIgnored(p)
+	}
 	group.Go(func() error {
 		defer close(jobs)
 		submit := func(p string) error {
-			if excluded[p] || rules.IsIgnored(p) {
+			if excluded[p] {
 				return nil
 			}
 			select {
@@ -151,39 +115,19 @@ func (s *Store) grep(ctx context.Context, root string, m textMatcher, allowed, e
 				return ctx.Err()
 			}
 		}
-		if allowed != nil {
-			for p := range allowed {
+		if allowed == nil {
+			return walkMarkdown(ctx, dir, ignore, submit)
+		}
+		for _, p := range slices.Sorted(maps.Keys(allowed)) {
+			if !ignore(p) {
 				if err := submit(p); err != nil {
 					return err
 				}
 			}
-			return nil
 		}
-		return fs.WalkDir(dir.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					return nil
-				}
-				return err
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if rules.IsIgnored(p) {
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if d.Type().IsRegular() && markdownPath(p) {
-				return submit(p)
-			}
-			return nil
-		})
+		return ctx.Err()
 	})
-	var mu sync.Mutex
-	best := make([]Hit, 0, limit)
-	for range min(4, runtime.GOMAXPROCS(0)) {
+	for range workers {
 		group.Go(func() error {
 			for p := range jobs {
 				ok, err := regularNote(dir, p)

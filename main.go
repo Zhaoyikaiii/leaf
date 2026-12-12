@@ -23,8 +23,7 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		var failure cliFailure
-		if errors.As(err, &failure) {
+		if failure, ok := errors.AsType[cliFailure](err); ok {
 			os.Exit(int(failure))
 		}
 		log.Fatal(err)
@@ -44,23 +43,20 @@ func run(args []string) error {
 		args, command = args[1:], "leaf mcp"
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	if !stdio {
+	var port int
+	var root, viewer string
+	libraries := &libraryHost{}
+	flags.StringVar(&libraries.data, "data", "", "Index cache directory (default: per-user cache)")
+	flags.StringVar(&libraries.modelDir, "model", "", "Optional local BGE model directory")
+	flags.BoolVar(&libraries.autoVectors, "auto-vectors", false, "Build missing vectors in the background after indexing")
+	if stdio {
+		flags.StringVar(&root, "root", "", "Markdown directory to expose via MCP (required)")
+	} else {
 		flags.Usage = func() {
 			fmt.Fprintln(flags.Output(), "Usage: leaf [server flags] | leaf <mcp|schema|new|lint|doctor> [flags]")
 			flags.PrintDefaults()
 		}
-	}
-	rootHelp := "Markdown directory to index; alternatively POST /api/library"
-	if stdio {
-		rootHelp = "Markdown directory to expose via MCP (required)"
-	}
-	rootArg := flags.String("root", "", rootHelp)
-	dataArg := flags.String("data", "", "Index cache directory (default: per-user cache)")
-	modelDir := flags.String("model", "", "Optional local BGE model directory")
-	autoVectors := flags.Bool("auto-vectors", false, "Build missing vectors in the background after indexing")
-	var port int
-	var viewer string
-	if !stdio {
+		flags.StringVar(&root, "root", "", "Markdown directory to index; alternatively POST /api/library")
 		flags.IntVar(&port, "port", 4317, "Local browser port")
 		flags.StringVar(&viewer, "viewer-origin", "", "Exact local HTTP origin allowed to access the API from a browser")
 	}
@@ -73,10 +69,9 @@ func run(args []string) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	if stdio && *rootArg == "" {
+	if stdio && root == "" {
 		return errors.New("leaf mcp requires -root")
 	}
-	root := *rootArg
 	if root != "" {
 		var err error
 		root, err = filepath.Abs(root)
@@ -84,21 +79,16 @@ func run(args []string) error {
 			return err
 		}
 	}
-	data := *dataArg
-	if data == "" {
-		var err error
-		data, err = defaultIndexDirectory()
+	if libraries.data == "" {
+		cache, err := os.UserCacheDir()
 		if err != nil {
 			return err
 		}
+		libraries.data = filepath.Join(cache, "Leaf", "indexes")
 	}
-	exitSignals := []os.Signal{os.Interrupt}
-	if runtime.GOOS != "windows" {
-		exitSignals = append(exitSignals, syscall.SIGTERM)
-	}
-	ctx, cancel := signal.NotifyContext(context.Background(), exitSignals...)
+	ctx, cancel := commandContext()
 	defer cancel()
-	libraries := &libraryHost{ctx: ctx, data: data, modelDir: *modelDir, autoVectors: *autoVectors}
+	libraries.ctx = ctx
 	defer libraries.close()
 	if stdio {
 		if _, err := libraries.open(root); err != nil {
@@ -145,12 +135,12 @@ func run(args []string) error {
 	return err
 }
 
-func defaultIndexDirectory() (string, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
+func commandContext() (context.Context, context.CancelFunc) {
+	signals := []os.Signal{os.Interrupt}
+	if runtime.GOOS != "windows" {
+		signals = append(signals, syscall.SIGTERM)
 	}
-	return filepath.Join(cache, "Leaf", "indexes"), nil
+	return signal.NotifyContext(context.Background(), signals...)
 }
 
 func indexLocation(root, directory string) (string, error) {

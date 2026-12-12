@@ -40,15 +40,11 @@ func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) 
 	if req.Content == nil || !utf8.ValidString(*req.Content) {
 		return EditResult{}, fmt.Errorf("%w: content must be UTF-8 Markdown", ErrInvalidEdit)
 	}
-	dir, err := os.OpenRoot(root)
+	dir, rules, err := openVault(root)
 	if err != nil {
 		return EditResult{}, err
 	}
 	defer dir.Close()
-	rules, _, err := loadSchema(dir)
-	if err != nil {
-		return EditResult{}, err
-	}
 	if err := checkDestination(rules, req.Path); err != nil {
 		return EditResult{}, err
 	}
@@ -64,12 +60,10 @@ func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) 
 			return EditResult{}, err
 		}
 		defer tx.Rollback()
-		if _, err := dir.Lstat(local); err == nil {
-			return EditResult{}, ErrNoteExists
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		if err := requireUnused(dir, local); err != nil {
 			return EditResult{}, err
 		}
-		if err := rules.enforceDraft(ctx, dir, req.Path, *req.Content); err != nil {
+		if err := rules.checkDraft(ctx, dir, req.Path, *req.Content); err != nil {
 			return EditResult{}, err
 		}
 	}
@@ -155,15 +149,11 @@ func (s *Store) ArchiveNote(ctx context.Context, root string, req ArchiveRequest
 	if err != nil {
 		return ArchiveResult{}, err
 	}
-	dir, err := os.OpenRoot(root)
+	dir, rules, err := openVault(root)
 	if err != nil {
 		return ArchiveResult{}, err
 	}
 	defer dir.Close()
-	rules, _, err := loadSchema(dir)
-	if err != nil {
-		return ArchiveResult{}, err
-	}
 	if rules.IsIgnored(req.Path) {
 		return ArchiveResult{}, sql.ErrNoRows
 	}
@@ -181,29 +171,20 @@ func (s *Store) ArchiveNote(ctx context.Context, root string, req ArchiveRequest
 	if _, err := dbsql.New(tx).RequirePath(ctx, req.Path); err != nil {
 		return ArchiveResult{}, err
 	}
-	raw, _, err := readEditableNote(dir, req.Path)
+	raw, _, err := readEditableNote(dir, req.Path, expected, nil)
 	if err != nil {
 		return ArchiveResult{}, err
 	}
-	if hash := digest(raw); hash != expected {
-		return ArchiveResult{}, &HashConflict{Path: req.Path, ContentHash: hash}
-	}
 	source, target := filepath.FromSlash(req.Path), filepath.FromSlash(req.Destination)
 	if rules.Lint.Enforce {
-		if _, err := dir.Lstat(target); err == nil {
-			return ArchiveResult{}, ErrNoteExists
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		if err := requireUnused(dir, target); err != nil {
 			return ArchiveResult{}, err
 		}
 		if err := rules.enforceArchive(ctx, dir, req, raw); err != nil {
 			return ArchiveResult{}, err
 		}
-		current, _, err := readEditableNote(dir, req.Path)
-		if err != nil {
+		if _, _, err := readEditableNote(dir, req.Path, expected, nil); err != nil {
 			return ArchiveResult{}, err
-		}
-		if hash := digest(current); hash != expected {
-			return ArchiveResult{}, &HashConflict{Path: req.Path, ContentHash: hash}
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -230,6 +211,17 @@ func (s *Store) ArchiveNote(ctx context.Context, root string, req ArchiveRequest
 		return result, fmt.Errorf("archive retained %q after saving %q: %w", req.Path, req.Destination, err)
 	}
 	return result, nil
+}
+
+func requireUnused(dir *os.Root, local string) error {
+	_, err := dir.Lstat(local)
+	if err == nil {
+		return ErrNoteExists
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func checkDestination(rules *Schema, path string) error {
