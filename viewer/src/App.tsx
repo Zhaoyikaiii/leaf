@@ -1,26 +1,18 @@
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
 import {useWalk} from './useWalk'
-import {NoteList} from './NoteList'
+import {WalkBar} from './WalkLayer'
+import {GroupBar, GroupDialog, type GroupAction} from './Groups'
 import {format, nodeTypeLabel, normalizeGraph, type GlobalData} from './globalTypes'
 import {api, errorText, native, onMenuCommand, openFolder, post, type Status} from './api'
 import {Library} from './Library'
 import {Icon} from './Icon'
-import {Inspector} from './Inspector'
 import {Search, Modal} from './Search'
 
 const empty: GlobalData = {nodes: [], edges: []}
 const themeNames = {system: '跟随系统', light: '浅色', dark: '深色'}
 type Theme = keyof typeof themeNames
-interface Step {
-  path: string
-  folder: string
-  query: string
-  kind: string
-  relation: string
-  connected: boolean
-  view: 'board' | 'graph' | 'list'
-}
+const resetFilters = {query: '', kind: '', relation: '', connected: false}
 
 // Content-only index updates should refresh the reader without resetting the camera.
 function sameGraph(a: GlobalData, b: GlobalData) {
@@ -72,34 +64,24 @@ export default function App() {
   const statusRequest = useRef<AbortController | null>(null),
     statusSnapshot = useRef<Status | null>(null),
     pending = useRef<'reindex' | 'vectors' | null>(null)
-  const [folder, setFolder] = useState(''),
-    [query, setQuery] = useState(''),
-    [selected, setSelected] = useState<string | null>(null),
-    [trail, setTrail] = useState<Step[]>([])
-  const center = trail.at(-1)?.path || null
-  const [view, setView] = useState<Step['view']>('board')
   const walk = useWalk(status?.root || '')
-  const drawing = view === 'board'
+  const {group, groups, setScope, selectGroup} = walk
+  const {folder, query, kind, relation, connected, trail} = group.scope
+  const center = trail.at(-1)?.path ?? null
   const [menu, setMenu] = useState<'filter' | 'display' | null>(null)
-  const [kind, setKind] = useState(''),
-    [relation, setRelation] = useState('')
-  const [connected, setConnected] = useState(false)
+  const [groupAction, setGroupAction] = useState<GroupAction | null>(null)
   const [labels, setLabels] = useState(true),
     [minimap, setMinimap] = useState(true)
   const [grid, setGrid] = useState(true)
   const hasFilter = !!(query || kind || relation || connected)
   const command = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
-  function clear() {
-    setQuery('')
-    setKind('')
-    setRelation('')
-    setConnected(false)
-  }
+  const clear = useCallback(() => setScope(resetFilters), [setScope])
+  const setKind = useCallback((kind: string) => setScope({kind}), [setScope])
   useEffect(() => {
     if (!menu) return
     if (menu === 'filter') filterInput.current?.focus()
     function dismiss(e: PointerEvent) {
-      if (!(e.target as Element).closest('.tool-menus')) setMenu(null)
+      if (!(e.target as Element).closest('.tool-menus > :is(.popover,.filter-button,.display)')) setMenu(null)
     }
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
@@ -159,12 +141,8 @@ export default function App() {
         setLoading(true)
         setLoadError('')
         setActionError('')
-        clear()
+        setGroupAction(null)
         setMenu(null)
-        setFolder('')
-        setTrail([])
-        setView('board')
-        setSelected(null)
         setDialog(null)
       }
       const completedScan = !next.indexing && (old?.indexing || pending.current === 'reindex')
@@ -219,7 +197,12 @@ export default function App() {
   }, [data.nodes])
   const links = useMemo(() => buildLinks(data), [data])
   const relations = useMemo(() => [...new Set(data.edges.map((e) => e.relation))].sort(), [data])
-  const text = useDeferredValue(query.trim().toLowerCase())
+  const filter = useMemo(
+    () => ({root: walk.root, id: group.id, text: query.trim().toLowerCase()}),
+    [walk.root, group.id, query]
+  )
+  const deferred = useDeferredValue(filter)
+  const text = deferred.root === filter.root && deferred.id === filter.id ? deferred.text : filter.text
   const visible = useMemo(() => {
     let nodes = data.nodes
     if (center && cards.has(center)) {
@@ -244,65 +227,40 @@ export default function App() {
     }
     return {nodes, edges}
   }, [data, cards, links, center, folder, text, kind, connected, relation])
-  const note = !drawing && selected && visible.nodes.some((n) => n.path === selected) ? cards.get(selected) : null
   function search() {
     setMenu(null)
     setDialog('search')
   }
-  function chooseType(value: string) {
-    setSelected(null)
-    setKind(value)
-    if (window.innerWidth < 800) setLibraryOpen(false)
-  }
-  function local(path: string) {
-    clear()
-    setView('graph')
-    setFolder('')
-    setSelected(path)
-    setTrail((old) =>
-      old.at(-1)?.path === path ? old : [...old, {path, folder, query, kind, relation, connected, view}]
-    )
-    if (window.innerWidth < 800) setLibraryOpen(false)
-  }
-  function addCard(path: string) {
-    if (!visible.nodes.length) chooseFolder('')
-    setView('board')
-    setSelected(null)
-    setMenu(null)
-    walk.open(path)
-    if (window.innerWidth < 800) setLibraryOpen(false)
-  }
-  function openLinked(path: string) {
-    if (center) local(path)
-    else {
-      clear()
-      setFolder('')
-      setView('graph')
-      setSelected(path)
-    }
-  }
+  // Keep the sidebar independent of card drags and resizes.
+  const {open, minimizeAll} = walk
+  const chooseFolder = useCallback((folder: string) => setScope({...resetFilters, folder, trail: []}), [setScope])
+  const local = useCallback(
+    (path: string) => {
+      minimizeAll()
+      const nextTrail = center === path ? trail : [...trail, {path, folder, query, kind, relation, connected}]
+      setScope({...resetFilters, folder: '', trail: nextTrail})
+      if (window.innerWidth < 800) setLibraryOpen(false)
+    },
+    [setScope, minimizeAll, center, trail, folder, query, kind, relation, connected]
+  )
+  const addCard = useCallback(
+    (path: string) => {
+      if (!visible.nodes.length) chooseFolder('')
+      setMenu(null)
+      open(path)
+      if (window.innerWidth < 800) setLibraryOpen(false)
+    },
+    [visible.nodes.length, chooseFolder, open]
+  )
   function back() {
     const previous = trail.at(-1)
     if (!previous) return
-    setFolder(previous.folder)
-    setQuery(previous.query)
-    setKind(previous.kind)
-    setRelation(previous.relation)
-    setConnected(previous.connected)
-    setView(previous.view)
-    setTrail((old) => old.slice(0, -1))
-    setSelected(trail.at(-2)?.path ?? null)
-  }
-  function chooseFolder(path: string) {
-    clear()
-    setFolder(path)
-    setTrail([])
-    setSelected(null)
-    if (window.innerWidth < 800) setLibraryOpen(false)
+    const {folder, query, kind, relation, connected} = previous
+    setScope({folder, query, kind, relation, connected, trail: trail.slice(0, -1)})
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (e.isComposing || e.defaultPrevented) return
+      if (e.isComposing || e.defaultPrevented || groupAction) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && (!dialog || dialog === 'search')) {
         e.preventDefault()
         if (dialog) setDialog(null)
@@ -313,11 +271,19 @@ export default function App() {
       if (e.key === 'Escape') {
         if (menu) setMenu(null)
         else if (libraryOpen && window.innerWidth < 800) setLibraryOpen(false)
-        else if (selected) setSelected(null)
         else if (center) back()
         return
       }
       if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]')) return
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        const target = groups[Number(e.code.slice(-1)) - 1]
+        if (target) {
+          e.preventDefault()
+          setMenu(null)
+          selectGroup(target.id)
+        }
+        return
+      }
       if (e.key === '/') {
         e.preventDefault()
         setMenu('filter')
@@ -334,7 +300,7 @@ export default function App() {
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
-  }, [dialog, menu, libraryOpen, selected, center, trail])
+  }, [dialog, groupAction, menu, libraryOpen, center, trail, groups, selectGroup, setScope])
   async function submit(action: 'reindex' | 'vectors') {
     if (actionRequest.current || switching.current) return
     const ctl = new AbortController()
@@ -387,7 +353,7 @@ export default function App() {
     }
   }
   const handleMenuCommand = useEffectEvent((action: string) => {
-    if (switching.current) return
+    if (switching.current || groupAction) return
     if (action === 'open') showLibrary()
     else if (action === 'search') search()
   })
@@ -407,18 +373,22 @@ export default function App() {
       <Icon name="menu" />
     </button>
   )
-  const title =
-    drawing && !center && !folder
-      ? '无限画布'
-      : center
-        ? cards.get(center)?.title || '局部图谱'
-        : folder
-          ? folder.split('/').at(-2)
-          : view === 'graph'
-            ? '全局图谱'
-            : '笔记列表'
+  const title = center ? cards.get(center)?.title || '关联笔记' : folder ? folder.split('/').at(-2) : '无限画布'
+  function showGroup(action: GroupAction) {
+    setMenu(null)
+    setGroupAction(action)
+  }
+  const board = {
+    walk,
+    cards,
+    links,
+    revision,
+    search,
+    local,
+    organize: (path: string) => showGroup({type: 'transfer', path}),
+  }
   return (
-    <div className="app" data-library={libraryOpen} data-inspect={!!note}>
+    <div className="app" data-library={libraryOpen}>
       <div className="layout">
         {libraryOpen && (
           <>
@@ -437,12 +407,18 @@ export default function App() {
                 <kbd>{command}K</kbd>
               </button>
               <Library
+                key={JSON.stringify([walk.root, group.id])}
                 nodes={data.nodes}
                 folder={folder}
                 select={chooseFolder}
                 local={!!center}
                 type={kind}
-                setType={chooseType}
+                setType={setKind}
+                visible={visible}
+                active={walk.active}
+                openNote={addCard}
+                focus={local}
+                filtered={hasFilter}
               />
               <footer className="sidebar-footer">
                 <button
@@ -509,53 +485,15 @@ export default function App() {
               )}
               <h1 title={title}>{title}</h1>
               <div className="graph-stats" role="status">
-                <span>{format(visible.nodes.length)} 节点</span>
+                <span>{format(visible.nodes.length)} 篇笔记</span>
                 <i />
-                <span>{format(visible.edges.length)} 关系</span>
+                <span>{format(visible.edges.length)} 条关系</span>
               </div>
             </div>
+            {!!walk.root && <GroupBar walk={walk} show={showGroup} />}
             <div className="tool-menus">
-              <button className="icon-button quick-search" aria-label="搜索笔记" onClick={search}>
-                <Icon name="search" />
-              </button>
-              <div className="segments" role="group" aria-label="浏览方式">
-                <button
-                  aria-pressed={drawing}
-                  aria-label="画布"
-                  title="无限画布"
-                  onClick={() => {
-                    setView('board')
-                    setMenu(null)
-                    if (note) addCard(note.path)
-                  }}
-                >
-                  <Icon name="board" />
-                  <span>画布</span>
-                </button>
-                <button
-                  aria-pressed={view === 'graph'}
-                  aria-label="图谱"
-                  onClick={() => {
-                    setView('graph')
-                    setMenu(null)
-                  }}
-                >
-                  <Icon name="network" />
-                  <span>图谱</span>
-                </button>
-                <button
-                  aria-pressed={view === 'list'}
-                  aria-label="列表"
-                  onClick={() => {
-                    setView('list')
-                    setMenu(null)
-                  }}
-                >
-                  <Icon name="list" />
-                  <span>列表</span>
-                </button>
-              </div>
-              <i className="divider" />
+              <WalkBar board={board} showSearch={!libraryOpen} />
+              {(!!walk.items.length || !libraryOpen) && <i className="divider" />}
               <button
                 className="filter-button"
                 aria-label="筛选"
@@ -588,21 +526,18 @@ export default function App() {
                     <Icon name="search" />
                     <input
                       ref={filterInput}
-                      aria-label="过滤图中笔记"
+                      aria-label="过滤笔记"
                       placeholder="名称或路径"
                       value={query}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !e.nativeEvent.isComposing) setMenu(null)
                       }}
-                      onChange={(e) => {
-                        setSelected(null)
-                        setQuery(e.target.value)
-                      }}
+                      onChange={(e) => setScope({query: e.target.value})}
                     />
                   </label>
                   <label>
                     笔记类型
-                    <select value={kind} onChange={(e) => chooseType(e.target.value)}>
+                    <select value={kind} onChange={(e) => setKind(e.target.value)}>
                       <option value="">全部类型</option>
                       {nodeTypes.map((t) => (
                         <option key={t} value={t}>
@@ -613,13 +548,7 @@ export default function App() {
                   </label>
                   <label>
                     关系
-                    <select
-                      value={relation}
-                      onChange={(e) => {
-                        setSelected(null)
-                        setRelation(e.target.value)
-                      }}
-                    >
+                    <select value={relation} onChange={(e) => setScope({relation: e.target.value})}>
                       <option value="">全部关系</option>
                       {relations.map((r) => (
                         <option key={r} value={r}>
@@ -634,10 +563,7 @@ export default function App() {
                       type="checkbox"
                       checked={connected || !!relation}
                       disabled={!!relation}
-                      onChange={(e) => {
-                        setSelected(null)
-                        setConnected(e.target.checked)
-                      }}
+                      onChange={(e) => setScope({connected: e.target.checked})}
                     />
                   </label>
                 </div>
@@ -657,22 +583,18 @@ export default function App() {
                       ))}
                     </select>
                   </label>
-                  {view !== 'list' && (
-                    <>
-                      <label>
-                        显示标题
-                        <input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} />
-                      </label>
-                      <label>
-                        背景网格
-                        <input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} />
-                      </label>
-                      <label>
-                        导航缩略图
-                        <input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} />
-                      </label>
-                    </>
-                  )}
+                  <label>
+                    显示标题
+                    <input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} />
+                  </label>
+                  <label>
+                    背景网格
+                    <input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} />
+                  </label>
+                  <label>
+                    导航缩略图
+                    <input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} />
+                  </label>
                   <hr />
                   <button
                     onClick={() => {
@@ -696,7 +618,7 @@ export default function App() {
               )}
             </div>
           </header>
-          <section className="map-area" aria-label="笔记关系图" data-grid={grid}>
+          <section className="map-area" aria-label="无限画布" data-grid={grid}>
             {(center || hasFilter) && (
               <div className="scope-tools">
                 {center && (
@@ -708,6 +630,7 @@ export default function App() {
                 {hasFilter && (
                   <button className="scope-pill" title="清除筛选" aria-label="清除筛选" onClick={clear}>
                     <span>
+                      {!visible.nodes.length && '无匹配 · '}
                       {[query, kind && nodeTypeLabel(kind), relation, connected && !relation && '隐藏孤立节点']
                         .filter(Boolean)
                         .join(' · ')}
@@ -737,55 +660,38 @@ export default function App() {
                   选择文件夹
                 </button>
               </div>
-            ) : !visible.nodes.length ? (
-              <div className="plot-message">
-                <Icon name="network" />
-                <h2>{data.nodes.length ? '没有匹配的笔记' : '还没有已索引的笔记'}</h2>
-                {data.nodes.length ? (
-                  <button className="plain-button" onClick={() => (hasFilter ? clear() : chooseFolder(''))}>
-                    清除筛选
-                  </button>
-                ) : (
-                  <button className="plain-button" onClick={() => setDialog('index')}>
-                    查看索引
-                  </button>
-                )}
-              </div>
-            ) : view === 'list' ? (
-              <NoteList
-                key={folder + text + kind + relation + connected + center}
-                {...visible}
-                selected={selected}
-                select={addCard}
-                focus={local}
-              />
             ) : (
-              <GlobalCanvas
-                {...visible}
-                selected={drawing ? null : selected}
-                board={drawing ? {walk, cards, links, revision, search, local} : undefined}
-                onSelect={setSelected}
-                onWalk={local}
-                motion={motion}
-                labels={labels}
-                minimap={minimap}
-              />
+              <>
+                <GlobalCanvas
+                  key={walk.root}
+                  {...visible}
+                  center={center}
+                  board={board}
+                  motion={motion}
+                  labels={labels}
+                  minimap={minimap}
+                />
+                {!visible.nodes.length && !walk.items.length && (
+                  <div className="plot-message">
+                    <Icon name="network" />
+                    <h2>{data.nodes.length ? '没有匹配的笔记' : '还没有已索引的笔记'}</h2>
+                    {data.nodes.length ? (
+                      <button className="plain-button" onClick={() => (hasFilter ? clear() : chooseFolder(''))}>
+                        清除筛选
+                      </button>
+                    ) : (
+                      <button className="plain-button" onClick={() => setDialog('index')}>
+                        查看索引
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </section>
         </main>
-        {note && (
-          <Inspector
-            note={note}
-            cards={cards}
-            links={links}
-            revision={revision}
-            local={center === note.path}
-            close={() => setSelected(null)}
-            open={openLinked}
-            focus={local}
-          />
-        )}
       </div>
+      {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
       {dialog === 'help' && (
         <Modal title="操作指南" close={() => setDialog(null)}>
           <div className="modal-head">
@@ -796,11 +702,15 @@ export default function App() {
           </div>
           <div className="shortcuts">
             {[
-              ['在画布打开笔记', '单击节点或搜索结果'],
+              ['在画布打开笔记', '点节点、侧栏笔记或搜索结果'],
+              ['切换工作组', '点组名或 ⌥ 1–9'],
+              ['整理卡片', '点标题栏的工作组图标'],
               ['沿链接展开', '点正文链接或关联笔记'],
               ['后退 / 前进', '⌥ ← / ⌥ →'],
               ['移动 / 调整大小', '拖动标题栏 / 右下角'],
-              ['展开局部图谱', '点卡片图谱按钮或在图谱中双击'],
+              ['展开 / 还原阅读', '双击卡片标题栏'],
+              ['收进 Dock / 恢复', '点卡片的 − / 点底部笔记'],
+              ['查看局部关系', '点卡片上的连线图标'],
               ['移动节点', '拖动节点'],
               ['平移画布', '拖动空白处或按住空格'],
               ['缩放', '滚轮或双指捏合'],
@@ -808,7 +718,7 @@ export default function App() {
               ['定位所选 / 查看全部', 'F / 0'],
               ['恢复阅读比例', '点按缩放百分比'],
               ['搜索笔记', command + 'K'],
-              ['筛选图谱', '/'],
+              ['筛选画布与列表', '/'],
               ['关闭或返回', 'Esc'],
             ].map(([label, key]) => (
               <div key={label}>

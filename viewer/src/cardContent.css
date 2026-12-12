@@ -7,6 +7,7 @@
 }
 
 .card-content {
+  position: relative;
   container: note-card / inline-size;
   color: var(--text);
   cursor: auto;
@@ -114,6 +115,35 @@
 .card-content .reading a:hover, .card-content .reading-link:enabled:hover {
   text-decoration-color: currentColor;
   background: var(--active);
+}
+
+.reading a > .icon {
+  width: .96em;
+  height: .96em;
+  stroke-width: 2.2;
+  vertical-align: -.05em;
+}
+
+/* Keep the destination on the card edge even inside a scrolling table. */
+.reading [aria-description]:hover::after,
+.reading:not(:has([aria-description]:hover)) [aria-description]:focus-visible::after {
+  content: attr(aria-description) / "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+  padding: 4px 11px 5px 14px;
+  border-top-right-radius: 9px;
+  background: var(--sidebar);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--text);
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
 .card-content .reading-outline ol {

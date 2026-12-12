@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "main": "./cmd/desktop",
   "icon": "cmd/desktop/icon.png",
-  "bindings": "../leaf-viewer/src/mygo.ts",
-  "buildCommand": "npm --prefix ../leaf-viewer run build:desktop",
-  "frontendDist": "../leaf-viewer/dist-desktop",
+  "bindings": "viewer/src/mygo.ts",
+  "buildCommand": "npm --prefix viewer run build:desktop",
+  "frontendDist": "viewer/dist-desktop",
   "out": "build",
   "macos": {
     "infoPlist": {

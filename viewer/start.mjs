@@ -10,17 +10,18 @@ if (![port, apiPort].every((n) => Number.isInteger(n) && n >= 1 && n <= 65535) |
   throw Error('请为 LEAF_PORT 和 LEAF_VIEWER_PORT 指定两个不同的有效端口')
 }
 const origin = 'http://' + host + ':' + port
-const bin = process.env.LEAF_BIN || resolve('../leaf/bin', process.platform === 'win32' ? 'leaf.exe' : 'leaf')
+const cwd = process.env.INIT_CWD || process.cwd()
+const bin = process.env.LEAF_BIN || resolve('../bin', process.platform === 'win32' ? 'leaf.exe' : 'leaf')
 const args = ['-port', String(apiPort), '-viewer-origin', origin]
-if (process.argv[2]) args.push('-root', resolve(process.argv[2]))
-if (process.env.LEAF_DATA) args.push('-data', resolve(process.env.LEAF_DATA))
+if (process.argv[2]) args.push('-root', resolve(cwd, process.argv[2]))
+if (process.env.LEAF_DATA) args.push('-data', resolve(cwd, process.env.LEAF_DATA))
 
 process.env.LEAF_API_ORIGIN = 'http://' + host + ':' + apiPort
 await import('./build.mjs')
 const viewer = await context({write: false})
 try {
   await viewer.serve({host, port, servedir: 'dist'})
-  const leaf = spawn(bin, args, {stdio: 'inherit'})
+  const leaf = spawn(bin, args, {cwd, stdio: 'inherit'})
   const stop = () => {
     if (!leaf.killed) leaf.kill('SIGTERM')
   }

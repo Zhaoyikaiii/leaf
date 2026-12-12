@@ -1,6 +1,7 @@
 import {useMemo, useRef, type ReactNode} from 'react'
-import type {Document} from './api'
 import {Lexer, type Token} from 'marked'
+import {native, type Document} from './api'
+import {Icon} from './Icon'
 
 interface Props {
   doc: Document
@@ -14,6 +15,15 @@ const unresolved = new Map([
   ['outside', '链接指向当前笔记库以外的位置'],
   ['invalid', '链接格式有误'],
 ])
+
+function webURL(target: string) {
+  if (!/^https?:\/\//i.test(target)) return
+  try {
+    return new URL(target)
+  } catch {
+    // Leave malformed links as text without interrupting the rest of the note.
+  }
+}
 
 export function Reading({doc, open, children}: Props) {
   const article = useRef<HTMLElement>(null)
@@ -63,6 +73,9 @@ export function Reading({doc, open, children}: Props) {
           className="reading-link"
           key={key}
           title={path + (ref.fragment ? '#' + ref.fragment : '')}
+          aria-description={
+            index >= 0 ? '跳至本文 · ' + headings[index].text : '在画布中打开 · ' + path.split('/').pop()
+          }
           onClick={() => (index >= 0 ? jumpTo(index) : open(path))}
         >
           {label}
@@ -77,12 +90,23 @@ export function Reading({doc, open, children}: Props) {
         </span>
       )
     }
-    if (/^https?:\/\//i.test(target))
+    const url = webURL(target)
+    if (url) {
+      // MyGo sends target="_blank" web links to the system browser once.
       return (
-        <a key={key} href={target} target="_blank" rel="noreferrer">
+        <a
+          key={key}
+          href={url.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={url.href}
+          aria-description={(native ? '在默认浏览器中打开' : '在新标签页中打开') + ' · ' + url.host}
+        >
           {label}
+          <Icon name="outgoing" />
         </a>
       )
+    }
     return <span key={key}>{label}</span>
   }
 

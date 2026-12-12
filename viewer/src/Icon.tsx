@@ -1,11 +1,17 @@
 import type {ReactNode} from 'react'
 const shapes: Record<string, ReactNode> = {
-  board: (
+  groups: (
     <>
-      <rect x="3" y="4" width="11" height="13" rx="2" />
-      <path d="M17 8h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-9M6.5 8h4m-4 4h2" />
+      <rect x="3" y="3" width="7" height="7" rx="2" />
+      <rect x="14" y="3" width="7" height="7" rx="2" />
+      <rect x="3" y="14" width="7" height="7" rx="2" />
+      <path d="M14 17.5h7M17.5 14v7" />
     </>
   ),
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3.2" />,
+  dock: <path d="M12 3v11m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
+  expand: <path d="M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7" />,
+  shrink: <path d="M20 10h-6V4m0 6 7-7M4 14h6v6m0-6-7 7" />,
   resize: <path d="M6 18 18 6m-5 12 5-5" />,
   copy: (
     <>

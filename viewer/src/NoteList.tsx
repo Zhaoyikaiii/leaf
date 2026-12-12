@@ -1,69 +1,162 @@
-import {useState, useMemo} from 'react'
+import {useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
 import {nodeColor, nodeTypeLabel, format, type GlobalData} from './globalTypes'
 import {Icon} from './Icon'
 
-type Key = 'title' | 'node_type' | 'links'
+const pageSize = 150
+const names = new Intl.Collator('zh-CN', {numeric: true})
+const orders = [
+  {key: 'links', label: '关联数', direction: -1},
+  {key: 'links', label: '关联数', direction: 1},
+  {key: 'title', label: '标题', direction: 1},
+  {key: 'title', label: '标题', direction: -1},
+  {key: 'type', label: '类型', direction: 1},
+  {key: 'type', label: '类型', direction: -1},
+] as const
+
+function navigateNotes(e: KeyboardEvent<HTMLLIElement>) {
+  if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+  const row = e.currentTarget
+  let next: Element | null
+  switch (e.key) {
+    case 'ArrowDown':
+      next = row.nextElementSibling
+      break
+    case 'ArrowUp':
+      next = row.previousElementSibling
+      break
+    case 'Home':
+      next = row.parentElement!.firstElementChild
+      break
+    case 'End':
+      next = row.parentElement!.lastElementChild
+      break
+    case 'ArrowLeft':
+    case 'ArrowRight':
+      next = row
+      break
+    default:
+      return
+  }
+  e.preventDefault()
+  next?.querySelector<HTMLButtonElement>(e.key === 'ArrowRight' ? '.sidebar-note-focus' : '.sidebar-note-open')?.focus()
+}
+
 export function NoteList({
   nodes,
   edges,
-  selected,
-  select,
+  active,
+  openNote,
   focus,
+  filtered,
 }: GlobalData & {
-  selected: string | null
-  select: (p: string) => void
-  focus: (p: string) => void
+  active: string | null
+  openNote: (path: string) => void
+  focus: (path: string) => void
+  filtered: boolean
 }) {
-  const [sort, setSort] = useState<{key: Key; reverse: boolean}>({key: 'links', reverse: true})
-  const [limit, setLimit] = useState(150)
+  const [order, setOrder] = useState(0)
+  const [page, setPage] = useState(0)
+  const scroll = useRef<HTMLDivElement>(null)
+  const sort = orders[order]
+  const counts = useMemo(() => {
+    const totals = new Map<string, number>()
+    for (const {source, target} of edges) {
+      totals.set(source, (totals.get(source) || 0) + 1)
+      totals.set(target, (totals.get(target) || 0) + 1)
+    }
+    return totals
+  }, [edges])
   const items = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const e of edges) for (const id of [e.source, e.target]) counts.set(id, (counts.get(id) ?? 0) + 1)
-    const rows = nodes.map((n) => ({
-      ...n,
-      links: counts.get(n.path) || 0,
-      color: nodeColor(n),
-      node_type: nodeTypeLabel(n.node_type || 'note'),
+    const rows = nodes.map((node) => ({
+      node,
+      title: node.title || node.path,
+      type: nodeTypeLabel(node.node_type || 'note'),
+      links: counts.get(node.path) || 0,
     }))
-    const cmp = new Intl.Collator('zh-CN', {numeric: true})
     return rows.sort((a, b) => {
-      const c = sort.key === 'links' ? a.links - b.links : cmp.compare(a[sort.key], b[sort.key])
-      return (sort.reverse ? -c : c) || cmp.compare(a.path, b.path)
+      const delta = sort.key === 'links' ? a.links - b.links : names.compare(a[sort.key], b[sort.key])
+      return delta * sort.direction || names.compare(a.node.path, b.node.path)
     })
-  }, [nodes, edges, sort])
-  const head = (key: Key, label: string) => (
-    <button onClick={() => setSort({key, reverse: sort.key === key ? !sort.reverse : key === 'links'})}>
-      {label}
-      {key === sort.key && <span aria-label={sort.reverse ? '降序' : '升序'}>{sort.reverse ? '↓' : '↑'}</span>}
-    </button>
-  )
+  }, [nodes, counts, sort])
+  const index = useMemo(() => (active ? items.findIndex(({node}) => node.path === active) : -1), [items, active])
+  const pages = Math.ceil(items.length / pageSize)
+  const start = page * pageSize
+
+  useLayoutEffect(() => {
+    setPage(Math.max(0, Math.floor(index / pageSize)))
+  }, [items, index])
+  useLayoutEffect(() => {
+    const list = scroll.current!
+    const current = list.querySelector('[aria-current=true]')
+    if (current) current.scrollIntoView({block: 'nearest'})
+    else list.scrollTop = 0
+  }, [items, index, page])
+
   return (
-    <section className="graph-list" aria-label="笔记列表">
-      <div className="list-head">
-        {head('title', '笔记')}
-        {head('node_type', '类型')}
-        {head('links', '关联数')}
+    <section className="sidebar-notes" aria-label="笔记列表">
+      <header className="sidebar-note-heading">
+        <h2>
+          笔记 <small data-filtered={filtered}>{format(items.length)}</small>
+        </h2>
+        <label className="sidebar-sort" title="笔记排序">
+          {sort.label} {sort.direction < 0 ? '↓' : '↑'}
+          <Icon name="chevrons" />
+          <select aria-label="笔记排序" value={order} onChange={(e) => setOrder(Number(e.target.value))}>
+            {orders.map(({label, direction}, i) => (
+              <option key={i} value={i}>
+                {label} · {direction < 0 ? '降序' : '升序'}
+              </option>
+            ))}
+          </select>
+        </label>
+      </header>
+      <div className="sidebar-note-scroll" ref={scroll}>
+        {!items.length && <p>{filtered ? '没有匹配的笔记' : '暂无笔记'}</p>}
+        <ul>
+          {items.slice(start, start + pageSize).map(({node, title, type, links}, i) => {
+            const current = node.path === active
+            const linkCount = format(links)
+            const tabIndex = current || (i === 0 && (index < start || index >= start + pageSize)) ? 0 : -1
+            return (
+              <li key={node.path} data-active={current} onKeyDown={navigateNotes}>
+                <button
+                  className="sidebar-note-open"
+                  title={node.path + ' · ' + type + ' · ' + linkCount + ' 条关联'}
+                  aria-current={current || undefined}
+                  aria-label={title + '，' + type + '，' + linkCount + ' 条关联'}
+                  tabIndex={tabIndex}
+                  onClick={() => openNote(node.path)}
+                >
+                  <i className="note-dot" style={{background: nodeColor(node)}} />
+                  <span>{title}</span>
+                  <small>{linkCount}</small>
+                </button>
+                <button
+                  className="sidebar-note-focus"
+                  title="查看局部关系"
+                  aria-label={'查看「' + title + '」的局部关系'}
+                  tabIndex={tabIndex}
+                  onClick={() => focus(node.path)}
+                >
+                  <Icon name="focus" />
+                </button>
+              </li>
+            )
+          })}
+        </ul>
       </div>
-      {items.slice(0, limit).map((n) => (
-        <div className="list-row" key={n.path} data-selected={selected === n.path}>
-          <button onClick={() => select(n.path)} onDoubleClick={() => focus(n.path)} title={n.path}>
-            <span>
-              <i className="note-dot" style={{background: n.color}} />
-              <strong>{n.title || n.path}</strong>
-              <small>{n.path}</small>
-            </span>
-            <span>{n.node_type}</span>
-            <span>{format(n.links)}</span>
+      {pages > 1 && (
+        <div className="sidebar-paging">
+          <button aria-label="上一页" disabled={page === 0} onClick={() => setPage(page - 1)}>
+            <Icon name="left" />
           </button>
-          <button className="icon-button" title="查看局部图" aria-label="查看局部图" onClick={() => focus(n.path)}>
-            <Icon name="focus" />
+          <span aria-live="polite">
+            {format(page + 1)} / {format(pages)}
+          </span>
+          <button aria-label="下一页" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>
+            <Icon name="right" />
           </button>
         </div>
-      ))}
-      {limit < items.length && (
-        <button className="text-button load-more" onClick={() => setLimit((n) => n + 150)}>
-          显示更多（剩余 {format(items.length - limit)}）
-        </button>
       )}
     </section>
   )

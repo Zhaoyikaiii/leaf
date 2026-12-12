@@ -9,21 +9,33 @@
   <img src="docs/images/canvas-light.jpg" width="100%" alt="Leaf Viewer 无限画布并排展开三张笔记卡片，箭头从缓存设计指向缓存穿透，再指向布隆过滤器">
 </picture>
 
-*[Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer) 无限画布预览。图中使用 [Atlas 示例库](examples/Atlas)，箭头记录这次阅读时走过的路径。*
+*[Leaf Viewer](viewer/README.md) 无限画布预览。图中使用 [Atlas 示例库](examples/Atlas)，箭头记录这次阅读时走过的路径。*
 
 ## 桌面版
 
-双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹，按 `⌘ K` 搜索。点正文链接或反向链接就能在无限画布上展开下一篇笔记。应用内嵌 [Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer)，直接调用 Go 检索和索引，无需启动 HTTP 服务或 Node.js。
+双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹，按 `⌘ K` 搜索。点正文链接或反向链接就能在无限画布上展开下一篇笔记。桌面版内嵌 Leaf Viewer，直接调用 Go 检索和索引。
 
-从源码构建时，请把两个仓库放在同一目录下，分别命名为 `leaf` 和 `leaf-viewer`。准备好 Go 和 Node.js，在 `leaf` 目录下运行以下命令。
+从源码构建时，安装 [go.mod](go.mod) 指定的 Go 版本和 Node.js 24，再从仓库根目录运行以下命令。
 
 ```sh
 go install github.com/egoist/mygo/cmd/mygo@v0.11.1
-npm --prefix ../leaf-viewer ci
+npm --prefix viewer ci
 mygo build -skip-dmg
 ```
 
-Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Leaf.app`。MyGo 会从 [Go 入口](cmd/desktop/main.go) 生成前端绑定并嵌入 `dist-desktop`。桌面版在用户缓存目录的 `Leaf/desktop` 单独保存每个库的索引，在用户配置目录的 `Leaf/desktop.json` 记录最近打开的文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
+Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Leaf.app`。MyGo 会从 [Go 入口](cmd/desktop/main.go) 生成前端绑定并嵌入 `viewer/dist-desktop`。桌面版在用户缓存目录的 `Leaf/desktop` 单独保存每个库的索引，在用户配置目录的 `Leaf/desktop.json` 记录最近打开的文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
+
+## 网页版
+
+在 macOS 或 Linux 上，从仓库根目录运行以下命令，在浏览器中体验 Atlas 示例库。
+
+```sh
+go build -o bin/leaf .
+npm --prefix viewer ci
+npm --prefix viewer start -- examples/Atlas
+```
+
+打开 [本地 Viewer](http://127.0.0.1:5173/)。启动命令会同时运行 HTTP API 和 Viewer。画布操作、端口设置和 Windows 启动方式见 [Viewer 指南](viewer/README.md)。
 
 ## 快速开始
 
@@ -48,7 +60,7 @@ curl -s http://127.0.0.1:4317/api/query \
 
 第一条结果是[缓存设计](examples/Atlas/导航/缓存设计.md)。从正文点进[缓存穿透](examples/Atlas/基础概念/缓存穿透.md)，再点[布隆过滤器](examples/Atlas/设计实践/布隆过滤器.md)，就能走完截图中的路径。在画布预览版中，每篇笔记都在上一张卡片旁展开，按 `0` 可查看整条路径。
 
-要连接独立的 [Web 前端](https://github.com/Zhaoyikaiii/leaf-viewer#readme)，启动服务时加上 `-viewer-origin http://127.0.0.1:5173`，允许该来源的浏览器请求。
+单独启动[网页版](#网页版)和 HTTP API 时，给服务命令加上 `-viewer-origin http://127.0.0.1:5173`，允许来自 Viewer 的浏览器请求。
 
 Leaf 用库内相对路径标识笔记，标题取第一个一级标题，缺省时使用去掉扩展名的文件名。每个库的 SQLite 索引都可以重建，默认位于用户缓存目录。用 `-data` 可指定库外的索引目录。要在运行时选库，可省略 `-root`，随后通过 `POST /api/library` 的 `root` 字段传入本机绝对路径。
 

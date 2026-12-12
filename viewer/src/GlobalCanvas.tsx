@@ -1,72 +1,84 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
-import {layoutSteps, type GlobalLayout} from './globalLayout'
-import {
-  geometry,
-  initial,
-  project,
-  hit,
-  paint,
-  drawMini,
-  miniFrame,
-  type Point,
-  type Camera,
-  type Projection,
-} from './graphDrawing'
+import {layoutSteps} from './globalLayout'
+import {CanvasViews, type Drawing} from './canvasViews'
+import {native} from './api'
+import {geometry, initial, project, hit, paint, drawMini, miniFrame, type Point, type Camera} from './graphDrawing'
 import type {GlobalData} from './globalTypes'
 import {Icon} from './Icon'
 
-import {WalkLayer, WalkBar, type Board} from './WalkLayer'
+import {WalkLayer, WalkDock, readingArea, type Board} from './WalkLayer'
 import {bounds, type Rect} from './boardGeometry'
 
 interface Props extends GlobalData {
-  board?: Board
-  selected: string | null
-  onSelect: (p: string | null) => void
-  onWalk: (p: string) => void
+  board: Board
+  center: string | null
   labels: boolean
   minimap: boolean
   motion: boolean
 }
 type Action = 'in' | 'out' | 'fit' | 'locate' | 'reset'
 
-// Preserve the viewport and temporary positions across list and local views.
-// Weak keys release the saved view when the index snapshot is replaced.
-const views = new WeakMap<
-  GlobalData['nodes'],
-  {edges: GlobalData['edges']; result: GlobalLayout; p: Projection; cam: Camera; moved: Set<number>}
->()
+function createSnapshot({root, groups}: Board['walk']) {
+  const key = 'leaf.camera.v1.' + root
+  const storage = () => (native ? localStorage : sessionStorage)
+  let raw: string | null = null
+  try {
+    if (root) raw = storage().getItem(key)
+  } catch {}
+  const views = new CanvasViews(groups, raw)
+  function save() {
+    if (!root) return
+    const next = views.serialize()
+    if (next === raw) return
+    try {
+      storage().setItem(key, next)
+      raw = next
+    } catch {}
+  }
+  return {root, views, save}
+}
+
+function transform(cam: Camera) {
+  return 'translate(' + cam.x + 'px,' + cam.y + 'px) scale(' + cam.zoom + ')'
+}
 
 export default function GlobalCanvas(props: Props) {
-  const {nodes, edges, selected, labels, minimap} = props
+  const {nodes, edges, center, labels, minimap} = props
   const plane = useRef<HTMLDivElement>(null)
-  const walk = props.board?.walk
+  const {walk, cards} = props.board
+  const {id, scope} = walk.group
+  const layer = center ? 'local' : scope.relation || nodes.length !== cards.size ? 'filtered' : 'global'
+  // Invalidate temporary node positions when the index snapshot changes.
+  const {views, save} = useMemo(() => createSnapshot(walk), [cards, walk.root])
   const canvas = useRef<HTMLCanvasElement>(null),
     mini = useRef<HTMLCanvasElement>(null)
-  const graph = useMemo(() => geometry(nodes, edges), [nodes, edges])
-  const [layout, setLayout] = useState<{graph: typeof graph; result: GlobalLayout} | null>(null)
+  const cached = useMemo(() => views.find(nodes, edges), [views, nodes, edges])
+  const graph = useMemo(() => cached?.graph ?? geometry(nodes, edges), [cached, nodes, edges])
+  const [layout, setLayout] = useState<Drawing | null>(null)
+  const drawing = cached ?? (layout?.graph === graph ? layout : null)
   const [error, setError] = useState('')
   const [mode, setMode] = useState<'cursor' | 'hand'>('cursor')
   const [zoom, setZoom] = useState(100)
   const live = useRef({...props, mode})
   const controller = useRef<{update: () => void; action: (a: Action) => void} | null>(null)
-  const busy = layout?.graph !== graph
+  const busy = !drawing
+  useLayoutEffect(() => {
+    views.prune(walk.groups)
+    save()
+  }, [views, save, id, walk.groups.length])
   useLayoutEffect(() => {
     live.current = {...props, mode}
   })
   useLayoutEffect(() => {
     controller.current?.update()
-  }, [selected, mode, labels, minimap, walk?.items, walk?.jump, walk?.active, !!walk])
+  }, [center, mode, labels, minimap, walk.visible, walk.jump, walk.active])
 
   useEffect(() => {
     let cancelled = false,
       timer: ReturnType<typeof setTimeout>,
       worker: Worker | undefined
     setError('')
-    const saved = views.get(nodes)
-    if (saved?.edges === edges) {
-      setLayout({graph, result: saved.result})
-      return
-    }
+    if (cached) return
     const input = {count: graph.count, ends: graph.ends}
     function inSlices() {
       const steps = layoutSteps(input)
@@ -77,7 +89,7 @@ export default function GlobalCanvas(props: Props) {
           do {
             const part = steps.next()
             if (part.done) {
-              setLayout({graph, result: part.value})
+              setLayout({graph, edges, result: part.value})
               return
             }
           } while (performance.now() < until)
@@ -94,7 +106,7 @@ export default function GlobalCanvas(props: Props) {
         if (cancelled) return
         worker?.terminate()
         if (data.error) setError(data.error)
-        else setLayout({graph, result: data.layout})
+        else setLayout({graph, edges, result: data.layout})
       }
       worker.onerror = (e) => {
         e.preventDefault()
@@ -110,32 +122,52 @@ export default function GlobalCanvas(props: Props) {
       worker?.terminate()
       clearTimeout(timer)
     }
-  }, [graph, nodes, edges])
+  }, [graph, cached, edges])
 
   useLayoutEffect(() => {
-    if (!layout || layout.graph !== graph) return
+    if (!drawing) {
+      // Never leave another group's nodes or card transform behind while a worker runs.
+      canvas.current!.width = 0
+      const waiting = views.camera(id) ?? initial()
+      if (plane.current) plane.current.style.transform = transform(waiting)
+      setZoom(Math.round(waiting.zoom * 100))
+      return
+    }
     const el = canvas.current!,
       overview = mini.current!
-    const last = views.get(nodes)
-    const saved = last?.edges === edges ? last : null
-    let p = saved?.p ?? project(layout.result, el.clientWidth, el.clientHeight)
-    let cam = saved?.cam ?? initial(),
+    const scene = views.enter(id, layer, drawing)
+    const saved = scene.view
+    const restored = saved ?? views.resume(id)
+    const {result} = drawing
+    let p = saved?.p ?? project(result, el.clientWidth, el.clientHeight)
+    let cam = restored?.cam ?? initial(),
       hover = -1,
       frame = 0,
       animation = 0
-    let lastJump: Board['walk']['jump'] = null
-    let home: Camera | null = null
-    const sheets = () => live.current.board?.walk.items ?? []
-    let pinned = -1,
+    let lastJump = restored?.lastJump ?? null
+    let home = restored?.home ?? null
+    let docked = saved?.docked ?? walk.docked.length
+    const sheets = () => live.current.board.walk.visible
+    const pin = () => graph.index.get(live.current.board.walk.active || live.current.center || '') ?? -1
+    let pinned = saved?.pinned ?? (restored ? pin() : -1),
       space = false
+    let destination: Camera | null = null
+    let timer: ReturnType<typeof setTimeout>
+    function persist() {
+      clearTimeout(timer)
+      views.remember(id, destination ?? cam, home)
+      save()
+    }
+    function schedule() {
+      clearTimeout(timer)
+      timer = setTimeout(persist, 350)
+    }
     const points = new Map<number, Point>()
     let drag: {start: Point; id: number; moved: boolean} | null = null
-    let lastTap: {id: number; t: number} | null = null
     function render() {
       frame = 0
       const cards = sheets()
-      if (plane.current)
-        plane.current.style.transform = 'translate(' + cam.x + 'px,' + cam.y + 'px) scale(' + cam.zoom + ')'
+      if (plane.current) plane.current.style.transform = transform(cam)
       const gap = 22 * 2 ** (Math.log2(cam.zoom) % 1)
       el.style.backgroundSize = gap + 'px ' + gap + 'px'
       el.style.backgroundPosition = cam.x + p.width / 2 + 'px ' + (cam.y + p.height / 2) + 'px'
@@ -149,14 +181,17 @@ export default function GlobalCanvas(props: Props) {
     }
     function stop() {
       cancelAnimationFrame(animation)
+      destination = null
     }
     function move(next: Camera, animate = true) {
       stop()
+      schedule()
       if (!animate || !live.current.motion) {
         cam = next
         draw()
         return
       }
+      destination = next
       const from = cam,
         start = performance.now()
       function tick(t: number) {
@@ -168,6 +203,10 @@ export default function GlobalCanvas(props: Props) {
         }
         draw()
         if (v < 1) animation = requestAnimationFrame(tick)
+        else {
+          cam = next
+          destination = null
+        }
       }
       animation = requestAnimationFrame(tick)
     }
@@ -177,23 +216,26 @@ export default function GlobalCanvas(props: Props) {
         y = point.y - p.height / 2
       move({zoom, x: x - ((x - cam.x) * zoom) / cam.zoom, y: y - ((y - cam.y) * zoom) / cam.zoom}, animate)
     }
-    function frameCards(rect: Rect, preferred = 1) {
-      const zoom = Math.max(0.015, Math.min(preferred, (p.width - 32) / rect.w, Math.max(80, p.height - 148) / rect.h))
-      move({zoom, x: -(rect.x + rect.w / 2) * zoom, y: -(rect.y + rect.h / 2) * zoom - 9})
+    function frameCards(rect: Rect, minZoom = 0) {
+      const area = readingArea(el.parentElement!, rect.w)
+      const zoom = Math.max(0.015, Math.min(1, (p.width - 32) / rect.w, area.height / rect.h))
+      if (zoom < minZoom) return false
+      const offset = Math.min(-9, area.bottom - (p.height + rect.h * zoom) / 2)
+      move({zoom, x: -(rect.x + rect.w / 2) * zoom, y: -(rect.y + rect.h / 2) * zoom + offset})
+      return true
     }
     function read(to: string, from?: string) {
       const cards = sheets(),
         card = cards.find((c) => c.path === to),
         source = cards.find((c) => c.path === from)
       if (!card) return
-      const frame = source ? bounds([card, source]) : card
       // Keep both ends of a hop visible when they fit at reading scale.
-      if (source && frame.w * 0.85 < p.width - 36 && frame.h * 0.85 < p.height - 148) frameCards(frame)
-      else frameCards(card)
+      if (source && frameCards(bounds([card, source]), 0.85)) return
+      frameCards(card)
     }
     function reveal(force: boolean) {
       if (sheets().length) {
-        const current = live.current.board?.walk.active
+        const current = live.current.board.walk.active
         if (force && current) read(current)
         return
       }
@@ -204,13 +246,16 @@ export default function GlobalCanvas(props: Props) {
         move({zoom: cam.zoom, x: -x, y: -y})
     }
     function update() {
-      const walk = live.current.board?.walk
-      if (walk?.items.length) {
+      const walk = live.current.board.walk
+      if (walk.visible.length) {
         const entering = !home
         if (entering) home = {...cam}
         if (entering || (walk.jump && lastJump !== walk.jump)) {
           hover = -1
-          if (walk.active) read(walk.active, walk.jump?.from)
+          if (walk.jump?.fit) frameCards(bounds(walk.visible))
+          else if (walk.active) read(walk.active, walk.jump?.from)
+        } else if (walk.docked.length > docked && walk.visible.length === 1) {
+          frameCards(walk.visible[0])
         }
         lastJump = walk.jump
       } else if (home) {
@@ -218,7 +263,8 @@ export default function GlobalCanvas(props: Props) {
         home = null
         lastJump = null
       }
-      const i = graph.index.get(walk?.active || live.current.selected || '') ?? -1
+      docked = walk.docked.length
+      const i = pin()
       if (i !== pinned) {
         hover = -1
         pinned = i
@@ -227,21 +273,29 @@ export default function GlobalCanvas(props: Props) {
       cursor()
       draw()
     }
-    function resize() {
+    function resize(restoring = false) {
       const w = el.clientWidth,
         h = el.clientHeight
       if (!w || !h) return
       if (w !== p.width || h !== p.height) {
         stop()
-        const next = project(layout!.result, w, h)
+        const next = project(result, w, h)
         // Keep dragged nodes at their relative positions while opening panels.
         for (const i of moved) {
           next.x[i] = (p.x[i] * w) / p.width
           next.y[i] = (p.y[i] * h) / p.height
         }
-        if (!sheets().length) cam = {zoom: cam.zoom, x: (cam.x * w) / p.width, y: (cam.y * h) / p.height}
+        function scaled(c: Camera) {
+          return {zoom: c.zoom, x: (c.x * w) / p.width, y: (c.y * h) / p.height}
+        }
+        if (home) home = scaled(home)
+        if (!sheets().length) cam = scaled(cam)
         p = next
-        reveal(false)
+        schedule()
+        if (!restoring) {
+          if (sheets().length && live.current.board.walk.jump?.fit) frameCards(bounds(sheets()))
+          else reveal(!!sheets().length)
+        }
       }
       draw()
     }
@@ -255,7 +309,7 @@ export default function GlobalCanvas(props: Props) {
       if (a === 'fit' || a === 'reset') {
         if (a === 'reset') {
           moved.clear()
-          p = project(layout!.result, p.width, p.height)
+          p = project(result, p.width, p.height)
         }
         const next = initial()
         // A node dragged while zoomed out can be outside the original bounds.
@@ -334,6 +388,7 @@ export default function GlobalCanvas(props: Props) {
       } else {
         cam.x += dx
         cam.y += dy
+        schedule()
       }
       cursor()
       draw()
@@ -345,31 +400,17 @@ export default function GlobalCanvas(props: Props) {
       hover = -1
       cursor()
       draw()
-      if (moved || e.type !== 'pointerup' || space || live.current.mode === 'hand' || e.button !== 0) {
-        lastTap = null
-        return
+      if (
+        !moved &&
+        e.type === 'pointerup' &&
+        !space &&
+        live.current.mode === 'cursor' &&
+        e.button === 0 &&
+        id >= 0
+      ) {
+        live.current.board.walk.open(graph.nodes[id].path, undefined, {x: p.x[id], y: p.y[id]})
       }
-      const walk = live.current.board?.walk
-      if (walk) {
-        if (id >= 0) walk.open(graph.nodes[id].path, undefined, {x: p.x[id], y: p.y[id]})
-        else live.current.onSelect(null)
-        return
-      }
-      // Opening the inspector can resize the canvas between the two clicks.
-      const twice =
-        lastTap &&
-        performance.now() - lastTap.t < 350 &&
-        (lastTap.id === id || e.detail === 2 || Math.hypot(e.clientX - lastPoint.x, e.clientY - lastPoint.y) < 5)
-      if (lastTap && twice) {
-        live.current.onWalk(graph.nodes[lastTap.id].path)
-        lastTap = null
-        return
-      }
-      lastTap = id >= 0 ? {id, t: performance.now()} : null
-      lastPoint = {x: e.clientX, y: e.clientY}
-      live.current.onSelect(id >= 0 ? graph.nodes[id].path : null)
     }
-    let lastPoint = {x: 0, y: 0}
     function leave() {
       if (!drag) {
         hover = -1
@@ -381,7 +422,7 @@ export default function GlobalCanvas(props: Props) {
       e.preventDefault()
       hover = -1
       cursor()
-      if (live.current.board && !e.ctrlKey && !e.metaKey && (e.deltaX || e.shiftKey)) {
+      if (!e.ctrlKey && !e.metaKey && (e.deltaX || e.shiftKey)) {
         move({...cam, x: cam.x - (e.deltaX || e.deltaY), y: cam.y - (e.deltaX ? e.deltaY : 0)}, false)
         return
       }
@@ -409,8 +450,7 @@ export default function GlobalCanvas(props: Props) {
       if (
         e.altKey &&
         (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
-        live.current.board &&
-        !document.querySelector('dialog[open], .popover:not(.walk-picker)') &&
+        !document.querySelector('dialog[open], .popover') &&
         !(e.target instanceof HTMLInputElement)
       ) {
         e.preventDefault()
@@ -423,7 +463,7 @@ export default function GlobalCanvas(props: Props) {
         e.metaKey ||
         e.isComposing ||
         e.defaultPrevented ||
-        document.querySelector('dialog[open], .tool-menus .popover, details[open] .walk-picker') ||
+        document.querySelector('dialog[open], .popover') ||
         (e.target instanceof HTMLElement && e.target.closest('input,select,textarea,[contenteditable]'))
       )
         return
@@ -441,8 +481,8 @@ export default function GlobalCanvas(props: Props) {
       else if (e.key.toLowerCase() === 'v') setMode('cursor')
       else if (e.key.toLowerCase() === 'h') setMode('hand')
       else if (e.key.toLowerCase() === 'f') action(pinned >= 0 || sheets().length ? 'locate' : 'fit')
-      else if (e.key === 'Enter' && pinned >= 0 && !(e.target instanceof HTMLButtonElement))
-        live.current.onWalk(graph.nodes[pinned].path)
+      else if (e.key === 'Enter' && pinned >= 0 && e.target === el)
+        live.current.board.local(graph.nodes[pinned].path)
     }
     function blur() {
       space = false
@@ -484,19 +524,24 @@ export default function GlobalCanvas(props: Props) {
     window.addEventListener('keydown', key, options)
     window.addEventListener('keyup', key, options)
     window.addEventListener('blur', blur, options)
+    window.addEventListener('pagehide', persist, options)
     overview.addEventListener('pointerdown', navigate, options)
     overview.addEventListener('pointermove', navigate, options)
-    const resizeObserver = new ResizeObserver(resize)
+    const resizeObserver = new ResizeObserver(() => resize())
     resizeObserver.observe(el)
     const theme = new MutationObserver(draw)
     theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']})
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw, options)
     controller.current = {action, update}
-    setZoom(Math.round(cam.zoom * 100))
-    resize()
+    resize(true)
     update()
+    cancelAnimationFrame(frame)
+    render()
+    const plot = el.parentElement!
     return () => {
-      views.set(nodes, {edges, result: layout.result, p, cam: home ?? cam, moved})
+      persist()
+      scene.view = {p, cam: destination ?? cam, home, moved, lastJump, docked, pinned}
+      delete plot.dataset.space
       controller.current = null
       events.abort()
       resizeObserver.disconnect()
@@ -504,7 +549,7 @@ export default function GlobalCanvas(props: Props) {
       cancelAnimationFrame(frame)
       stop()
     }
-  }, [layout, graph, nodes, edges])
+  }, [drawing, graph, views, save, id, layer])
 
   const control = (id: Action, icon: string, title: string) => (
     <button title={title} aria-label={title} disabled={busy} onClick={() => controller.current?.action(id)}>
@@ -514,7 +559,8 @@ export default function GlobalCanvas(props: Props) {
   return (
     <div
       className="global-plot"
-      data-reading={!!walk?.items.length}
+      data-reading={!!walk.visible.length}
+      data-docked={!!walk.docked.length}
       data-overview={zoom < 50}
       data-mode={mode}
       data-busy={busy}
@@ -527,18 +573,14 @@ export default function GlobalCanvas(props: Props) {
         role="img"
         aria-label={nodes.length + ' 个节点、' + edges.length + ' 条关系的图谱'}
       />
-      {props.board && (
-        <>
-          <WalkLayer board={props.board} plane={plane} />
-          <WalkBar board={props.board} />
-        </>
-      )}
+      <WalkLayer board={props.board} plane={plane} />
+      {!!walk.docked.length && <WalkDock board={props.board} />}
       {busy && (
         <div className="global-progress" role={error ? 'alert' : 'status'}>
           {error || '正在布局…'}
         </div>
       )}
-      <div className="global-camera" role="toolbar" aria-label="图谱工具">
+      <div className="global-camera" role="toolbar" aria-label="画布工具">
         <button
           title="选择与拖动节点 (V)"
           aria-label="选择节点"
@@ -556,19 +598,19 @@ export default function GlobalCanvas(props: Props) {
           <Icon name="hand" />
         </button>
         <i />
-        {control('out', 'minus', '缩小图谱')}
+        {control('out', 'minus', '缩小画布')}
         <button
           className="zoom-value"
-          title={walk?.items.length ? '恢复阅读比例' : '重置缩放和节点位置'}
+          title={walk.visible.length ? '恢复阅读比例' : '重置缩放和节点位置'}
           disabled={busy}
           onClick={() => controller.current?.action('reset')}
         >
           {zoom}%
         </button>
-        {control('in', 'plus', '放大图谱')}
+        {control('in', 'plus', '放大画布')}
         <i />
-        {control('fit', 'fit', walk?.items.length ? '查看所有卡片' : '适应全图')}
-        {(selected || walk?.active) && control('locate', 'focus', '定位选中笔记')}
+        {control('fit', 'fit', walk.visible.length ? '查看所有卡片' : '适应全图')}
+        {(center || walk.active) && control('locate', 'focus', '定位选中笔记')}
       </div>
       <div className="minimap" hidden={!minimap || busy}>
         <canvas ref={mini} aria-label="图谱导航缩略图" title="点击或拖动，快速定位" />

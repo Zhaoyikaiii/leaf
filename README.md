@@ -9,21 +9,33 @@
   <img src="docs/images/canvas-light.jpg" width="100%" alt="Three linked notes open side by side in Leaf Viewer, from cache design to cache penetration to Bloom filters">
 </picture>
 
-*Canvas preview in [Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer) with the [Atlas sample vault](examples/Atlas). Each arrow shows a link followed during this reading session.*
+*Canvas preview in [Leaf Viewer](viewer/README.md) with the [Atlas sample vault](examples/Atlas). Each arrow shows a link followed during this reading session.*
 
 ## Desktop app
 
-Open `Leaf.app`, use `⌘ O` to choose a Markdown folder and press `⌘ K` to search. Follow a link or backlink to open the next note on the canvas. The app embeds [Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer) and calls the Go index directly. It needs neither Node.js nor an HTTP server at runtime.
+Open `Leaf.app`, use `⌘ O` to choose a Markdown folder and press `⌘ K` to search. Follow a link or backlink to open the next note on the canvas. The app embeds Leaf Viewer and calls the Go index directly. It runs as a standalone desktop application.
 
-To build from source, place the two checkouts side by side as `leaf` and `leaf-viewer`. With Go and Node.js installed, run these commands from `leaf`.
+To build from source, install the Go version specified in [go.mod](go.mod) and Node.js 24. Run these commands from the repository root.
 
 ```sh
 go install github.com/egoist/mygo/cmd/mygo@v0.11.1
-npm --prefix ../leaf-viewer ci
+npm --prefix viewer ci
 mygo build -skip-dmg
 ```
 
-On Apple silicon the output is `build/darwin-arm64/Leaf.app`. MyGo generates TypeScript bindings from the [desktop entry point](cmd/desktop/main.go) and embeds `dist-desktop`. The app keeps per-vault indexes in `Leaf/desktop` under the user cache directory. It stores the last folder and optional model path in `Leaf/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
+On Apple silicon the output is `build/darwin-arm64/Leaf.app`. MyGo generates TypeScript bindings from the [desktop entry point](cmd/desktop/main.go) and embeds `viewer/dist-desktop`. The app keeps per-vault indexes in `Leaf/desktop` under the user cache directory. It stores the last folder and optional model path in `Leaf/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
+
+## Web viewer
+
+On macOS and Linux, run these commands from the repository root to open the Atlas sample vault in the browser.
+
+```sh
+go build -o bin/leaf .
+npm --prefix viewer ci
+npm --prefix viewer start -- examples/Atlas
+```
+
+Open [the local viewer](http://127.0.0.1:5173/). The start command launches the HTTP API and viewer together. See the [Viewer guide](viewer/README.md) for controls, port overrides, and separate startup on Windows.
 
 ## Getting started
 
@@ -48,7 +60,7 @@ curl -s http://127.0.0.1:4317/api/query \
 
 The first result is [缓存设计](examples/Atlas/导航/缓存设计.md) (cache design). Follow [缓存穿透](examples/Atlas/基础概念/缓存穿透.md) and then [布隆过滤器](examples/Atlas/设计实践/布隆过滤器.md) to trace the path in the screenshot. In the canvas preview, each link opens a card next to its source. Press `0` to see the whole path.
 
-To connect the separate [web viewer](https://github.com/Zhaoyikaiii/leaf-viewer#readme), add `-viewer-origin http://127.0.0.1:5173` to the server command. This allows browser requests from that exact origin.
+When starting the [web viewer](#web-viewer) and API separately, add `-viewer-origin http://127.0.0.1:5173` to the server command to allow requests from the viewer.
 
 Leaf identifies notes by vault-relative path and takes the title from the first level-one heading or the filename stem. The index can be rebuilt. It lives in the user's cache directory by default. Use `-data` to choose another location outside the vault. To select a vault at runtime, omit `-root` and pass an absolute local path in the `root` field of `POST /api/library`.
 

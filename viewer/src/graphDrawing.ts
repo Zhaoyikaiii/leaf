@@ -200,7 +200,7 @@ export function paint(
     const text = chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : name
     const pad = Math.min(ctx.measureText(text).width / 2 + 7, w * 0.44)
     const tx = Math.max(pad, Math.min(w - pad, x(i)))
-    const toolbar = Math.abs(tx - w / 2) < pad + 155
+    const toolbar = w <= 620 ? Math.abs(tx - w / 2) < pad + 155 : tx - pad < 336
     const ty = y(i) + (y(i) > h - (toolbar ? 100 : 39) ? -1 : 1) * (r(i) + 12)
     if (
       ty < 9 ||

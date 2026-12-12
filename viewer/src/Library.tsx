@@ -1,6 +1,8 @@
-import {useMemo, useState} from 'react'
-import {type GlobalNode, nodeTypeLabel, typeColor, format} from './globalTypes'
+import {memo, useMemo, useState, type KeyboardEvent} from 'react'
+import {type GlobalNode, type GlobalData, nodeTypeLabel, typeColor, format} from './globalTypes'
 import {Icon} from './Icon'
+import {NoteList} from './NoteList'
+import './sidebar.css'
 
 interface Folder {
   name: string
@@ -25,6 +27,7 @@ function directories(nodes: GlobalNode[]) {
   }
   return root
 }
+
 interface Props {
   nodes: GlobalNode[]
   folder: string
@@ -32,23 +35,68 @@ interface Props {
   type: string
   setType: (name: string) => void
   local: boolean
+  visible: GlobalData
+  active: string | null
+  openNote: (path: string) => void
+  focus: (path: string) => void
+  filtered: boolean
 }
 
-export function Library({nodes, folder, select, type, setType, local}: Props) {
-  const [all, setAll] = useState(false)
+const names = new Intl.Collator('zh-CN', {numeric: true})
+
+function navigateFolders(e: KeyboardEvent<HTMLElement>) {
+  if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+  if (!(e.target instanceof HTMLButtonElement)) return
+  const row = e.target.closest('.folder-row')
+  if (row && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    const arrow = row.querySelector<HTMLButtonElement>('button.folder-arrow')
+    const right = e.key === 'ArrowRight'
+    if (arrow && right !== (arrow.getAttribute('aria-expanded') === 'true')) arrow.click()
+    else {
+      const parent = row.parentElement!.parentElement!
+      const next = right ? row.nextElementSibling : parent.previousElementSibling
+      next?.querySelector<HTMLButtonElement>('.folder-choice')?.focus()
+    }
+    e.preventDefault()
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(.folder-arrow)'))
+    const index = buttons.indexOf(row?.querySelector('.folder-choice') ?? e.target)
+    buttons[index + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+    e.preventDefault()
+  }
+}
+
+export const Library = memo(function Library({
+  nodes,
+  folder,
+  select,
+  type,
+  setType,
+  local,
+  visible,
+  active,
+  openNote,
+  focus,
+  filtered,
+}: Props) {
+  const [showFolders, setShowFolders] = useState(true)
+  const [showTypes, setShowTypes] = useState(false)
   const types = useMemo(() => {
     const counts = new Map<string, number>()
     for (const n of nodes) {
       const id = n.node_type || 'note'
       counts.set(id, (counts.get(id) || 0) + 1)
     }
-    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    return [...counts].sort((a, b) => b[1] - a[1] || names.compare(a[0], b[0]))
   }, [nodes])
   const root = useMemo(() => directories(nodes), [nodes])
-  const [open, setOpen] = useState(new Set<string>())
+  const [open, setOpen] = useState(() => new Set([...folder.matchAll(/\//g)].map((m) => folder.slice(0, m.index + 1))))
+  function children(group: Folder) {
+    return <ul>{[...group.children.values()].sort((a, b) => names.compare(a.name, b.name)).map(branch)}</ul>
+  }
   function branch(group: Folder) {
     const nested = group.children.size > 0
-    const expanded = open.has(group.path)
+    const expanded = nested && open.has(group.path)
     return (
       <li key={group.path}>
         <div className="folder-row" data-current={!local && folder === group.path}>
@@ -80,54 +128,83 @@ export function Library({nodes, folder, select, type, setType, local}: Props) {
             <small>{format(group.count)}</small>
           </button>
         </div>
-        {expanded && nested && (
-          <ul>{[...group.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map(branch)}</ul>
-        )}
+        {expanded && children(group)}
       </li>
     )
   }
   return (
-    <nav className="folders" aria-label="浏览知识库">
-      <button
-        className="all-notes"
-        aria-current={!folder && !local && !type ? 'true' : undefined}
-        onClick={() => select('')}
-      >
-        <Icon name="network" />
-        <span>全部笔记</span>
-        <small>{format(nodes.length)}</small>
-      </button>
-      {root.children.size > 0 && (
-        <section>
-          <h2>文件夹</h2>
-          <ul>{[...root.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map(branch)}</ul>
-        </section>
-      )}
-      {!!types.length && (
-        <section className="types">
-          <h2>笔记类型{type && <button onClick={() => setType('')}>清除</button>}</h2>
-          {types
-            .filter(([name], i) => all || i < 6 || name === type)
-            .map(([name, count]) => (
+    <div className="sidebar-browser">
+      <nav className="folders" aria-label="浏览知识库" onKeyDown={navigateFolders}>
+        <button
+          className="all-notes"
+          aria-current={!folder && !local && !filtered && !type ? 'true' : undefined}
+          onClick={() => select('')}
+        >
+          <Icon name="layers" />
+          <span>全部笔记</span>
+          <small>{format(nodes.length)}</small>
+        </button>
+        {root.children.size > 0 && (
+          <section>
+            <h2>
               <button
-                className="type-choice"
-                key={name}
-                aria-pressed={type === name}
-                onClick={() => setType(type === name ? '' : name)}
+                className="sidebar-disclosure"
+                aria-expanded={showFolders}
+                onClick={() => setShowFolders(!showFolders)}
               >
-                <i className="note-dot" style={{background: typeColor(name)}} />
-                <span>{nodeTypeLabel(name)}</span>
-                <small>{format(count)}</small>
+                <Icon name={showFolders ? 'down' : 'right'} />
+                文件夹
               </button>
-            ))}
-          {types.length > 6 && (
-            <button className="more-types" aria-expanded={all} onClick={() => setAll(!all)}>
-              <Icon name="down" />
-              {all ? '收起类型' : '显示全部 ' + types.length + ' 种类型'}
-            </button>
-          )}
-        </section>
-      )}
-    </nav>
+            </h2>
+            {showFolders && children(root)}
+          </section>
+        )}
+        {!!types.length && (
+          <section className="types">
+            <h2>
+              <button className="sidebar-disclosure" aria-expanded={showTypes} onClick={() => setShowTypes(!showTypes)}>
+                <Icon name={showTypes ? 'down' : 'right'} />
+                笔记类型
+              </button>
+              {type && (
+                <button
+                  className="sidebar-clear"
+                  title="清除类型筛选"
+                  aria-label={'清除类型筛选 · ' + nodeTypeLabel(type)}
+                  onClick={() => setType('')}
+                >
+                  <span>{nodeTypeLabel(type)}</span>
+                  <Icon name="close" />
+                </button>
+              )}
+            </h2>
+            {showTypes && (
+              <ul>
+                {types.map(([name, count]) => (
+                  <li key={name}>
+                    <button
+                      className="type-choice"
+                      aria-pressed={type === name}
+                      onClick={() => setType(type === name ? '' : name)}
+                    >
+                      <i className="note-dot" style={{background: typeColor(name)}} />
+                      <span>{nodeTypeLabel(name)}</span>
+                      <small>{format(count)}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </nav>
+      <NoteList
+        {...visible}
+        active={active}
+        openNote={openNote}
+        focus={focus}
+        filtered={filtered || !!folder || local}
+      />
+    </div>
   )
-}
+})

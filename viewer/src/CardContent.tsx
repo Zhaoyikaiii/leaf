@@ -1,4 +1,4 @@
-import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode} from 'react'
 import {Desktop} from './mygo'
 import {api, errorText, native, type Document} from './api'
 import {format, nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
@@ -11,7 +11,7 @@ export interface Connections {
   outgoing: Map<string, string[]>
 }
 
-export interface NoteContentProps {
+interface NoteContentProps {
   note: GlobalNode
   cards: Map<string, GlobalNode>
   links: Connections
@@ -19,7 +19,7 @@ export interface NoteContentProps {
   open: (path: string) => void
 }
 
-export function CopyPath({path}: {path: string}) {
+function CopyPath({path}: {path: string}) {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle')
   useEffect(() => {
     if (state !== 'done' && state !== 'error') return
@@ -242,16 +242,9 @@ function Panel({id, visible, tab, children}: {id: string; visible: boolean; tab:
   )
 }
 
-export function NotePanels({
-  note,
-  cards,
-  links,
-  revision,
-  open,
-  canvas = false,
-}: NoteContentProps & {canvas?: boolean}) {
+function NotePanels({note, cards, links, revision, open}: NoteContentProps) {
   const id = useId()
-  const [tab, setTab] = useState<Tab>(canvas ? 'document' : 'connections')
+  const [tab, setTab] = useState<Tab>('document')
   const paths = useMemo(
     () => ({
       outgoing: links.outgoing.get(note.path) || [],
@@ -261,13 +254,6 @@ export function NotePanels({
   )
   const count = useMemo(() => new Set([...paths.outgoing, ...paths.incoming]).size, [paths])
 
-  // Pan and zoom can change the board callback every frame. Keep the Markdown
-  // subtree stable while dispatching to the most recent board selection.
-  const openRef = useRef(open)
-  useLayoutEffect(() => {
-    openRef.current = open
-  }, [open])
-  const openNote = useCallback((path: string) => openRef.current(path), [])
   const select = useCallback(
     (next: Tab) => {
       setTab(next)
@@ -276,7 +262,7 @@ export function NotePanels({
     [id]
   )
   const showLinks = useCallback(() => select('connections'), [select])
-  const tabs: Tab[] = canvas ? ['document', 'connections'] : ['connections', 'document']
+  const tabs: Tab[] = ['document', 'connections']
 
   return (
     <>
@@ -299,7 +285,7 @@ export function NotePanels({
                 select(tabs[next])
               }}
             >
-              {canvas && <Icon name={view === 'document' ? 'file' : 'link'} />}
+              <Icon name={view === 'document' ? 'file' : 'link'} />
               {view === 'document' ? (
                 '正文'
               ) : (
@@ -310,13 +296,13 @@ export function NotePanels({
             </button>
           ))}
         </div>
-        {canvas && <CopyPath path={note.path} />}
+        <CopyPath path={note.path} />
       </div>
       <Panel id={id + 'document'} key={'doc:' + note.path} tab="document" visible={tab === 'document'}>
-        <NoteBody path={note.path} revision={revision} open={openNote} count={count} showLinks={showLinks} />
+        <NoteBody path={note.path} revision={revision} open={open} count={count} showLinks={showLinks} />
       </Panel>
       <Panel id={id + 'connections'} key={'links:' + note.path} tab="connections" visible={tab === 'connections'}>
-        <RelatedNotes paths={paths} cards={cards} open={openNote} />
+        <RelatedNotes paths={paths} cards={cards} open={open} />
       </Panel>
     </>
   )
@@ -325,7 +311,7 @@ export function NotePanels({
 export function CardContent({active, ...props}: NoteContentProps & {active: boolean}) {
   return (
     <div className="card-content" data-active={active}>
-      <NotePanels key={props.note.path} {...props} canvas />
+      <NotePanels key={props.note.path} {...props} />
     </div>
   )
 }

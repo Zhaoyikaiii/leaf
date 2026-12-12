@@ -1,0 +1,71 @@
+.sidebar-browser,.sidebar-notes{display:flex;flex-direction:column;flex:1 1 0;min-height:0}
+.sidebar-browser .folders{display:flex;flex-direction:column;flex:0 1 auto;max-height:46%;padding:0 10px 7px}
+.sidebar-browser .all-notes{flex:none;height:34px}
+.sidebar-browser .folders section{display:flex;flex-direction:column;min-height:31px}
+.sidebar-browser .folders section:has(>ul){min-height:62px}
+.sidebar-browser .folders h2{margin:4px 0 1px;gap:4px;flex:none}
+.folders h2 .sidebar-disclosure,.sidebar-clear{display:flex;align-items:center;gap:5px;padding:0 7px;height:26px}
+.folders h2 .sidebar-disclosure{color:inherit;font-weight:inherit;flex:1 0 auto}
+.sidebar-disclosure .icon,.sidebar-clear .icon{width:12px;height:12px;stroke-width:2}
+.sidebar-clear{min-width:0;max-width:55%}
+.sidebar-clear span,.sidebar-note-open span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sidebar-browser .folders section>ul,.sidebar-note-scroll{
+  min-height:0;overflow:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:var(--line) transparent;
+}
+.sidebar-browser .folders section>ul{max-height:28dvh}
+.sidebar-browser :is(.folder-row,.folder-choice,.type-choice){min-height:29px;border-radius:7px}
+.sidebar-browser .folders ul ul{margin-left:11px}
+.sidebar-browser .folders .folder-row{min-width:125px}
+.sidebar-browser .folders button:focus-visible{outline-offset:-2px}
+.sidebar-notes{border-top:1px solid var(--line);color:var(--text)}
+.sidebar-note-heading,.sidebar-sort,.sidebar-note-open,.sidebar-paging{display:flex;align-items:center}
+.sidebar-note-heading{flex:none;height:37px;justify-content:space-between;padding:0 13px 0 20px;color:var(--muted)}
+.sidebar-note-heading h2{font-size:12px;font-weight:600}
+.sidebar-notes small,.sidebar-paging{font-variant-numeric:tabular-nums;font-size:11.5px;font-weight:400;color:var(--faint)}
+.sidebar-note-heading small{margin-left:3px}
+.sidebar-note-heading small[data-filtered=true]{color:var(--accent);font-weight:550}
+.sidebar-sort{position:relative;gap:4px;height:25px;padding:0 5px 0 8px;border-radius:6px;font-size:11.5px}
+.sidebar-sort:hover{background:var(--hover);color:var(--ink)}
+.sidebar-sort:focus-within{outline:2px solid var(--accent)}
+.sidebar-sort .icon{width:14px;height:14px}
+.sidebar-sort select{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;opacity:0}
+.sidebar-sort option{background:var(--paper);color:var(--ink)}
+.sidebar-note-scroll{flex:1;padding:0 10px 6px;scroll-padding:3px}
+.sidebar-note-scroll p{text-align:center;color:var(--muted);font-size:12px;padding:16px 0}
+.sidebar-note-scroll li{position:relative;border-radius:7px;margin-bottom:1px}
+.sidebar-note-scroll li:is(:hover,:focus-within){background:var(--hover)}
+.sidebar-note-scroll li[data-active=true]{background:var(--active);color:var(--accent);font-weight:550}
+.sidebar-note-scroll li[data-active=true] small{color:inherit}
+.sidebar-note-open{width:100%;min-height:31px;padding:4px 11px 4px 12px;gap:9px;text-align:left;border-radius:inherit}
+.sidebar-note-open:enabled:hover,.sidebar-note-open:enabled:active{background:none}
+.sidebar-note-open:focus-visible{outline-offset:-2px}
+.sidebar-note-open .note-dot{width:8px;height:8px}
+.sidebar-note-open small{min-width:12px;text-align:right;margin-left:auto}
+.sidebar-note-focus,.sidebar-paging button{
+  display:grid;place-items:center;width:25px;height:25px;color:var(--muted);border-radius:6px;
+}
+.sidebar-note-focus{
+  position:absolute;right:4px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;
+}
+.sidebar-note-focus .icon,.sidebar-paging .icon{width:16px;height:16px}
+.sidebar-note-focus:enabled:hover{color:var(--accent)}
+.sidebar-note-scroll li:is(:hover,:focus-within) .sidebar-note-focus{pointer-events:auto;opacity:1}
+.sidebar-note-scroll li:is(:hover,:focus-within) small{opacity:0}
+.sidebar-paging{flex:none;justify-content:center;gap:10px;padding:3px 0;color:var(--muted)}
+@media(hover:none){
+  .sidebar-browser .sidebar-note-open{min-height:36px;padding-right:36px}
+  .sidebar-browser .sidebar-note-focus{opacity:1;pointer-events:auto;width:30px;height:30px;right:2px}
+  .sidebar-browser .sidebar-note-scroll li:is(:hover,:focus-within) small{opacity:1}
+  .sidebar-browser :is(.folder-row,.folder-choice,.type-choice){min-height:34px}
+  .sidebar-browser .folder-arrow{width:26px;height:31px}
+}
+@media(max-height:540px){
+  .library .brand-row{min-height:44px}
+  .library .open-search{height:30px;margin-block:2px 7px}
+  .library .sidebar-footer{padding-block:4px;min-height:40px}
+  .sidebar-browser .folders{display:block;max-height:41%;padding-bottom:3px}
+  .sidebar-browser .folders section>ul{overflow:visible;max-height:none}
+  .sidebar-note-heading{height:31px}
+  .sidebar-paging{padding:0}
+}

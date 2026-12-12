@@ -1,10 +1,9 @@
-import {memo, useMemo, useRef, type PointerEvent, type RefObject} from 'react'
-import {CardContent} from './CardContent'
+import {memo, useCallback, useMemo, useRef, useState, type PointerEvent, type RefObject} from 'react'
+import {CardContent, type Connections} from './CardContent'
 import {Icon} from './Icon'
-import type {Connections} from './Inspector'
 import {nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {connector} from './boardGeometry'
-import type {Card, Walk} from './useWalk'
+import type {Card, Group, Walk} from './useWalk'
 import './walk.css'
 
 export interface Board {
@@ -14,6 +13,21 @@ export interface Board {
   revision: number
   search: () => void
   local: (path: string) => void
+  organize: (path: string) => void
+}
+
+// The dock wraps above the tools in narrow windows. Measure actual controls
+// only when framing a card, never in the pan/zoom animation.
+export function readingArea(plot: Element, cardWidth: number) {
+  const {clientHeight: height, clientWidth: width} = plot
+  const top = plot.parentElement?.querySelector('.scope-tools') ? 58 : 22
+  let bottom = height - 78
+  for (const panel of plot.querySelectorAll<HTMLElement>('.dock-space,.minimap')) {
+    if (!panel.offsetHeight) continue
+    if (panel.offsetLeft > (width + cardWidth) / 2 + 10) continue
+    bottom = Math.min(bottom, panel.offsetTop - 14)
+  }
+  return {height: Math.max(80, bottom - top), bottom}
 }
 
 const Content = memo(CardContent)
@@ -23,7 +37,20 @@ function Sheet({board, card, active}: {board: Board; card: Card; active: boolean
   const {path, x, y, w, h} = card
   const note = cards.get(path)
   const drag = useRef<{x: number; y: number; scale: number; card: Card; resize: boolean} | null>(null)
-  const open = useRef((to: string) => walk.open(to, path)).current
+  const open = useCallback((to: string) => walk.open(to, path), [walk.open, path])
+  function toggleSize(element: HTMLElement) {
+    const viewport = element.closest('.global-plot')!
+    const width = Math.min(760, Math.max(282, viewport.clientWidth - 36))
+    walk.toggleSize(path, width, Math.max(224, readingArea(viewport, width).height))
+  }
+  // A parked note restored on startup doesn't need a document request until
+  // it opens. After that keep it mounted so tabs and scroll positions survive.
+  const [visited, setVisited] = useState(!card.minimized)
+  if (!visited) {
+    if (card.minimized) return null
+    setVisited(true)
+  }
+  const sizeLabel = card.originalSize ? '还原大小' : '展开阅读'
   function down(e: PointerEvent<HTMLDivElement>, resize = false) {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
     e.preventDefault()
@@ -61,12 +88,13 @@ function Sheet({board, card, active}: {board: Board; card: Card; active: boolean
       className="walk-card"
       aria-label={note?.title || path}
       data-active={active}
+      hidden={!!card.minimized}
       style={{width: w, height: h, transform: 'translate(' + x + 'px,' + y + 'px)'}}
       onPointerDownCapture={(e) => {
-        if (!active && !(e.target as Element).closest('.close-card')) walk.activate(path)
+        if (!active && !(e.target as Element).closest('.card-handle button')) walk.activate(path)
       }}
       onFocusCapture={(e) => {
-        if (!active && !(e.target as Element).closest('.close-card')) walk.activate(path)
+        if (!active && !(e.target as Element).closest('.card-handle button')) walk.activate(path)
       }}
     >
       <button className="open-sheet" aria-label="放大阅读" onClick={() => walk.open(path)} />
@@ -75,19 +103,43 @@ function Sheet({board, card, active}: {board: Board; card: Card; active: boolean
         onPointerDown={(e) => down(e)}
         {...handle}
         onDoubleClick={(e) => {
-          if (!(e.target as Element).closest('button')) walk.open(path)
+          if (!(e.target as Element).closest('button')) toggleSize(e.currentTarget)
         }}
       >
         <i className="note-dot" style={{background: note ? nodeColor(note) : 'var(--muted)'}} />
         <h2 title={(note?.node_type ? nodeTypeLabel(note.node_type) + ' · ' : '') + path}>{note?.title || path}</h2>
         <button
           className="icon-button"
+          aria-label="移到工作组"
+          title="移动或复制到工作组"
+          onClick={() => board.organize(path)}
+        >
+          <Icon name="groups" />
+        </button>
+        <button
+          className="icon-button"
           disabled={!note}
-          aria-label="查看局部图谱"
-          title="查看局部图谱"
+          aria-label="查看局部关系"
+          title="收起卡片，查看这篇笔记的局部关系"
           onClick={() => board.local(path)}
         >
           <Icon name="network" />
+        </button>
+        <button
+          className="icon-button"
+          aria-label="最小化到 Dock"
+          title="最小化到 Dock"
+          onClick={() => walk.minimize(path)}
+        >
+          <Icon name="minus" />
+        </button>
+        <button
+          className="icon-button"
+          aria-label={sizeLabel}
+          title={sizeLabel + ' · 双击标题栏'}
+          onClick={(e) => toggleSize(e.currentTarget)}
+        >
+          <Icon name={card.originalSize ? 'shrink' : 'expand'} />
         </button>
         <button
           className="icon-button close-card"
@@ -121,9 +173,33 @@ function Sheet({board, card, active}: {board: Board; card: Card; active: boolean
   )
 }
 
+// An inactive group retains its readers, including each tab and scroll offset.
+// Groups that have never been shown in this session do not load any notes.
+const GroupSheets = memo(
+  function GroupSheets({board, group}: {board: Board; group: Group}) {
+    const current = group.id === board.walk.group.id
+    const [visited, setVisited] = useState(current)
+    if (!visited) {
+      if (!current) return null
+      setVisited(true)
+    }
+    return (
+      <div hidden={!current}>
+        {group.walk.items.map((card) => (
+          <Sheet key={card.path} card={card} board={board} active={current && board.walk.active === card.path} />
+        ))}
+      </div>
+    )
+  },
+  (prev, next) =>
+    prev.group === next.group &&
+    prev.board.walk.group.id !== prev.group.id &&
+    next.board.walk.group.id !== next.group.id
+)
+
 export function WalkLayer({board, plane}: {board: Board; plane: RefObject<HTMLDivElement | null>}) {
-  const {items, hops, active} = board.walk
-  const byPath = new Map(items.map((c) => [c.path, c]))
+  const {groups, visible, hops, active} = board.walk
+  const byPath = new Map(visible.map((c) => [c.path, c]))
   // Two directions share the same curve, with an arrowhead at each end.
   const wires = useMemo(() => {
     const edges = new Map<string, {from: string; to: string; both: boolean}>()
@@ -162,96 +238,142 @@ export function WalkLayer({board, plane}: {board: Board; plane: RefObject<HTMLDi
             <circle cx="5" cy="5" r="4" fill="var(--accent)" />
           </marker>
         </defs>
-        {wires.map(({from, to, both}) => (
-          <path
-            className="walk-edge"
-            data-active={active === to || active === from}
-            key={JSON.stringify([from, to])}
-            d={connector(byPath.get(from)!, byPath.get(to)!)}
-            markerStart={both ? 'url(#walk-arrow)' : 'url(#walk-pin)'}
-            markerEnd="url(#walk-arrow)"
-          />
-        ))}
+        {wires.map(({from, to, both}) => {
+          const a = byPath.get(from),
+            b = byPath.get(to)
+          if (!a || !b) return null
+          return (
+            <path
+              className="walk-edge"
+              data-active={active === to || active === from}
+              key={JSON.stringify([from, to])}
+              d={connector(a, b)}
+              markerStart={both ? 'url(#walk-arrow)' : 'url(#walk-pin)'}
+              markerEnd="url(#walk-arrow)"
+            />
+          )
+        })}
       </svg>
-      {items.map((c) => (
-        <Sheet board={board} key={c.path} card={c} active={active === c.path} />
+      {groups.map((group) => (
+        <GroupSheets key={group.id} board={board} group={group} />
       ))}
     </div>
   )
 }
 
-export function WalkBar({board}: {board: Board}) {
-  const {walk, cards, search} = board
-  const {items, history, index, active} = walk
-  const picker = useRef<HTMLDetailsElement>(null)
+export function WalkBar({board, showSearch}: {board: Board; showSearch: boolean}) {
+  const {walk, search} = board
+  const {visible, history, index} = walk
   return (
-    <div className="walk-bar">
-      {!!items.length && (
-        <>
-          <div className="walk-nav">
-            <button
-              className="icon-button"
-              aria-label="上一个访问的笔记"
-              title="后退  ⌥ ←"
-              disabled={index <= 0}
-              onClick={() => walk.step(-1)}
-            >
-              <Icon name="left" />
-            </button>
-            <button
-              className="icon-button"
-              aria-label="下一个访问的笔记"
-              title="前进  ⌥ →"
-              disabled={index >= history.length - 1}
-              onClick={() => walk.step(1)}
-            >
-              <Icon name="right" />
-            </button>
-            <i />
-            <details
-              ref={picker}
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  e.currentTarget.open = false
-                }
-              }}
-            >
-              <summary title="定位已打开的笔记">
-                <Icon name="layers" />
-                {items.length} 篇<Icon name="down" />
-              </summary>
-              <div className="walk-picker popover">
-                {items.map((c) => {
-                  const n = cards.get(c.path)
-                  return (
-                    <button
-                      key={c.path}
-                      title={c.path}
-                      aria-current={active === c.path}
-                      onClick={() => {
-                        picker.current!.open = false
-                        walk.open(c.path)
-                      }}
-                    >
-                      <i className="note-dot" style={{background: n ? nodeColor(n) : 'var(--muted)'}} />
-                      <span>{n?.title || c.path}</span>
-                      {active === c.path && <Icon name="check" />}
-                    </button>
-                  )
-                })}
-              </div>
-            </details>
-          </div>
-        </>
+    <>
+      {showSearch && (
+        <button className="icon-button" onClick={search} title="搜索笔记" aria-label="搜索笔记">
+          <Icon name="search" />
+        </button>
       )}
-      <button className="add-note" onClick={search} title="搜索笔记并添加到画布">
-        <Icon name="plus" />
-        添加笔记
-      </button>
+      {history.length > 1 && (
+        <div className="walk-history" role="group" aria-label="访问历史">
+          <button
+            className="icon-button"
+            aria-label="上一个访问的笔记"
+            title="后退  ⌥ ←"
+            disabled={index <= 0}
+            onClick={() => walk.step(-1)}
+          >
+            <Icon name="left" />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="下一个访问的笔记"
+            title="前进  ⌥ →"
+            disabled={index >= history.length - 1}
+            onClick={() => walk.step(1)}
+          >
+            <Icon name="right" />
+          </button>
+        </div>
+      )}
+      {visible.length > 0 && (
+        <button
+          className="dock-all"
+          title={'将 ' + visible.length + ' 篇笔记收进 Dock'}
+          aria-label="全部收起到 Dock"
+          onClick={walk.minimizeAll}
+        >
+          <Icon name="dock" />
+          <span>全部收起</span>
+        </button>
+      )}
+    </>
+  )
+}
+
+export function WalkDock({board}: {board: Board}) {
+  const {walk, cards} = board
+  const collapsed = walk.group.dockCollapsed
+  const count = walk.docked.length
+  const label = collapsed ? '展开 Dock' : '折叠 Dock'
+  return (
+    <div className="dock-space">
+      <nav className="walk-dock" aria-label={'Dock，已收起 ' + count + ' 篇笔记'}>
+        <button
+          className="dock-toggle"
+          title={label}
+          aria-label={label}
+          aria-expanded={!collapsed}
+          onClick={() => walk.setDockCollapsed(!collapsed)}
+        >
+          <Icon name="layers" />
+          <span>{count}</span>
+          <Icon name="down" />
+        </button>
+        <div
+          className="dock-items"
+          hidden={collapsed}
+          onWheel={(e) => {
+            if (!e.deltaX && !e.ctrlKey && !e.metaKey) e.currentTarget.scrollLeft += e.deltaY
+          }}
+        >
+          {walk.docked.map(({path}) => {
+            const note = cards.get(path)
+            const title = note?.title || path
+            return (
+              <div className="dock-item" key={path}>
+                <button
+                  className="dock-note"
+                  title={'展开 · ' + path}
+                  aria-label={'展开 ' + title}
+                  onClick={() => walk.open(path)}
+                >
+                  <i style={{color: note ? nodeColor(note) : 'var(--muted)'}}>
+                    <Icon name="file" />
+                  </i>
+                  <span>{title}</span>
+                </button>
+                <button
+                  className="dock-close"
+                  title="关闭卡片"
+                  aria-label={'关闭 ' + title}
+                  onClick={() => walk.close(path)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+        {!collapsed && count > 1 && (
+          <button
+            className="dock-restore"
+            aria-label="全部展开"
+            title="全部展开并查看所有卡片"
+            onClick={walk.restoreAll}
+          >
+            <Icon name="expand" />
+            <span>全部展开</span>
+          </button>
+        )}
+      </nav>
     </div>
   )
 }
