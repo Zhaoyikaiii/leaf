@@ -10,6 +10,7 @@ import {Icon} from './Icon'
 import {Search, Modal} from './Search'
 import {Desk, useWorkspace} from './desk'
 import {WorkspaceDialogs, VaultPicker} from './WorkspaceDialogs'
+import {useAgentCards} from './useAgentCards'
 import {Desktop} from './mygo'
 
 const empty: GlobalData = {nodes: [], edges: []}
@@ -235,6 +236,7 @@ export default function App() {
     return {nodes, edges}
   }, [data, cards, links, center, folder, text, kind, connected, relation])
   const [searchTag, setSearchTag] = useState('')
+  const agents = useAgentCards(walk.root, checkStatus)
   const desk = useWorkspace(
     walk.root,
     revision,
@@ -288,6 +290,11 @@ export default function App() {
         desk.file('create', folder)
         return
       }
+      if (native && desk.root && !dialog && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault()
+        agents.openOrCreate(walk.viewportCenter.current, e.shiftKey)
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && (!dialog || dialog === 'search')) {
         e.preventDefault()
         if (dialog) setDialog(null)
@@ -327,7 +334,7 @@ export default function App() {
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
-  }, [dialog, groupAction, menu, libraryOpen, center, trail, groups, selectGroup, setScope, desk, folder])
+  }, [dialog, groupAction, menu, libraryOpen, center, trail, groups, selectGroup, setScope, desk, folder, agents.openOrCreate, walk.viewportCenter])
   async function submit(action: 'reindex' | 'vectors') {
     if (actionRequest.current || switching.current) return
     const ctl = new AbortController()
@@ -381,6 +388,7 @@ export default function App() {
     if (action === 'open') showLibrary()
     else if (action === 'search') search()
     else if (action === 'new' && desk.root && !dialog) desk.file('create', folder)
+    else if (action === 'agent' && native && desk.root && !dialog) agents.openOrCreate(walk.viewportCenter.current)
   })
   useEffect(() => onMenuCommand(handleMenuCommand), [])
   const vectors = status?.vectors
@@ -412,6 +420,8 @@ export default function App() {
     local,
     create: (point?: {x: number; y: number}) => desk.newNote(folder, {point}),
     organize: (path: string) => showGroup({type: 'transfer', path}),
+    agents: native ? agents : undefined,
+    openSettings: native ? () => desk.file('settings') : undefined,
   }
   return (
     <Desk value={desk}>
@@ -537,6 +547,16 @@ export default function App() {
                 />
               )}
               <div className="tool-menus">
+                {native && !!walk.root && (
+                  <button
+                    className="plain-button agent-launch"
+                    title={'打开 AI 助手卡片  ' + command + 'J（按住 Shift 新开一张）'}
+                    onClick={(e) => agents.openOrCreate(walk.viewportCenter.current, e.shiftKey)}
+                  >
+                    <Icon name="sparkles" />
+                    <span>AI</span>
+                  </button>
+                )}
                 {!!walk.root && (
                   <button
                     className="plain-button new-note"
@@ -790,6 +810,7 @@ export default function App() {
                 ['搜索笔记', command + 'K'],
                 ['筛选画布与列表', '/'],
                 ['新建笔记', '双击空白处 / ' + command + 'N'],
+                ['AI 助手卡片（ACP + Leaf MCP）', command + 'J'],
                 ['新建关联笔记', '关联笔记 → ＋ 关联新笔记'],
                 ['编辑段落 / 全文', '点击段落 / 点「源码」'],
                 ['保存当前卡片', command + 'S'],
@@ -948,7 +969,9 @@ export default function App() {
             )}
           </Modal>
         )}
-        {desk.job && (native || desk.job.action === 'create') && <WorkspaceDialogs moved={walk.relocate} />}
+        {desk.job && (native || desk.job.action === 'create') && (
+          <WorkspaceDialogs moved={walk.relocate} onAgentConfigSaved={() => void agents.reloadConfig()} />
+        )}
         {desk.issue && (
           <div className="workspace-message" role="alert">
             {desk.issue}

@@ -500,6 +500,7 @@ Add the following to a client that supports stdio MCP. Substitute the executable
 | `inspect_graph` | Read a bounded subgraph using `center`, optional `hops`, `limit`, and edge filters. |
 | `lint_vault` | Check live Markdown or preview a draft in memory using the same rules as `leaf lint`. |
 | `scaffold_note` | Validate and create a schema-based note with its entity metadata and protected blocks. |
+| `create_related_note` | Check the source hash and create a note linked in either direction. |
 | `create_note` | Create a note using the same fields as `POST /api/note/create`. |
 | `edit_note` | Edit a note using the same fields as `POST /api/note`. |
 | `move_note` | Rename or move a note guarded by `expected_hash`, updating wikilinks, relation properties, and relative Markdown links across the vault. |
@@ -508,6 +509,8 @@ Add the following to a client that supports stdio MCP. Substitute the executable
 | `diagnose_vault` | Report missing, ambiguous, invalid, or out-of-vault links and unresolved heading anchors, along with hierarchy and acyclic relation cycles, isolated notes, and links to superseded notes. Each group includes a `total` and up to `limit` items. `limit` defaults to 100 and accepts 1–1,000. |
 
 Call `scaffold_note` with `path` and optional `entity`, `title`, `parent`, and string-valued `properties`. It uses the same scaffold as `leaf new` and returns `path`, `content_hash`, and `updated` after creating the note. Lint failures for the new note return structured `issues` before it is written.
+
+Use the `content_hash` from `read_note` as `expected_hash` for `create_related_note`. For example, `{"source":"Plan.md","expected_hash":"<content_hash>","path":"Summary.md","relation":"links_to","reverse":true,"body":"Summary text"}` appends a link to the source at the end of the new note. Set `reverse` to `false` to append the link to the source instead. You can also use a declared relation and supply optional `entity` and string-valued `properties`. If the source changed, read and review it again before retrying.
 
 Call `lint_vault` with `{}` for the whole vault or with `path` for diagnostics attributed to an existing file. Add `content` to check a new or replacement Markdown draft before calling `create_note` or `edit_note`. Draft checks return vault-wide findings because the draft can affect links declared in other notes. Each issue includes `path`, `line`, `code`, `message`, and `warning`. Lint reads files directly and works even after an indexing failure. MCP initialization includes a compact schema summary. Call `describe_schema` before the first query or write to get the full contract. With `lint.enforce: true`, `create_note`, `edit_note` and `archive_note` validate changes before writing and return structured `issues` on rejection. Equivalent HTTP writes return 422.
 

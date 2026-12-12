@@ -18,13 +18,20 @@ import {ext, readSchema, wikiPath} from './vault'
 const defaults = {folder: 'Attachments', font: 16, width: 760, delay: 900}
 type Preferences = typeof defaults
 const empty: Workspace = {schema: '', folders: [], tags: [], relations: [], aliases: {}}
-export type FileAction = 'create' | 'mkdir' | 'move' | 'folder' | 'archive' | 'trash' | 'settings' | 'replace'
+export type FileAction = 'create' | 'mkdir' | 'move' | 'folder' | 'archive' | 'trash' | 'settings' | 'replace' | 'save_ai'
+export interface AISavePayload {
+  body: string
+  sourcePath?: string
+  provider?: string
+  onSaved?: (path: string) => void
+}
 export interface Job {
   action: FileAction
   path: string
   destination?: string
   placement?: Placement
   missing?: boolean
+  aiSave?: AISavePayload
 }
 export function readNote(path: string, signal?: AbortSignal) {
   return api<Document>('/api/note?' + new URLSearchParams({path}), signal)
@@ -104,21 +111,19 @@ export function useWorkspace(
   function newNote(path: string, placement: Placement = {}) {
     setJob({action: 'create', path, placement})
   }
+  function saveAINote(aiSave: AISavePayload) {
+    setJob({action: 'save_ai', path: aiSave.sourcePath || '', aiSave})
+  }
   async function create(req: CanvasNoteRequest, placement: Placement = {}) {
-    const source = req.source ? drafts.get(req.source) : undefined
-    if (source) {
-      await source.save()
-      const {doc} = source.snapshot()
-      if (!doc || source.pending()) throw Error('请先在源卡片中处理未保存的修改或冲突')
-      req = {...req, expected_hash: doc.content_hash}
-    }
+    if (req.source) req = {...req, expected_hash: await drafts.sourceHash(req.source)}
     try {
       const result = await createCanvasNote(root, req)
       setCreated(result.path)
       openCreated(result.path, placement)
       refresh()
+      return result.path
     } catch (e) {
-      if (source) void source.load()
+      if (req.source) void drafts.reloadOpen(req.source)
       throw e
     }
   }
@@ -158,6 +163,7 @@ export function useWorkspace(
     job,
     dismiss: () => setJob(null),
     newNote,
+    saveAINote,
     create,
     missing,
     issue,

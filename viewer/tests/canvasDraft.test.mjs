@@ -157,3 +157,17 @@ test('failed writes can be corrected or saved as a copy without losing subsequen
   assert.equal(JSON.parse(cache.get(key)).content, 'later')
   session.discard()
 })
+
+test('link targets can be unopened, unloaded, dirty or in conflict', async (t) => {
+  const {drafts, session, calls} = fixture(t)
+  assert.equal(await drafts.sourceHash('Other.md'), disk.content_hash)
+  assert.equal(await drafts.sourceHash('A.md'), disk.content_hash)
+  await session.load(1)
+  session.replace('changed')
+  assert.equal(await drafts.sourceHash('A.md'), 'saved')
+  assert.equal(calls.length, 1)
+  const second = fixture(t, {write: async () => ({conflict})})
+  await second.session.load(1)
+  second.session.replace('new')
+  await assert.rejects(second.drafts.sourceHash('A.md'), /冲突/)
+})

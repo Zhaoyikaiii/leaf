@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"leaf.local/app/internal/index"
+	"leaf.local/app/internal/mcptools"
 )
 
 func serveMCP(ctx context.Context, a *application) error {
@@ -27,6 +28,17 @@ type indexedNote struct {
 	IndexWarning string `json:"index_warning,omitempty"`
 }
 
+type relatedNoteInput struct {
+	Path         string            `json:"path" jsonschema:"New vault-relative Markdown path"`
+	Source       string            `json:"source" jsonschema:"Existing note path from read_note"`
+	ExpectedHash string            `json:"expected_hash" jsonschema:"Current content_hash of source from read_note"`
+	Relation     string            `json:"relation" jsonschema:"Use links_to for a body link or a declared relation name"`
+	Reverse      bool              `json:"reverse" jsonschema:"True links the new note to source without changing source. False appends a link to source."`
+	Entity       string            `json:"entity,omitempty" jsonschema:"Entity template for the new note"`
+	Properties   map[string]string `json:"properties,omitempty" jsonschema:"Frontmatter values for the new note"`
+	Body         string            `json:"body,omitempty" jsonschema:"Markdown to append after the generated heading and template"`
+}
+
 type graphInput struct {
 	Center string `json:"center" jsonschema:"Vault-relative path of the center note"`
 	Hops   *int   `json:"hops,omitempty" jsonschema:"Number of graph hops, 0 to 6 (default 2)"`
@@ -44,11 +56,11 @@ type schemaResult struct {
 }
 
 func newMCPServer(a *application) *mcp.Server {
-	instructions := "Call describe_schema before your first query or write. Leaf binds schema.yaml to each note's Markdown AST (frontmatter properties, headings, nested outline lists, inline relations, wikilinks, and protected blocks). Use scaffold_note for entity notes, edit_note/move_note for guarded updates, and lint_vault to validate drafts."
+	instructions := "Call describe_schema before your first query or write. Leaf binds schema.yaml to each note's Markdown AST (frontmatter properties, headings, nested outline lists, inline relations, wikilinks, and protected blocks). Use scaffold_note for entity notes, create_related_note for linked notes, edit_note/move_note for guarded updates, and lint_vault to validate drafts."
 	if summary, err := index.SchemaSummary(a.root); err == nil {
 		instructions += "\n\n" + summary
 	}
-	server := mcp.NewServer(&mcp.Implementation{Name: "leaf", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: instructions})
+	server := mcp.NewServer(&mcp.Implementation{Name: mcptools.Server, Version: "0.1.0"}, &mcp.ServerOptions{Instructions: instructions})
 	read := toolSet{a, server, &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}, nil}
 	indexed := read
 	indexed.ready = a.awaitIndex
@@ -99,6 +111,16 @@ func newMCPServer(a *application) *mcp.Server {
 		})
 	addTool(create, "create_note", "Create a UTF-8 Markdown note at an unused vault path. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).CreateNote))
 	addTool(create, "scaffold_note", "Validate and create a note using schema.yaml, including entity metadata and protected blocks.", writeNote((*index.Store).Scaffold))
+	addTool(edit, "create_related_note", "Create a linked note with a guarded source hash. Set reverse=true to leave the source unchanged, or false to update both files together.",
+		func(a *application, ctx context.Context, req relatedNoteInput) (index.EditResult, error) {
+			if req.Source == "" || req.Relation == "" {
+				return index.EditResult{}, index.ErrInvalidEdit
+			}
+			return createCanvasNote(a, ctx, index.CanvasNoteRequest{
+				Path: req.Path, Source: req.Source, ExpectedHash: req.ExpectedHash, Relation: req.Relation,
+				Reverse: req.Reverse, Entity: req.Entity, Properties: req.Properties, Body: req.Body,
+			})
+		})
 	addTool(edit, "edit_note", "Edit an existing note with content or a unique old_text/new_text patch guarded by expected_hash. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).EditNote))
 	addTool(edit, "move_note", "Rename or move a note if expected_hash matches, automatically updating wikilinks, relation properties, and relative Markdown links across the vault.", moveNote)
 	addTool(edit, "archive_note", "Move a note if expected_hash matches without rewriting incoming links. Strict vaults reject moves that would violate lint, including broken wikilinks.", archiveNote)

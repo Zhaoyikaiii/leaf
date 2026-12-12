@@ -500,6 +500,7 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 | `inspect_graph` | 按 `center` 和可选的 `hops`、`limit` 与边过滤字段读取局部图。 |
 | `lint_vault` | 使用 `leaf lint` 的规则检查磁盘文件或预检内存草稿。 |
 | `scaffold_note` | 按 Schema 校验并创建笔记，生成实体字段和受保护区块。 |
+| `create_related_note` | 校验源笔记的哈希，创建新笔记并按指定方向写入关联。 |
 | `create_note` | 使用与 `POST /api/note/create` 相同的字段创建笔记。 |
 | `edit_note` | 使用与 `POST /api/note` 相同的字段编辑笔记。 |
 | `move_note` | 用 `expected_hash` 校验后重命名或移动笔记，并自动更新全库的双链、关系属性与相对 Markdown 链接。 |
@@ -508,6 +509,8 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 | `diagnose_vault` | 报告缺失、歧义、无效或越界链接，以及标题锚点异常、层级环路、无环关系中的环路、孤立笔记和指向已替代笔记的链接。每组含有 `total`，最多返回 `limit` 项。`limit` 默认为 100，可取 1–1,000。 |
 
 `scaffold_note` 接受 `path`，以及可选的 `entity`、`title`、`parent` 和字符串值的 `properties`。它复用 `leaf new` 的脚手架，创建成功后返回 `path`、`content_hash` 和 `updated`。若新笔记校验失败，会在写入前返回结构化的 `issues`。
+
+先用 `read_note` 获取源笔记的 `content_hash`，将它作为 `expected_hash` 传给 `create_related_note`。例如，传入 `{"source":"Plan.md","expected_hash":"<content_hash>","path":"Summary.md","relation":"links_to","reverse":true,"body":"摘要正文"}`，会在新笔记末尾写入指向源笔记的双链。设为 `reverse: false` 则在源笔记末尾追加指向新笔记的链接。也可以指定已声明的关系名，以及可选的 `entity` 和字符串值的 `properties`。源笔记已更改时，先重新读取并检查内容再重试。
 
 调用 `lint_vault` 时，传 `{}` 可检查整个库，只传 `path` 则返回归属于该文件的诊断。再传入完整的 `content`，即可在调用 `create_note` 或 `edit_note` 前预检新建或替换草稿。草稿可能影响其他笔记的链接，因此预检返回全库诊断。每条诊断包含 `path`、`line`、`code`、`message` 和 `warning`。lint 直接读取磁盘文件，索引失败后仍可调用。MCP 初始化会附上简短的 Schema 摘要。首次读写或查询前可用 `describe_schema` 获取完整契约。启用 `lint.enforce: true` 时，`create_note`、`edit_note` 和 `archive_note` 在写盘前校验，失败时返回结构化的 `issues`。相同的 HTTP 写入会返回 422。
 

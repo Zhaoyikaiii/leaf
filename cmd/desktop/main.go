@@ -18,21 +18,25 @@ import (
 	"github.com/egoist/mygo/transfer"
 
 	"leaf.local/app/examples"
+	"leaf.local/app/internal/acp"
 	"leaf.local/app/internal/leaf"
 )
 
+var indexEvents = mygo.NewEvent[leaf.IndexEvent]("leaf:index")
 var commands = mygo.NewEvent[string]("leaf:command")
 
 type settings struct {
-	Recent []string `json:"recent,omitempty"`
-	Root   string   `json:"root"`
-	Model  string   `json:"model,omitempty"`
+	Recent []string   `json:"recent,omitempty"`
+	Root   string     `json:"root"`
+	Model  string     `json:"model,omitempty"`
+	ACP    acp.Config `json:"acp,omitempty"`
 }
 
 // Only folders previously granted by a picker or launch argument can be
 // reopened by name. New vaults require a native parent picker.
 type Desktop struct {
 	library    *leaf.Library
+	agent      *Agent
 	configPath string
 	config     settings
 	opening    sync.Mutex
@@ -61,9 +65,20 @@ func (d *Desktop) CopyPath(path string) error {
 }
 
 func (d *Desktop) open(path string) (string, error) {
+	prevRoot := d.config.Root
 	dir, err := leaf.OpenFolder(d.library, path)
 	if err != nil {
 		return "", err
+	}
+	if d.agent != nil && prevRoot != "" && prevRoot != dir {
+		d.agent.CloseAll()
+	}
+	if d.agent != nil {
+		leaf.ObserveIndex(d.library, func(ev leaf.IndexEvent) {
+			if w := d.agent.getWindow(); w != nil {
+				_ = indexEvents.Emit(w, ev)
+			}
+		})
 	}
 	d.config.Root = dir
 	recent := []string{dir}
@@ -77,6 +92,18 @@ func (d *Desktop) open(path string) (string, error) {
 		log.Printf("Leaf: 无法记录已打开的文件夹: %v", err)
 	}
 	return dir, nil
+}
+
+func (d *Desktop) saveACPConfig(cfg acp.Config) error {
+	d.opening.Lock()
+	defer d.opening.Unlock()
+	next := d.config
+	next.ACP = cfg
+	if err := saveSettings(d.configPath, next); err != nil {
+		return err
+	}
+	d.config = next
+	return nil
 }
 
 func (d *Desktop) MCPCommand() (string, error) { return os.Executable() }
@@ -264,6 +291,7 @@ func menu() *mygo.Menu {
 			action("知识库…", "O", "open"),
 			action("新建笔记…", "N", "new"),
 			action("搜索笔记…", "K", "search"),
+			action("AI 助手卡片", "J", "agent"),
 			mygo.Separator(), {Role: mygo.RoleClose},
 		}},
 		{Role: mygo.RoleEditMenu},
@@ -311,8 +339,12 @@ func run() error {
 	flag.StringVar(&d.config.Model, "model", d.config.Model, "Local BGE model directory")
 	flag.Parse()
 	d.library = leaf.NewLibrary(context.Background(), filepath.Join(cache, "Leaf", "desktop"), d.config.Model)
-	mygo.Bind(d.library, d)
-	app.OnQuit(func() { leaf.CloseLibrary(d.library) })
+	d.agent = newAgent(d)
+	mygo.Bind(d.library, d, d.agent)
+	app.OnQuit(func() {
+		d.agent.CloseAll()
+		leaf.CloseLibrary(d.library)
+	})
 	var window *mygo.Window
 	app.OnSecondInstance(func(_ []string, _ string) {
 		if window != nil {
@@ -341,6 +373,7 @@ func run() error {
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 24},
 			BackgroundColor:      "light-dark(#fbfcfd, #16191e)",
 		})
+		d.agent.setWindow(window)
 		window.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
 			if e.URL != "mygo://localhost/" {
 				e.PreventDefault()

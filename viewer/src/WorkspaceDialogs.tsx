@@ -2,11 +2,12 @@ import {useEffect, useState, type ReactNode} from 'react'
 import {Modal} from './Search'
 import {Icon} from './Icon'
 import {readNote, useDesk, type Job} from './desk'
-import {Desktop, Library, type Settings, type ReplaceResult} from './mygo'
+import {Desktop, Library, Agent, type Config, type PermissionPolicy, type ProviderInfo, type ProxyInfo, type Settings, type ReplaceResult} from './mygo'
+import {POLICY_LABELS} from './AgentCard'
 import {errorText} from './api'
 import {markdownPath} from './vault'
 import {Field} from './Properties'
-import {propertyRuleFor} from './queryBuilder'
+import {defaultAIProperties, propertyRuleFor} from './queryBuilder'
 
 function Dialog({
   title,
@@ -71,14 +72,22 @@ function Dialog({
   )
 }
 
-export function WorkspaceDialogs({moved}: {moved: (from: string, to: string) => void}) {
+export function WorkspaceDialogs({
+  moved,
+  onAgentConfigSaved,
+}: {
+  moved: (from: string, to: string) => void
+  onAgentConfigSaved?: () => void
+}) {
   const {job} = useDesk()
   if (!job) return null
   switch (job.action) {
     case 'settings':
-      return <SettingsPanel />
+      return <SettingsPanel onAgentConfigSaved={onAgentConfigSaved} />
     case 'replace':
       return <ReplacePanel find={job.path} />
+    case 'save_ai':
+      return job.aiSave ? <SaveAINoteDialog payload={job.aiSave} /> : null
     default:
       return <FileDialog job={job} moved={moved} />
   }
@@ -92,6 +101,7 @@ const titles = {
   trash: '移入回收站',
   replace: '',
   settings: '',
+  save_ai: '保存 AI 解释到知识库',
 }
 function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) => void}) {
   const desk = useDesk()
@@ -140,7 +150,7 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
     if (action === 'create') {
       const properties: Record<string, string> = {}
       for (const k of keys) {
-        const type = schema.properties?.[k]
+        const type = propertyRuleFor(schema, k, entity?.entity || 'note', dest)
         const value = values[k] ?? type?.default ?? (type?.type === 'boolean' ? false : '')
         if (String(value) === '') throw Error('请填写 ' + k)
         properties[k] = String(value)
@@ -301,6 +311,280 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
   )
 }
 
+function todayISO() {
+  const now = new Date()
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-')
+}
+
+function defaultAINotePath(sourcePath?: string) {
+  if (sourcePath) {
+    const clean = sourcePath.replace(/\.md$/i, '')
+    return clean + ' - AI解释.md'
+  }
+  return `AI 解释 ${todayISO()}.md`
+}
+
+function SaveAINoteDialog({payload}: {payload: NonNullable<Job['aiSave']>}) {
+  const desk = useDesk()
+  const {info, schema, nodes} = desk
+  const [target, setTarget] = useState(() => defaultAINotePath(payload.sourcePath))
+  const [rule, setRule] = useState(-1)
+  const [values, setValues] = useState<Record<string, unknown>>({})
+  const [editedProps, setMetaProps] = useState<{key: string; value: string}[]>()
+  const [linkEnabled, setLinkEnabled] = useState(!!payload.sourcePath)
+  const [source, setSource] = useState(payload.sourcePath || '')
+  const declared = new Map((schema.relations ?? []).map((r) => [r.name, r]))
+  const relations = [...new Set([...declared.keys(), ...(info.relations || [])])].filter((r) => r && r !== 'links_to')
+  const [relation, setRelation] = useState(() => {
+    for (const preferred of ['related_to', 'explains', 'ai_explains']) {
+      const r = declared.get(preferred)
+      if (r && !r.from && !r.to) return preferred
+    }
+    return 'links_to'
+  })
+  const [custom, setCustom] = useState('ai_explains')
+  const [reverse, setReverse] = useState(true)
+  const [body, setBody] = useState(() => {
+    const attribution = payload.provider ? `> 由 Leaf AI（${payload.provider}）生成\n\n` : ''
+    return attribution + payload.body.trim()
+  })
+
+  const relName = (relation || custom).trim().toLowerCase()
+  const entities = schema.entities || []
+  const entity = entities[rule]
+  const defaults = defaultAIProperties(schema, entity?.entity || 'note', target, todayISO(), payload.provider)
+  const keys =
+    entity?.required_keys?.filter(
+      (k) =>
+        !(linkEnabled && source && reverse && relName !== 'links_to' && k.toLowerCase() === relName) &&
+        k !== entity.match.frontmatter?.key &&
+        !(k === 'tags' && entity.match.tag_prefix)
+    ) || []
+  const metaProps = editedProps ?? defaults.filter(({key}) => !keys.includes(key) && key !== entity?.match.frontmatter?.key)
+  function requiredValue(key: string) {
+    const rule = propertyRuleFor(schema, key, entity?.entity || 'note', target)
+    return values[key] ?? rule?.default ?? defaults.find((p) => p.key === key)?.value ?? (rule?.type === 'boolean' ? false : '')
+  }
+  const linkPath = reverse ? source : !target.trim() || target.endsWith('/') ? 'AI解释.md' : markdownPath(target.trim())
+  const wiki = '[[/' + linkPath + ']]'
+
+  async function submit() {
+    const dest = target.trim()
+    if (!dest || dest.endsWith('/')) throw Error('请输入有效的笔记路径')
+    const properties: Record<string, string> = {}
+    for (const item of metaProps) {
+      const k = item.key.trim()
+      const v = item.value.trim()
+      if (!k || !v) continue
+      if (linkEnabled && source.trim() && reverse && relName !== 'links_to' && k.toLowerCase() === relName) continue
+      if (entity?.match.frontmatter?.key && k === entity.match.frontmatter.key) continue
+      properties[k] = v
+    }
+    for (const k of keys) {
+      const value = requiredValue(k)
+      if (String(value) === '') throw Error('请填写 ' + k)
+      properties[k] = String(value)
+    }
+    const src = linkEnabled ? source.trim() : ''
+    if (linkEnabled && !src) throw Error('请选择关联目标笔记')
+    if (src && !/^[\p{L}\p{N}_][\p{L}\p{N}_-]*$/u.test(relName)) throw Error('关系名可用文字、数字、下划线和连字符')
+    const createdPath = await desk.create(
+      {
+        path: markdownPath(dest),
+        entity: entity?.entity,
+        properties,
+        body,
+        ...(src && {source: src, relation: relName, reverse}),
+      },
+      src ? {from: src, reverse} : {}
+    )
+    payload.onSaved?.(createdPath)
+    desk.dismiss()
+  }
+
+  return (
+    <Dialog title="保存 AI 解释到知识库" label="创建并打开" wide submit={submit}>
+      <label>
+        笔记路径
+        <input
+          autoFocus
+          required
+          value={target}
+          placeholder="文件夹/名称.md"
+          onChange={(e) => setTarget(e.target.value)}
+        />
+      </label>
+      {entities.length > 0 && (
+        <label>
+          实体类型
+          <select
+            value={rule}
+            onChange={(e) => {
+              const next = Number(e.target.value)
+              const folder = entities[next]?.match.path?.match(/^([^*?{}[\]]+\/)\*\*$/)?.[1]
+              if (folder) setTarget(folder + target.split('/').pop())
+              setRule(next)
+              setValues({})
+            }}
+          >
+            <option value={-1}>普通笔记</option>
+            {entities.map((e, i) => (
+              <option key={i} value={i}>
+                {e.entity} {e.match.path || ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className="ai-save-check">
+        <input type="checkbox" checked={linkEnabled} onChange={(e) => setLinkEnabled(e.target.checked)} />
+        <span>与知识库笔记建立关联（写入图谱关系）</span>
+      </label>
+      {linkEnabled && (
+        <>
+          <label>
+            关联目标笔记
+            <input
+              list="leaf-ai-save-notes"
+              required
+              value={source}
+              placeholder="选择或输入库内笔记路径"
+              onChange={(e) => setSource(e.target.value)}
+            />
+            <datalist id="leaf-ai-save-notes">
+              {nodes.map((n) => (
+                <option key={n.path} value={n.path}>
+                  {n.title}
+                </option>
+              ))}
+            </datalist>
+          </label>
+          <div className="settings-grid">
+            <label>
+              关联关系
+              <select
+                value={relation}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setRelation(next)
+                  const rel = declared.get(next)
+                  if (rel?.is_hierarchy || (next && next === schema.supersession_relation)) setReverse(true)
+                }}
+              >
+                <option value="links_to">正文双链 · links_to</option>
+                {relations.map((r) => {
+                  const desc = declared.get(r)?.description
+                  return (
+                    <option key={r} value={r}>
+                      {r}
+                      {desc ? ' · ' + desc : ''}
+                    </option>
+                  )
+                })}
+                <option value="">自定义关系（如 ai_explains）</option>
+              </select>
+            </label>
+            <label>
+              关联方向
+              <select value={reverse ? 'reverse' : 'forward'} onChange={(e) => setReverse(e.target.value === 'reverse')}>
+                <option value="reverse">AI 笔记 → 源笔记（不改动原笔记）</option>
+                <option value="forward">源笔记 → AI 笔记（在原笔记末尾追加）</option>
+              </select>
+            </label>
+          </div>
+          {!relation && (
+            <label>
+              自定义关系名
+              <input
+                required
+                value={custom}
+                placeholder="例如 ai_explains"
+                onChange={(e) => setCustom(e.target.value)}
+              />
+            </label>
+          )}
+          {relName && source.trim() && (
+            <p className="link-preview">
+              {reverse ? 'AI 笔记' : '源笔记'}
+              {relName === 'links_to' ? '正文末尾' : reverse ? '属性' : '行内关系'}
+              <code>
+                {relName === 'links_to' ? wiki : reverse ? relName + ': ' + JSON.stringify(wiki) : relName + ':: ' + wiki}
+              </code>
+            </p>
+          )}
+        </>
+      )}
+      {keys.map((k) => (
+        <div key={rule + ':' + k} className="required-field">
+          {k} *
+          <Field
+            name={k}
+            entity={entity?.entity}
+            notePath={target}
+            required
+            value={requiredValue(k)}
+            change={(v) => setValues({...values, [k]: v})}
+          />
+        </div>
+      ))}
+      <div className="ai-save-props">
+        <div className="ai-save-props-head">
+          <span>笔记属性（Frontmatter）</span>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => setMetaProps([...metaProps, {key: '', value: ''}])}
+          >
+            ＋ 添加属性
+          </button>
+        </div>
+        {metaProps.map((item, idx) => (
+          <div className="ai-save-prop-row" key={idx}>
+            <input
+              aria-label="属性名"
+              placeholder="属性名"
+              value={item.key}
+              onChange={(e) =>
+                setMetaProps(metaProps.map((p, i) => (i === idx ? {...p, key: e.target.value} : p)))
+              }
+            />
+            <input
+              aria-label="属性值"
+              placeholder="属性值"
+              value={item.value}
+              onChange={(e) =>
+                setMetaProps(metaProps.map((p, i) => (i === idx ? {...p, value: e.target.value} : p)))
+              }
+            />
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="删除属性"
+              title="删除属性"
+              onClick={() => setMetaProps(metaProps.filter((_, i) => i !== idx))}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <label>
+        笔记正文（可微调后再写入）
+        <textarea
+          className="ai-save-body"
+          rows={9}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+        />
+      </label>
+    </Dialog>
+  )
+}
+
 function ReplacePanel({find}: {find: string}) {
   const {root, refresh, dismiss, setIssue} = useDesk()
   const [term, setTerm] = useState(find)
@@ -367,12 +651,20 @@ function ReplacePanel({find}: {find: string}) {
   )
 }
 
-function SettingsPanel() {
+function SettingsPanel({onAgentConfigSaved}: {onAgentConfigSaved?: () => void}) {
   const desk = useDesk()
   const [prefs, setPrefs] = useState(desk.prefs)
   const [model, setModel] = useState('')
   const [message, setMessage] = useState('')
   const [cli, setCli] = useState('')
+  const [acpConfig, setAcpConfig] = useState<Config | null>(null)
+  const [acpError, setAcpError] = useState('')
+  const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [proxyInfo, setProxyInfo] = useState<ProxyInfo | null>(null)
+  const [customCmd, setCustomCmd] = useState<Record<string, {command: string; args: string}>>({
+    gemini: {command: '', args: ''},
+    codex: {command: '', args: ''},
+  })
   useEffect(() => {
     Desktop.mcpCommand()
       .then((value) => setCli(value || 'leaf'))
@@ -382,6 +674,30 @@ function SettingsPanel() {
     Desktop.preferences()
       .then((p) => setModel(p.model || ''))
       .catch((e) => setMessage(errorText(e)))
+  }, [])
+  useEffect(() => {
+    Promise.all([Agent.config(), Agent.providers(), Agent.proxy()])
+      .then(([cfg, list, px]) => {
+        setAcpConfig({
+          default_provider: cfg?.default_provider || 'gemini',
+          default_policy: cfg?.default_policy || 'mcp',
+          proxy: cfg?.proxy || '',
+          providers: cfg?.providers,
+        })
+        setProviders(list || [])
+        setProxyInfo(px || null)
+        setCustomCmd({
+          gemini: {
+            command: cfg?.providers?.gemini?.command || '',
+            args: (cfg?.providers?.gemini?.args || []).join(' '),
+          },
+          codex: {
+            command: cfg?.providers?.codex?.command || '',
+            args: (cfg?.providers?.codex?.args || []).join(' '),
+          },
+        })
+      })
+      .catch((e) => setAcpError(errorText(e)))
   }, [])
   async function copy(client: string) {
     const args = ['mcp', '-root', desk.root, ...(model ? ['-model', model] : [])]
@@ -399,11 +715,30 @@ function SettingsPanel() {
   return (
     <Dialog
       title="设置"
-      label="保存写作设置"
+      label="保存设置"
       wide
-      submit={() => {
+      submit={async () => {
         if (prefs.folder.split('/').some((p) => !p || p === '.' || p === '..') || /[\[\]|#\\]/.test(prefs.folder))
           throw Error('请使用有效的库内附件目录')
+        if (acpConfig) {
+          const nextProviders: NonNullable<Config['providers']> = {}
+          for (const id of ['gemini', 'codex']) {
+            const entry = customCmd[id]
+            const cmd = entry?.command.trim() || ''
+            const args = (entry?.args || '')
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean)
+            if (cmd || args.length) nextProviders[id] = {command: cmd, args}
+          }
+          await Agent.saveConfig({
+            default_provider: acpConfig.default_provider || 'gemini',
+            default_policy: acpConfig.default_policy || 'mcp',
+            proxy: acpConfig.proxy?.trim() || '',
+            providers: nextProviders,
+          })
+          onAgentConfigSaved?.()
+        }
         desk.savePrefs(prefs)
         desk.dismiss()
       }}
@@ -458,6 +793,81 @@ function SettingsPanel() {
       >
         选择模型目录
       </button>
+      <hr />
+      <h3>AI 助手（ACP + Leaf MCP）</h3>
+      {!acpConfig ? (
+        <p role="status">{acpError ? '读取 AI 设置失败，保存时将保留原配置 · ' + acpError : '正在读取 AI 设置…'}</p>
+      ) : (
+        <>
+          <p>
+            通过 Agent Client Protocol 直接在无限画布内接入 Gemini CLI 与 Codex，启动会话时自动注入当前知识库的{' '}
+            <code>leaf mcp</code>。卡片的权限策略只处理 Agent 发来的确认请求，无法限制 Agent 自行执行的操作。
+          </p>
+          <div className="settings-grid">
+            <label>
+              默认 Agent
+              <select
+                value={acpConfig.default_provider || 'gemini'}
+                onChange={(e) => setAcpConfig({...acpConfig, default_provider: e.target.value})}
+              >
+                <option value="gemini">Gemini CLI</option>
+                <option value="codex">Codex (codex-acp)</option>
+              </select>
+            </label>
+            <label>
+              新卡片默认权限策略
+              <select
+                value={acpConfig.default_policy || 'mcp'}
+                onChange={(e) => setAcpConfig({...acpConfig, default_policy: e.target.value as PermissionPolicy})}
+              >
+                {(Object.entries(POLICY_LABELS) as [PermissionPolicy, {label: string}][]).map(([key, meta]) => (
+                  <option key={key} value={key}>
+                    {meta.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            网络代理（留空自动识别 macOS 系统代理 / 环境变量{proxyInfo ? ' · 当前：' + proxyInfo.summary : ''}）
+            <input
+              placeholder="例如 http://127.0.0.1:7897（留空自动识别）"
+              value={acpConfig.proxy || ''}
+              onChange={(e) => setAcpConfig({...acpConfig, proxy: e.target.value})}
+            />
+          </label>
+          {(['gemini', 'codex'] as const).map((id) => {
+            const info = providers.find((p) => p.id === id)
+            const entry = customCmd[id] || {command: '', args: ''}
+            return (
+              <div className="acp-provider-card" key={id}>
+                <div className="acp-provider-head">
+                  <strong>{id === 'gemini' ? 'Gemini CLI' : 'Codex (codex-acp)'}</strong>
+                  <small>{info ? info.detail : '检测中…'}</small>
+                </div>
+                <div className="acp-provider-grid">
+                  <label>
+                    自定义命令（留空自动检测）
+                    <input
+                      placeholder={id === 'gemini' ? 'gemini' : 'codex-acp'}
+                      value={entry.command}
+                      onChange={(e) => setCustomCmd({...customCmd, [id]: {...entry, command: e.target.value}})}
+                    />
+                  </label>
+                  <label>
+                    启动参数（空格分隔）
+                    <input
+                      placeholder={id === 'gemini' ? '--acp' : '(留空)'}
+                      value={entry.args}
+                      onChange={(e) => setCustomCmd({...customCmd, [id]: {...entry, args: e.target.value}})}
+                    />
+                  </label>
+                </div>
+              </div>
+            )
+          })}
+        </>
+      )}
       {desk.root && (
         <>
           <hr />

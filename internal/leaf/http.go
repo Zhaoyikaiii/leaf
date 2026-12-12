@@ -45,6 +45,7 @@ type application struct {
 	revision      uint64
 	graphRevision int64
 	subscribers   map[chan string]struct{}
+	desktopEvents chan IndexEvent
 	jobs          sync.WaitGroup
 }
 

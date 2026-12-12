@@ -26,10 +26,28 @@ export interface CanvasNoteRequest {
   path: string;
   entity?: string;
   properties?: Record<string, string>;
+  body?: string;
   source?: string;
   expected_hash?: string;
   relation?: string;
   reverse?: boolean;
+}
+
+/** Capabilities are advertised by the agent during the ACP handshake. */
+export interface Capabilities {
+  load_session: boolean;
+  image: boolean;
+  audio: boolean;
+  embedded_context: boolean;
+  auth_methods?: string[];
+}
+
+/** Config holds persisted ACP defaults shared by the desktop host and UI. */
+export interface Config {
+  default_provider?: string;
+  default_policy?: PermissionPolicy;
+  proxy?: string;
+  providers?: Record<string, ProviderConfig>;
 }
 
 export interface CreateRequest {
@@ -60,6 +78,26 @@ export interface EditResult {
   updated: boolean;
 }
 
+/** Event is pushed from the Go ACP manager to the frontend for a specific card. */
+export interface Event {
+  generation: number;
+  turn_id?: string;
+  capabilities?: Capabilities;
+  card_id: string;
+  session_id?: string;
+  /** status, message_chunk, thought_chunk, tool_call, permission, turn_done, error */
+  type: string;
+  status?: string;
+  text?: string;
+  stop_reason?: string;
+  error?: string;
+  provider?: string;
+  agent_name?: string;
+  policy?: PermissionPolicy;
+  tool?: ToolEvent;
+  permission?: PermissionRequest;
+}
+
 export interface Evidence {
   origin: string;
   source: string;
@@ -70,6 +108,18 @@ export interface Evidence {
   hierarchy?: string;
   tree_scope?: string;
   snippet: string;
+}
+
+/** IndexEvent describes a committed index revision or a failed scan. */
+export interface IndexEvent {
+  root: string;
+  revision: number;
+  graph_revision: number;
+  indexing: boolean;
+  paths: string[];
+  paths_incomplete?: boolean;
+  topology_changed: boolean;
+  error?: string;
 }
 
 export interface LineDifference {
@@ -89,6 +139,76 @@ export interface LintIssue {
 export interface LintRequest {
   path?: string;
   content?: string;
+}
+
+/** PermissionOption is one choice offered by an agent in session/request_permission. */
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+/**
+ * PermissionPolicy controls how session/request_permission callbacks from an
+ * ACP agent are handled for a session.
+ */
+export type PermissionPolicy = "mcp" | "yolo" | "mcp_read" | "ask";
+
+/** PermissionRequest is surfaced inside the AI card when user approval is required. */
+export interface PermissionRequest {
+  request_id: string;
+  tool_call_id?: string;
+  title: string;
+  tool_name?: string;
+  kind?: string;
+  is_leaf_mcp: boolean;
+  input?: string;
+  options: PermissionOption[];
+}
+
+/** PromptRequest sends a user turn into a card's ACP session. */
+export interface PromptRequest {
+  vault_root?: string;
+  turn_id?: string;
+  card_id: string;
+  provider?: string;
+  policy?: string;
+  text: string;
+  active_note?: string;
+  open_notes?: string[];
+  send_context?: boolean;
+}
+
+/** ProviderConfig customizes how a built-in ACP provider is launched. */
+export interface ProviderConfig {
+  command?: string;
+  args?: string[];
+}
+
+/** ProviderInfo describes an available ACP provider for the frontend selector. */
+export interface ProviderInfo {
+  id: string;
+  name: string;
+  available: boolean;
+  command: string;
+  args: string[];
+  custom_command?: string;
+  custom_args?: string[];
+  detail?: string;
+  install_hint?: string;
+  resolved_via_npx?: boolean;
+}
+
+/** ProxyInfo reports the effective proxy detected or configured for ACP subprocesses. */
+export interface ProxyInfo {
+  active: boolean;
+  /** custom, env, system, none */
+  source: string;
+  http?: string;
+  https?: string;
+  socks?: string;
+  no_proxy?: string;
+  summary: string;
 }
 
 export interface QueryItem {
@@ -170,10 +290,45 @@ export interface ScopeSpec {
   is_hierarchy?: boolean;
 }
 
+/** SessionInfo reports the active ACP session details back to a card. */
+export interface SessionInfo {
+  generation: number;
+  capabilities: Capabilities;
+  card_id: string;
+  session_id: string;
+  provider: string;
+  agent_name?: string;
+  policy: PermissionPolicy;
+  vault_root: string;
+  mcp_command: string;
+}
+
 export interface Settings {
   recent?: string[];
   root: string;
   model?: string;
+  acp?: Config;
+}
+
+/** StartRequest starts or restarts an ACP session bound to a floating AI card. */
+export interface StartRequest {
+  vault_root?: string;
+  card_id: string;
+  provider: string;
+  policy?: string;
+}
+
+/** ToolEvent represents a tool call created or updated by the agent. */
+export interface ToolEvent {
+  id: string;
+  name?: string;
+  title?: string;
+  kind?: string;
+  status?: string;
+  is_leaf_mcp: boolean;
+  input?: string;
+  output?: string;
+  locations?: string[];
 }
 
 export interface Workspace {
@@ -228,9 +383,26 @@ export const Desktop = {
   tryAtlas: bind<[], string>("Desktop.TryAtlas", () => []),
 } as const;
 
+/** Agent exposes ACP agent orchestration to the Leaf desktop renderer. */
+export const Agent = {
+  cancel: bind<[string, string], void>("Agent.Cancel", (cardID: string, turnID: string) => [cardID, turnID]),
+  close: bind<[string], void>("Agent.Close", (cardID: string) => [cardID]),
+  closeAll: bind<[], void>("Agent.CloseAll", () => []),
+  config: bind<[], Config>("Agent.Config", () => []),
+  prompt: bind<[PromptRequest], void>("Agent.Prompt", (req: PromptRequest) => [req]),
+  providers: bind<[], ProviderInfo[]>("Agent.Providers", () => []),
+  proxy: bind<[], ProxyInfo>("Agent.Proxy", () => []),
+  respondPermission: bind<[string, string], void>("Agent.RespondPermission", (requestID: string, optionID: string) => [requestID, optionID]),
+  saveConfig: bind<[Config], void>("Agent.SaveConfig", (cfg: Config) => [cfg]),
+  setPolicy: bind<[string, string], void>("Agent.SetPolicy", (cardID: string, policy: string) => [cardID, policy]),
+  start: bind<[StartRequest], SessionInfo>("Agent.Start", (req: StartRequest) => [req]),
+} as const;
+
 // ---- Events ----
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
+  leafAgent: event<Event>("leaf:agent"),
+  leafIndex: event<IndexEvent>("leaf:index"),
   leafCommand: event<string>("leaf:command"),
 } as const;

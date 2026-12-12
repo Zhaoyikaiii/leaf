@@ -126,7 +126,7 @@ func TestIndexEventsAfterCommit(t *testing.T) {
 		t.Fatal(resp.Status, resp.Header)
 	}
 	reader := bufio.NewReader(resp.Body)
-	assertEvent := func(name string, revision uint64, paths []string, topology bool) indexEvent {
+	assertEvent := func(name string, revision uint64, paths []string, topology bool) IndexEvent {
 		t.Helper()
 		event, err := reader.ReadString('\n')
 		if err != nil || event != "event: "+name+"\n" {
@@ -136,7 +136,7 @@ func TestIndexEventsAfterCommit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var e indexEvent
+		var e IndexEvent
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(data, "data: ")), &e); err != nil {
 			t.Fatal(err)
 		}
@@ -209,4 +209,32 @@ func TestAutoVectorsAfterIndexCommit(t *testing.T) {
 	a.scheduleIndex([]string{"a.md"})
 	waitForIndex(t, a)
 	waitForVectors()
+}
+
+func TestDesktopIndexEvents(t *testing.T) {
+	l := desktopLibrary(t)
+	updates := make(chan IndexEvent, 16)
+	for _, path := range []string{"First.md", "Second.md"} {
+		dir, err := OpenFolder(l, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ObserveIndex(l, func(ev IndexEvent) { updates <- ev })
+		if _, err := l.CreateNote(t.Context(), dir, index.CreateRequest{Path: path, Content: new("# Title")}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	wait:
+		for {
+			select {
+			case ev := <-updates:
+				if ev.Root == dir && ev.Revision > 0 && (slices.Contains(ev.Paths, path) || ev.PathsIncomplete) {
+					break wait
+				}
+			case <-ctx.Done():
+				t.Fatalf("no update for %s", path)
+			}
+		}
+		cancel()
+	}
 }

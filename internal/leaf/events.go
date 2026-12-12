@@ -10,7 +10,8 @@ import (
 	"leaf.local/app/internal/index"
 )
 
-type indexEvent struct {
+// IndexEvent describes a committed index revision or a failed scan.
+type IndexEvent struct {
 	Root            string   `json:"root"`
 	Revision        uint64   `json:"revision"`
 	GraphRevision   int64    `json:"graph_revision"`
@@ -21,7 +22,7 @@ type indexEvent struct {
 	Error           string   `json:"error,omitempty"`
 }
 
-func (e indexEvent) frame(name string) string {
+func (e IndexEvent) frame(name string) string {
 	// An indexEvent contains only strings, integers and booleans.
 	body, _ := json.Marshal(e)
 	return fmt.Sprintf("event: %s\ndata: %s\n\n", name, body)
@@ -29,7 +30,7 @@ func (e indexEvent) frame(name string) string {
 
 // The caller holds a.mu. A slow reader reconnects and gets a fresh snapshot.
 func (a *application) publishIndex(name string, result index.SyncResult, indexing bool) {
-	if len(a.subscribers) == 0 {
+	if len(a.subscribers) == 0 && a.desktopEvents == nil {
 		return
 	}
 	const maxPaths = 1024
@@ -38,6 +39,23 @@ func (a *application) publishIndex(name string, result index.SyncResult, indexin
 	event.PathsIncomplete = result.ExternalChanges || len(result.Paths) > maxPaths
 	if len(result.Paths) > 0 {
 		event.Paths = result.Paths[:min(len(result.Paths), maxPaths)]
+	}
+	if a.desktopEvents != nil {
+		// The desktop reloads from the latest revision. A slow webview must
+		// never stall indexing or leave the final revision undelivered.
+		select {
+		case a.desktopEvents <- event:
+		default:
+			select {
+			case <-a.desktopEvents:
+				event.PathsIncomplete = true
+			default:
+			}
+			a.desktopEvents <- event
+		}
+	}
+	if len(a.subscribers) == 0 {
+		return
 	}
 	frame := event.frame(name)
 	for ch := range a.subscribers {
@@ -50,8 +68,8 @@ func (a *application) publishIndex(name string, result index.SyncResult, indexin
 	}
 }
 
-func (a *application) indexEvent(indexing bool) indexEvent {
-	return indexEvent{
+func (a *application) indexEvent(indexing bool) IndexEvent {
+	return IndexEvent{
 		Root: a.root, Revision: a.revision, GraphRevision: a.graphRevision, Indexing: indexing,
 		Paths: []string{}, Error: a.indexErr,
 	}
@@ -113,4 +131,33 @@ func (h *libraryHost) events(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// ObserveIndex connects the current vault to the desktop once. Closing or
+// switching the vault cancels the worker. Emit runs outside all library locks.
+func ObserveIndex(l *Library, emit func(IndexEvent)) {
+	h := &l.host
+	h.mu.RLock()
+	a := h.current
+	h.mu.RUnlock()
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.desktopEvents != nil {
+		return
+	}
+	ch := make(chan IndexEvent, 1)
+	a.desktopEvents = ch
+	go func() {
+		for {
+			select {
+			case <-a.ctx.Done():
+				return
+			case ev := <-ch:
+				emit(ev)
+			}
+		}
+	}()
 }

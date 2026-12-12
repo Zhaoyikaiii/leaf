@@ -73,6 +73,24 @@ export function propertyRuleFor(schema: Schema, rawKey: string, entity = '', not
   return {...primary, values}
 }
 
+// Scaffolding validates its own metadata even in a vault with enforcement off.
+export function defaultAIProperties(schema: Schema, entity: string, path: string, date: string, provider?: string) {
+  const result: {key: string; value: string}[] = []
+  function add(key: string, value: string, type = 'string') {
+    const rule = propertyRuleFor(schema, key, entity, path)
+    if (!rule && !schema.keys?.includes(key)) return false
+    if (rule && rule.type !== type && !(rule.type === 'enum' && rule.values?.includes(value))) return false
+    result.push({key, value})
+    return true
+  }
+  add('kind', 'ai_explanation')
+  const status = propertyRuleFor(schema, 'status', entity, path)
+  if (status?.default != null) result.push({key: 'status', value: String(status.default)})
+  add('author', provider ? 'Leaf AI (' + provider + ')' : 'Leaf AI')
+  if (!add('created', date, 'date')) add('created_at', date, 'date')
+  return result
+}
+
 export type QueryKind = 'entity' | 'relation'
 export type TextMode = 'keyword' | 'hybrid' | 'semantic' | 'grep'
 export type WhereOperator = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte'

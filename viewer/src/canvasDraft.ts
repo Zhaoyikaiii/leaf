@@ -39,7 +39,20 @@ export function canvasDrafts(root: string, services: Services) {
   function unsaved() {
     for (const [path, session] of sessions) if (session.pending()) return path
   }
-  return {get, unsaved}
+  // Choosing a link target in a dialog need not mount an editor for it.
+  async function sourceHash(path: string) {
+    const source = sessions.get(path)
+    if (source) {
+      await source.save()
+      if (source.pending()) throw Error('请先在源卡片中处理未保存的修改或冲突')
+      const doc = source.snapshot().doc
+      if (doc) return doc.content_hash
+    }
+    const disk = await services.read(path, new AbortController().signal)
+    if (sessions.get(path)?.pending()) throw Error('请先在源卡片中处理未保存的修改或冲突')
+    return disk.content_hash
+  }
+  return {get, unsaved, sourceHash, reloadOpen: (path: string) => sessions.get(path)?.load()}
 }
 
 export type CanvasDraft = ReturnType<typeof createSession>

@@ -345,6 +345,10 @@ type ScaffoldRequest struct {
 }
 
 func (s *Store) Scaffold(ctx context.Context, root string, req ScaffoldRequest) (EditResult, error) {
+	return s.scaffoldWithBody(ctx, root, req, "")
+}
+
+func (s *Store) scaffoldWithBody(ctx context.Context, root string, req ScaffoldRequest, body string) (EditResult, error) {
 	if err := validateNotePath(req.Path); err != nil {
 		return EditResult{}, err
 	}
@@ -358,6 +362,7 @@ func (s *Store) Scaffold(ctx context.Context, root string, req ScaffoldRequest) 
 	if err != nil {
 		return EditResult{}, err
 	}
+	content = appendBody(content, body)
 	// Strict creates perform this check under the writer lock.
 	if !rules.Lint.Enforce {
 		if err := requireUnused(dir, req.Path); err != nil {

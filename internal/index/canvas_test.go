@@ -119,3 +119,108 @@ func TestCanvasCreationFailuresKeepSource(t *testing.T) {
 		}
 	}
 }
+
+func TestCanvasNoteWithBody(t *testing.T) {
+	s, root := fixture(t)
+	ctx := t.Context()
+	write(t, root, "Source.md", "# Source\n")
+	syncNow(t, s, root)
+
+	req := CanvasNoteRequest{
+		Path: "Source - AI解释.md",
+		Properties: map[string]string{
+			"kind":    "ai_explanation",
+			"author":  "Leaf AI",
+			"created": "2026-12-12",
+		},
+		Body:         "## 核心结论\n\n```mermaid\ngraph LR\nA-->B\n```",
+		Source:       "Source.md",
+		ExpectedHash: digest([]byte("# Source\n")),
+		Relation:     "ai_explains",
+		Reverse:      true,
+	}
+	res, err := s.CreateCanvasNote(ctx, root, req)
+	if err != nil || !res.Updated {
+		t.Fatal(res, err)
+	}
+	syncNow(t, s, root)
+	note, err := s.Note(ctx, req.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(note.Content, "ai_explains:") ||
+		!strings.Contains(note.Content, "[[/Source.md]]") ||
+		!strings.Contains(note.Content, "kind: ai_explanation") ||
+		!strings.Contains(note.Content, "author: Leaf AI") ||
+		!strings.Contains(note.Content, "```mermaid") {
+		t.Fatalf("unexpected note content:\n%s", note.Content)
+	}
+	if len(note.Links) != 1 || note.Links[0].Target != "Source.md" || note.Links[0].Relation != "ai_explains" {
+		t.Fatalf("unexpected note links: %+v", note.Links)
+	}
+
+	standalone := CanvasNoteRequest{
+		Path:       "Standalone.md",
+		Properties: map[string]string{"kind": "ai_explanation"},
+		Body:       "Standalone AI summary",
+	}
+	if _, err := s.CreateCanvasNote(ctx, root, standalone); err != nil {
+		t.Fatal(err)
+	}
+	syncNow(t, s, root)
+	n2, err := s.Note(ctx, "Standalone.md")
+	if err != nil || !strings.Contains(n2.Content, "Standalone AI summary") || !strings.Contains(n2.Content, "kind: ai_explanation") {
+		t.Fatal(n2, err)
+	}
+}
+
+func TestCanvasEntityValidatesFinalBody(t *testing.T) {
+	s, root := fixture(t)
+	write(t, root, "schema.yaml", `lint: {enforce: false}
+entities:
+  - entity: child
+    match: {path: "Children/**"}
+    required_keys: [owner]
+`)
+	syncNow(t, s, root)
+	req := CanvasNoteRequest{Entity: "child", Path: "Children/Brief.md", Body: "Generated text"}
+	assertRejected := func() {
+		t.Helper()
+		if _, err := s.CreateCanvasNote(t.Context(), root, req); err == nil {
+			t.Fatal("invalid entity was written")
+		}
+		if _, err := os.Stat(filepath.Join(root, req.Path)); !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	assertRejected()
+	req.Properties = map[string]string{"owner": "Leaf"}
+	req.Body = "[[Missing]]"
+	assertRejected()
+	req.Body = "Generated text"
+	if _, err := s.CreateCanvasNote(t.Context(), root, req); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCanvasPlainNoteUsesScopedScalarTypes(t *testing.T) {
+	s, root := fixture(t)
+	write(t, root, "schema.yaml", "lint: {enforce: true}\nproperties:\n  status: {type: boolean}\n")
+	write(t, root, "docs/schema.yaml", "properties:\n  priority: {type: integer}\n")
+	write(t, root, "Source.md", "# Source\n")
+	syncNow(t, s, root)
+	for _, req := range []CanvasNoteRequest{
+		{Path: "docs/Standalone.md"},
+		{Path: "docs/Related.md", Source: "Source.md", Relation: "links_to", Reverse: true, ExpectedHash: digest([]byte("# Source\n"))},
+	} {
+		req.Properties = map[string]string{"status": "false", "priority": "4"}
+		req.Body = "Summary"
+		if _, err := s.CreateCanvasNote(t.Context(), root, req); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(root, req.Path))
+		if err != nil || !strings.Contains(string(raw), "status: false") || !strings.Contains(string(raw), "priority: 4") {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+}

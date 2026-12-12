@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"gopkg.in/yaml.v3"
 	"leaf.local/app/internal/dbsql"
 )
 
@@ -15,10 +16,59 @@ type CanvasNoteRequest struct {
 	Path         string            `json:"path"`
 	Entity       string            `json:"entity,omitempty"`
 	Properties   map[string]string `json:"properties,omitempty"`
+	Body         string            `json:"body,omitempty"`
 	Source       string            `json:"source,omitempty"`
 	ExpectedHash string            `json:"expected_hash,omitempty"`
 	Relation     string            `json:"relation,omitempty"`
 	Reverse      bool              `json:"reverse,omitempty"`
+}
+
+func (rules *Schema) renderFrontmatter(notePath string, props map[string]string) (string, error) {
+	if len(props) == 0 {
+		return "", nil
+	}
+	mapping := &yaml.Node{Kind: yaml.MappingNode}
+	for _, k := range slices.Sorted(maps.Keys(props)) {
+		v := strings.TrimSpace(props[k])
+		if k == "" || v == "" {
+			continue
+		}
+		valNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v}
+		if rule, ok := rules.propertyRule(nil, notePath, normalizeKey(k)); ok {
+			if err := valNode.Encode(rule.scaffoldValue(v)); err != nil {
+				return "", err
+			}
+		}
+		if strings.HasPrefix(v, "[[") {
+			valNode.Style = yaml.DoubleQuotedStyle
+		}
+		mapping.Content = append(mapping.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k},
+			valNode,
+		)
+	}
+	if len(mapping.Content) == 0 {
+		return "", nil
+	}
+	raw, err := yaml.Marshal(mapping)
+	if err != nil {
+		return "", err
+	}
+	return "---\n" + string(raw) + "---\n\n", nil
+}
+
+func appendBody(content, body string) string {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return content
+	}
+	if !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+	if !strings.HasSuffix(content, "\n\n") {
+		content += "\n"
+	}
+	return content + trimmed + "\n"
 }
 
 // An outgoing link changes two files. Check the proposed pair together, then
@@ -31,8 +81,21 @@ func (s *Store) CreateCanvasNote(ctx context.Context, root string, req CanvasNot
 	content := "# " + stem(path.Base(req.Path)) + "\n\n"
 	if req.Source == "" && req.Relation == "" {
 		if template.Entity != "" {
-			return s.Scaffold(ctx, root, template)
+			return s.scaffoldWithBody(ctx, root, template, req.Body)
 		}
+		if len(template.Properties) != 0 {
+			dir, rules, err := openVault(root)
+			if err != nil {
+				return EditResult{}, err
+			}
+			defer dir.Close()
+			fm, err := rules.renderFrontmatter(req.Path, template.Properties)
+			if err != nil {
+				return EditResult{}, fmt.Errorf("%w: %v", ErrInvalidEdit, err)
+			}
+			content = fm + content
+		}
+		content = appendBody(content, req.Body)
 		return s.CreateNote(ctx, root, CreateRequest{Path: req.Path, Content: &content})
 	}
 	rel := normalizeKey(req.Relation)
@@ -86,9 +149,14 @@ func (s *Store) CreateCanvasNote(ctx context.Context, root string, req CanvasNot
 		if err != nil {
 			return EditResult{}, fmt.Errorf("%w: %v", ErrInvalidEdit, err)
 		}
-	} else if req.Reverse && rel != relationLinksTo {
-		content = fmt.Sprintf("---\n%s: %q\n---\n\n%s", rel, link, content)
+	} else if len(template.Properties) > 0 {
+		fm, err := rules.renderFrontmatter(req.Path, template.Properties)
+		if err != nil {
+			return EditResult{}, fmt.Errorf("%w: %v", ErrInvalidEdit, err)
+		}
+		content = fm + content
 	}
+	content = appendBody(content, req.Body)
 	source := string(raw)
 	changes := map[string]string{}
 	if !req.Reverse {

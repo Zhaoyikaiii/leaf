@@ -7,6 +7,7 @@ import type {GlobalData} from './globalTypes'
 import {Icon} from './Icon'
 
 import {WalkLayer, WalkDock, readingArea, type Board} from './WalkLayer'
+import {MinimizedAgentPills} from './AgentCard'
 import {OutlineHost} from './NoteOutline'
 import {bounds, canvasPoint, type Rect} from './boardGeometry'
 import './noteOutline.css'
@@ -587,6 +588,7 @@ export default function GlobalCanvas(props: Props) {
       <OutlineHost locate={locate} cardWidth={walk.visible.find((c) => c.path === walk.active)?.w ?? 0}>
         <WalkLayer board={props.board} plane={plane} />
       </OutlineHost>
+      {props.board.agents && <MinimizedAgentPills controller={props.board.agents} />}
       {!!walk.docked.length && <WalkDock board={props.board} />}
       {busy && (
         <div className="global-progress" role={error ? 'alert' : 'status'}>

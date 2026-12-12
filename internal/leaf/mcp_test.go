@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"leaf.local/app/internal/index"
+	"leaf.local/app/internal/mcptools"
 )
 
 func TestMCPStdioChild(t *testing.T) {
@@ -85,12 +86,14 @@ relations:
 	names := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
-		if tool.Name == "describe_schema" && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
-			t.Fatalf("describe_schema must be read-only: %+v", tool)
+		if known, readOnly := mcptools.Classify(tool.Name); !known || tool.Annotations == nil || tool.Annotations.ReadOnlyHint != readOnly {
+			t.Fatalf("ACP classification differs from server annotations: %+v", tool)
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"archive_note", "create_note", "describe_schema", "diagnose_vault", "edit_note", "inspect_graph", "lint_vault", "move_note", "pack_context", "query_vault", "read_note", "scaffold_note"}) {
+	wantNames := mcptools.Names()
+	slices.Sort(wantNames)
+	if !slices.Equal(names, wantNames) {
 		t.Fatal(names)
 	}
 	call := func(name string, args any, wantError bool, out any) {
@@ -287,6 +290,25 @@ relations:
 	if len(lint.Issues) != 0 {
 		t.Fatal(lint)
 	}
+	call("read_note", noteInput{Path: "a.md"}, false, &parent)
+	related := relatedNoteInput{Path: "Explanation.md", Source: parent.Path, ExpectedHash: parent.ContentHash, Relation: "links_to", Reverse: true, Body: "A related note"}
+	call("create_related_note", related, false, &created)
+	call("read_note", noteInput{Path: created.Path}, false, &note)
+	if !strings.Contains(note.Content, "A related note") || !strings.Contains(note.Content, "[[/a.md]]") {
+		t.Fatal(note)
+	}
+	related.Path, related.Reverse = "Followup.md", false
+	call("create_related_note", related, false, &created)
+	call("read_note", noteInput{Path: parent.Path}, false, &note)
+	if !strings.Contains(note.Content, "[[/Followup.md]]") {
+		t.Fatal(note)
+	}
+	related.Path = "Stale.md"
+	call("create_related_note", related, true, nil)
+	if _, err := os.Stat(filepath.Join(root, related.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+
 }
 
 func TestMCPRepairAfterExternalLintRejection(t *testing.T) {
