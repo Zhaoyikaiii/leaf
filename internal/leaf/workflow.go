@@ -29,7 +29,8 @@ func runWorkflow(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("leaf "+command, flag.ContinueOnError)
 	root := flags.String("root", ".", "Vault directory")
 	var entity, parent, title, relations string
-	var strict bool
+	var strict, views bool
+	var since string
 	properties := make(map[string]string)
 	switch command {
 	case "schema":
@@ -51,8 +52,12 @@ func runWorkflow(args []string, out io.Writer) error {
 			properties[key] = value
 			return nil
 		})
-	case "lint":
+	case "lint", "doctor":
 		flags.BoolVar(&strict, "strict", false, "Fail on warnings as well as errors")
+	}
+	if command == "lint" {
+		flags.StringVar(&since, "since", "", "Report only new findings compared with a Git revision")
+		flags.BoolVar(&views, "views", false, "Also validate current .leaf/views.yaml")
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -88,6 +93,17 @@ func runWorkflow(args []string, out io.Writer) error {
 		issues, err := check(ctx, *root)
 		if err != nil {
 			return err
+		}
+		if since != "" {
+			issues, err = index.NewFindings(ctx, *root, since, issues)
+			if err != nil {
+				return err
+			}
+		}
+		if views {
+			if err := index.ValidateViews(*root); err != nil {
+				return err
+			}
 		}
 		failed := false
 		for _, issue := range issues {

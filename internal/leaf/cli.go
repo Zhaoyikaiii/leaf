@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,6 +25,18 @@ import (
 func Run(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
+		case "version", "--version":
+			info, ok := debug.ReadBuildInfo()
+			if !ok {
+				return errors.New("build information unavailable")
+			}
+			fmt.Printf("leaf %s %s\n", info.Main.Version, info.GoVersion)
+			for _, setting := range info.Settings {
+				if strings.HasPrefix(setting.Key, "vcs.") {
+					fmt.Printf("%s=%s\n", setting.Key, setting.Value)
+				}
+			}
+			return nil
 		case "schema", "new", "lint", "doctor":
 			return runWorkflow(args, os.Stdout)
 		}
@@ -44,7 +57,7 @@ func Run(args []string) error {
 		flags.StringVar(&root, "root", "", "Markdown directory to expose via MCP (required)")
 	} else {
 		flags.Usage = func() {
-			fmt.Fprintln(flags.Output(), "Usage: leaf [server flags] | leaf <mcp|schema|new|lint|doctor> [flags]")
+			fmt.Fprintln(flags.Output(), "Usage: leaf [server flags] | leaf <mcp|schema|new|lint|doctor|version> [flags]")
 			flags.PrintDefaults()
 		}
 		flags.StringVar(&root, "root", "", "Markdown directory to index; alternatively POST /api/library")

@@ -154,10 +154,14 @@ func (r *Diagnosis) readLinkIssues(ctx context.Context, tx *sql.Tx, supersession
 	defer rows.Close()
 	for rows.Next() {
 		var issue LinkIssue
+		var kind string
 		var stale bool
 		if err := rows.Scan(&issue.Origin, &issue.Ordinal, &issue.Source, &issue.RawSource, &issue.Raw, &issue.Target,
-			&issue.Relation, &issue.Status, &issue.Fragment, &issue.FragmentStatus, &stale); err != nil {
+			&issue.Relation, &kind, &issue.Status, &issue.Fragment, &issue.FragmentStatus, &stale); err != nil {
 			return err
+		}
+		if issue.Status == "missing" && !isNoteLink(kind, issue.Raw) {
+			continue
 		}
 		if stale {
 			r.StaleLinks.add(issue, limit)

@@ -204,8 +204,13 @@ Run `leaf lint --root examples/research` and open the example with `leaf -root e
 leaf schema prompt --entity agent_session --relations parent,depends_on
 leaf new --entity agent_session --parent '[[/sessions/release/Orchestrator.md]]' sessions/release/Research.md
 leaf lint
-leaf doctor
+leaf lint --strict --views
+leaf doctor --strict
+leaf lint --since HEAD
+leaf version
 ```
+
+In Git repositories, `--since` compares vault-wide diagnostics at a commit with the current files, including new notes and broken references from unchanged notes. It compares occurrence counts by path, code, message, and severity, ignoring line shifts. Record the base commit before editing when auto-commit is enabled. `--strict` fails on warnings too. `--views` also validates the current shared views and fails on invalid configuration. Check assets and directories separately from note links. `leaf version` prints build information and the Git revision when available.
 
 Commands use the current directory as the vault root. Pass `--root DIR` to use another vault. The prompt includes match conditions, descriptions, guidelines, and up to two generated examples that pass lint as sample notes. Use `--set KEY=VALUE` to supply fields when scaffolding. `--parent` applies when the entity has one outgoing hierarchy relation. Use the relation property directly when several can apply.
 

@@ -15,6 +15,18 @@ import (
 
 const ViewsFilename = ".leaf/views.yaml"
 
+func ValidateViews(root string) error {
+	dir, rules, err := openVault(root)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if _, err := rules.readViews(dir); err != nil {
+		return fmt.Errorf("%s: %w", ViewsFilename, err)
+	}
+	return nil
+}
+
 // ViewRule defines a reusable vault-level saved query shared in .leaf/views.yaml.
 type ViewRule struct {
 	Name              string         `yaml:"name" json:"name"`

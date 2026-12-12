@@ -99,7 +99,7 @@ WITH replaced(path) AS (
       AND status = 'resolved' AND source <> '' AND target <> '' AND source <> target
 ),
 findings AS (
-    SELECT l.origin, l.ordinal, l.source, l.raw_source, l.raw, l.target, l.relation,
+    SELECT l.origin, l.ordinal, l.source, l.raw_source, l.raw, l.target, l.relation, l.kind,
            l.status, l.fragment, l.fragment_status,
            l.status = 'resolved' AND (l.kind <> 'property' OR l.relation <> ?1) AND l.source <> ''
                AND replacement.path IS NOT NULL AND source_replaced.path IS NULL AS stale

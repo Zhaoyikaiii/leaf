@@ -241,6 +241,18 @@ func isLocalMarkdownLink(raw string) bool {
 	return markdownPath(target)
 }
 
+// 目录、附件和其他文件不参与 Markdown 笔记图的断链统计。
+func isNoteLink(kind, raw string) bool {
+	switch kind {
+	case "embed", "wikilink", "property":
+		return !isNonMarkdownAsset(raw)
+	case "markdown":
+		return isLocalMarkdownLink(raw)
+	default:
+		return true
+	}
+}
+
 func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx lookup) ([]LintIssue, error) {
 	var issues []LintIssue
 	checks := make(cycleChecks)
@@ -268,14 +280,7 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 		exclusiveLinks := make(map[string][]*Link)
 		for i := range p.note.Links {
 			link := &p.note.Links[i]
-			// Embeds, binary assets, and non-Markdown URLs live outside the note graph.
-			if link.Kind == "embed" {
-				continue
-			}
-			if (link.Kind == "wikilink" || link.Kind == "property") && isNonMarkdownAsset(link.Raw) {
-				continue
-			}
-			if link.Kind == "markdown" && !isLocalMarkdownLink(link.Raw) {
+			if !isNoteLink(link.Kind, link.Raw) {
 				continue
 			}
 			source, target, status := resolveDeclaration(idx, link)

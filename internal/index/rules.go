@@ -289,13 +289,17 @@ func readSchemas(root *os.Root) ([]byte, []localSchemaFile, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	sortSchemas(locals)
+	return raw, locals, nil
+}
+
+func sortSchemas(locals []localSchemaFile) {
 	// Deepest directories first so more specific local schemas take precedence.
 	slices.SortFunc(locals, func(a, b localSchemaFile) int {
 		da := strings.Count(a.dir, "/")
 		db := strings.Count(b.dir, "/")
 		return cmp.Or(cmp.Compare(db, da), strings.Compare(a.dir, b.dir))
 	})
-	return raw, locals, nil
 }
 
 func schemaDigest(raw []byte) string {

@@ -11,7 +11,7 @@ func TestDiagnoseVaultFindingsAndLimit(t *testing.T) {
 	s, root := fixture(t)
 	write(t, root, schemaFilename, parentSchema+"  - name: supersedes\nsupersession_relation: supersedes\n")
 	for path, content := range map[string]string{
-		"Readme.md":    "[[Missing]] [[Twin]] [[Old#Absent]] [outside](../outside.md)",
+		"Readme.md":    "[[Missing]] [[Twin]] [[Old#Absent]] [outside](../outside.md) [dir](east/) [config](schema.yaml) ![[image.png]] [[manual.pdf]]",
 		"Old.md":       "# Old",
 		"Former.md":    "[[Old]]",
 		"New.md":       "---\nsupersedes: ['[[Old]]', '[[Former]]']\n---",

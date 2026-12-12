@@ -204,8 +204,16 @@ properties:
 leaf schema prompt --entity agent_session --relations parent,depends_on
 leaf new --entity agent_session --parent '[[/sessions/release/Orchestrator.md]]' sessions/release/Research.md
 leaf lint
-leaf doctor
+leaf lint --strict --views
+leaf doctor --strict
+leaf lint --since HEAD
+leaf version
 ```
+
+在 Git 库中，`--since` 比较指定提交和当前磁盘的全库诊断，包含新增笔记和未修改页面的断链。
+按路径、问题代码、消息、警告级别和出现次数比较，忽略行号变化。自动提交环境应使用修改前记录的提交号。
+`--strict` 让警告也返回失败。`--views` 额外校验当前共享视图，视图错误直接返回失败。
+诊断只统计笔记链接，附件和目录应另行核对。`leaf version` 显示当前构建及可用的 Git 版本信息。
 
 命令默认以当前目录为库根，也可以用 `--root DIR` 指定目录。提示包含匹配条件、描述、协作约定和最多两组通过 lint 的示例笔记。创建脚手架时用可重复的 `--set KEY=VALUE` 填写字段。该实体只有一种适用的出向层级关系时，可以使用 `--parent`。有多种时直接设置对应的关系属性。
 
