@@ -1,8 +1,8 @@
 # Leaf
 
-[简体中文](README.zh-CN.md) · [Quick start](#getting-started) · [Search](#search-and-retrieval) · [HTTP API](#http-api) · [MCP](#mcp)
+[简体中文](README.zh-CN.md) · [Quick start](#getting-started) · [Shared views](#shared-views) · [Search](#search-and-retrieval) · [HTTP API](#http-api) · [MCP](#mcp)
 
-**Search local Markdown notes and follow the links between them.** Leaf builds a SQLite index from your files. Use full-text search, semantic retrieval, or graph queries through the HTTP JSON API or the stdio MCP server.
+**Search local Markdown notes and follow the links between them.** Leaf builds a SQLite index you can recreate from your files. Read and edit notes on the canvas, browse project tasks in the sidebar, or ask an AI assistant to query the same shared view over MCP.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/canvas-dark.jpg">
@@ -13,13 +13,13 @@
 
 ## Desktop app
 
-Open `Leaf.app`, use `⌘ O` to choose a Markdown folder and press `⌘ K` to search. `⌘ K` supports both **实体检索** (full-text, hybrid, semantic, or live grep with entity, tag, folder, and typed property conditions) and **关联检索** (structured graph queries from an anchor note along hierarchy or typed relations), with saved per-vault query views. Follow a link, backlink, or **关联笔记 → 关联查询** result to open the next note on the canvas. The app embeds Leaf Viewer and calls the Go index directly. It runs as a standalone desktop application.
+Open `Leaf.app` and use `⌘ O` to choose a Markdown folder. Select a view under **快捷视图** in the sidebar to browse matching notes. Press `⌘ K` to search by text, property or folder (**实体检索**) or follow a hierarchy or relation from a note (**关联检索**). Follow a link, backlink, or **关联笔记 → 关联查询** result to open the next note on the canvas. The standalone app embeds Leaf Viewer and calls the Go index directly.
 
 Click a paragraph to edit it in place or use **源码** to edit the entire note. The **属性** tab edits frontmatter. Both editors and the property form share autosave, local draft recovery, and disk conflict handling. Double-click the card header to expand it for longer writing sessions. Reading cards also render KaTeX formulas, syntax-highlighted code blocks, Mermaid diagrams, callouts, interactive task checkboxes, clickable `#tags`, note/heading embeds, and local image or PDF assets.
 
 A blank vault needs no configuration. Press `⌘ N` or double-click blank canvas space to start writing Markdown. In the [Workspace preset](examples/Workspace/README.md), open the example project and choose **关联笔记 → ＋ 新建任务**. Enter a name and Leaf fills in the project link and the initial `todo` status.
 
- Choose **关联笔记 → ＋ 关联新笔记** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
+Choose **关联笔记 → ＋ 关联新笔记** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
 
 To build from source, install the Go version specified in [go.mod](go.mod) and Node.js 24. Run these commands from the repository root.
 
@@ -71,6 +71,35 @@ When starting the [web viewer](#web-viewer) and API separately, add `-viewer-ori
 Leaf identifies notes by vault-relative path and takes the title from the first level-one heading or the filename stem. The index can be rebuilt. It lives in the user's cache directory by default. Use `-data` to choose another location outside the vault. To select a vault at runtime, omit `-root` and pass an absolute local path in the `root` field of `POST /api/library`.
 
 [Worked example](#worked-example) · [schema.yaml reference](#schemayaml-reference) · [Agent workflow](#agent-workflow)
+
+## Shared views
+
+Open the [Workspace preset](examples/Workspace/README.md), select **快捷视图 → 进行中的任务** (tasks in progress), then choose **全部** (all dates). The list below shows [设计开箱即用的快捷视图](examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md). Switching views leaves the open cards on your canvas in place.
+
+| Where you open a view | What you see |
+| --- | --- |
+| Sidebar **快捷视图** | The default, **近 3 天**, includes today and the previous two local calendar days. Choose **近 7 天** for seven days or **全部** for all dates. |
+| `⌘ K` search | Select a shared view to load its filters and refine the query. |
+| MCP `query_vault` and HTTP `POST /api/query` | The saved filters and the scope of your request apply. A [project query](#query-a-shared-view-by-project) can still match older tasks when the sidebar shows only three days. |
+
+If the vault root is a Git repository, Leaf uses local commit history to date changes to tracked notes. Moves and renames that preserve the content keep the previous update date. Leaf uses filesystem modification times for uncommitted changes, untracked files and vaults without available Git history.
+
+### Save and share a view
+
+Press `⌘ K`, set filters and name the view. **保存到本机** saves it in the current client. To share the filters with another device or an AI assistant, select **全文** or clear the search text. Choose **复制共享视图** and paste the YAML into [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml) at the vault root. If the file already has a `views:` key, append only the list item. To migrate an older preset, move the entire `views:` section from `schema.yaml` to this file.
+
+For example, a vault using the [task rules below](#schemayaml-reference) can add a pending tasks view.
+
+```yaml
+views:
+  - name: 待处理任务
+    entity: task
+    where:
+      status: todo
+    ancestors: true
+```
+
+Once saved, an MCP client can pass `{"view":"待处理任务"}` to `query_vault`. Editing views does not require reindexing. The sidebar reports configuration errors separately. Run `leaf lint --views --strict` from the vault root to check both notes and views.
 
 ## Worked example
 
@@ -141,7 +170,7 @@ entities:
 
 Leaf classifies notes with `kind: task` in frontmatter as tasks and fills in `status: todo` when creating a task. Plugin fields can stay in your notes. Only `lint.enforce: true` checks for unknown keys.
 
-Press `⌘ K`, set filters, name the view and choose **保存到本机** to reuse it locally. To share a full-text or filter query, choose **复制共享视图** and save the result in [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml). Append just the list item if the file already has a `views:` key. For an earlier preset, move the entire `views:` section from `schema.yaml` to that file. Editing views does not reindex notes. The sidebar reports view errors separately.
+To reuse a query that filters tasks by status, save a [shared view](#shared-views) in `.leaf/views.yaml` at the vault root.
 
 Subdirectories can also contain local `schema.yaml` files that add or override `entities`, `properties`, `relations`, `hierarchies`, `keys`, and `guidelines` for notes under that directory (deeper directories take precedence, and `match.path` is relative to the local directory, defaulting to `<dir>/**`). Leaf's [defaults](internal/index/default.yaml) cover ignored directories (including `.leaf/**`), metadata keys, and the folder hierarchy.
 
@@ -331,6 +360,37 @@ The two child notes declare their parent in `session:release`. The outline decla
 
 `POST /api/query` and MCP `query_vault` accept the same query fields. The HTTP request body limit is 64 KiB. Choose a mode for how to find matches. Use `scope` and note filters to control where to look.
 
+### Query a shared view by project
+
+Connect an MCP client to [Workspace](examples/Workspace) and ask “Which tasks are in progress for the sample project? Check the original notes.” The client can use the following steps.
+
+1. Call `describe_schema` with `{}`. Under `Saved Views`, find **进行中的任务** and check that it selects `task` notes with `status: in_progress`.
+2. Call `query_vault` with the project directory. The `scope.folder` filter includes subdirectories and accepts an optional trailing slash.
+
+   ```json
+   {
+     "view": "进行中的任务",
+     "scope": {"folder": "projects/leaf-onboarding/"}
+   }
+   ```
+
+3. Read the matches from `items` and pass each `path` to `read_note`. The sample returns [one task in progress](examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md). These calls leave the task status unchanged.
+
+If you only know the project name, look it up with `{"mode":"keyword","q":"知识库上手体验","include_entities":["project"]}`. Pass the returned path in `scope.anchors` to follow the project hierarchy, including tasks stored in other directories.
+
+```json
+{
+  "view": "进行中的任务",
+  "scope": {"anchors": ["projects/leaf-onboarding/README.md"]}
+}
+```
+
+Leaf reads the named view from `.leaf/views.yaml` at query time. Views with `q` use `keyword`. Other views use `graph_only`. Pass the exact `view` name with optional `scope`, `limit` and `enrich`. Omit `mode`, `q` and other filters. Unknown names and conflicting scope fields return errors.
+
+### Search modes
+
+Ordinary queries also accept `mode: "text"` and report `keyword` in the response.
+
 | Mode | Use it for | Data and matching |
 | --- | --- | --- |
 | `keyword` | A known term, identifier, or phrase | Matches the indexed path, title, or body. SQLite FTS5 trigram matches queries of at least three Unicode characters as a literal phrase. Shorter queries use substring matching. Title matches rank first. |
@@ -345,7 +405,8 @@ Semantic search works with partial vector coverage and considers indexed chunks 
 
 ```mermaid
 flowchart TD
-    Query["Query request"] --> Scope["Resolve graph and directory scope"]
+    Query["Query request"] --> View["Load saved filters if view is set"]
+    View --> Scope["Resolve graph and directory scope"]
     Scope --> Candidates["Filter by entity, properties, tags and supersession"]
     Candidates --> Mode{"Retrieval mode"}
     Mode -->|keyword| Text["FTS5 or substring"]
@@ -368,9 +429,9 @@ With no scope, the query starts from the whole vault. For graph traversal, `scop
 
 | `scope.direction` | Traversal |
 | --- | --- |
-| `self` (default) | Select the anchor notes at depth 0. |
+| `self` (default for ordinary queries) | Select the anchor notes at depth 0. |
 | `ancestors` | Follow outgoing hierarchy edges from child to parent. |
-| `descendants` | Follow incoming hierarchy edges from parent to child. |
+| `descendants` | Follow incoming hierarchy edges from parent to child. This is the default for a shared view with anchors and no direction or relation. |
 | `siblings` | Find children of the same immediate parent. Siblings have depth 2. |
 | `outgoing` | Follow outgoing graph edges from the anchor, one hop by default. |
 | `incoming` | Follow incoming graph edges pointing to the anchor, one hop by default. |
@@ -477,11 +538,14 @@ URL-encode query parameters such as paths. A request that encounters a SQLite lo
 | `POST /api/note` | Edit an existing note guarded by `expected_hash`. |
 | `POST /api/note/create` | Create a note at an unused vault-relative path. Returns `201`. |
 | `POST /api/note/archive` | Move a note to an unused vault-relative path guarded by `expected_hash`. |
-| `POST /api/canvas/*` | Viewer workspace endpoints (`edit`, `create`, `new`, `workspace`, `lint`, `asset`, `upload`) guarded by active vault `root` for in-canvas editing, linked-note creation, merged schema/metadata reads, live draft lint, and local media/PDF attachments. |
-| `POST /api/query` | Search by text, vectors, graph, or live file matching. |
+| `POST /api/canvas/view-paths` | Return all matching vault-relative paths for the sidebar to sort and page. The request contains the active vault `root` and a `note` object. |
+| `POST /api/canvas/*` | Other canvas operations check the active vault `root`. Edit and create notes (`edit`, `create`, `new`), inspect vault and note rules (`workspace`, `schema`, `explain`), check drafts (`lint`) or read and upload attachments (`asset`, `upload`). |
+| `POST /api/query` | Run a [shared view](#query-a-shared-view-by-project) by name or search by text, vectors, graph or live file matching. |
 | `POST /api/context` | Pack search results and evidence into Markdown. |
 | `GET /api/diagnose?limit=100` | Report link issues, hierarchy and acyclic relation cycles, isolated notes, and stale links at a given `graph_revision`. |
 | `POST /api/vectors` | Build missing vectors asynchronously. An interrupted build can be resumed. |
+
+For `POST /api/canvas/view-paths`, use the `root` returned by `GET /api/status`. A sample request is `{"root":"/path/to/Workspace","note":{"name":"进行中的任务","recent_days":3}}`. The allowed values for `recent_days` are `3`, `7` and `0`. Omit it or pass `0` for all dates. For a view that depends on the active note, pass its vault-relative path in `note.active_note`.
 
 ### Index events
 
@@ -514,8 +578,8 @@ Add the following to a client that supports stdio MCP. Substitute the executable
 
 | Tool | Purpose |
 | --- | --- |
-| `query_vault` | Query with the same fields as `POST /api/query`. |
-| `describe_schema` | Read the current vault contract and valid frontmatter examples. Accepts optional `entity` and `relations` filters. |
+| `describe_schema` | Call with `{}` before the first query or write to see the vault rules, frontmatter examples, folders and shared views. Use `entity` or `relations` to inspect specific rules. |
+| `query_vault` | Query with the same fields as `POST /api/query`. See [how to query a shared view by project](#query-a-shared-view-by-project). |
 | `read_note` | Read an indexed note and its `content_hash` by path. |
 | `inspect_graph` | Read a bounded subgraph using `center`, optional `hops`, `limit`, and edge filters. |
 | `lint_vault` | Check live Markdown or preview a draft in memory using the same rules as `leaf lint`. |

@@ -70,7 +70,7 @@ func newMCPServer(a *application) *mcp.Server {
 		return err
 	}}
 
-	addTool(indexed, "query_vault", "Search the vault by text, vector similarity, or graph scope. Call describe_schema before your first query. Use include_entities to narrow results and scope.max_depth to bound graph traversal.", query)
+	addTool(indexed, "query_vault", "Search by text, vector similarity, graph scope, or a shared view. Call describe_schema with no filters to discover saved view names. Pass view with optional scope, limit and enrich to run one.", query)
 	addTool(indexed, "pack_context", "Pack ranked notes, hierarchy and link evidence within a Unicode character budget.", packContext)
 	addTool(indexed, "diagnose_vault", "Report link problems, hierarchy cycles, cycles in acyclic relations, isolated notes and references to superseded notes.",
 		func(a *application, ctx context.Context, req index.DiagnoseRequest) (index.Diagnosis, error) {
@@ -96,7 +96,7 @@ func newMCPServer(a *application) *mcp.Server {
 			}
 			return a.store.InspectGraph(ctx, index.GraphRequest{Center: req.Center, Hops: hops, Limit: limit, EdgeFilter: req.EdgeFilter})
 		})
-	addTool(read, "describe_schema", "Read the vault's schema.yaml contract (entities, typed properties, relations, hierarchies, protected blocks, guidelines) together with its live folder structure.",
+	addTool(read, "describe_schema", "Read the vault's schema.yaml contract (entities, typed properties, relations, hierarchies, protected blocks, guidelines). With no filters, also list the live folder structure and saved views for query_vault.",
 		func(a *application, _ context.Context, req schemaInput) (schemaResult, error) {
 			prompt, err := index.SchemaPrompt(a.root, req.Entity, req.Relations)
 			return schemaResult{Prompt: prompt}, err

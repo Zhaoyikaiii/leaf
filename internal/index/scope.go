@@ -21,11 +21,11 @@ func invalid(format string, args ...any) error {
 }
 
 type ScopeSpec struct {
-	Anchors     []string              `json:"anchors,omitempty"`
-	Direction   enum.ScopeDirection   `json:"direction,omitempty"`
+	Anchors     []string              `json:"anchors,omitempty" jsonschema:"Vault-relative note paths. To scope a view to a project, pass its project note path and omit direction to include descendants."`
+	Direction   enum.ScopeDirection   `json:"direction,omitempty" jsonschema:"Traversal from anchors: self, ancestors, descendants, siblings, neighbors, outgoing or incoming. Use descendants for project tasks."`
 	Combine     enum.ScopeCombination `json:"combine,omitempty"`
 	TreeScope   string                `json:"tree_scope,omitempty"`
-	Folder      string                `json:"folder,omitempty"`
+	Folder      string                `json:"folder,omitempty" jsonschema:"Vault-relative directory, including subfolders. A trailing slash is optional. No anchors or direction needed."`
 	MaxDepth    int                   `json:"max_depth,omitempty"`
 	IncludeSelf bool                  `json:"include_self,omitempty"`
 	EdgeFilter
@@ -57,8 +57,13 @@ func (g *adjacency) scope(ctx context.Context, spec ScopeSpec) (map[string]int, 
 	if len(spec.Anchors) == 0 && (spec.Direction != enum.ScopeSelf || spec.Combine != "" || spec.TreeScope != "") {
 		return nil, invalid("scope traversal requires anchors")
 	}
-	if spec.Folder != "" && (len(g.folderHierarchies) == 0 || !validFolder(spec.Folder)) {
-		return nil, invalid("invalid or disabled folder scope %q", spec.Folder)
+	if spec.Folder != "" {
+		// describe_schema 显示的目录带末尾斜杠。保留对绝对路径和上级路径的校验。
+		folder := strings.TrimSuffix(spec.Folder, "/")
+		if len(g.folderHierarchies) == 0 || !validFolder(folder) {
+			return nil, invalid("invalid or disabled folder scope %q", spec.Folder)
+		}
+		spec.Folder = folder
 	}
 	matches := spec.EdgeFilter.matcher()
 	folderScope := slices.Contains(g.folderHierarchies, spec.TreeScope)
@@ -70,6 +75,7 @@ func (g *adjacency) scope(ctx context.Context, spec ScopeSpec) (map[string]int, 
 		}
 		var part map[string]int
 		if folderScope {
+			p = strings.TrimSuffix(p, "/")
 			if spec.Direction != enum.ScopeDescendants || !validFolder(p) {
 				return nil, invalid("filesystem hierarchy %q requires directory anchors and descendants", spec.TreeScope)
 			}

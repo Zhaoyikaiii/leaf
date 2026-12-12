@@ -125,10 +125,36 @@ relations:
 		t.Fatal(schema)
 	}
 	call("describe_schema", schemaInput{Entity: "unknown"}, true, nil)
-	var query index.QueryResult
-	call("query_vault", map[string]any{"q": "whales", "mode": "keyword", "include_entities": []string{"note"}}, false, &query)
-	if len(query.Items) != 1 || query.Items[0].Path != "a.md" {
-		t.Fatal(query)
+	// 同一 MCP 会话内修改共享视图，按名称查询应立即使用新配置。
+	if err := os.Mkdir(filepath.Join(root, ".leaf"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ config, path string }{
+		{"views: [{name: 速查, q: whales}]", "a.md"},
+		{"views: [{name: 速查, anchor: a.md, relation: links_to}]", "b.md"},
+		{"views: [{name: 速查, entity: unknown}]", ""},
+		{"views: []", ""},
+	} {
+		writeLibraryFile(t, root, index.ViewsFilename, tc.config)
+		if tc.path != "" {
+			call("describe_schema", schemaInput{}, false, &schema)
+			if !strings.Contains(schema.Prompt, "速查") {
+				t.Fatal("shared view missing from describe_schema")
+			}
+		}
+		var got index.QueryResult
+		call("query_vault", map[string]any{"view": "速查"}, tc.path == "", &got)
+		if tc.path != "" && (len(got.Items) != 1 || got.Items[0].Path != tc.path) {
+			t.Fatalf("view %q: %+v", tc.config, got)
+		}
+	}
+	// 客户端将 text 用作关键词检索时，响应仍返回标准模式名称。
+	for _, mode := range []string{"keyword", "text"} {
+		var result index.QueryResult
+		call("query_vault", map[string]any{"q": "whales", "mode": mode, "include_entities": []string{"note"}}, false, &result)
+		if result.Mode != "keyword" || len(result.Items) != 1 || result.Items[0].Path != "a.md" {
+			t.Fatal(mode, result)
+		}
 	}
 	var packed index.PackedContext
 	call("pack_context", map[string]any{"query": map[string]any{"q": "whales", "mode": "keyword"}, "max_chars": 500}, false, &packed)
@@ -144,6 +170,7 @@ relations:
 	if len(graph.Nodes) != 1 || len(graph.Edges) != 0 {
 		t.Fatal(graph)
 	}
+	var query index.QueryResult
 	call("query_vault", map[string]any{"mode": "graph_only", "scope": map[string]any{
 		"anchors": []string{"a.md"}, "direction": "neighbors", "include_hierarchies": []string{"moc_outline"},
 	}}, false, &query)

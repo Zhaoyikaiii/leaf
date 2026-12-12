@@ -206,6 +206,11 @@ func (l *Library) Workspace(ctx context.Context, root string) (index.Workspace, 
 		return a.store.Workspace(ctx, a.root)
 	})
 }
+func (l *Library) ViewPaths(ctx context.Context, root string, view index.ViewRequest) ([]string, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) ([]string, error) {
+		return canvasViewPaths(a, ctx, view)
+	})
+}
 func (l *Library) InspectSchema(ctx context.Context, root string) (index.SchemaOverview, error) {
 	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (index.SchemaOverview, error) {
 		return a.store.InspectSchema(ctx, a.root)

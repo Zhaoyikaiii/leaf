@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -29,7 +30,7 @@ func TestLibraryBindingsAndEmptyState(t *testing.T) {
 	for i := range typ.NumMethod() {
 		methods = append(methods, typ.Method(i).Name)
 	}
-	if !slices.Equal(methods, []string{"ArchiveNote", "CreateCanvasNote", "CreateFolder", "CreateNote", "EditNote", "ExplainNote", "Graph", "InspectSchema", "LintVault", "MoveNote", "Note", "Query", "ReadAsset", "Reindex", "RenameFolder", "RenameNote", "Replace", "SaveAsset", "Status", "TrashNote", "Vectors", "Workspace"}) {
+	if !slices.Equal(methods, []string{"ArchiveNote", "CreateCanvasNote", "CreateFolder", "CreateNote", "EditNote", "ExplainNote", "Graph", "InspectSchema", "LintVault", "MoveNote", "Note", "Query", "ReadAsset", "Reindex", "RenameFolder", "RenameNote", "Replace", "SaveAsset", "Status", "TrashNote", "Vectors", "ViewPaths", "Workspace"}) {
 		t.Fatal(methods)
 	}
 
@@ -42,7 +43,8 @@ func TestLibraryBindingsAndEmptyState(t *testing.T) {
 	}
 	_, noteErr := l.Note(ctx, "a.md")
 	_, queryErr := l.Query(ctx, index.QueryRequest{Mode: "graph_only"})
-	for _, err := range []error{noteErr, queryErr, l.Reindex(ctx), l.Vectors(ctx)} {
+	_, viewErr := l.ViewPaths(ctx, "", index.ViewRequest{Name: "重点"})
+	for _, err := range []error{noteErr, queryErr, viewErr, l.Reindex(ctx), l.Vectors(ctx)} {
 		if !errors.Is(err, errNoLibrary) {
 			t.Fatalf("empty library: %v", err)
 		}
@@ -70,6 +72,17 @@ func TestLibraryOperationsAndSwitch(t *testing.T) {
 		}
 	}
 	open(first)
+	if err := os.Mkdir(filepath.Join(first, ".leaf"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeLibraryFile(t, first, index.ViewsFilename, "views: [{name: 重点, where: {priority: 4}}]")
+	view := index.ViewRequest{Name: "重点", RecentDays: 3}
+	if paths, err := l.ViewPaths(ctx, l.host.current.root, view); err != nil || !slices.Equal(paths, []string{"B.md"}) {
+		t.Fatal(paths, err)
+	}
+	if _, err := l.ViewPaths(ctx, second, view); err == nil {
+		t.Fatal("must reject stale vault roots")
+	}
 	graph, err := l.Graph(ctx)
 	if err != nil || len(graph.(index.Graph).Nodes) != 2 || len(graph.(index.Graph).Edges) != 1 {
 		t.Fatal(graph, err)

@@ -1,30 +1,40 @@
 package index
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
+	"leaf.local/app/internal/enum"
 )
 
 const ViewsFilename = ".leaf/views.yaml"
 
 func ValidateViews(root string) error {
+	_, err := loadViews(root)
+	return err
+}
+
+func loadViews(root string) ([]ViewRule, error) {
 	dir, rules, err := openVault(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer dir.Close()
-	if _, err := rules.readViews(dir); err != nil {
-		return fmt.Errorf("%s: %w", ViewsFilename, err)
+	views, err := rules.readViews(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", ViewsFilename, err)
 	}
-	return nil
+	return views, nil
 }
 
 // ViewRule defines a reusable vault-level saved query shared in .leaf/views.yaml.
@@ -45,7 +55,108 @@ type ViewRule struct {
 	Ancestors         bool           `yaml:"ancestors,omitempty" json:"ancestors,omitempty"`
 }
 
-// 共享视图只在读取工作区时加载。视图错误独立显示，不参与笔记校验和索引版本计算。
+// 按名称查询时读取库里的最新视图，普通查询不依赖视图文件。
+func (req *QueryRequest) applyView(root, activeNote string) error {
+	views, err := loadViews(root)
+	if err != nil {
+		return invalid("%v", err)
+	}
+	name := strings.TrimSpace(req.View)
+	i := slices.IndexFunc(views, func(v ViewRule) bool { return v.Name == name })
+	if i < 0 {
+		return invalid("unknown shared view %q in %s", name, ViewsFilename)
+	}
+	v := views[i]
+	if v.Anchor == "" && (v.Direction != "" || v.Relation != "" || v.TreeScope != "" || v.MaxDepth > 0 && v.Folder == "") {
+		v.Anchor = activeNote
+	}
+	if req.Q != "" || req.Mode != "" || req.Regex || req.IncludeSuperseded ||
+		len(req.IncludeEntities)+len(req.ExcludeEntities)+len(req.Tags)+len(req.Where) != 0 {
+		return invalid("view accepts only scope, limit and enrich alongside its name")
+	}
+	req.Mode = "graph_only"
+	if v.Query != "" {
+		req.Q, req.Mode = v.Query, "keyword"
+	}
+	if v.Entity != "" {
+		req.IncludeEntities = []string{v.Entity}
+	}
+	req.Where, req.Tags, req.IncludeSuperseded = v.Where, v.Tags, v.IncludeSuperseded
+	req.Enrich.Ancestors = req.Enrich.Ancestors || v.Ancestors
+
+	// 未指定范围的视图可直接复用调用方的项目范围。已配置的条件不能被覆盖。
+	s := &req.Scope
+	if v.Anchor != "" && len(s.Anchors) != 0 || v.Folder != "" && s.Folder != "" ||
+		v.MaxDepth != 0 && s.MaxDepth != 0 || v.TreeScope != "" && s.TreeScope != "" ||
+		v.Direction != "" && s.Direction != "" || v.Relation != "" && len(s.IncludeRelations) != 0 {
+		return invalid("scope conflicts with shared view %q", name)
+	}
+	if v.Anchor != "" {
+		s.Anchors = []string{v.Anchor}
+	}
+	s.Folder = cmp.Or(v.Folder, s.Folder)
+	s.MaxDepth = cmp.Or(v.MaxDepth, s.MaxDepth)
+	s.TreeScope = cmp.Or(v.TreeScope, s.TreeScope)
+	s.Direction = cmp.Or(enum.ScopeDirection(v.Direction), s.Direction)
+	if v.Relation != "" {
+		s.IncludeRelations = []string{v.Relation}
+		s.Direction = cmp.Or(s.Direction, enum.ScopeOutgoing)
+	}
+	if len(s.Anchors) != 0 {
+		s.Direction = cmp.Or(s.Direction, enum.ScopeDescendants)
+	} else if s.MaxDepth > 0 && s.Folder == "" {
+		return invalid("view %q requires scope.anchors", name)
+	}
+	return nil
+}
+
+// ViewRequest keeps the sidebar's time window separate from the shared query.
+type ViewRequest struct {
+	Name       string `json:"name"`
+	ActiveNote string `json:"active_note,omitempty"`
+	RecentDays int    `json:"recent_days,omitempty"`
+}
+
+// ViewPaths supplies all matches in the selected window for local sorting and paging.
+func (s *Store) ViewPaths(ctx context.Context, root string, view ViewRequest) ([]string, error) {
+	if view.RecentDays != 0 && view.RecentDays != 3 && view.RecentDays != 7 {
+		return nil, invalid("recent_days must be 0, 3 or 7")
+	}
+	req := QueryRequest{View: view.Name}
+	if err := req.applyView(root, view.ActiveNote); err != nil {
+		return nil, err
+	}
+	if err := req.normalize(); err != nil {
+		return nil, err
+	}
+	req.Limit = math.MaxInt
+	c, err := s.candidates(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	if req.Mode == "keyword" {
+		hits, err := s.keyword(ctx, req.Q, req.Limit, c.allowed)
+		if err != nil {
+			return nil, err
+		}
+		paths = make([]string, len(hits))
+		for i, h := range hits {
+			paths[i] = h.Path
+		}
+	} else {
+		paths = make([]string, len(c.items))
+		for i, item := range c.items {
+			paths[i] = item.Path
+		}
+	}
+	if view.RecentDays > 0 && len(paths) > 0 {
+		return recentViewPaths(ctx, root, paths, view.RecentDays, time.Now())
+	}
+	return paths, nil
+}
+
+// 视图错误独立显示，不参与笔记校验和索引版本计算。
 func (s *Schema) workspaceViews(dir *os.Root) ([]ViewRule, string) {
 	views, err := s.readViews(dir)
 	if err != nil {

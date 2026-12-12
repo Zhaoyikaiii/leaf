@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,6 +115,52 @@ belongs_to: "[[/projects/App.md]]"
 	if strings.Contains(ws.Schema, "进行中的任务") || len(ws.Views) != 2 || ws.Views[0].Where["status"] != "in_progress" {
 		t.Fatalf("views=%+v error=%s", ws.Views, ws.ViewsError)
 	}
+	prompt, err := SchemaPrompt(vault, "", nil)
+	if err != nil || !strings.Contains(prompt, `entity=task | where={"status":"in_progress"}`) ||
+		!strings.Contains(prompt, `"include_entities":["project"]`) {
+		t.Fatalf("missing view filters or project lookup: %v\n%s", err, prompt)
+	}
+
+	// 同一视图可限定到项目。空项目不能退回全库，调用方也不能覆盖视图的条件。
+	for _, tc := range []struct {
+		name string
+		req  QueryRequest
+		want string
+		fail bool
+	}{
+		{"固定范围和归属", QueryRequest{View: "进行中的任务"}, "projects/Task1.md", false},
+		{"指定项目", QueryRequest{View: "高优任务", Scope: ScopeSpec{Anchors: []string{"projects/App.md"}, Direction: "descendants"}}, "projects/Task1.md", false},
+		{"项目入口默认包含下级任务", QueryRequest{View: "高优任务", Scope: ScopeSpec{Anchors: []string{"projects/App.md"}}}, "projects/Task1.md", false},
+		{"直接使用目录提示", QueryRequest{View: "高优任务", Scope: ScopeSpec{Folder: "projects/"}}, "projects/Task1.md", false},
+		{"目录层级锚点", QueryRequest{View: "高优任务", Scope: ScopeSpec{TreeScope: "folder_tree", Anchors: []string{"projects/"}}}, "projects/Task1.md", false},
+		{"其他目录", QueryRequest{View: "高优任务", Scope: ScopeSpec{Folder: "notes/"}}, "", false},
+		{"拒绝绝对路径", QueryRequest{View: "高优任务", Scope: ScopeSpec{Folder: "/projects/"}}, "", true},
+		{"拒绝根斜杠", QueryRequest{View: "高优任务", Scope: ScopeSpec{Folder: "/"}}, "", true},
+		{"拒绝上级目录", QueryRequest{View: "高优任务", Scope: ScopeSpec{Folder: "../"}}, "", true},
+		{"无匹配项目", QueryRequest{View: "高优任务", Scope: ScopeSpec{Anchors: []string{"notes/Scratch.md"}, Direction: "descendants"}}, "", false},
+		{"错误名称", QueryRequest{View: "不存在"}, "", true},
+		{"覆盖条件", QueryRequest{View: "进行中的任务", Where: map[string]any{"status": "todo"}}, "", true},
+		{"覆盖范围", QueryRequest{View: "进行中的任务", Scope: ScopeSpec{Anchors: []string{"notes/Scratch.md"}}}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := store.Query(t.Context(), vault, tc.req, nil)
+			if (err != nil) != tc.fail {
+				t.Fatalf("query error = %v", err)
+			}
+			if tc.want == "" {
+				if len(got.Items) != 0 {
+					t.Fatalf("unexpected items: %+v", got.Items)
+				}
+				return
+			}
+			if got.Mode != "graph_only" || len(got.Items) != 1 || got.Items[0].Path != tc.want {
+				t.Fatalf("query = %+v", got)
+			}
+			if tc.req.View == "进行中的任务" && len(got.Items[0].Ancestors) == 0 {
+				t.Fatal("missing ancestors")
+			}
+		})
+	}
 
 	// Verify InspectSchema returns counts, entities, views, relations, guidelines.
 	overview, err := store.InspectSchema(context.Background(), vault)
@@ -164,6 +211,36 @@ belongs_to: "[[/projects/App.md]]"
 	}
 	if fallbackExp.Entity != "note" || !fallbackExp.Fallback {
 		t.Fatalf("expected fallback note explanation: %+v", fallbackExp)
+	}
+}
+
+func TestSidebarViewPaths(t *testing.T) {
+	s, root := fixture(t)
+	write(t, root, ViewsFilename, `views:
+  - {name: 全部, entity: note}
+  - {name: 检索, q: needle}
+  - {name: 未命中, q: absent}
+  - {name: 引用, relation: links_to}
+`)
+	// 超过普通查询的 100 条上限和侧栏的 150 条分页大小。
+	for i := range 153 {
+		write(t, root, fmt.Sprintf("N%d.md", i), "# needle\n")
+	}
+	write(t, root, "Index.md", "# Index\n[[N0]]")
+	syncNow(t, s, root)
+	for _, tc := range []struct {
+		name string
+		want int
+	}{{"全部", 154}, {"检索", 153}, {"未命中", 0}, {"引用", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			paths, err := s.ViewPaths(t.Context(), root, ViewRequest{Name: tc.name, ActiveNote: "Index.md"})
+			if err != nil || len(paths) != tc.want || paths == nil {
+				t.Fatalf("paths = %d, err = %v", len(paths), err)
+			}
+			if tc.name == "引用" && paths[0] != "N0.md" {
+				t.Fatalf("unexpected target %v", paths)
+			}
+		})
 	}
 }
 

@@ -3,6 +3,7 @@ package index
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -132,12 +133,28 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 			fmt.Fprintf(&out, "\nShared views unavailable: %s\n", issue)
 		}
 		if len(views) > 0 {
-			out.WriteString("\n## Saved Views\n")
+			out.WriteString("\n## Saved Views\nUse query_vault with the exact view name. Filters below are already applied. Omit mode, q, where and entity filters. Read matches from items. The sidebar time window does not apply.\n")
+			if len(s.folders) > 0 {
+				out.WriteString(`For a known project directory use {"view":"<name>","scope":{"folder":"<project directory>/"}}.` + "\n")
+			}
+			if slices.Contains(s.entityNames, "project") {
+				out.WriteString(`To find a project by name use {"mode":"keyword","q":"<project name>","include_entities":["project"]}. Then use {"view":"<name>","scope":{"anchors":["<returned project note path>"]}} to search its descendants.` + "\n")
+			}
 		}
 		for _, v := range views {
 			fmt.Fprintf(&out, "- %s", v.Name)
 			if v.Description != "" {
 				fmt.Fprintf(&out, " | %s", v.Description)
+			}
+			if v.Entity != "" {
+				fmt.Fprintf(&out, " | entity=%s", v.Entity)
+			}
+			if len(v.Where) > 0 {
+				filters, err := json.Marshal(v.Where)
+				if err != nil {
+					return "", fmt.Errorf("view %q: %w", v.Name, err)
+				}
+				fmt.Fprintf(&out, " | where=%s", filters)
 			}
 			out.WriteByte('\n')
 		}

@@ -118,6 +118,10 @@ func canvasWorkspace(a *application, ctx context.Context, _ struct{}) (index.Wor
 	return a.store.Workspace(ctx, a.root)
 }
 
+func canvasViewPaths(a *application, ctx context.Context, req index.ViewRequest) ([]string, error) {
+	return a.store.ViewPaths(ctx, a.root, req)
+}
+
 func canvasInspectSchema(a *application, ctx context.Context, _ struct{}) (index.SchemaOverview, error) {
 	return a.store.InspectSchema(ctx, a.root)
 }

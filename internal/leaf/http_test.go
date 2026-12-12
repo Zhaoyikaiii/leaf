@@ -309,7 +309,7 @@ func TestCanvasAPIGuardsVaultAndIndexesBothFiles(t *testing.T) {
 			}
 		}
 	}
-	for _, route := range []string{"new", "workspace", "lint", "upload", "asset", "edit", "create"} {
+	for _, route := range []string{"new", "workspace", "view-paths", "lint", "upload", "asset", "edit", "create"} {
 		call(route, root+"-old", struct{}{}, http.StatusBadRequest, nil)
 	}
 	var created index.EditResult
@@ -319,6 +319,22 @@ func TestCanvasAPIGuardsVaultAndIndexesBothFiles(t *testing.T) {
 	}
 	req := index.CanvasNoteRequest{Source: created.Path, Path: "B.md", ExpectedHash: created.ContentHash, Relation: "links_to"}
 	call("new", root, req, http.StatusCreated, nil)
+	if err := os.MkdirAll(filepath.Join(root, ".leaf"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeLibraryFile(t, root, index.ViewsFilename, "views: [{name: 所有笔记}]")
+	old := time.Now().AddDate(0, 0, -4)
+	if err := os.Chtimes(filepath.Join(root, "B.md"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	for days, want := range map[int]int{3: 1, 7: 2, 0: 2} {
+		var paths []string
+		call("view-paths", root, index.ViewRequest{Name: "所有笔记", RecentDays: days}, http.StatusOK, &paths)
+		if len(paths) != want || days == 3 && paths[0] != "A.md" {
+			t.Fatalf("%d days: %v", days, paths)
+		}
+	}
+	call("view-paths", root, index.ViewRequest{Name: "所有笔记", RecentDays: -1}, http.StatusBadRequest, nil)
 	ctx := t.Context()
 	doc, err := l.Note(ctx, created.Path)
 	if err != nil {

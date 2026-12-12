@@ -1,8 +1,8 @@
 # Leaf
 
-[English](README.md) · [快速开始](#快速开始) · [检索方式](#检索方式) · [HTTP API](#http-api) · [MCP](#mcp)
+[English](README.md) · [快速开始](#快速开始) · [共享视图](#共享视图) · [检索方式](#检索方式) · [HTTP API](#http-api) · [MCP](#mcp)
 
-**搜索本地 Markdown 笔记，沿着链接继续读。** Leaf 为笔记建立 SQLite 索引，通过 HTTP JSON API 和 stdio MCP 提供全文检索、语义检索和图查询。
+**搜索本地 Markdown 笔记，沿着链接继续读。** Leaf 为笔记建立可重建的 SQLite 索引。你可以在画布上读写笔记，在侧栏查看项目任务，也可以让 AI 通过 MCP 查询同一个共享视图。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/canvas-dark.jpg">
@@ -13,7 +13,7 @@
 
 ## 桌面版
 
-双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹，按 `⌘ K` 搜索。`⌘ K` 同时提供「实体检索」（全文、混合、语义、实时 grep，以及实体、目录、标签和强类型属性条件）和「关联检索」（从起点笔记沿层级或指定关系出发的结构化图查询），并可按库保存常用视图。点正文链接、反向链接或卡片「关联笔记 → 关联查询」的结果，就能在无限画布上展开下一篇笔记。桌面版内嵌 Leaf Viewer，直接调用 Go 读写和索引。
+双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹。点左侧「快捷视图」可直接浏览匹配的笔记。按 `⌘ K` 打开「实体检索」或「关联检索」，按正文、属性、目录或笔记之间的关系查找。点正文链接、反向链接或「关联笔记 → 关联查询」的结果，就能在画布上展开下一篇笔记。桌面版内嵌 Leaf Viewer，直接调用 Go 读写和索引。
 
 单击段落可直接编辑，点「源码」可编辑全文，点「属性」可修改 Frontmatter。三种操作共用自动保存、草稿恢复和磁盘冲突处理。双击卡片标题栏可以居中展开，再次双击还原。阅读卡片支持 KaTeX 数学公式、代码高亮、Mermaid 图表、Callout 提示框、任务复选框、可点击的 `#标签`、笔记/章节嵌入以及本地图片与 PDF 附件。
 
@@ -71,6 +71,35 @@ curl -s http://127.0.0.1:4317/api/query \
 Leaf 用库内相对路径标识笔记，标题取第一个一级标题，缺省时使用去掉扩展名的文件名。每个库的 SQLite 索引都可以重建，默认位于用户缓存目录。用 `-data` 可指定库外的索引目录。要在运行时选库，可省略 `-root`，随后通过 `POST /api/library` 的 `root` 字段传入本机绝对路径。
 
 [完整示例](#完整示例) · [schema.yaml 配置参考](#schemayaml-配置参考) · [Agent 工作流](#agent-工作流)
+
+## 共享视图
+
+打开[项目与任务工作区](examples/Workspace/README.md)，点击左侧「快捷视图 → 进行中的任务」，再选「全部」。下方列表会显示[设计开箱即用的快捷视图](examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md)。切换视图时，画布上已经打开的卡片保持原样。
+
+| 入口 | 显示范围 |
+| --- | --- |
+| 侧栏「快捷视图」 | 默认「近 3 天」，含今天和前两天。可切换到「近 7 天」或「全部」，按本地自然日计算。 |
+| `⌘ K` 搜索 | 选中共享视图后可继续调整查询条件。 |
+| MCP `query_vault` 和 HTTP `POST /api/query` | 使用库内保存的条件和本次请求的范围。即使侧栏选了「近 3 天」，[按项目查询](#按项目查询共享视图)仍会匹配更早的任务。 |
+
+如果库根目录是 Git 仓库，Leaf 根据本地提交记录判断已提交笔记的更新时间。仅移动或改名且内容相同的笔记保留原来的更新时间。对于未提交的改动和未跟踪的文件，Leaf 使用文件修改时间。无法读取 Git 历史时也使用文件修改时间。
+
+### 保存和共享
+
+按 `⌘ K` 设置查询条件并输入视图名。「保存到本机」将查询保存在当前客户端。要让其他设备和 AI 使用同一组条件，选择「全文」或清空搜索词，点「复制共享视图」，将 YAML 写入库根目录的 [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml)。文件已有 `views:` 时只追加列表项。旧版配置可将 `schema.yaml` 中的整个 `views:` 段移到这个文件。
+
+例如，使用下方[任务规则](#schemayaml-配置参考)的库可以添加一个待办视图。
+
+```yaml
+views:
+  - name: 待处理任务
+    entity: task
+    where:
+      status: todo
+    ancestors: true
+```
+
+保存后，MCP 客户端可向 `query_vault` 传入 `{"view":"待处理任务"}`。修改视图无需重建索引。侧栏会单独提示视图配置错误，也可在库根目录运行 `leaf lint --views --strict` 检查笔记和视图。
 
 ## 完整示例
 
@@ -141,7 +170,7 @@ entities:
 
 Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Leaf 会填入 `status: todo`。插件添加的其他字段可以保留，只有开启 `lint.enforce` 才会检查未知字段。
 
-按 `⌘ K` 设置筛选条件，输入视图名称，选择「保存到本机」即可复用。要与库一起分享全文或条件查询，选「复制共享视图」，把结果保存到 [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml)。文件已有 `views:` 时，只追加列表项。旧版示例库可以把 `schema.yaml` 里的整个 `views:` 段移到这个文件。修改视图无需重新索引笔记，视图配置错误会在侧栏单独提示。
+要复用按状态筛选任务的查询，请将[共享视图](#共享视图)保存在库根目录的 `.leaf/views.yaml` 中。
 
 子目录中也可以放置局部 `schema.yaml`，为该目录新增或覆盖 `entities`、`properties`、`relations`、`hierarchies`、`keys` 和 `guidelines`（更深层目录优先，局部 `match.path` 相对该目录解析，省略时默认为 `<dir>/**`）。[默认配置](internal/index/default.yaml) 提供物理路径忽略规则（含 `.leaf/**`）、通用元数据键和目录层级。
 
@@ -334,6 +363,37 @@ distills_to: "[[/Cache.md]]"
 
 `POST /api/query` 和 MCP `query_vault` 使用同一组查询字段。HTTP 请求体上限为 64 KiB。`mode` 决定怎样找，`scope` 和笔记过滤字段决定在哪里找。
 
+### 按项目查询共享视图
+
+让 MCP 客户端连接 [Workspace 示例库](examples/Workspace)，例如问它「示例项目有哪些进行中的任务？请核对任务原文。」客户端可以按以下步骤查询。
+
+1. 调用 `describe_schema`，传入 `{}`。在 `Saved Views` 中找到「进行中的任务」，确认它筛选的是 `task` 和 `status: in_progress`。
+2. 调用 `query_vault`，传入下方参数。已知项目目录时，`scope.folder` 会包含所有子目录，末尾的 `/` 可省略。
+
+   ```json
+   {
+     "view": "进行中的任务",
+     "scope": {"folder": "projects/leaf-onboarding/"}
+   }
+   ```
+
+3. 从 `items` 读取匹配项，将每项的 `path` 传给 `read_note`。示例库返回一条[进行中的任务](examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md)。查询不会修改任务状态。
+
+如果只知道项目名称，用 `{"mode":"keyword","q":"知识库上手体验","include_entities":["project"]}` 查找项目入口，再将返回的路径填入 `scope.anchors`。这样可以沿层级关系找到归属于项目的任务，即使任务存放在其他目录。
+
+```json
+{
+  "view": "进行中的任务",
+  "scope": {"anchors": ["projects/leaf-onboarding/README.md"]}
+}
+```
+
+Leaf 每次查询都会从 `.leaf/views.yaml` 读取同名视图。带 `q` 的视图使用 `keyword`，其他视图使用 `graph_only`。请求中只需传入准确的 `view` 名称，可选 `scope`、`limit` 和 `enrich`。请省略 `mode`、`q` 和其他筛选条件。视图名不存在或请求与视图的范围冲突时会返回错误。
+
+### 检索模式
+
+普通查询也接受 `mode: "text"`，结果中的模式为 `keyword`。
+
 | 模式 | 适用场景 | 数据来源与匹配方式 |
 | --- | --- | --- |
 | `keyword` | 查找已知术语、标识符或短语 | 搜索已索引的路径、标题和正文。至少三个 Unicode 字符的查询用 SQLite FTS5 trigram 按字面短语匹配，更短的查询使用子串匹配。标题命中优先。 |
@@ -348,7 +408,8 @@ distills_to: "[[/Cache.md]]"
 
 ```mermaid
 flowchart TD
-    Query["查询请求"] --> Scope["计算图范围与目录范围"]
+    Query["查询请求"] --> View["如指定 view，读取共享视图条件"]
+    View --> Scope["计算图范围与目录范围"]
     Scope --> Candidates["按类型、属性、标签和替代关系筛选"]
     Candidates --> Mode{"选择检索模式"}
     Mode -->|keyword| Text["FTS5 或子串匹配"]
@@ -371,9 +432,9 @@ flowchart TD
 
 | `scope.direction` | 遍历方式 |
 | --- | --- |
-| `self`（默认） | 只选择锚点，深度为 0。 |
+| `self`（普通查询默认） | 只选择锚点，深度为 0。 |
 | `ancestors` | 从子节点沿层级边的出边向上找父节点。 |
-| `descendants` | 从父节点沿层级边的入边向下找子节点。 |
+| `descendants` | 从父节点沿层级边的入边向下找子节点。共享视图指定锚点且未指定方向和关系时默认使用此方向。 |
 | `siblings` | 通过共同的直接父节点找同级笔记，深度为 2。 |
 | `outgoing` | 从锚点沿出边向外遍历，默认一跳。 |
 | `incoming` | 沿指向锚点的入边反向遍历，默认一跳。 |
@@ -480,11 +541,14 @@ flowchart TD
 | `POST /api/note` | 用 `expected_hash` 校验后编辑已有笔记。 |
 | `POST /api/note/create` | 在未占用的库内路径创建笔记，返回 `201`。 |
 | `POST /api/note/archive` | 用 `expected_hash` 校验后将笔记移动到未占用的库内路径。 |
-| `POST /api/canvas/*` | 画布工作区接口（`edit`、`create`、`new`、`workspace`、`lint`、`asset`、`upload`），按当前库 `root` 校验，用于画布内编辑、创建关联笔记、读取合并后的 Schema/元数据、草稿校验与本地图片/PDF 附件。 |
-| `POST /api/query` | 按全文、向量、图范围或实时磁盘内容检索。 |
+| `POST /api/canvas/view-paths` | 返回侧栏视图匹配的全部相对路径，供客户端排序和分页。请求包含当前库的 `root` 和 `note` 对象。 |
+| `POST /api/canvas/*` | 其他画布接口按当前库 `root` 校验，支持编辑与创建笔记（`edit`、`create`、`new`）、查看库和笔记规则（`workspace`、`schema`、`explain`）、检查草稿（`lint`）及读取和上传附件（`asset`、`upload`）。 |
+| `POST /api/query` | 按名称运行[共享视图](#按项目查询共享视图)，或按全文、向量、图范围、实时磁盘内容检索。 |
 | `POST /api/context` | 将检索结果和证据打包成 Markdown。 |
 | `GET /api/diagnose?limit=100` | 返回指定索引快照的链接问题、层级环路、无环关系中的环路、孤立笔记和过时链接，并附 `graph_revision`。 |
 | `POST /api/vectors` | 异步生成缺失向量，中断后可续建。 |
+
+调用 `POST /api/canvas/view-paths` 时，使用 `GET /api/status` 返回的 `root`。例如 `{"root":"/path/to/Workspace","note":{"name":"进行中的任务","recent_days":3}}`。`recent_days` 可取 `3`、`7` 或 `0`，省略或传 `0` 表示不限时间。依赖当前笔记的视图可在 `note.active_note` 传入笔记的库内相对路径。
 
 ### 索引事件
 
@@ -517,8 +581,8 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 
 | 工具 | 用途 |
 | --- | --- |
-| `query_vault` | 使用与 `POST /api/query` 相同的字段查询。 |
-| `describe_schema` | 返回当前 Schema 契约和合法的 Frontmatter 示例，可按 `entity` 和 `relations` 过滤。 |
+| `describe_schema` | 首次查询或写入前传入 `{}`，获取当前规则、Frontmatter 示例、目录和共享视图。可用 `entity` 或 `relations` 单独查看规则。 |
+| `query_vault` | 使用与 `POST /api/query` 相同的字段查询。可按名称运行视图，示例见[按项目查询共享视图](#按项目查询共享视图)。 |
 | `read_note` | 按路径读取已索引的笔记和 `content_hash`。 |
 | `inspect_graph` | 按 `center` 和可选的 `hops`、`limit` 与边过滤字段读取局部图。 |
 | `lint_vault` | 使用 `leaf lint` 的规则检查磁盘文件或预检内存草稿。 |

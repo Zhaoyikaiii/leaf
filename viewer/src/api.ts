@@ -112,6 +112,12 @@ export function workspaceInfo(root: string, signal: AbortSignal) {
     : webPost<import('./mygo').Workspace>('canvas/workspace', {root, note: {}}, signal)
 }
 
+export function viewPaths(root: string, view: import('./mygo').ViewRequest, signal: AbortSignal) {
+  return native
+    ? Library.viewPaths.with({signal})(root, view)
+    : webPost<string[]>('canvas/view-paths', {root, note: view}, signal)
+}
+
 export function inspectSchema(root: string, signal: AbortSignal) {
   return native
     ? Library.inspectSchema.with({signal})(root)

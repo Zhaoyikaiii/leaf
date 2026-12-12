@@ -237,6 +237,7 @@ export interface QueryItem {
 }
 
 export interface QueryRequest {
+  view?: string;
   q?: string;
   mode?: string;
   scope?: ScopeSpec;
@@ -421,6 +422,13 @@ export interface ToolEvent {
   locations?: string[];
 }
 
+/** ViewRequest keeps the sidebar's time window separate from the shared query. */
+export interface ViewRequest {
+  name: string;
+  active_note?: string;
+  recent_days?: number;
+}
+
 /** ViewRule defines a reusable vault-level saved query shared in .leaf/views.yaml. */
 export interface ViewRule {
   name: string;
@@ -477,6 +485,7 @@ export const Library = {
   status: bind<[], unknown>("Library.Status", () => []),
   trashNote: bind<[string, string, string], ArchiveResult>("Library.TrashNote", (root: string, path: string, hash: string) => [root, path, hash]),
   vectors: bind<[], void>("Library.Vectors", () => []),
+  viewPaths: bind<[string, ViewRequest], string[]>("Library.ViewPaths", (root: string, view: ViewRequest) => [root, view]),
   workspace: bind<[string], Workspace>("Library.Workspace", (root: string) => [root]),
 } as const;
 

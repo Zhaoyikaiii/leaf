@@ -186,6 +186,7 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 	mux.HandleFunc("POST /api/canvas/create", host.using(post(canvasOperation(canvasCreate), noteBody, http.StatusCreated)))
 	mux.HandleFunc("POST /api/canvas/new", host.using(post(canvasOperation(createCanvasNote), noteBody, http.StatusCreated)))
 	mux.HandleFunc("POST /api/canvas/workspace", host.using(post(canvasOperation(canvasWorkspace), noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/canvas/view-paths", host.using(post(canvasOperation(canvasViewPaths), noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/schema", host.using(post(canvasOperation(canvasInspectSchema), noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/explain", host.using(post(canvasOperation(canvasExplainNote), noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/lint", host.using(post(canvasOperation(canvasLint), noteBody, http.StatusOK)))

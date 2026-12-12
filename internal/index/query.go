@@ -25,8 +25,9 @@ type VectorSearcher interface {
 }
 
 type QueryRequest struct {
-	Q                 string         `json:"q,omitempty" jsonschema:"Search text, optional in graph_only mode"`
-	Mode              string         `json:"mode,omitempty" jsonschema:"Retrieval mode, defaults to hybrid"`
+	View              string         `json:"view,omitempty" jsonschema:"Exact shared view name from describe_schema. Use scope for a project and limit for result count. Omit other search filters."`
+	Q                 string         `json:"q,omitempty" jsonschema:"Search text. Optional for graph_only. Omit when using view."`
+	Mode              string         `json:"mode,omitempty" jsonschema:"Use keyword for names, hybrid (default), semantic, grep or graph_only. Omit when using view."`
 	Scope             ScopeSpec      `json:"scope,omitempty"`
 	IncludeEntities   []string       `json:"include_entities,omitempty"`
 	ExcludeEntities   []string       `json:"exclude_entities,omitempty"`
@@ -72,13 +73,14 @@ type RelatedNote struct {
 }
 
 func (req *QueryRequest) normalize() error {
-	if req.Mode == "" {
-		req.Mode = "hybrid"
-	}
 	switch req.Mode {
+	case "":
+		req.Mode = "hybrid"
+	case "text":
+		req.Mode = "keyword"
 	case "grep", "graph_only", "keyword", "semantic", "hybrid":
 	default:
-		return invalid("unknown mode %q", req.Mode)
+		return invalid("unknown mode %q; use keyword, hybrid, semantic, grep or graph_only", req.Mode)
 	}
 	if req.Mode != "grep" {
 		req.Q = strings.TrimSpace(req.Q)
@@ -236,6 +238,11 @@ func (c *candidates) item(h Hit) QueryItem {
 }
 
 func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vectors VectorSearcher) (QueryResult, error) {
+	if req.View != "" {
+		if err := req.applyView(root, ""); err != nil {
+			return QueryResult{}, err
+		}
+	}
 	if err := req.normalize(); err != nil {
 		return QueryResult{}, err
 	}

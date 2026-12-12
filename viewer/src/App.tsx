@@ -239,6 +239,13 @@ export default function App() {
   }, [data, cards, links, center, folder, text, kind, connected, relation])
   const [searchTag, setSearchTag] = useState('')
   const [searchView, setSearchView] = useState<SchemaView | null>(null)
+  const [sidebarView, setSidebarView] = useState<{name: string; activeNote: string}>()
+  const [viewDays, setViewDays] = useState(3)
+  useEffect(() => setViewDays(3), [walk.root])
+  const selectView = useCallback((name: string) => {
+    setSidebarView(name ? {name, activeNote: walk.active || center || ''} : undefined)
+  }, [walk.active, center])
+  useEffect(() => setSidebarView(undefined), [walk.root, group.id, center, kind, folder])
   const [schemaModal, setSchemaModal] = useState<{explainPath?: string} | null>(null)
   const agents = useAgentCards(walk.root, checkStatus)
   const openSchema = useCallback((explainPath?: string) => {
@@ -274,7 +281,10 @@ export default function App() {
   }
   // Keep the sidebar independent of card drags and resizes.
   const {open, minimizeAll} = walk
-  const chooseFolder = useCallback((folder: string) => setScope({...resetFilters, folder, trail: []}), [setScope])
+  const chooseFolder = useCallback((folder: string) => {
+    setSidebarView(undefined)
+    setScope({...resetFilters, folder, trail: []})
+  }, [setScope])
   const local = useCallback(
     (path: string) => {
       minimizeAll()
@@ -286,12 +296,12 @@ export default function App() {
   )
   const addCard = useCallback(
     (path: string) => {
-      if (!visible.nodes.length) chooseFolder('')
+      if (!sidebarView && !visible.nodes.length) chooseFolder('')
       setMenu(null)
       open(path)
       if (window.innerWidth < 800) setLibraryOpen(false)
     },
-    [visible.nodes.length, chooseFolder, open]
+    [sidebarView, visible.nodes.length, chooseFolder, open]
   )
   function back() {
     const previous = trail.at(-1)
@@ -462,18 +472,21 @@ export default function App() {
                 </button>
                 <Library
                   key={JSON.stringify([walk.root, group.id])}
-                  nodes={data.nodes}
+                  data={data}
                   folder={folder}
                   select={chooseFolder}
                   local={!!center}
-                  type={kind}
+                  type={sidebarView ? '' : kind}
                   setType={setKind}
                   visible={visible}
                   active={walk.active}
                   openNote={addCard}
                   focus={local}
                   filtered={hasFilter}
-                  openView={openView}
+                  view={sidebarView}
+                  viewDays={viewDays}
+                  setViewDays={setViewDays}
+                  selectView={selectView}
                 />
                 <footer className="sidebar-footer">
                   <button

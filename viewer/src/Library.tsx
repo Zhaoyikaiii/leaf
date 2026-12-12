@@ -4,8 +4,7 @@ import {Icon} from './Icon'
 import {NoteList} from './NoteList'
 import './sidebar.css'
 import {useDesk} from './desk'
-import {native} from './api'
-import type {SchemaView} from './vault'
+import {errorText, native, viewPaths} from './api'
 
 interface Folder {
   name: string
@@ -32,7 +31,7 @@ function directories(nodes: GlobalNode[], folders: string[]) {
 }
 
 interface Props {
-  nodes: GlobalNode[]
+  data: GlobalData
   folder: string
   select: (p: string) => void
   type: string
@@ -43,7 +42,10 @@ interface Props {
   openNote: (path: string) => void
   focus: (path: string) => void
   filtered: boolean
-  openView: (view: SchemaView) => void
+  view?: {name: string; activeNote: string}
+  viewDays: number
+  setViewDays: (days: number) => void
+  selectView: (name: string) => void
 }
 
 const names = new Intl.Collator('zh-CN', {numeric: true})
@@ -71,7 +73,7 @@ function navigateFolders(e: KeyboardEvent<HTMLElement>) {
 }
 
 export const Library = memo(function Library({
-  nodes,
+  data: {nodes, edges},
   folder,
   select,
   type,
@@ -82,7 +84,10 @@ export const Library = memo(function Library({
   openNote,
   focus,
   filtered,
-  openView,
+  view,
+  viewDays: days,
+  setViewDays: setDays,
+  selectView,
 }: Props) {
   const [showViews, setShowViews] = useState(true)
   const [showFolders, setShowFolders] = useState(true)
@@ -96,6 +101,32 @@ export const Library = memo(function Library({
     return [...counts].sort((a, b) => b[1] - a[1] || names.compare(a[0], b[0]))
   }, [nodes])
   const desk = useDesk()
+  const [result, setResult] = useState<{view: Props['view']; days: number; paths: Set<string>; error?: string}>()
+  useEffect(() => {
+    if (!view) return
+    const ctl = new AbortController()
+    let timer: number | undefined
+    const query = {name: view.name, active_note: view.activeNote, recent_days: days}
+    async function refresh() {
+      const midnight = new Date().setHours(24, 0, 0, 0)
+      try {
+        const paths = await viewPaths(desk.root, query, ctl.signal)
+        if (!ctl.signal.aborted) setResult({view, days, paths: new Set(paths)})
+      } catch (e) {
+        if (!ctl.signal.aborted) setResult({view, days, paths: new Set(), error: errorText(e)})
+      }
+      if (days && !ctl.signal.aborted) {
+        timer = window.setTimeout(refresh, midnight - Date.now())
+      }
+    }
+    void refresh()
+    return () => {
+      ctl.abort()
+      window.clearTimeout(timer)
+    }
+  }, [desk.root, desk.revision, view, days])
+  const current = view && result?.view === view && result.days === days ? result : undefined
+  const matches = useMemo(() => current ? nodes.filter((n) => current.paths.has(n.path)) : [], [nodes, current])
   const root = useMemo(() => directories(nodes, desk.info.folders), [nodes, desk.info.folders])
   const [menu, setMenu] = useState<{x: number; y: number; path: string; folder: boolean}>()
   useEffect(() => {
@@ -144,7 +175,7 @@ export const Library = memo(function Library({
           className="folder-row"
           {...drop(group.path)}
           onContextMenu={(e) => context(e, group.path.slice(0, -1), true)}
-          data-current={!local && folder === group.path}
+          data-current={!view && !local && folder === group.path}
         >
           {nested ? (
             <button
@@ -165,7 +196,7 @@ export const Library = memo(function Library({
           )}
           <button
             className="folder-choice"
-            aria-current={!local && folder === group.path ? 'true' : undefined}
+            aria-current={!view && !local && folder === group.path ? 'true' : undefined}
             title={group.path}
             onClick={() => select(group.path)}
           >
@@ -214,7 +245,7 @@ export const Library = memo(function Library({
         <button
           className="all-notes"
           {...drop('')}
-          aria-current={!folder && !local && !filtered && !type ? 'true' : undefined}
+          aria-current={!view && !folder && !local && !filtered && !type ? 'true' : undefined}
           onClick={() => select('')}
         >
           <Icon name="layers" />
@@ -240,8 +271,9 @@ export const Library = memo(function Library({
                   <li key={v.name}>
                     <button
                       className="view-choice"
+                      aria-pressed={v.name === view?.name}
                       title={v.description || v.name}
-                      onClick={() => openView(v)}
+                      onClick={() => selectView(v.name === view?.name ? '' : v.name)}
                     >
                       <Icon name="funnel" />
                       <span>{v.name}</span>
@@ -293,7 +325,10 @@ export const Library = memo(function Library({
                     <button
                       className="type-choice"
                       aria-pressed={type === name}
-                      onClick={() => setType(type === name ? '' : name)}
+                      onClick={() => {
+                        selectView('')
+                        setType(type === name ? '' : name)
+                      }}
                     >
                       <i className="note-dot" style={{background: typeColor(name)}} />
                       <span>{nodeTypeLabel(name)}</span>
@@ -307,12 +342,16 @@ export const Library = memo(function Library({
         )}
       </nav>
       <NoteList
-        {...visible}
+        nodes={view ? matches : visible.nodes}
+        edges={view ? edges : visible.edges}
+        view={view && {name: view.name, days, setDays, clear: () => selectView('')}}
+        loading={!!view && !current}
+        error={current?.error}
         context={context}
         active={active}
         openNote={openNote}
         focus={focus}
-        filtered={filtered || !!folder || local}
+        filtered={!!view || filtered || !!folder || local}
       />
     </div>
   )

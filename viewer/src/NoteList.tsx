@@ -50,7 +50,13 @@ export function NoteList({
   focus,
   filtered,
   context,
+  view,
+  loading,
+  error,
 }: GlobalData & {
+  view?: {name: string; days: number; setDays: (days: number) => void; clear: () => void}
+  loading: boolean
+  error?: string
   active: string | null
   openNote: (path: string) => void
   focus: (path: string) => void
@@ -98,8 +104,14 @@ export function NoteList({
   return (
     <section className="sidebar-notes" aria-label="笔记列表">
       <header className="sidebar-note-heading">
-        <h2>
-          笔记 <small data-filtered={filtered}>{format(items.length)}</small>
+        <h2 aria-live="polite">
+          <span title={view?.name}>{view?.name || '笔记'}</span>
+          {!loading && !error && <small data-filtered={filtered}>{format(items.length)}</small>}
+          {view && (
+            <button type="button" className="sidebar-view-clear" onClick={view.clear} title="退出快捷视图" aria-label="退出快捷视图">
+              <Icon name="close" />
+            </button>
+          )}
         </h2>
         <label className="sidebar-sort" title="笔记排序">
           {sort.label} {sort.direction < 0 ? '↓' : '↑'}
@@ -113,8 +125,28 @@ export function NoteList({
           </select>
         </label>
       </header>
-      <div className="sidebar-note-scroll" ref={scroll}>
-        {!items.length && <p>{filtered ? '没有匹配的笔记' : '暂无笔记'}</p>}
+      {view && (
+        <div className="sidebar-view-time" role="group" aria-label="更新时间">
+          <span>更新</span>
+          {[3, 7, 0].map((days) => (
+            <button
+              key={days}
+              type="button"
+              aria-pressed={view.days === days}
+              title={days ? `今天和前 ${days - 1} 天更新的笔记` : '不限更新时间'}
+              onClick={() => view.setDays(days)}
+            >
+              {days ? `近 ${days} 天` : '全部'}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="sidebar-note-scroll" ref={scroll} aria-busy={loading}>
+        {loading && <p role="status">正在读取视图…</p>}
+        {error && <p className="inline-error" role="alert">{error}</p>}
+        {!loading && !error && !items.length && (
+          <p>{view?.days ? `近 ${view.days} 天没有更新` : filtered ? '没有匹配的笔记' : '暂无笔记'}</p>
+        )}
         <ul>
           {items.slice(start, start + pageSize).map(({node, title, type, links}, i) => {
             const current = node.path === active
