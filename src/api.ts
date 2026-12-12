@@ -1,4 +1,14 @@
+import {isMyGo} from 'mygo-runtime'
+import {Desktop, Library, events, type QueryRequest} from './mygo'
+
 declare const LEAF_API_ORIGIN: string
+
+// Choose the transport once. A failed desktop call must never reach a Web server.
+export const native = isMyGo()
+
+export function onMenuCommand(listener: (command: string) => void) {
+  if (native) return events.leafCommand.on(listener)
+}
 
 export interface Status {
   root: string
@@ -6,27 +16,65 @@ export interface Status {
   indexing: boolean
   revision: number
   error?: string
+  watchError?: string
   vectors: {enabled: boolean; indexed: number; total: number; busy: boolean; error?: string}
 }
-export interface SearchItem {path: string; title: string; snippet: string; score?: number}
-export interface NoteLink {kind:string; raw:string; target?:string; status:string; fragment?:string; fragmentStatus?:string; targetLine?:number}
-export interface Document {path:string; title:string; content:string; links?:NoteLink[]; headings?:{text:string;level:number;line:number}[]}
-
-export function api<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return request<T>(path, {signal})
+export type {QueryItem as SearchItem} from './mygo'
+export interface NoteLink {
+  kind: string
+  raw: string
+  target?: string
+  status: string
+  fragment?: string
+  fragmentStatus?: string
+  targetLine?: number
+}
+export interface Document {
+  path: string
+  title: string
+  content: string
+  links?: NoteLink[]
+  headings?: {text: string; level: number; line: number}[]
 }
 
-export function post<T = unknown>(action: 'reindex' | 'vectors' | 'library' | 'query', data: object = {}, signal?: AbortSignal): Promise<T> {
-  return request<T>('/api/'+action, {
-    method:'POST',
-    headers:{'Content-Type':'application/json','X-Leaf-Request':'1'},
-    body:JSON.stringify(data),
-    signal
+export function api<T>(path: string, signal?: AbortSignal): Promise<T> {
+  if (!native) return request<T>(path, {signal})
+  if (path === '/api/status') return Library.status.with({signal})() as Promise<T>
+  if (path === '/api/graph') return Library.graph.with({signal})() as Promise<T>
+  if (path.startsWith('/api/note?')) {
+    const note = new URLSearchParams(path.slice('/api/note?'.length)).get('path')
+    if (note) return Library.note.with({signal})(note) as Promise<T>
+  }
+  return Promise.reject(new Error('不支持的读取请求'))
+}
+
+export function post<T = unknown>(
+  action: 'reindex' | 'vectors' | 'query',
+  data: QueryRequest = {},
+  signal?: AbortSignal
+): Promise<T> {
+  if (!native) return webPost<T>(action, data, signal)
+  if (action === 'query') return Library.query.with({signal})(data) as Promise<T>
+  return Library[action].with({signal})() as Promise<T>
+}
+
+export async function openFolder(root: string, signal?: AbortSignal) {
+  if (native) return Desktop.chooseFolder.with({signal})()
+  const opened = await webPost<{root: string}>('library', {root}, signal)
+  return opened.root
+}
+
+function webPost<T>(action: string, data: object, signal?: AbortSignal) {
+  return request<T>('/api/' + action, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-Leaf-Request': '1'},
+    body: JSON.stringify(data),
+    signal,
   })
 }
 
 async function request<T>(path: string, options: RequestInit): Promise<T> {
-  const response = await fetch(LEAF_API_ORIGIN+path, options)
+  const response = await fetch(LEAF_API_ORIGIN + path, options)
   if (!response.ok) throw Error(await failure(response))
   return response.json() as Promise<T>
 }
@@ -36,7 +84,11 @@ async function failure(response: Response) {
     const detail = await response.json()
     if (typeof detail.error === 'string') return detail.error
     if (typeof detail.message === 'string') return detail.message
-  } catch { /* HTTP status remains available for non-JSON errors. */ }
-  return '请求失败（HTTP '+response.status+'）'
+  } catch {
+    /* HTTP status remains available for non-JSON errors. */
+  }
+  return '请求失败（HTTP ' + response.status + '）'
 }
-export function errorText(error: unknown) { return error instanceof Error ? error.message : String(error) }
+export function errorText(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}

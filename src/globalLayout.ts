@@ -79,7 +79,7 @@ export function* layoutSteps({ count, ends }: LayoutInput): Generator<void, Glob
   // Isolated notes have no attraction to any cluster. Scatter them in the same
   // field, outside the immediate neighborhoods of connected nodes.
   if (isolated.length) {
-    const gap = 13
+    const gap = 10
     const occupied = new Map<string, Particle[]>()
     function occupy(p: Particle) {
       const key = Math.floor(p.x / gap) + ',' + Math.floor(p.y / gap)
@@ -97,8 +97,8 @@ export function* layoutSteps({ count, ends }: LayoutInput): Generator<void, Glob
     for (const c of clusters) for (const p of c.nodes) occupy(p)
     let seed = 128079753
     const random = () => { seed = (Math.imul(seed,1664525) + 1013904223) >>> 0; return seed / 4294967296 }
-    radiusX = Math.hypot(radiusX * 1.13, gap * Math.sqrt(isolated.length) * .95)
-    radiusY = Math.hypot(radiusY * 1.13, gap * Math.sqrt(isolated.length) * .85)
+    radiusX = Math.hypot(radiusX * 1.02, gap * Math.sqrt(isolated.length) * .95)
+    radiusY = Math.hypot(radiusY * 1.02, gap * Math.sqrt(isolated.length) * .85)
     for (const p of isolated) {
       for (let j = 0; ; j++) {
         const phi = random() * 2 * Math.PI, r = Math.sqrt(random()) * (1 + .03 * Math.floor(j / 32))
