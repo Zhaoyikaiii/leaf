@@ -1,4 +1,4 @@
-package main
+package leaf
 
 import (
 	"compress/gzip"
@@ -50,6 +50,17 @@ type application struct {
 
 func (a *application) startIndex() {
 	a.scheduleIndex(nil)
+}
+
+var errIndexing = errors.New("请等 Markdown 索引建立完成后再生成向量")
+
+func (a *application) startVectors(ctx context.Context) error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.indexing {
+		return errIndexing
+	}
+	return a.vectors.Start(ctx)
 }
 
 // A nil batch requests a full reconciliation. Events that arrive during a
@@ -174,14 +185,7 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 	}))
 	mux.HandleFunc("POST /api/vectors", host.using(func(a *application, w http.ResponseWriter, r *http.Request) {
-		a.mu.RLock()
-		building := a.indexing
-		a.mu.RUnlock()
-		if building {
-			apiError(w, http.StatusConflict, errors.New("请等 Markdown 索引建立完成后再生成向量"))
-			return
-		}
-		if err := a.vectors.Start(r.Context()); err != nil {
+		if err := a.startVectors(r.Context()); err != nil {
 			reportError(w, err)
 			return
 		}
@@ -327,6 +331,13 @@ func (a *application) read(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, data)
 }
 
+func (a *application) note(ctx context.Context, path string) (any, error) {
+	if path == "" {
+		return nil, badParameter("缺少笔记路径")
+	}
+	return a.store.Note(ctx, path)
+}
+
 func (a *application) get(ctx context.Context, route string, q url.Values) (any, error) {
 	path := q.Get("path")
 	switch route {
@@ -338,12 +349,11 @@ func (a *application) get(ctx context.Context, route string, q url.Values) (any,
 			return nil, badParameter("limit must be between 1 and 1000")
 		}
 		return a.store.DiagnoseVault(ctx, a.root, index.DiagnoseRequest{Limit: limit})
-	case "/api/note", "/api/neighbors":
+	case "/api/note":
+		return a.note(ctx, path)
+	case "/api/neighbors":
 		if path == "" {
 			return nil, badParameter("缺少笔记路径")
-		}
-		if route == "/api/note" {
-			return a.store.Note(ctx, path)
 		}
 	case "/api/ancestors":
 		if path == "" {
@@ -401,7 +411,7 @@ func reportError(w http.ResponseWriter, err error) {
 		apiError(w, http.StatusBadRequest, err)
 	case errors.Is(err, sql.ErrNoRows):
 		apiError(w, http.StatusNotFound, errors.New("索引中找不到这篇笔记"))
-	case errors.Is(err, index.ErrNoteExists), errors.Is(err, semantic.ErrUnavailable), errors.Is(err, semantic.ErrNotReady):
+	case errors.Is(err, errIndexing), errors.Is(err, index.ErrNoteExists), errors.Is(err, semantic.ErrUnavailable), errors.Is(err, semantic.ErrNotReady):
 		apiError(w, http.StatusConflict, err)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		apiError(w, http.StatusRequestTimeout, err)

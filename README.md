@@ -11,6 +11,20 @@
 
 *Canvas preview in [Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer) with the [Atlas sample vault](examples/Atlas). Each arrow shows a link followed during this reading session.*
 
+## Desktop app
+
+Open `Leaf.app`, use `⌘ O` to choose a Markdown folder and press `⌘ K` to search. Follow a link or backlink to open the next note on the canvas. The app embeds [Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer) and calls the Go index directly. It needs neither Node.js nor an HTTP server at runtime.
+
+To build from source, place the two checkouts side by side as `leaf` and `leaf-viewer`. With Go and Node.js installed, run these commands from `leaf`.
+
+```sh
+go install github.com/egoist/mygo/cmd/mygo@v0.11.1
+npm --prefix ../leaf-viewer ci
+mygo build -skip-dmg
+```
+
+On Apple silicon the output is `build/darwin-arm64/Leaf.app`. MyGo generates TypeScript bindings from the [desktop entry point](cmd/desktop/main.go) and embeds `dist-desktop`. The app keeps per-vault indexes in `Leaf/desktop` under the user cache directory. It stores the last folder and optional model path in `Leaf/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
+
 ## Getting started
 
 Use the Go version in [go.mod](go.mod). From the repository root, start with the 16 linked notes in Atlas. Full-text search works without an embedding model.

@@ -1,4 +1,4 @@
-package main
+package leaf
 
 import (
 	"errors"
@@ -10,9 +10,9 @@ import (
 	"leaf.local/app/internal/index"
 )
 
-type cliFailure int
+type CLIFailure int
 
-func (e cliFailure) Error() string { return "schema checks failed" }
+func (e CLIFailure) Error() string { return "schema checks failed" }
 
 func runWorkflow(args []string, out io.Writer) error {
 	command, args := args[0], args[1:]
@@ -97,7 +97,7 @@ func runWorkflow(args []string, out io.Writer) error {
 			failed = failed || strict || !issue.Warning
 		}
 		if failed {
-			return cliFailure(1)
+			return CLIFailure(1)
 		}
 		if len(issues) == 0 {
 			fmt.Fprintln(out, "No findings.")

@@ -11,6 +11,20 @@
 
 *[Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer) 无限画布预览。图中使用 [Atlas 示例库](examples/Atlas)，箭头记录这次阅读时走过的路径。*
 
+## 桌面版
+
+双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹，按 `⌘ K` 搜索。点正文链接或反向链接就能在无限画布上展开下一篇笔记。应用内嵌 [Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer)，直接调用 Go 检索和索引，无需启动 HTTP 服务或 Node.js。
+
+从源码构建时，请把两个仓库放在同一目录下，分别命名为 `leaf` 和 `leaf-viewer`。准备好 Go 和 Node.js，在 `leaf` 目录下运行以下命令。
+
+```sh
+go install github.com/egoist/mygo/cmd/mygo@v0.11.1
+npm --prefix ../leaf-viewer ci
+mygo build -skip-dmg
+```
+
+Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Leaf.app`。MyGo 会从 [Go 入口](cmd/desktop/main.go) 生成前端绑定并嵌入 `dist-desktop`。桌面版在用户缓存目录的 `Leaf/desktop` 单独保存每个库的索引，在用户配置目录的 `Leaf/desktop.json` 记录最近打开的文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
+
 ## 快速开始
 
 使用 [go.mod](go.mod) 指定的 Go 版本，在仓库根目录运行以下命令。Atlas 包含 16 篇互相链接的笔记，无需安装向量模型就能试用全文检索。

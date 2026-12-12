@@ -1,0 +1,17 @@
+{
+  "name": "Leaf",
+  "identifier": "io.github.zhaoyikaiii.leaf",
+  "version": "0.1.0",
+  "main": "./cmd/desktop",
+  "icon": "cmd/desktop/icon.png",
+  "bindings": "../leaf-viewer/src/mygo.ts",
+  "buildCommand": "npm --prefix ../leaf-viewer run build:desktop",
+  "frontendDist": "../leaf-viewer/dist-desktop",
+  "out": "build",
+  "macos": {
+    "infoPlist": {
+      "CFBundleDevelopmentRegion": "zh_CN",
+      "CFBundleLocalizations": ["zh_CN", "en"]
+    }
+  }
+}

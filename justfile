@@ -10,3 +10,6 @@ test:
 
 generate:
     go generate ./internal/dbsql
+
+desktop:
+    mygo build -skip-dmg

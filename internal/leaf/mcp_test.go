@@ -1,4 +1,4 @@
-package main
+package leaf
 
 import (
 	"context"
@@ -23,7 +23,7 @@ func TestMCPStdioChild(t *testing.T) {
 	}
 	for i, arg := range os.Args {
 		if arg == "--" {
-			if err := run(os.Args[i+1:]); err != nil {
+			if err := Run(os.Args[i+1:]); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}

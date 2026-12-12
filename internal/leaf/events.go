@@ -1,8 +1,7 @@
-package main
+package leaf
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -63,7 +62,7 @@ func (h *libraryHost) events(w http.ResponseWriter, r *http.Request) {
 	a := h.current
 	h.mu.RUnlock()
 	if a == nil {
-		apiError(w, http.StatusConflict, errors.New("请先打开一个 Markdown 文件夹"))
+		apiError(w, http.StatusConflict, errNoLibrary)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")

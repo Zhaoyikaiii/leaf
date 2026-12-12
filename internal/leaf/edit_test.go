@@ -1,4 +1,4 @@
-package main
+package leaf
 
 import (
 	"crypto/sha256"

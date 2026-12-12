@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.9.1
+	github.com/egoist/mygo v0.11.1
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/gomlx/go-huggingface v0.4.17
 	github.com/knights-analytics/hugot v0.8.5
@@ -18,6 +19,7 @@ require (
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/eliben/go-sentencepiece v0.7.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/gofrs/flock v0.13.1 // indirect
@@ -41,6 +43,7 @@ require (
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
 	golang.org/x/image v0.47.0 // indirect
+	golang.org/x/net v0.59.0 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/time v0.15.0 // indirect

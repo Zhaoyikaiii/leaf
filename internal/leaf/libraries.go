@@ -1,4 +1,4 @@
-package main
+package leaf
 
 import (
 	"context"
@@ -14,6 +14,18 @@ import (
 	"leaf.local/app/internal/index"
 	"leaf.local/app/internal/semantic"
 )
+
+var errNoLibrary = errors.New("请先打开一个 Markdown 文件夹")
+
+func emptyStatus() map[string]any {
+	return map[string]any{
+		"root": "", "name": "", "indexing": false, "revision": 0, "graph_revision": 0, "vectors": semantic.Status{},
+	}
+}
+
+func emptyGraph() index.Graph {
+	return index.Graph{Nodes: []index.Node{}, Edges: []index.Edge{}}
+}
 
 // Each directory owns a separate database and a cancellable indexer. Readers
 // finish against their original database before it is released on a switch.
@@ -145,11 +157,11 @@ func (h *libraryHost) using(fn func(*application, http.ResponseWriter, *http.Req
 		}
 		switch r.URL.Path {
 		case "/api/status":
-			writeJSON(w, http.StatusOK, map[string]any{"root": "", "name": "", "indexing": false, "revision": 0, "graph_revision": 0, "vectors": semantic.Status{}})
+			writeJSON(w, http.StatusOK, emptyStatus())
 		case "/api/graph":
-			writeJSON(w, http.StatusOK, map[string]any{"nodes": []string{}, "edges": []string{}})
+			writeJSON(w, http.StatusOK, emptyGraph())
 		default:
-			apiError(w, http.StatusConflict, errors.New("请先打开一个 Markdown 文件夹"))
+			apiError(w, http.StatusConflict, errNoLibrary)
 		}
 	}
 }
