@@ -1,0 +1,615 @@
+# Leaf 使用参考
+
+[首页](../README.zh-CN.md) · [English](reference.md) · [快速开始](#快速开始) · [共享视图](#共享视图) · [检索方式](#检索方式) · [HTTP API](#http-api) · [MCP](#mcp)
+
+**搜索本地 Markdown 笔记，沿着链接继续读。** Leaf 为笔记建立可重建的 SQLite 索引。你可以在画布上读写笔记，在侧栏查看项目任务，也可以让 AI 通过 MCP 查询同一个共享视图。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/canvas-dark.jpg">
+  <img src="images/canvas-light.jpg" width="100%" alt="Leaf Viewer 无限画布并排展开三张笔记卡片，箭头从缓存设计指向缓存穿透，再指向布隆过滤器">
+</picture>
+
+*[Leaf Viewer](../viewer/README.md) 无限画布预览。图中使用 [Atlas 示例库](../examples/Atlas)，箭头记录这次阅读时走过的路径。*
+
+## 桌面版
+
+双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹。点左侧「快捷视图」可直接浏览匹配的笔记。按 `⌘ K` 打开「实体检索」或「关联检索」，按正文、属性、目录或笔记之间的关系查找。点正文链接、反向链接或「关联笔记 → 关联查询」的结果，就能在画布上展开下一篇笔记。桌面版内嵌 Leaf Viewer，直接调用 Go 读写和索引。
+
+单击段落可直接编辑，点「源码」可编辑全文，点「属性」可修改 Frontmatter。三种操作共用自动保存、草稿恢复和磁盘冲突处理。双击卡片标题栏可以居中展开，再次双击还原。阅读卡片支持 KaTeX 数学公式、代码高亮、Mermaid 图表、Callout 提示框、任务复选框、可点击的 `#标签`、笔记/章节嵌入以及本地图片与 PDF 附件。
+
+空白库无需配置，按 `⌘ N` 或双击画布空白处就能写 Markdown。选择[项目与任务工作区](../examples/Workspace/README.md)时，打开示例项目，在「关联笔记」里点「＋ 新建任务」，输入名称即可。Leaf 会填入所属项目和初始状态 `todo`。
+
+在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Leaf/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](../viewer/README.md#在画布中写作)。
+
+从源码构建时，安装 [go.mod](../go.mod) 指定的 Go 版本和 Node.js 24，再从仓库根目录运行以下命令。
+
+```sh
+go install github.com/egoist/mygo/cmd/mygo@v0.11.1
+npm --prefix viewer ci
+mygo build -skip-dmg
+```
+
+Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Leaf.app`。MyGo 会从 [Go 入口](../cmd/desktop/main.go) 生成前端绑定并嵌入 `viewer/dist-desktop`。桌面版在用户缓存目录的 `Leaf/desktop` 单独保存每个库的索引，在用户配置目录的 `Leaf/desktop.json` 记录最近打开的 10 个文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
+
+## 网页版
+
+在 macOS 或 Linux 上，从仓库根目录运行以下命令，在浏览器中体验 Atlas 示例库。
+
+```sh
+go build -o bin/leaf .
+npm --prefix viewer ci
+npm --prefix viewer start -- examples/Atlas
+```
+
+打开 [本地 Viewer](http://127.0.0.1:5173/)。启动命令会同时运行 HTTP API 和 Viewer。画布操作、端口设置和 Windows 启动方式见 [Viewer 指南](../viewer/README.md)。
+
+## 快速开始
+
+使用 [go.mod](../go.mod) 指定的 Go 版本，在仓库根目录运行以下命令。Atlas 包含 16 篇互相链接的笔记，无需安装向量模型就能试用全文检索。
+
+```sh
+CGO_ENABLED=0 go build -o bin/leaf .
+./bin/leaf -root examples/Atlas
+```
+
+Windows 上用 `go build -o bin/leaf.exe .` 构建，再运行 `.\bin\leaf.exe -root examples\Atlas`。要检索自己的笔记，把 `examples/Atlas` 换成本机 Markdown 文件夹路径。服务默认监听 `127.0.0.1:4317`。
+
+打开库后，通过 `GET /api/status` 确认 `indexing: false`，且 `error` 为空或未返回。所有 POST 请求均需携带 `X-Leaf-Request: 1`。
+
+```sh
+curl -s http://127.0.0.1:4317/api/status
+curl -s http://127.0.0.1:4317/api/query \
+  -H 'X-Leaf-Request: 1' \
+  -H 'Content-Type: application/json' \
+  -d '{"mode":"keyword","q":"缓存设计"}'
+```
+
+第一条结果是[缓存设计](../examples/Atlas/导航/缓存设计.md)。从正文点进[缓存穿透](../examples/Atlas/基础概念/缓存穿透.md)，再点[布隆过滤器](../examples/Atlas/设计实践/布隆过滤器.md)，就能走完截图中的路径。在画布预览版中，每篇笔记都在上一张卡片旁展开，按 `0` 可查看整条路径。
+
+单独启动[网页版](#网页版)和 HTTP API 时，给服务命令加上 `-viewer-origin http://127.0.0.1:5173`，允许来自 Viewer 的浏览器请求。
+
+Leaf 用库内相对路径标识笔记，标题取第一个一级标题，缺省时使用去掉扩展名的文件名。每个库的 SQLite 索引都可以重建，默认位于用户缓存目录。用 `-data` 可指定库外的索引目录。要在运行时选库，可省略 `-root`，随后通过 `POST /api/library` 的 `root` 字段传入本机绝对路径。
+
+[完整示例](#完整示例) · [schema.yaml 配置参考](#schemayaml-配置参考) · [Agent 工作流](#agent-工作流)
+
+## 共享视图
+
+打开[项目与任务工作区](../examples/Workspace/README.md)，点击左侧「快捷视图 → 进行中的任务」，再选「全部」。下方列表会显示[设计开箱即用的快捷视图](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md)。切换视图时，画布上已经打开的卡片保持原样。
+
+| 入口 | 显示范围 |
+| --- | --- |
+| 侧栏「快捷视图」 | 默认「近 3 天」，含今天和前两天。可切换到「近 7 天」或「全部」，按本地自然日计算。 |
+| `⌘ K` 搜索 | 选中共享视图后可继续调整查询条件。 |
+| MCP `query_vault` 和 HTTP `POST /api/query` | 使用库内保存的条件和本次请求的范围。即使侧栏选了「近 3 天」，[按项目查询](#按项目查询共享视图)仍会匹配更早的任务。 |
+
+如果库根目录是 Git 仓库，Leaf 根据本地提交记录判断已提交笔记的更新时间。仅移动或改名且内容相同的笔记保留原来的更新时间。对于未提交的改动和未跟踪的文件，Leaf 使用文件修改时间。无法读取 Git 历史时也使用文件修改时间。
+
+### 保存和共享
+
+按 `⌘ K` 设置查询条件并输入视图名。「保存到本机」将查询保存在当前客户端。要让其他设备和 AI 使用同一组条件，选择「全文」或清空搜索词，点「复制共享视图」，将 YAML 写入库根目录的 [`.leaf/views.yaml`](../examples/Workspace/.leaf/views.yaml)。文件已有 `views:` 时只追加列表项。旧版配置可将 `schema.yaml` 中的整个 `views:` 段移到这个文件。
+
+例如，使用下方[任务规则](#schemayaml-配置参考)的库可以添加一个待办视图。
+
+```yaml
+views:
+  - name: 待处理任务
+    entity: task
+    where:
+      status: todo
+    ancestors: true
+```
+
+保存后，MCP 客户端可向 `query_vault` 传入 `{"view":"待处理任务"}`。修改视图无需重建索引。侧栏会单独提示视图配置错误，也可在库根目录运行 `leaf lint --views --strict` 检查笔记和视图。
+
+## 完整示例
+
+先将[示例 Schema](../examples/agent-workflow/schema.yaml) 复制到库根目录。创建以下文件，并为 `Roadmap.md`、`Cache.md` 和 `Legacy.md` 各写一个与文件名主体相同的一级标题。
+
+```text
+vault/
+├── schema.yaml
+├── Navigation.md
+├── Roadmap.md
+├── Cache.md
+├── Legacy.md
+└── projects/
+    └── Index.md
+```
+
+**`Navigation.md`**
+
+```markdown
+---
+entity: moc
+---
+# Navigation
+
+- [[Roadmap]]
+  - Backend
+    - [[/projects/Index.md]]
+```
+
+**`projects/Index.md`**
+
+```markdown
+---
+tags: [work/backend]
+tree_scope: project:roadmap
+parent: "[[Roadmap]]"
+supersedes: "[[Legacy]]"
+---
+# Index
+
+depends_on:: [[Cache]]
+
+The index uses a cache for repeated reads.
+```
+
+```mermaid
+flowchart LR
+    Nav["Navigation.md"] -->|links_to| Road["Roadmap.md"]
+    Nav -->|links_to| Idx["projects/Index.md"]
+    Idx -->|"parent · moc:Navigation.md"| Road
+    Idx -->|"parent · project:roadmap"| Road
+    Idx -->|depends_on| Cache["Cache.md"]
+    Idx -->|supersedes| Old["Legacy.md"]
+```
+
+两条 `parent` 边都从子节点指向父节点。大纲关系由 `Navigation.md` 声明，属性关系由 `projects/Index.md` 声明。查询可以通过作用域选择其中一棵树。行内属性生成 `depends_on` 边。`Legacy.md` 保留在图中，默认从检索结果排除。
+
+## schema.yaml 配置参考
+
+普通 Markdown 写作、双链和搜索都可以用内置规则。需要按任务状态筛选时，在库根目录新建 `schema.yaml`，写入下面的规则即可。
+
+```yaml
+entities:
+  - entity: task
+    properties:
+      status: {type: enum, values: [todo, done], default: todo}
+```
+
+Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Leaf 会填入 `status: todo`。插件添加的其他字段可以保留，只有开启 `lint.enforce` 才会检查未知字段。
+
+要复用按状态筛选任务的查询，请将[共享视图](#共享视图)保存在库根目录的 `.leaf/views.yaml` 中。
+
+子目录中也可以放置局部 `schema.yaml`，为该目录新增或覆盖 `entities`、`properties`、`relations`、`hierarchies`、`keys` 和 `guidelines`（更深层目录优先，局部 `match.path` 相对该目录解析，省略时默认为 `<dir>/**`）。[默认配置](../internal/index/default.yaml) 提供物理路径忽略规则（含 `.leaf/**`）、通用元数据键和目录层级。
+
+| 字段 | 行为 |
+| --- | --- |
+| `entities` | 每条规则声明 `entity`，可选 `description` 和 `match`。根目录的规则省略 `match` 时，按 `kind` 等于实体名匹配。首条全部匹配的规则生效，未命中的笔记归为 `note`。 |
+| `relations` | `name` 直接用作 Frontmatter 或行内属性键。边从声明笔记指向被链接的笔记。 |
+| `guidelines` | 可选纯文本，用于记录如何更新状态边、查询时如何过滤实体等约定。用实体和关系的 `description` 说明各自的使用边界。 |
+| `properties` | 定义可校验、可查询的 Frontmatter 标量属性，属性名自动加入允许列表。 |
+| `keys` | 在 `entity`、`title`、`aliases`、`tags`、`tree_scope`、`created_at`、`archived_at` 的基础上增加属性键。匹配键、必填键和关系名自动加入。 |
+| `ignore.paths` | 添加库内路径 glob，索引、监听和实时 grep 会跳过这些路径。 |
+| `hierarchies` | 默认启用 `folder_tree`，来源为 `filesystem_path`。每条 `indented_list` 规则可用 `only_in_entities` 限定实体。空列表关闭大纲提取和目录范围查询。 |
+| `supersession_relation` | 可选，指定一条已声明关系。它指向的笔记视为已替代，用于查询过滤和过时链接诊断。 |
+| `lint.enforce` | 默认为 false。启用后，创建、编辑或归档笔记会在写前校验，磁盘变更也会在发布索引前校验。 |
+
+`match.path` 接受库内 glob，`filename_regex` 对文件名应用 Go 正则，`tag_prefix` 匹配标签前缀（同时覆盖 Frontmatter `tags` 和正文中的行内 `#标签`），`frontmatter: {key: ..., equals: ...}` 匹配顶层标量。Frontmatter 的键不区分大小写，值按原样匹配。`required_keys` 指定必须填写的 Frontmatter 字段，`required_headings` 指定正文必须包含的标题（创建脚手架时自动生成 `## <标题>`）。实体也可以声明专属的 `properties`（跨实体同名属性须保持类型兼容）。`protected_blocks` 将区块名映射到固定 Markdown 内容。
+
+关系的 `from` 和 `to` 各接受单个实体名或列表。省略的一端允许任意实体。`is_hierarchy: true` 让边参与层级查询，`acyclic: true` 让诊断把该关系的环路列入 `relation_cycles`。层级检查按 `tree_scope` 分组，同一作用域内的不同层级关系一起检查，包括大纲边。显式声明 `acyclic: true` 时，另按关系名跨作用域检查全库环路。共享 `exclusive_group` 的关系在同一笔记中最多只能有一条属性出边。
+
+修改 Schema 后，Leaf 在下一次扫描中重新分类并更新链接。第 5 版缓存会从 Markdown 重建到新的 SQLite 文件，旧缓存保留。需要语义检索时请重新生成向量。
+
+### 属性类型与查询
+
+用 `properties` 声明 YAML Frontmatter 中的标量字段。下面截取了[科研示例库](../examples/research/schema.yaml)中的三个字段。
+
+```yaml
+properties:
+  status: {type: enum, values: [draft, active, completed], default: draft}
+  priority: {type: integer, min: 1, max: 5}
+  confidence: {type: number, min: 0, max: 1}
+```
+
+- 支持 `string`、`enum`（`values` 为不重复的字符串列表）、`boolean`、`integer`、`number`、`date`（YYYY-MM-DD）和 `datetime`（带时区的 RFC 3339 时间）。时间戳统一按 UTC 比较。数值上下限均包含边界，只允许有限数，整数绝对值须小于 2⁵³。Frontmatter 里的数字和布尔值不要加引号。
+- 属性名不区分大小写，不能占用 `entity`、`tags`、`tree_scope` 或关系名。必填项由实体的 `required_keys` 指定。有类型的属性写在 Frontmatter 中，关系仍支持行内写法。
+- `leaf new` 和 `scaffold_note` 会把字符串参数转换成对应类型，并为省略的字段写入配置的默认值。打开、索引或直接创建和编辑 Markdown 都不会自动补值。未开启强制校验时，非法值仍会产生 lint 诊断，并从笔记详情的 `properties` 中省略。
+- 所有检索模式和上下文请求都支持 `where`。各条件同时生效，直接写值等同于 `eq`。所有类型支持 `eq` 和 `ne`，数值和日期时间还支持 `gt`、`gte`、`lt`、`lte`。缺少字段时所有比较均不命中，包括 `ne`。未声明的属性、非法值或不支持的操作符返回 HTTP 400 或 MCP 错误。筛选只限制直接命中，补充的关联上下文可以包含其他笔记。
+
+在仓库根目录执行 `leaf lint --root examples/research`，再用 `leaf -root examples/research` 打开示例库。将下面的请求发给 `POST /api/query` 或 `query_vault`，会命中 `experiments/Cache.md`。要按主题查看同一项实验，把锚点改为 `topics/Caching.md`，并把 `tree_scope` 改为 `subjects`。
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["projects/Leaf.md"],
+    "direction": "descendants",
+    "tree_scope": "projects"
+  },
+  "include_entities": ["experiment"],
+  "where": {
+    "status": "active",
+    "priority": {"gte": 3},
+    "confidence": {"gte": 0.8}
+  }
+}
+```
+
+### Schema 命令
+
+```sh
+leaf schema prompt --entity agent_session --relations parent,depends_on
+leaf new --entity agent_session --parent '[[/sessions/release/Orchestrator.md]]' sessions/release/Research.md
+leaf lint
+leaf lint --strict --views
+leaf doctor --strict
+leaf lint --since HEAD
+leaf version
+```
+
+在 Git 库中，`--since` 比较指定提交和当前磁盘的全库诊断，包含新增笔记和未修改页面的断链。
+按路径、问题代码、消息、警告级别和出现次数比较，忽略行号变化。自动提交环境应使用修改前记录的提交号。
+`--strict` 让警告也返回失败。`--views` 额外校验当前共享视图，视图错误直接返回失败。
+诊断只统计笔记链接，附件和目录应另行核对。`leaf version` 显示当前构建及可用的 Git 版本信息。
+
+命令默认以当前目录为库根，也可以用 `--root DIR` 指定目录。提示包含匹配条件、描述、协作约定和最多两组通过 lint 的示例笔记。创建脚手架时用可重复的 `--set KEY=VALUE` 填写字段。该实体只有一种适用的出向层级关系时，可以使用 `--parent`。有多种时直接设置对应的关系属性。
+
+`leaf lint` 校验属性、必填字段、必填标题（`required_headings`）、受保护区块、断链（含库内 Markdown 链接）、标题 `#锚点`、关系端点、互斥组、环路以及指向已替代笔记的过时链接，并给出文件与行号。`leaf doctor` 列出孤立笔记。可通过 MCP 的 `lint_vault` 预检草稿。开启校验时，API 会即时返回拒绝写入的结构化问题。在外部编辑器产生的变更仍会经过索引校验，修好前会保留上一份已接受的索引。
+
+### 从 Markdown 到图边
+
+```mermaid
+flowchart TD
+    Files["库内 Markdown 文件"] --> Ignore{"路径是否被忽略？"}
+    Rules["内置规则与 schema.yaml"] --> Ignore
+    Ignore -->|是| Skip["跳过文件或目录"]
+    Ignore -->|否| Parse["读取 Frontmatter 并解析 Markdown AST"]
+    Rules --> Parse
+    Parse --> Node["分类并提取检索文本"]
+    Parse --> Links["提取正文、属性和大纲链接"]
+    Links --> Resolve{"两端能否解析为库内笔记？"}
+    Resolve -->|能| Link["记录解析后的两个端点"]
+    Resolve -->|不能| Issue["保留原始引用和解析状态"]
+    Node --> Store["提交 SQLite 索引"]
+    Link --> Store
+    Issue --> Store
+    Store --> Graph["根据已解析链接发布图谱"]
+```
+
+| 声明方式 | 抽取规则和方向 |
+| --- | --- |
+| 正文链接 | 库内的普通 Markdown 链接、引用式链接、Wiki 链接或 Wiki 嵌入会生成 `源 → 目标` 的 `links_to` 边。代码示例中的链接会跳过。 |
+| Frontmatter 属性 | 值由一个完整的 Wiki 链接组成时，例如 `parent: "[[Roadmap]]"`，会生成从当前笔记指向目标笔记的属性边。列表可包含多个链接值。 |
+| 行内属性 | 段落或列表项文本的行首出现 `key::` 时，同一行的 Wiki 链接生成带类型的边，例如 `depends_on:: [[Cache]]` 或 `[depends_on:: [[Cache]]]`。正文行中间的 Wiki 链接仍生成 `links_to` 边，例如 `等待 depends_on:: [[Cache]]`。 |
+| 缩进大纲 | 对命中大纲规则的笔记，每个列表项的第一个库内正文链接代表该项。带链接的子项向最近带链接的上级项生成 `parent` 边。纯文本分组会沿用最近带链接的上级。边的 `hierarchy` 记录规则名，`tree_scope` 为 `moc:<声明文件路径>`。顶层列表项里的链接仍生成普通正文边。 |
+
+Frontmatter 和行内关系默认继承笔记顶层的 `tree_scope`。在 `relations` 的某项中设置 `tree_scope` 可以覆盖该关系的作用域。大纲边仍按声明文件独立分组。默认 `lint.enforce: false` 时，未声明关系的属性键按自身的小写名称生成非层级关系。启用 `lint.enforce: true` 后，`leaf lint` 会报告未知属性键，这类错误会阻止新索引版本发布。
+
+Wiki 链接中的裸名称依次匹配文件名（去掉扩展名）、标题和 Frontmatter 的 `aliases`。带目录的 `[[sub/Note]]` 优先匹配库内路径，再匹配唯一的路径后缀。要指向特定文件，可以使用库根路径，例如 `[[/projects/Index.md]]`。缺失或歧义的引用保留在笔记详情和巡检报告中。图谱接口返回不同笔记之间解析成功的边。同一条边的多处声明在图中合并，笔记详情仍按 `origin` 保留声明记录。大纲边的 `origin` 可以与两个端点都不同。
+
+## Agent 工作流
+
+[示例 Schema](../examples/agent-workflow/schema.yaml) 定义编排笔记和会话实体，并为工作流启用大纲。
+
+在示例库的 `sessions/release/` 下创建这些文件，并为 `Findings.md` 写入标题 `# Findings`。
+
+**`sessions/release/Orchestrator.md`**
+
+```markdown
+---
+entity: agent_orchestrator
+---
+# Release orchestration
+
+- [[/sessions/release/Orchestrator.md]]
+  - [[/sessions/release/Research.md]]
+  - [[/sessions/release/Review.md]]
+```
+
+**`sessions/release/Research.md`**
+
+```markdown
+---
+entity: agent_session
+tree_scope: session:release
+parent: "[[/sessions/release/Orchestrator.md]]"
+reads_from: "[[/projects/Index.md]]"
+produces: "[[/sessions/release/Findings.md]]"
+hands_off_to: "[[/sessions/release/Review.md]]"
+---
+# Research
+```
+
+**`sessions/release/Review.md`**
+
+```markdown
+---
+entity: agent_session
+tree_scope: session:release
+parent: "[[/sessions/release/Orchestrator.md]]"
+depends_on: "[[/sessions/release/Research.md]]"
+reads_from: "[[/sessions/release/Findings.md]]"
+reviews: "[[/projects/Index.md]]"
+distills_to: "[[/Cache.md]]"
+---
+# Review
+```
+
+两篇子笔记在 `session:release` 中声明父关系。大纲在 `moc:sessions/release/Orchestrator.md` 中声明同样的父关系，并标记 `hierarchy: agent_swarm`。顶层自引用将子列表挂到 `Orchestrator.md` 下。笔记详情保留这条 `links_to` 声明。图谱接口过滤自环，`hierarchy_cycles` 和 `relation_cycles` 也会跳过这条普通链接。查询可选择其中一个作用域。例如，以下请求列出编排笔记下的两个 Agent 会话。
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["sessions/release/Orchestrator.md"],
+    "direction": "descendants",
+    "tree_scope": "session:release",
+    "include_relations": ["parent"]
+  }
+}
+```
+
+### 关系环路检查
+
+`diagnose_vault` 和 `GET /api/diagnose` 按配置中每条 `acyclic: true` 的关系分别判环，沿声明方向检查整个库。每个有环的强连通分量返回一条首尾相同的 `paths`，并附上 `relation`。关闭写入校验时，在 Review 中添加一条指回 Research 的 `hands_off_to`，索引后会得到以下结果。启用校验时，lint 会在发布前拒绝环路。
+
+```json
+{
+  "relation_cycles": {
+    "total": 1,
+    "items": [
+      {
+        "relation": "hands_off_to",
+        "paths": ["sessions/release/Research.md", "sessions/release/Review.md", "sessions/release/Research.md"]
+      }
+    ]
+  }
+}
+```
+
+## 检索方式
+
+`POST /api/query` 和 MCP `query_vault` 使用同一组查询字段。HTTP 请求体上限为 64 KiB。`mode` 决定怎样找，`scope` 和笔记过滤字段决定在哪里找。
+
+### 按项目查询共享视图
+
+让 MCP 客户端连接 [Workspace 示例库](../examples/Workspace)，例如问它「示例项目有哪些进行中的任务？请核对任务原文。」客户端可以按以下步骤查询。
+
+1. 调用 `describe_schema`，传入 `{}`。在 `Saved Views` 中找到「进行中的任务」，确认它筛选的是 `task` 和 `status: in_progress`。
+2. 调用 `query_vault`，传入下方参数。已知项目目录时，`scope.folder` 会包含所有子目录，末尾的 `/` 可省略。
+
+   ```json
+   {
+     "view": "进行中的任务",
+     "scope": {"folder": "projects/leaf-onboarding/"}
+   }
+   ```
+
+3. 从 `items` 读取匹配项，将每项的 `path` 传给 `read_note`。示例库返回一条[进行中的任务](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md)。查询不会修改任务状态。
+
+如果只知道项目名称，用 `{"mode":"keyword","q":"知识库上手体验","include_entities":["project"]}` 查找项目入口，再将返回的路径填入 `scope.anchors`。这样可以沿层级关系找到归属于项目的任务，即使任务存放在其他目录。
+
+```json
+{
+  "view": "进行中的任务",
+  "scope": {"anchors": ["projects/leaf-onboarding/README.md"]}
+}
+```
+
+Leaf 每次查询都会从 `.leaf/views.yaml` 读取同名视图。带 `q` 的视图使用 `keyword`，其他视图使用 `graph_only`。请求中只需传入准确的 `view` 名称，可选 `scope`、`limit` 和 `enrich`。请省略 `mode`、`q` 和其他筛选条件。视图名不存在或请求与视图的范围冲突时会返回错误。
+
+### 检索模式
+
+普通查询也接受 `mode: "text"`，结果中的模式为 `keyword`。
+
+| 模式 | 适用场景 | 数据来源与匹配方式 |
+| --- | --- | --- |
+| `keyword` | 查找已知术语、标识符或短语 | 搜索已索引的路径、标题和正文。至少三个 Unicode 字符的查询用 SQLite FTS5 trigram 按字面短语匹配，更短的查询使用子串匹配。标题命中优先。 |
+| `semantic` | 按含义查找措辞不同的内容 | 用本机模型向量化查询，按每篇笔记最佳分块的余弦相似度排名。模型或向量不可用时，HTTP 返回 `409`。 |
+| `hybrid`（默认） | 同时查找确切用词和相关概念 | 用倒数排名融合全文与语义结果。模型或向量不可用时使用全文结果。 |
+| `grep` | 查磁盘上的最新内容，按大小写或正则匹配 | 逐行扫描磁盘上的 UTF-8 Markdown，每篇返回首个匹配行，区分大小写。设置 `regex: true` 可使用 Go 正则。含无效 UTF-8 或单行超过 1 MiB 的文件会跳过。省略范围、实体、属性和标签过滤时，尚未入索引的新文件也可命中。 |
+| `graph_only` | 按关系、目录或过滤条件列出笔记 | 直接返回符合条件的已索引笔记，按距离及路径排列。可以省略 `q`。 |
+
+语义检索支持部分向量覆盖，参与检索的是已为当前模型生成向量的分块。模型通过 `-model`、`LEAF_MODEL_DIR` 或本机默认目录指定。已验证 BAAI/bge-small-zh-v1.5 的 ONNX 导出。用 `POST /api/vectors` 补齐缺失向量，或以 `-auto-vectors` 启动，在索引后自动补齐。覆盖情况见 `GET /api/status` 的 `vectors.indexed/total`。
+
+### 查询执行流程
+
+```mermaid
+flowchart TD
+    Query["查询请求"] --> View["如指定 view，读取共享视图条件"]
+    View --> Scope["计算图范围与目录范围"]
+    Scope --> Candidates["按类型、属性、标签和替代关系筛选"]
+    Candidates --> Mode{"选择检索模式"}
+    Mode -->|keyword| Text["FTS5 或子串匹配"]
+    Mode -->|semantic| Vec["计算分块相似度"]
+    Mode -->|hybrid| Fusion["融合全文与向量名次"]
+    Mode -->|grep| Disk["扫描磁盘文件"]
+    Mode -->|graph_only| Graph["列出候选笔记"]
+    Text --> Rank["计分、排序、取前若干条"]
+    Vec --> Rank
+    Fusion --> Rank
+    Disk --> Rank
+    Graph --> Rank
+    Rank --> Enrich["按需补充祖先、关联笔记和证据"]
+    Enrich --> Result["返回 mode 和 items"]
+```
+
+### 范围和过滤条件
+
+省略 `scope` 时从全库开始。图查询用 `scope.anchors` 指定库内相对路径，例如 `Roadmap.md`。有多个锚点时，默认 `combine: "union"` 取并集，`combine: "intersect"` 取交集，两者均使用结果到各锚点的最短距离。
+
+| `scope.direction` | 遍历方式 |
+| --- | --- |
+| `self`（普通查询默认） | 只选择锚点，深度为 0。 |
+| `ancestors` | 从子节点沿层级边的出边向上找父节点。 |
+| `descendants` | 从父节点沿层级边的入边向下找子节点。共享视图指定锚点且未指定方向和关系时默认使用此方向。 |
+| `siblings` | 通过共同的直接父节点找同级笔记，深度为 2。 |
+| `outgoing` | 从锚点沿出边向外遍历，默认一跳。 |
+| `incoming` | 沿指向锚点的入边反向遍历，默认一跳。 |
+| `neighbors` | 沿入边和出边遍历，默认一跳。 |
+
+后六种方向默认省略锚点。设 `include_self: true` 可把锚点加入结果。`max_depth` 限制距离。省略或设为 `0` 时，祖先和后代遍历可覆盖全部可达节点，`outgoing`、`incoming` 和 `neighbors` 仍默认一跳。`max_depth` 为 1 时不会返回同级笔记。
+
+- **选择树和边。** `tree_scope` 选一棵逻辑树，例如 `moc:Navigation.md`。`include_relations` 和 `exclude_relations` 使用规范关系名，`include_hierarchies` 和 `exclude_hierarchies` 使用层级规则名，例如 `moc_outline`。`is_hierarchy` 为 `true` 时选择层级边，为 `false` 时选择普通边。每个包含列表匹配其中任一名字，不同过滤字段同时生效，排除优先。祖先、后代和同级遍历使用层级边。
+- **选择目录。** 启用 `filesystem_path` 规则后，可直接使用 `"scope":{"folder":"projects"}`。也可用 `folder` 裁剪图查询结果。要按命名目录层级查询，将层级规则名设为 `tree_scope`，在 `anchors` 中传入目录路径，并使用 `descendants`。锚点目录下的直接文件深度为 1。用 `.` 表示库根。
+- **筛选笔记。** `include_entities` 匹配任一列出的实体，`exclude_entities` 排除列出的实体，`tags` 要求全部匹配。配置的替代关系所指向的笔记默认从结果中排除，设置 `include_superseded: true` 可纳入。范围、实体和标签从已索引路径中选候选，对 `grep` 也适用。
+
+图接口用重复的 URL 查询参数表示列表类型的边过滤字段，例如 `GET /api/graph?center=Roadmap.md&include_relations=parent`。指定中心笔记时，遍历和输出都使用过滤条件。全库图保留全部节点，按条件筛边。MCP `inspect_graph` 在参数顶层接收边过滤字段。
+
+### 查询示例
+
+在 `Roadmap.md` 的大纲后代中检索 `cache`，只保留标记为 `work/backend` 的笔记。对示例库，这会返回深度为 1 的 `projects/Index.md`。`related` 中可以看到 `Cache.md` 及作为证据的 `depends_on` 声明。
+
+```json
+{
+  "q": "cache",
+  "mode": "keyword",
+  "scope": {
+    "anchors": ["Roadmap.md"],
+    "direction": "descendants",
+    "tree_scope": "moc:Navigation.md"
+  },
+  "tags": ["work/backend"],
+  "enrich": {"ancestors": true, "related": 1, "relations": ["depends_on"]}
+}
+```
+
+沿 `project:roadmap` 作用域内的 Frontmatter 关系查找 `Roadmap.md` 的直接子节点。
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["Roadmap.md"],
+    "direction": "descendants",
+    "tree_scope": "project:roadmap",
+    "include_relations": ["parent"],
+    "max_depth": 1
+  }
+}
+```
+
+使用目录层级列出 `projects` 下的直接文件。
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["projects"],
+    "direction": "descendants",
+    "tree_scope": "folder_tree",
+    "max_depth": 1
+  }
+}
+```
+
+沿 `depends_on` 出边查找 `projects/Index.md` 两跳以内的前置依赖：
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["projects/Index.md"],
+    "direction": "outgoing",
+    "include_relations": ["depends_on"],
+    "max_depth": 2
+  }
+}
+```
+
+将 `direction` 改为 `"incoming"` 则可反向查找依赖该目标的笔记。
+
+用 `{"mode":"grep","q":"depends_on:: [[Cache]]"}` 查找磁盘上声明 `Cache` 依赖的行。
+
+### 排序与关联上下文
+
+返回结构为 `{mode, items}`；在限定图/目录范围时会附带 `entity_counts`，在限定范围或筛选实体时会附带 `property_counts`（统计 `where` 条件应用前的范围内候选分布）。每项包含路径、标题、得分和深度，适用时附摘要或行号。`limit` 默认 25，可取 1–100。同分按路径排序。文本检索的 `q` 接受 1–1,000 个 Unicode 字符。
+
+- `keyword` 取全文检索名次的倒数，名次从 1 开始。`hybrid` 对每个命中的排名列表累加 `1 / (60 + rank)`。`semantic` 的基础分是最佳分块的余弦相似度。`grep` 和 `graph_only` 的基础分为 1。
+- 限定查询范围时，深度系数为 `1 + 1/(1+depth)`。正分乘以该系数，负分除以该系数，零分保持。得分用于同一请求内排序。
+- `enrich.ancestors: true` 按查询的树作用域与边过滤条件补齐最多六层逻辑祖先。`enrich.related` 从各命中笔记继续遍历一到两跳，每项最多补充 50 篇关联笔记。它沿用边过滤字段，也可用 `enrich.relations` 进一步限制关系类型。关联遍历可以超出查询指定的树作用域和候选范围，默认跳过被替代的笔记。`via` 是上一跳笔记，`evidence` 包含声明文件、关系、作用域和原文片段。证据方向为 `out` 时从 `via` 指向关联笔记，为 `in` 时指向 `via`。
+
+要把查询结果整理成 Markdown 上下文，可调用 `POST /api/context` 或 MCP `pack_context`。传入 `query` 和可选的 `max_chars`。字符预算默认 6,000，可取 1–50,000 个 Unicode 字符。打包包括命中、祖先和关联证据，并去除重复引文。关联证据默认查一跳，可显式指定两跳。响应包含 `context`、`characters` 和 `truncated`。
+
+## HTTP API
+
+路径等 URL 查询参数需要编码。同步请求遇到 SQLite 锁冲突时会返回 `503`，并附 `Retry-After: 1`。
+
+| 方法和路径 | 用途 |
+| --- | --- |
+| `POST /api/library` | 传入绝对路径 `root` 打开笔记库并启动索引，返回 `202`。 |
+| `GET /api/status` | 查看当前库、索引状态、修订号、错误和向量覆盖。`watchError` 记录文件监听错误。 |
+| `GET /api/events` | 通过 SSE 订阅索引更新。 |
+| `POST /api/reindex` | 将索引与磁盘重新核对，返回 `202`。 |
+| `GET /api/graph` | 返回图节点和满足过滤条件的有向边。指定 `center` 可查询局部图，`hops` 支持 0–6，`limit` 为 1–5,000 个节点，含中心节点。 |
+| `GET /api/neighbors?path=...` | 分页查询一跳邻居。`direction` 可取 `in`、`out` 或 `both`，`total` 为去重后的邻居笔记数。 |
+| `GET /api/ancestors?path=...` | 查询最多六层逻辑祖先，按距离由远及近排列。传入 `scope` 可选一棵树，省略时跨树遍历。 |
+| `GET /api/parent-cycle` | 查找指定树中的环路。`cycle` 首尾路径相同，无环时为空。省略 `path` 时检查整棵树，省略 `scope` 时检查未指定作用域的边。 |
+| `GET /api/note?path=...` | 读取已索引的正文、`content_hash`、标题位置和链接声明。 |
+| `POST /api/note` | 用 `expected_hash` 校验后编辑已有笔记。 |
+| `POST /api/note/create` | 在未占用的库内路径创建笔记，返回 `201`。 |
+| `POST /api/note/archive` | 用 `expected_hash` 校验后将笔记移动到未占用的库内路径。 |
+| `POST /api/canvas/view-paths` | 返回侧栏视图匹配的全部相对路径，供客户端排序和分页。请求包含当前库的 `root` 和 `note` 对象。 |
+| `POST /api/canvas/*` | 其他画布接口按当前库 `root` 校验，支持编辑与创建笔记（`edit`、`create`、`new`）、查看库和笔记规则（`workspace`、`schema`、`explain`）、检查草稿（`lint`）及读取和上传附件（`asset`、`upload`）。 |
+| `POST /api/query` | 按名称运行[共享视图](#按项目查询共享视图)，或按全文、向量、图范围、实时磁盘内容检索。 |
+| `POST /api/context` | 将检索结果和证据打包成 Markdown。 |
+| `GET /api/diagnose?limit=100` | 返回指定索引快照的链接问题、层级环路、无环关系中的环路、孤立笔记和过时链接，并附 `graph_revision`。 |
+| `POST /api/vectors` | 异步生成缺失向量，中断后可续建。 |
+
+调用 `POST /api/canvas/view-paths` 时，使用 `GET /api/status` 返回的 `root`。例如 `{"root":"/path/to/Workspace","note":{"name":"进行中的任务","recent_days":3}}`。`recent_days` 可取 `3`、`7` 或 `0`，省略或传 `0` 表示不限时间。依赖当前笔记的视图可在 `note.active_note` 传入笔记的库内相对路径。
+
+### 索引事件
+
+`GET /api/events` 在首次连接和重连时发送 `status` 快照。SQLite 事务提交且内存图更新后发送 `index`，重试失败时发送 `index_error`。切换库会关闭旧连接。
+
+事件包括库 `root`、本次打开以来的扫描 `revision`、持久化的 `graph_revision`、索引状态 `indexing` 和最多 1,024 个已提交的 `paths`。节点、边或目录范围发生变化时，`topology_changed` 为 true。路径超出上限或其他进程更新共享缓存时，`paths_incomplete: true` 提示刷新完整视图。
+
+### 笔记写入
+
+编辑或归档前，从笔记详情读取 `content_hash`，作为请求的 `expected_hash`。编辑需传 `path`，并提供完整的 UTF-8 Markdown `content`，或提供 `old_text` 和 `new_text`。旧文本须恰好出现一次。新文本为空时删除匹配片段。成功返回 `path`、`content_hash` 和 `updated`。哈希冲突返回 `409` 和当前哈希。全文替换冲突还会返回 `current_content` 和从 `start_line` 开始的 `difference`。
+
+Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享缓存的 Leaf 进程会串行执行替换和归档，外部编辑器仍可能与最后一次校验发生竞态。
+
+创建需传 `path` 和 `content`。归档需传源 `path`、`destination` 和 `expected_hash`，返回目标 `path`、原 `source_path` 和 `content_hash`。两者均校验目标路径和忽略规则，创建缺失的父目录，目标已存在时返回 `409`。若文件系统拒绝硬链接，创建可能改用独占创建，其他程序可能读到尚未写完的文件。归档要求硬链接支持，创建目标后再移除源路径，中断时可能保留两条路径。写入后可通过 SSE 确认索引更新。
+
+## MCP
+
+将以下配置加入支持 stdio MCP 的客户端，并替换可执行文件和笔记库路径。`leaf mcp` 同样接受 `-data`、`-model` 和 `-auto-vectors`。
+
+```json
+{
+  "mcpServers": {
+    "leaf": {
+      "command": "/path/to/leaf",
+      "args": ["mcp", "-root", "/path/to/notes"]
+    }
+  }
+}
+```
+
+| 工具 | 用途 |
+| --- | --- |
+| `describe_schema` | 首次查询或写入前传入 `{}`，获取当前规则、Frontmatter 示例、目录和共享视图。可用 `entity` 或 `relations` 单独查看规则。 |
+| `query_vault` | 使用与 `POST /api/query` 相同的字段查询。可按名称运行视图，示例见[按项目查询共享视图](#按项目查询共享视图)。 |
+| `read_note` | 按路径读取已索引的笔记和 `content_hash`。 |
+| `inspect_graph` | 按 `center` 和可选的 `hops`、`limit` 与边过滤字段读取局部图。 |
+| `lint_vault` | 使用 `leaf lint` 的规则检查磁盘文件或预检内存草稿。 |
+| `scaffold_note` | 按 Schema 校验并创建笔记，生成实体字段和受保护区块。 |
+| `create_related_note` | 校验源笔记的哈希，创建新笔记并按指定方向写入关联。 |
+| `create_note` | 使用与 `POST /api/note/create` 相同的字段创建笔记。 |
+| `edit_note` | 使用与 `POST /api/note` 相同的字段编辑笔记。 |
+| `move_note` | 用 `expected_hash` 校验后重命名或移动笔记，并自动更新全库的双链、关系属性与相对 Markdown 链接。 |
+| `archive_note` | 使用与 `POST /api/note/archive` 相同的字段归档笔记，不改写指向它的链接。 |
+| `pack_context` | 使用与 `POST /api/context` 相同的字段打包上下文。 |
+| `diagnose_vault` | 报告缺失、歧义、无效或越界链接，以及标题锚点异常、层级环路、无环关系中的环路、孤立笔记和指向已替代笔记的链接。每组含有 `total`，最多返回 `limit` 项。`limit` 默认为 100，可取 1–1,000。 |
+
+`scaffold_note` 接受 `path`，以及可选的 `entity`、`title`、`parent` 和字符串值的 `properties`。它复用 `leaf new` 的脚手架，创建成功后返回 `path`、`content_hash` 和 `updated`。若新笔记校验失败，会在写入前返回结构化的 `issues`。
+
+先用 `read_note` 获取源笔记的 `content_hash`，将它作为 `expected_hash` 传给 `create_related_note`。例如，传入 `{"source":"Plan.md","expected_hash":"<content_hash>","path":"Summary.md","relation":"links_to","reverse":true,"body":"摘要正文"}`，会在新笔记末尾写入指向源笔记的双链。设为 `reverse: false` 则在源笔记末尾追加指向新笔记的链接。也可以指定已声明的关系名，以及可选的 `entity` 和字符串值的 `properties`。源笔记已更改时，先重新读取并检查内容再重试。
+
+调用 `lint_vault` 时，传 `{}` 可检查整个库，只传 `path` 则返回归属于该文件的诊断。再传入完整的 `content`，即可在调用 `create_note` 或 `edit_note` 前预检新建或替换草稿。草稿可能影响其他笔记的链接，因此预检返回全库诊断。每条诊断包含 `path`、`line`、`code`、`message` 和 `warning`。lint 直接读取磁盘文件，索引失败后仍可调用。MCP 初始化会附上简短的 Schema 摘要。首次读写或查询前可用 `describe_schema` 获取完整契约。启用 `lint.enforce: true` 时，`create_note`、`edit_note` 和 `archive_note` 在写盘前校验，失败时返回结构化的 `issues`。相同的 HTTP 写入会返回 422。
+
+严格模式会在内存中模拟归档，校验移动后的全库，并拦截会使原本已解析的笔记链接失效或指向其他文件的移动，包括 Markdown 链接和嵌入。归档不会自动改写引用。可先将路径引用改为移动后仍能唯一解析的文件名链接，再尝试归档。
+
+如果外部修改未通过 lint，MCP `read_note` 可读取上次已索引的笔记，并用 `index_warning` 标明当前问题。用 `lint_vault` 检查磁盘版本，`edit_note` 仍会校验磁盘哈希和修复后的全库。全文编辑冲突时，先核对 `current_content` 和 `content_hash`，再合并修改。首次建索引就失败且没有可用快照时，需要先修复磁盘文件。
+
+## 索引运行与开发
+
+- Linux 和 macOS 通过 fsnotify 监听库，Windows 通过 `ReadDirectoryChangesW` 递归监听。各平台都会合并事件，普通编辑按路径和内容哈希核对，目录结构变化和事件溢出触发全量核对。Linux 和 macOS 可使用 `SIGTERM` 正常关闭。
+- 笔记、链接、分块和向量共用带格式版本的 SQLite 缓存。Leaf 使用 WAL、一个写连接和最多四个读连接，每个连接的页缓存目标约为 4 MiB。启动时从 SQLite 加载有序路径、图边、标签和类型化属性到内存。扫描成功提交后才会发布更新。缓存格式更新后会从 Markdown 重建索引。如需保留向量，运行中可使用 SQLite 的在线备份接口，也可在服务正常关闭并写回 WAL 后复制缓存。
+- 数据库基线见 [001_base.sql](../internal/dbsql/sql/migrations/001_base.sql)，全文索引定义见 [search.sql](../internal/dbsql/sql/search.sql)，查询和对应的 Go 字段映射在 [internal/dbsql](../internal/dbsql) 中一同维护，无需生成代码。交叉构建时使用 `CGO_ENABLED=0` 并设置目标 `GOOS` 和 `GOARCH`。
+- 每个已打开的库在内存中最多保留 64 组关键词检索结果（每组最多约 64 KiB）和 64 个查询向量。关键词缓存按已提交的索引版本、查询文本、候选路径和召回上限区分。语义检索每次都对当前分块重新排名，实时 grep 直接读取磁盘文件。
+- 用 `go test ./...` 运行后端测试。已安装本机模型时，设置 `LEAF_TEST_BGE_DIR` 后运行 `go test -count=1 ./internal/semantic` 可验证真实推理。
+- 用 `go test ./internal/index -run '^$' -bench '^BenchmarkQuery$' -benchmem -benchtime=600ms -count=3` 运行[检索基准](../internal/index/benchmark_test.go)。基准生成一万篇笔记，计时范围为建索引后的 `Store.Query`。两项 `Repeated` 包含缓存命中，`Unique` 轮换标识符，`Scoped` 同时切换短语和目录。耗时不含网络传输和模型推理。
