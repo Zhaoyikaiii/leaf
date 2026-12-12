@@ -1,25 +1,26 @@
 # Leaf
 
-[English](README.md)
+[English](README.md) · [快速开始](#快速开始) · [检索方式](#检索方式) · [HTTP API](#http-api) · [MCP](#mcp)
 
-Leaf 为本地 Markdown 目录建立索引，并通过 HTTP JSON API 和 stdio MCP 提供访问。可重建的 SQLite 索引支持全文检索、语义检索和图查询。笔记以库内相对路径标识。标题取正文第一个一级标题，缺省时使用去掉扩展名的文件名。
+**搜索本地 Markdown 笔记，沿着链接继续读。** Leaf 为笔记建立 SQLite 索引，通过 HTTP JSON API 和 stdio MCP 提供全文检索、语义检索和图查询。
 
-- [schema.yaml 配置参考](#schemayaml-配置参考)
-- [完整示例](#完整示例)
-- [Agent 工作流](#agent-工作流)
-- [检索方式](#检索方式)
-- [HTTP API](#http-api) 和 [MCP](#mcp)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/canvas-dark.jpg">
+  <img src="docs/images/canvas-light.jpg" width="100%" alt="Leaf Viewer 无限画布并排展开三张笔记卡片，箭头从缓存设计指向缓存穿透，再指向布隆过滤器">
+</picture>
+
+*[Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer) 无限画布预览。图中使用 [Atlas 示例库](examples/Atlas)，箭头记录这次阅读时走过的路径。*
 
 ## 快速开始
 
-使用 [go.mod](go.mod) 指定的 Go 版本。在仓库根目录构建并启动 Leaf。
+使用 [go.mod](go.mod) 指定的 Go 版本，在仓库根目录运行以下命令。Atlas 包含 16 篇互相链接的笔记，无需安装向量模型就能试用全文检索。
 
 ```sh
 CGO_ENABLED=0 go build -o bin/leaf .
-./bin/leaf -root /path/to/notes
+./bin/leaf -root examples/Atlas
 ```
 
-Windows 上用 `go build -o bin/leaf.exe .` 构建，再运行 `.\bin\leaf.exe -root 'D:\notes'`。服务默认监听 `127.0.0.1:4317`。可以省略 `-root`，随后通过 `POST /api/library` 传入本机绝对路径 `root` 打开库。每个库有独立索引，默认位于用户缓存目录。用 `-data` 可指定库外的索引目录，用 `-viewer-origin http://127.0.0.1:5173` 可允许指定本机来源的浏览器客户端访问。
+Windows 上用 `go build -o bin/leaf.exe .` 构建，再运行 `.\bin\leaf.exe -root examples\Atlas`。要检索自己的笔记，把 `examples/Atlas` 换成本机 Markdown 文件夹路径。服务默认监听 `127.0.0.1:4317`。
 
 打开库后，通过 `GET /api/status` 确认 `indexing: false`，且 `error` 为空或未返回。所有 POST 请求均需携带 `X-Leaf-Request: 1`。
 
@@ -28,8 +29,16 @@ curl -s http://127.0.0.1:4317/api/status
 curl -s http://127.0.0.1:4317/api/query \
   -H 'X-Leaf-Request: 1' \
   -H 'Content-Type: application/json' \
-  -d '{"mode":"keyword","q":"cache"}'
+  -d '{"mode":"keyword","q":"缓存设计"}'
 ```
+
+第一条结果是[缓存设计](examples/Atlas/导航/缓存设计.md)。从正文点进[缓存穿透](examples/Atlas/基础概念/缓存穿透.md)，再点[布隆过滤器](examples/Atlas/设计实践/布隆过滤器.md)，就能走完截图中的路径。在画布预览版中，每篇笔记都在上一张卡片旁展开，按 `0` 可查看整条路径。
+
+要连接独立的 [Web 前端](https://github.com/Zhaoyikaiii/leaf-viewer#readme)，启动服务时加上 `-viewer-origin http://127.0.0.1:5173`，允许该来源的浏览器请求。
+
+Leaf 用库内相对路径标识笔记，标题取第一个一级标题，缺省时使用去掉扩展名的文件名。每个库的 SQLite 索引都可以重建，默认位于用户缓存目录。用 `-data` 可指定库外的索引目录。要在运行时选库，可省略 `-root`，随后通过 `POST /api/library` 的 `root` 字段传入本机绝对路径。
+
+[完整示例](#完整示例) · [schema.yaml 配置参考](#schemayaml-配置参考) · [Agent 工作流](#agent-工作流)
 
 ## 完整示例
 

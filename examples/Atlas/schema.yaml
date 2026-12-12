@@ -1,0 +1,11 @@
+lint: {enforce: true}
+
+entities:
+  - entity: moc
+    match: {path: "导航/**"}
+  - entity: knowledge
+    match: {path: "基础概念/**"}
+  - entity: project_note
+    match: {path: "设计实践/**"}
+  - entity: evidence
+    match: {path: "实验记录/**"}

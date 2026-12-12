@@ -1,25 +1,26 @@
 # Leaf
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [Quick start](#getting-started) · [Search](#search-and-retrieval) · [HTTP API](#http-api) · [MCP](#mcp)
 
-Leaf indexes a local Markdown directory and exposes it through an HTTP JSON API and a stdio MCP server. It stores a rebuildable SQLite index for full-text search, semantic retrieval, and graph queries. Notes are identified by their vault-relative paths. The first level-one heading supplies the title, with the filename stem as the fallback.
+**Search local Markdown notes and follow the links between them.** Leaf builds a SQLite index from your files. Use full-text search, semantic retrieval, or graph queries through the HTTP JSON API or the stdio MCP server.
 
-- [schema.yaml reference](#schemayaml-reference)
-- [Worked example](#worked-example)
-- [Agent workflow](#agent-workflow)
-- [Search and retrieval](#search-and-retrieval)
-- [HTTP API](#http-api) and [MCP](#mcp)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/canvas-dark.jpg">
+  <img src="docs/images/canvas-light.jpg" width="100%" alt="Three linked notes open side by side in Leaf Viewer, from cache design to cache penetration to Bloom filters">
+</picture>
+
+*Canvas preview in [Leaf Viewer](https://github.com/Zhaoyikaiii/leaf-viewer) with the [Atlas sample vault](examples/Atlas). Each arrow shows a link followed during this reading session.*
 
 ## Getting started
 
-Use the Go version specified in [go.mod](go.mod). Build and start Leaf from the repository root.
+Use the Go version in [go.mod](go.mod). From the repository root, start with the 16 linked notes in Atlas. Full-text search works without an embedding model.
 
 ```sh
 CGO_ENABLED=0 go build -o bin/leaf .
-./bin/leaf -root /path/to/notes
+./bin/leaf -root examples/Atlas
 ```
 
-On Windows, build with `go build -o bin/leaf.exe .` and run `.\bin\leaf.exe -root 'D:\notes'`. The server listens on `127.0.0.1:4317` by default. Omit `-root` to select a vault later with `POST /api/library`, passing an absolute local path in `root`. Use `-data` to place the per-vault index in a directory outside the vault. The default is in the user's cache directory. Use `-viewer-origin http://127.0.0.1:5173` to allow a viewer at that exact local origin.
+On Windows, build with `go build -o bin/leaf.exe .` and run `.\bin\leaf.exe -root examples\Atlas`. Replace `examples/Atlas` with your own Markdown folder when ready. The server listens on `127.0.0.1:4317` by default.
 
 After opening a vault, check `GET /api/status` for `indexing: false` and an empty or absent `error`. All POST requests require `X-Leaf-Request: 1`.
 
@@ -28,8 +29,16 @@ curl -s http://127.0.0.1:4317/api/status
 curl -s http://127.0.0.1:4317/api/query \
   -H 'X-Leaf-Request: 1' \
   -H 'Content-Type: application/json' \
-  -d '{"mode":"keyword","q":"cache"}'
+  -d '{"mode":"keyword","q":"缓存设计"}'
 ```
+
+The first result is [缓存设计](examples/Atlas/导航/缓存设计.md) (cache design). Follow [缓存穿透](examples/Atlas/基础概念/缓存穿透.md) and then [布隆过滤器](examples/Atlas/设计实践/布隆过滤器.md) to trace the path in the screenshot. In the canvas preview, each link opens a card next to its source. Press `0` to see the whole path.
+
+To connect the separate [web viewer](https://github.com/Zhaoyikaiii/leaf-viewer#readme), add `-viewer-origin http://127.0.0.1:5173` to the server command. This allows browser requests from that exact origin.
+
+Leaf identifies notes by vault-relative path and takes the title from the first level-one heading or the filename stem. The index can be rebuilt. It lives in the user's cache directory by default. Use `-data` to choose another location outside the vault. To select a vault at runtime, omit `-root` and pass an absolute local path in the `root` field of `POST /api/library`.
+
+[Worked example](#worked-example) · [schema.yaml reference](#schemayaml-reference) · [Agent workflow](#agent-workflow)
 
 ## Worked example
 
