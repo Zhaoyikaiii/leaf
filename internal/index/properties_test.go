@@ -12,8 +12,8 @@ import (
 func TestPropertyLinksAndScopedAncestors(t *testing.T) {
 	store, root := fixture(t)
 	ctx := context.Background()
-	write(t, root, schemaFilename, "node_types:\n  - type: leaf\n    match: {frontmatter: {key: node_type, equals: leaf}}\n")
-	write(t, root, "leaf.md", "---\nkind: task\ntype: work\nnode_type: leaf\nparent: ['[[P1#Heading|First]]', '[[Other]]']\nrelated: '[[missing]]'\ntree_scope: work\ncomment: free text\n---\n# Leaf\n\n[[Other]]")
+	write(t, root, schemaFilename, "entities:\n  - entity: leaf\n    match: {frontmatter: {key: entity, equals: leaf}}\n"+parentSchema)
+	write(t, root, "leaf.md", "---\nkind: task\ntype: work\nentity: leaf\nparent: ['[[P1#Heading|First]]', '[[Other]]']\nrelated: '[[missing]]'\ntree_scope: work\ncomment: free text\n---\n# Leaf\n\n[[Other]]")
 	for i := 1; i <= 7; i++ {
 		write(t, root, fmt.Sprintf("P%d.md", i), fmt.Sprintf("---\ntree_scope: work\nparent: '[[P%d]]'\n---\n# P%d\n## Heading", i+1, i))
 	}
@@ -21,7 +21,7 @@ func TestPropertyLinksAndScopedAncestors(t *testing.T) {
 	write(t, root, "Shared.md", "# Shared")
 	syncNow(t, store, root)
 	n, err := store.Note(ctx, "leaf.md")
-	if err != nil || n.NodeType != "leaf" || n.Title != "Leaf" || len(n.Links) != 4 {
+	if err != nil || n.Entity != "leaf" || n.Title != "Leaf" || len(n.Links) != 4 {
 		t.Fatal(n, err)
 	}
 	parent := n.Links[0]

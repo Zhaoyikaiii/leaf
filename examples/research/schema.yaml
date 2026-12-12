@@ -1,0 +1,31 @@
+# Run leaf lint --root examples/research from the repository root.
+lint: {enforce: true}
+properties:
+  status: {type: enum, values: [draft, active, completed], default: draft}
+  priority: {type: integer, min: 1, max: 5}
+  confidence: {type: number, min: 0, max: 1}
+  reviewed: {type: boolean}
+  collected: {type: date}
+  created_at: {type: datetime}
+  method: {type: string}
+
+entities:
+  - entity: experiment
+    match: {path: "experiments/**"}
+    required_keys: [status, priority, part_of, topic]
+  - entity: project
+    match: {path: "projects/**"}
+  - entity: topic
+    match: {path: "topics/**"}
+
+relations:
+  - name: part_of
+    from: experiment
+    to: project
+    is_hierarchy: true
+    tree_scope: projects
+  - name: topic
+    from: experiment
+    to: topic
+    is_hierarchy: true
+    tree_scope: subjects

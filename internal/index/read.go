@@ -24,7 +24,12 @@ func (s *Store) Note(ctx context.Context, path string) (Note, error) {
 	if err != nil {
 		return Note{}, err
 	}
-	n := Note{Path: row.Path, Title: row.Title, NodeType: row.NodeType, Content: row.Content, ContentHash: row.ContentHash, Links: []Link{}}
+	n := Note{Path: row.Path, Title: row.Title, Entity: row.Entity, Content: row.Content, ContentHash: row.ContentHash, Links: []Link{}}
+	if row.Properties != "{}" {
+		if err := json.Unmarshal([]byte(row.Properties), &n.Properties); err != nil {
+			return Note{}, err
+		}
+	}
 	if err := json.Unmarshal([]byte(row.Tags), &n.Tags); err != nil {
 		return Note{}, err
 	}

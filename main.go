@@ -23,17 +23,33 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var failure cliFailure
+		if errors.As(err, &failure) {
+			os.Exit(int(failure))
+		}
 		log.Fatal(err)
 	}
 }
 
 func run(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "schema", "new", "lint", "doctor":
+			return runWorkflow(args, os.Stdout)
+		}
+	}
 	stdio := len(args) > 0 && args[0] == "mcp"
 	command := "leaf"
 	if stdio {
 		args, command = args[1:], "leaf mcp"
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	if !stdio {
+		flags.Usage = func() {
+			fmt.Fprintln(flags.Output(), "Usage: leaf [server flags] | leaf <mcp|schema|new|lint|doctor> [flags]")
+			flags.PrintDefaults()
+		}
+	}
 	rootHelp := "Markdown directory to index; alternatively POST /api/library"
 	if stdio {
 		rootHelp = "Markdown directory to expose via MCP (required)"
@@ -70,11 +86,11 @@ func run(args []string) error {
 	}
 	data := *dataArg
 	if data == "" {
-		cache, err := os.UserCacheDir()
+		var err error
+		data, err = defaultIndexDirectory()
 		if err != nil {
 			return err
 		}
-		data = filepath.Join(cache, "Leaf", "indexes")
 	}
 	exitSignals := []os.Signal{os.Interrupt}
 	if runtime.GOOS != "windows" {
@@ -127,6 +143,14 @@ func run(args []string) error {
 		return nil
 	}
 	return err
+}
+
+func defaultIndexDirectory() (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cache, "Leaf", "indexes"), nil
 }
 
 func indexLocation(root, directory string) (string, error) {

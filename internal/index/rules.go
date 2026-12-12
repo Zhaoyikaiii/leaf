@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -27,16 +28,27 @@ type Schema struct {
 	Ignore struct {
 		Paths []string `yaml:"paths"`
 	} `yaml:"ignore"`
-	NodeTypes   []NodeTypeRule  `yaml:"node_types"`
-	Relations   []RelationRule  `yaml:"relations"`
-	Hierarchies []HierarchyRule `yaml:"hierarchies"`
-	aliases     map[string]RelationRule
+	Properties           map[string]PropertyRule `yaml:"properties"`
+	Entities             []EntityRule            `yaml:"entities"`
+	Relations            []RelationRule          `yaml:"relations"`
+	Hierarchies          []HierarchyRule         `yaml:"hierarchies"`
+	Keys                 []string                `yaml:"keys"`
+	Guidelines           string                  `yaml:"guidelines"`
+	SupersessionRelation string                  `yaml:"supersession_relation"`
+	Lint                 struct {
+		Enforce bool `yaml:"enforce"`
+	} `yaml:"lint"`
+	relations   map[string]RelationRule
+	allowedKeys map[string]bool
 	outlines    []HierarchyRule
 	folders     []string
 }
-type NodeTypeRule struct {
-	Type  string `yaml:"type"`
-	Match struct {
+type EntityRule struct {
+	Entity          string            `yaml:"entity"`
+	Description     string            `yaml:"description"`
+	RequiredKeys    []string          `yaml:"required_keys"`
+	ProtectedBlocks map[string]string `yaml:"protected_blocks"`
+	Match           struct {
 		Path          string `yaml:"path"`
 		FilenameRegex string `yaml:"filename_regex"`
 		TagPrefix     string `yaml:"tag_prefix"`
@@ -47,45 +59,93 @@ type NodeTypeRule struct {
 	} `yaml:"match"`
 	re *regexp.Regexp
 }
-type RelationRule struct {
-	Keys        []string
-	Relation    string
-	IsHierarchy bool `yaml:"is_hierarchy"`
+
+// StringOrSlice accepts either a single entity name or a list of names.
+type StringOrSlice []string
+
+func (s *StringOrSlice) UnmarshalYAML(value *yaml.Node) error {
+	nodes := []*yaml.Node{value}
+	if value.Kind == yaml.SequenceNode {
+		nodes = value.Content
+	}
+	result := make(StringOrSlice, 0, len(nodes))
+	for _, node := range nodes {
+		if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!str" {
+			return fmt.Errorf("line %d: expected an entity name or a list of entity names", node.Line)
+		}
+		if name := normalizeKey(node.Value); name != "" {
+			result = append(result, name)
+		}
+	}
+	*s = result
+	return nil
 }
+
+type RelationRule struct {
+	Name           string        `yaml:"name"`
+	Description    string        `yaml:"description"`
+	From           StringOrSlice `yaml:"from"`
+	To             StringOrSlice `yaml:"to"`
+	IsHierarchy    bool          `yaml:"is_hierarchy"`
+	TreeScope      string        `yaml:"tree_scope"`
+	Acyclic        bool          `yaml:"acyclic"`
+	ExclusiveGroup string        `yaml:"exclusive_group"`
+}
+
+func (r RelationRule) allows(from, to string) bool {
+	return allowsEntity(r.From, from) && allowsEntity(r.To, to)
+}
+
+func allowsEntity(entities StringOrSlice, entity string) bool {
+	return len(entities) == 0 || slices.Contains(entities, entity)
+}
+
 type HierarchyRule struct {
-	Name            string
-	Source          enum.HierarchySource
-	OnlyInNodeTypes []string `yaml:"only_in_node_types"`
-	Enabled         *bool
+	Name           string
+	Source         enum.HierarchySource
+	OnlyInEntities []string `yaml:"only_in_entities"`
+	Enabled        *bool
 }
 
 func loadSchema(root *os.Root) (*Schema, string, error) {
-	var raw []byte
-	info, err := root.Lstat(schemaFilename)
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, "", fmt.Errorf("%s must be a regular file", schemaFilename)
-		}
-		raw, err = root.ReadFile(schemaFilename)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	raw, err := readSchema(root)
+	if err != nil {
 		return nil, "", err
 	}
 	s, err := compileSchema(raw)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", schemaFilename, err)
 	}
+	return s, schemaDigest(raw), nil
+}
+
+func readSchema(root *os.Root) ([]byte, error) {
+	var raw []byte
+	info, err := root.Lstat(schemaFilename)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s must be a regular file", schemaFilename)
+		}
+		raw, err = root.ReadFile(schemaFilename)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return raw, err
+}
+
+func schemaDigest(raw []byte) string {
 	// Both layers affect persisted metadata, including when the vault has no
 	// schema.yaml. A change to the effective rules must reclassify old notes.
-	return s, digest(bytes.Join([][]byte{defaults, raw}, []byte{0})), nil
+	return digest(bytes.Join([][]byte{defaults, raw}, []byte{0}))
 }
 func compileSchema(raw []byte) (*Schema, error) {
-	s := &Schema{aliases: map[string]RelationRule{}}
+	s := &Schema{relations: map[string]RelationRule{}, allowedKeys: map[string]bool{}}
 	if err := yaml.Unmarshal(defaults, s); err != nil {
 		return nil, err
 	}
-	defaultRelations := s.Relations
 	defaultIgnore := s.Ignore.Paths
+	defaultKeys := s.Keys
 	if len(raw) > 0 {
 		dec := yaml.NewDecoder(bytes.NewReader(raw))
 		dec.KnownFields(true)
@@ -102,6 +162,12 @@ func compileSchema(raw []byte) (*Schema, error) {
 			}
 		}
 	}
+	for _, key := range slices.Concat(defaultKeys, s.Keys) {
+		if key = normalizeKey(key); key == "" {
+			return nil, fmt.Errorf("empty property key")
+		}
+		s.allowedKeys[key] = true
+	}
 	validGlob := func(glob string) bool {
 		return fs.ValidPath(glob) && !strings.Contains(glob, "\\") && doublestar.ValidatePattern(glob)
 	}
@@ -110,20 +176,24 @@ func compileSchema(raw []byte) (*Schema, error) {
 			return nil, fmt.Errorf("invalid ignore glob %q", glob)
 		}
 	}
-	for i := range s.NodeTypes {
-		r := &s.NodeTypes[i]
+	entities := map[string]bool{"note": true}
+	for i := range s.Entities {
+		r := &s.Entities[i]
+		r.Entity = normalizeKey(r.Entity)
 		m := r.Match
-		if strings.TrimSpace(r.Type) == "" || (m.Path == "" && m.FilenameRegex == "" && m.TagPrefix == "" && m.Frontmatter == nil) {
-			return nil, fmt.Errorf("node_types[%d] requires type and a match condition", i)
+		if r.Entity == "" || (m.Path == "" && m.FilenameRegex == "" && m.TagPrefix == "" && m.Frontmatter == nil) {
+			return nil, fmt.Errorf("entities[%d] requires an entity and a match condition", i)
 		}
+		entities[r.Entity] = true
 		if m.Path != "" && !validGlob(m.Path) {
 			return nil, fmt.Errorf("invalid path glob %q", m.Path)
 		}
 		if fm := m.Frontmatter; fm != nil {
-			fm.Key = strings.ToLower(strings.TrimSpace(fm.Key))
+			fm.Key = normalizeKey(fm.Key)
 			if fm.Key == "" {
 				return nil, fmt.Errorf("empty frontmatter match key")
 			}
+			s.allowedKeys[fm.Key] = true
 		}
 		if m.FilenameRegex != "" {
 			var err error
@@ -132,27 +202,45 @@ func compileSchema(raw []byte) (*Schema, error) {
 				return nil, err
 			}
 		}
-	}
-	for _, r := range defaultRelations {
-		for _, k := range r.Keys {
-			s.aliases[k] = r
-		}
-	}
-	declared := make(map[string]bool)
-	for _, r := range s.Relations {
-		r.Relation = strings.ToLower(strings.TrimSpace(r.Relation))
-		if r.Relation == "" || len(r.Keys) == 0 {
-			return nil, fmt.Errorf("relation requires keys and a name")
-		}
-		for _, k := range r.Keys {
-			k = strings.ToLower(strings.TrimSpace(k))
-			if declared[k] || k == "" {
-				return nil, fmt.Errorf("empty or duplicate relation key %q", k)
+		for i, key := range r.RequiredKeys {
+			key = normalizeKey(key)
+			if key == "" {
+				return nil, fmt.Errorf("entity %q has an empty required key", r.Entity)
 			}
-			declared[k] = true
-			s.aliases[k] = r
+			r.RequiredKeys[i] = key
+			s.allowedKeys[key] = true
+		}
+		for _, block := range slices.Sorted(maps.Keys(r.ProtectedBlocks)) {
+			content := r.ProtectedBlocks[block]
+			if !fieldName.MatchString(block) || strings.Contains(content, "<!-- leaf:") || strings.Contains(content, "<!-- /leaf:") {
+				return nil, fmt.Errorf("invalid protected block %q in entity %q", block, r.Entity)
+			}
 		}
 	}
+	for i := range s.Relations {
+		r := &s.Relations[i]
+		r.Name = normalizeKey(r.Name)
+		r.ExclusiveGroup = normalizeKey(r.ExclusiveGroup)
+		r.TreeScope = strings.TrimSpace(r.TreeScope)
+		if _, exists := s.relations[r.Name]; r.Name == "" || exists {
+			return nil, fmt.Errorf("empty or duplicate relation name %q", r.Name)
+		}
+		for _, entity := range slices.Concat(r.From, r.To) {
+			if !entities[entity] {
+				return nil, fmt.Errorf("relation %q references undeclared entity %q", r.Name, entity)
+			}
+		}
+		s.relations[r.Name] = *r
+		s.allowedKeys[r.Name] = true
+	}
+	if err := s.compileProperties(); err != nil {
+		return nil, err
+	}
+	s.SupersessionRelation = normalizeKey(s.SupersessionRelation)
+	if _, ok := s.relations[s.SupersessionRelation]; s.SupersessionRelation != "" && !ok {
+		return nil, fmt.Errorf("supersession_relation %q must name a declared relation", s.SupersessionRelation)
+	}
+
 	hierarchyNames := make(map[string]bool, len(s.Hierarchies))
 	for i := range s.Hierarchies {
 		h := &s.Hierarchies[i]
@@ -161,6 +249,9 @@ func compileSchema(raw []byte) (*Schema, error) {
 			return nil, fmt.Errorf("empty or duplicate hierarchy name %q", h.Name)
 		}
 		hierarchyNames[h.Name] = true
+		for i, entity := range h.OnlyInEntities {
+			h.OnlyInEntities[i] = normalizeKey(entity)
+		}
 		enabled := h.Enabled == nil || *h.Enabled
 		switch h.Source {
 		case enum.FilesystemPath:
@@ -175,14 +266,19 @@ func compileSchema(raw []byte) (*Schema, error) {
 			return nil, fmt.Errorf("unknown hierarchy source %q", h.Source)
 		}
 	}
+	for _, r := range s.Relations {
+		if r.TreeScope != "" && slices.Contains(s.folders, r.TreeScope) {
+			return nil, fmt.Errorf("relation %q tree_scope conflicts with folder hierarchy %q", r.Name, r.TreeScope)
+		}
+	}
 	slices.Sort(s.folders)
 	return s, nil
 }
 
-func (s *Schema) outlineNames(nodeType string) []string {
+func (s *Schema) outlineNames(entity string) []string {
 	var names []string
 	for _, h := range s.outlines {
-		if len(h.OnlyInNodeTypes) == 0 || slices.Contains(h.OnlyInNodeTypes, nodeType) {
+		if len(h.OnlyInEntities) == 0 || slices.Contains(h.OnlyInEntities, entity) {
 			names = append(names, h.Name)
 		}
 	}
@@ -199,7 +295,15 @@ func (s *Schema) IsIgnored(p string) bool {
 	return false
 }
 func (s *Schema) Classify(p, base string, props map[string]string, tags []string) string {
-	for _, r := range s.NodeTypes {
+	if r := s.matchEntity(p, base, props, tags); r != nil {
+		return r.Entity
+	}
+	return "note"
+}
+
+func (s *Schema) matchEntity(p, base string, props map[string]string, tags []string) *EntityRule {
+	for i := range s.Entities {
+		r := &s.Entities[i]
 		m := r.Match
 		if m.Path != "" && !doublestar.MatchUnvalidated(m.Path, p) || r.re != nil && !r.re.MatchString(base) {
 			continue
@@ -213,14 +317,31 @@ func (s *Schema) Classify(p, base string, props map[string]string, tags []string
 		if m.TagPrefix != "" && !slices.ContainsFunc(tags, func(t string) bool { return strings.HasPrefix(t, strings.TrimPrefix(m.TagPrefix, "#")) }) {
 			continue
 		}
-		return r.Type
+		return r
 	}
-	return "note"
+	return nil
 }
 func (s *Schema) ResolveRelation(key string) (string, bool) {
-	key = strings.ToLower(strings.TrimSpace(key))
-	if r, ok := s.aliases[key]; ok {
-		return r.Relation, r.IsHierarchy
+	key = normalizeKey(key)
+	if r, ok := s.relations[key]; ok {
+		return r.Name, r.IsHierarchy
 	}
 	return key, false
 }
+
+func (s *Schema) propertyScope(relation, fallback string) string {
+	if scope := s.relations[relation].TreeScope; scope != "" {
+		return scope
+	}
+	return fallback
+}
+
+func (s *Schema) entityNames() []string {
+	names := map[string]bool{"note": true}
+	for _, r := range s.Entities {
+		names[r.Entity] = true
+	}
+	return slices.Sorted(maps.Keys(names))
+}
+
+func normalizeKey(key string) string { return strings.ToLower(strings.TrimSpace(key)) }

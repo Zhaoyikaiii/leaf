@@ -13,9 +13,12 @@ func TestIgnorePathsAndCaseInsensitiveMetadata(t *testing.T) {
 	s, root := fixture(t)
 	ctx := t.Context()
 	const schema = `ignore: {paths: ["templates/**"]}
-node_types:
-  - type: moc
+entities:
+  - entity: " MOC "
     match: {frontmatter: {key: " tYpE ", equals: Map}, tag_prefix: "Work"}
+relations:
+  - name: " Up "
+    is_hierarchy: true
 `
 	write(t, root, schemaFilename, schema)
 	write(t, root, "map.md", "---\nType: Map\nTaGs: [Work/One]\nTREE_SCOPE: Design\nUP: '[[Target]]'\n---\n# Map")
@@ -37,18 +40,18 @@ node_types:
 	if _, err := s.db.Exec("UPDATE vaults SET schema_hash = ?", digest([]byte(schema))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("UPDATE notes SET node_type='note', tags='[]' WHERE path='map.md'"); err != nil {
+	if _, err := s.db.Exec("UPDATE notes SET entity='note', tags='[]' WHERE path='map.md'"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SyncPaths(ctx, root, []string{"Target.md"}); err != nil {
 		t.Fatal(err)
 	}
 	n, err := s.Note(ctx, "map.md")
-	if err != nil || n.NodeType != "moc" || !slices.Equal(n.Tags, []string{"Work/One"}) || len(n.Links) != 1 {
+	if err != nil || n.Entity != "moc" || !slices.Equal(n.Tags, []string{"Work/One"}) || len(n.Links) != 1 {
 		t.Fatal(n, err)
 	}
 	link := n.Links[0]
-	if link.Relation != "parent" || link.TreeScope != "Design" || link.Target != "Target.md" || !strings.Contains(link.Snippet, "UP:") {
+	if !link.IsHierarchy || link.Relation != "up" || link.TreeScope != "Design" || link.Target != "Target.md" || !strings.Contains(link.Snippet, "UP:") {
 		t.Fatal(link)
 	}
 }
@@ -63,15 +66,15 @@ func TestNodeRulesReclassifyUnchangedFiles(t *testing.T) {
 	assertNode := func(p, title, typ string) {
 		t.Helper()
 		n, err := s.Note(ctx, p)
-		if err != nil || n.Title != title || n.NodeType != typ {
-			t.Fatalf("%s: title %q, type %q, err %v", p, n.Title, n.NodeType, err)
+		if err != nil || n.Title != title || n.Entity != typ {
+			t.Fatalf("%s: title %q, type %q, err %v", p, n.Title, n.Entity, err)
 		}
 		g, err := s.Graph(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, node := range g.Nodes {
-			if node.Path == p && node.Title == title && node.NodeType == typ {
+			if node.Path == p && node.Title == title && node.Entity == typ {
 				return
 			}
 		}
@@ -79,7 +82,7 @@ func TestNodeRulesReclassifyUnchangedFiles(t *testing.T) {
 	}
 	syncNow(t, s, root)
 	assertNode(nested, "One", "note")
-	config := "node_types:\n  - type: entry\n    match: {path: 'daily/nested/*.md'}\n  - type: daily\n    match: {path: 'daily/**/*.md'}\n"
+	config := "entities:\n  - entity: entry\n    match: {path: 'daily/nested/*.md'}\n  - entity: daily\n    match: {path: 'daily/**/*.md'}\n"
 	write(t, root, schemaFilename, config)
 	syncSchema := func() {
 		t.Helper()
@@ -92,14 +95,14 @@ func TestNodeRulesReclassifyUnchangedFiles(t *testing.T) {
 	assertNode("daily/two.md", "Two", "daily")
 	assertNode("daily/override.md", "Override", "daily")
 
-	write(t, root, schemaFilename, "node_types:\n  - type: typo\n    match: {path: 'broken['}\n")
+	write(t, root, schemaFilename, "entities:\n  - entity: typo\n    match: {path: 'broken['}\n")
 	write(t, root, nested, "# Edited")
 	err := s.SyncPaths(ctx, root, []string{nested, schemaFilename})
 	if err == nil || !strings.Contains(err.Error(), schemaFilename) {
 		t.Fatalf("expected invalid schema error, got %v", err)
 	}
 	assertNode(nested, "One", "entry")
-	write(t, root, schemaFilename, strings.Replace(config, "type: entry", "type: journal", 1))
+	write(t, root, schemaFilename, strings.Replace(config, "entity: entry", "entity: journal", 1))
 	syncSchema()
 	assertNode(nested, "Edited", "journal")
 	if err := os.Remove(filepath.Join(root, schemaFilename)); err != nil {
@@ -108,4 +111,20 @@ func TestNodeRulesReclassifyUnchangedFiles(t *testing.T) {
 	syncSchema()
 	assertNode(nested, "Edited", "note")
 	assertNode("daily/two.md", "Two", "note")
+}
+
+func TestSchemaRejectsInvalidRelationDeclarations(t *testing.T) {
+	for _, tc := range []struct{ config, message string }{
+		{"relations: [{name: ' '}]", "empty or duplicate relation name"},
+		{"relations: [{name: Uses}, {name: ' uses '}]", "duplicate relation name"},
+		{"relations: [{name: uses, from: [note, project]}]", `undeclared entity "project"`},
+		{"relations: [{name: uses, to: [false]}]", "expected an entity name"},
+		{"relations: [{name: uses, to: {entity: note}}]", "expected an entity name"},
+		{"relations: [{keys: [uses], relation: uses}]", "field keys not found"},
+		{"entities: [{entity: task}]", "requires an entity and a match condition"},
+	} {
+		if _, err := compileSchema([]byte(tc.config)); err == nil || !strings.Contains(err.Error(), tc.message) {
+			t.Errorf("schema %q: got %v, expected %q", tc.config, err, tc.message)
+		}
+	}
 }

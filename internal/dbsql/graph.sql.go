@@ -10,12 +10,14 @@ import (
 )
 
 const GraphEdges = `-- name: GraphEdges :many
-SELECT DISTINCT CAST(src.rowid AS INTEGER) AS source_id,
-       CAST(dst.rowid AS INTEGER) AS target_id, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
+SELECT CAST(src.rowid AS INTEGER) AS source_id,
+       CAST(dst.rowid AS INTEGER) AS target_id, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy,
+       CAST(MAX(l.kind = 'property') AS INTEGER) AS is_property
 FROM links AS l
 JOIN notes AS src ON src.path = l.source
 JOIN notes AS dst ON dst.path = l.target
-WHERE l.source <> l.target OR l.is_hierarchy = 1
+WHERE l.source <> l.target OR l.is_hierarchy = 1 OR l.kind = 'property'
+GROUP BY l.source, l.target, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
 ORDER BY l.source, l.target, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
 `
 
@@ -26,6 +28,7 @@ type GraphEdgesRow struct {
 	Hierarchy   string
 	TreeScope   string
 	IsHierarchy int64
+	IsProperty  int64
 }
 
 func (q *Queries) GraphEdges(ctx context.Context) ([]GraphEdgesRow, error) {
@@ -44,6 +47,7 @@ func (q *Queries) GraphEdges(ctx context.Context) ([]GraphEdgesRow, error) {
 			&i.Hierarchy,
 			&i.TreeScope,
 			&i.IsHierarchy,
+			&i.IsProperty,
 		); err != nil {
 			return nil, err
 		}
@@ -59,9 +63,11 @@ func (q *Queries) GraphEdges(ctx context.Context) ([]GraphEdgesRow, error) {
 }
 
 const GraphEdgesFrom = `-- name: GraphEdgesFrom :many
-SELECT DISTINCT CAST(dst.rowid AS INTEGER) AS target_id, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
+SELECT CAST(dst.rowid AS INTEGER) AS target_id, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy,
+       CAST(MAX(l.kind = 'property') AS INTEGER) AS is_property
 FROM links AS l JOIN notes AS dst ON dst.path = l.target
-WHERE l.source = ? AND (l.source <> l.target OR l.is_hierarchy = 1)
+WHERE l.source = ? AND (l.source <> l.target OR l.is_hierarchy = 1 OR l.kind = 'property')
+GROUP BY l.target, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
 ORDER BY l.target, l.relation, l.hierarchy, l.tree_scope, l.is_hierarchy
 `
 
@@ -71,6 +77,7 @@ type GraphEdgesFromRow struct {
 	Hierarchy   string
 	TreeScope   string
 	IsHierarchy int64
+	IsProperty  int64
 }
 
 func (q *Queries) GraphEdgesFrom(ctx context.Context, source string) ([]GraphEdgesFromRow, error) {
@@ -88,6 +95,7 @@ func (q *Queries) GraphEdgesFrom(ctx context.Context, source string) ([]GraphEdg
 			&i.Hierarchy,
 			&i.TreeScope,
 			&i.IsHierarchy,
+			&i.IsProperty,
 		); err != nil {
 			return nil, err
 		}
@@ -103,15 +111,15 @@ func (q *Queries) GraphEdgesFrom(ctx context.Context, source string) ([]GraphEdg
 }
 
 const GraphNode = `-- name: GraphNode :one
-SELECT CAST(n.rowid AS INTEGER) AS node_id, n.path, n.title, n.node_type
+SELECT CAST(n.rowid AS INTEGER) AS node_id, n.path, n.title, n.entity
 FROM notes AS n WHERE n.path = ?
 `
 
 type GraphNodeRow struct {
-	NodeID   int64
-	Path     string
-	Title    string
-	NodeType string
+	NodeID int64
+	Path   string
+	Title  string
+	Entity string
 }
 
 func (q *Queries) GraphNode(ctx context.Context, path string) (GraphNodeRow, error) {
@@ -121,21 +129,21 @@ func (q *Queries) GraphNode(ctx context.Context, path string) (GraphNodeRow, err
 		&i.NodeID,
 		&i.Path,
 		&i.Title,
-		&i.NodeType,
+		&i.Entity,
 	)
 	return i, err
 }
 
 const GraphNodes = `-- name: GraphNodes :many
-SELECT CAST(n.rowid AS INTEGER) AS node_id, n.path, n.title, n.node_type
+SELECT CAST(n.rowid AS INTEGER) AS node_id, n.path, n.title, n.entity
 FROM notes AS n
 `
 
 type GraphNodesRow struct {
-	NodeID   int64
-	Path     string
-	Title    string
-	NodeType string
+	NodeID int64
+	Path   string
+	Title  string
+	Entity string
 }
 
 func (q *Queries) GraphNodes(ctx context.Context) ([]GraphNodesRow, error) {
@@ -151,7 +159,7 @@ func (q *Queries) GraphNodes(ctx context.Context) ([]GraphNodesRow, error) {
 			&i.NodeID,
 			&i.Path,
 			&i.Title,
-			&i.NodeType,
+			&i.Entity,
 		); err != nil {
 			return nil, err
 		}

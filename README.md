@@ -1,150 +1,347 @@
 # Leaf
 
-Leaf 是本地 Markdown 索引服务。给它一个目录，它从 Markdown 语法树中提取标题和链接，在 SQLite 保存可重建的索引，对本机客户端提供 HTTP JSON API 和 stdio MCP。笔记以仓库相对路径标识，标题取正文第一个一级标题，缺省使用文件名。用户可以沿用自己的目录、文件名和 frontmatter。
+[简体中文](README.zh-CN.md)
 
-## 启动
+Leaf indexes a local Markdown directory and exposes it through an HTTP JSON API and a stdio MCP server. It stores a rebuildable SQLite index for full-text search, semantic retrieval, and graph queries. Notes are identified by their vault-relative paths. The first level-one heading supplies the title, with the filename stem as the fallback.
 
-在仓库根目录运行（Go 版本见 `go.mod`）。
+- [schema.yaml reference](#schemayaml-reference)
+- [Worked example](#worked-example)
+- [Agent workflow](#agent-workflow)
+- [Search and retrieval](#search-and-retrieval)
+- [HTTP API](#http-api) and [MCP](#mcp)
 
-```powershell
-$env:CGO_ENABLED = '0'
-go build -o bin/leaf.exe .
-.\bin\leaf.exe -root 'D:\notes'
+## Getting started
+
+Use the Go version specified in [go.mod](go.mod). Build and start Leaf from the repository root.
+
+```sh
+CGO_ENABLED=0 go build -o bin/leaf .
+./bin/leaf -root /path/to/notes
 ```
 
-服务监听 `http://127.0.0.1:4317`。`-root` 可省略，之后用 `POST /api/library` 选择本机绝对路径。`-data` 指定源目录以外的缓存目录，缺省位于用户缓存中。每个源目录有独立数据库。可选的 `-viewer-origin http://127.0.0.1:5173` 允许该本机来源的独立浏览器客户端访问 API。加上 `-auto-vectors` 会在首次索引完成及后续分块发生变化后，使用可用的本地模型后台补齐向量。
+On Windows, build with `go build -o bin/leaf.exe .` and run `.\bin\leaf.exe -root 'D:\notes'`. The server listens on `127.0.0.1:4317` by default. Omit `-root` to select a vault later with `POST /api/library`, passing an absolute local path in `root`. Use `-data` to place the per-vault index in a directory outside the vault. The default is in the user's cache directory. Use `-viewer-origin http://127.0.0.1:5173` to allow a viewer at that exact local origin.
 
-Linux 和 macOS 上可用 `SIGTERM` 触发正常关闭。
+After opening a vault, check `GET /api/status` for `indexing: false` and an empty or absent `error`. All POST requests require `X-Leaf-Request: 1`.
 
-## 接入 API
-
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| POST | `/api/library` | 传 `{"root":"D:/notes"}` 打开目录并开始索引。成功返回 202 |
-| GET | `/api/status` | 查看当前目录、索引状态、错误、修订号和向量覆盖数。`watchError` 记录文件监听错误 |
-| GET | `/api/events` | SSE 订阅当前笔记库的索引完成与失败事件 |
-| POST | `/api/reindex` | 扫描当前目录的新增、修改和删除。成功返回 202 |
-| GET | `/api/graph` | 返回全部节点和符合筛选条件的有向边。大纲边包含层级规则名 `hierarchy`，有树作用域时附 `tree_scope` |
-| GET | `/api/graph?center=...&hops=2&limit=500` | 沿出链和入链广度优先遍历，返回选中节点之间的边。跳数范围 0–6，节点上限 1–5000，含中心笔记 |
-| GET | `/api/neighbors?path=...&offset=0&limit=50` | 分页返回一跳邻居。方向为 `in`、`out` 或 `both`，`total` 为邻居文件数 |
-| GET | `/api/ancestors?path=...&scope=...` | 沿标记为 `is_hierarchy` 的边向上最多六层，返回 `items` 中的路径、标题、最短深度，由远及近排列。省略作用域时跨树查询 |
-| GET | `/api/parent-cycle?path=...&scope=...` | 返回指定树中一条首尾相同的环路路径 `cycle`，无环时返回空数组。省略路径检查整棵树，省略作用域检查未指定 `tree_scope` 的关系 |
-| GET | `/api/note?path=...` | 取已索引的正文、`content_hash`、标题位置与逐处链接 |
-| POST | `/api/note` | 按 `expected_hash` 更新现有 Markdown 文件，支持全文或精确文本替换 |
-| POST | `/api/note/create` | 在未占用的库内路径创建 Markdown，成功返回 201 |
-| POST | `/api/note/archive` | 按 `expected_hash` 将现有笔记移到未占用的归档路径 |
-| POST | `/api/query` | 统一查询。请求体指定召回模式、拓扑范围、过滤条件和关联上下文 |
-| POST | `/api/context` | 按字符预算打包命中摘要、祖先和关联证据 |
-| GET | `/api/diagnose?limit=100` | 查看当前索引快照的知识库巡检报告 |
-| POST | `/api/vectors` | 使用本机模型异步建立缺失的分块向量；可在中断后续建 |
-
-所有 POST 携带 `X-Leaf-Request: 1`。客户端应按 URL 查询参数规则编码路径或搜索词。打开目录或重新扫描后，等待 `indexing=false` 并检查 `error`。每轮扫描以同一事务提交。语义检索可在部分分块完成后使用，当前覆盖见 `vectors.indexed/total`，尚无向量时返回 409。
-
-```powershell
-$api = 'http://127.0.0.1:4317/api'
-$headers = @{'X-Leaf-Request' = '1'}
-Invoke-RestMethod -Method Post "$api/library" -Headers $headers -ContentType 'application/json' -Body '{"root":"D:/workspace/TheForest"}'
-Invoke-RestMethod "$api/status"
-Invoke-RestMethod -Method Post "$api/query" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body '{"q":"索引","mode":"hybrid"}'
+```sh
+curl -s http://127.0.0.1:4317/api/status
+curl -s http://127.0.0.1:4317/api/query \
+  -H 'X-Leaf-Request: 1' \
+  -H 'Content-Type: application/json' \
+  -d '{"mode":"keyword","q":"cache"}'
 ```
 
-### 索引事件流
+## Worked example
 
-打开库后可用 `EventSource` 连接 `GET /api/events`。首次连接和重连收到 `status` 快照。每轮扫描提交 SQLite 并更新内存图后收到 `index`，重试失败时收到 `index_error`。切换库会关闭旧连接，重连后重新读取当前库状态。
+Copy the [example schema](examples/agent-workflow/schema.yaml) to the vault root. Create the files below and give `Roadmap.md`, `Cache.md`, and `Legacy.md` a level-one heading matching their filename stem.
 
-事件提供 `root`、本次打开库以来的扫描修订号 `revision`、持久化修订号 `graph_revision`、是否还有扫描排队的 `indexing`，以及本轮已提交的路径列表 `paths`。节点增删、边变化或目录树开关变动时，`topology_changed` 为 true。一次列出最多 1024 个路径。超出上限或检测到另一进程已更新共享缓存时，`paths_incomplete: true` 提示客户端刷新完整视图。重连通过新快照恢复状态。
+```text
+vault/
+├── schema.yaml
+├── Navigation.md
+├── Roadmap.md
+├── Cache.md
+├── Legacy.md
+└── projects/
+    └── Index.md
+```
 
-### 笔记写入
+**`Navigation.md`**
 
-从笔记详情取得 `content_hash`，用作 `POST /api/note` 的 `expected_hash`。请求携带库内相对 `path`，并选择完整的 UTF-8 Markdown `content` 或一组 `old_text`、`new_text`。局部编辑逐字节查找，`old_text` 需恰好出现一次，`new_text` 可以为空字符串以删除匹配片段。成功返回 `path`、新 `content_hash` 和 `updated`。
+```markdown
+---
+entity: moc
+---
+# Navigation
 
-Leaf 在准备临时文件前和替换前都读取磁盘并核对哈希。哈希冲突返回 `409` 和当前 `content_hash`。全文替换还返回 `current_content` 和从 `start_line` 开始的 `difference`。同一缓存的 Leaf 进程串行替换或归档，外部编辑器与最后一次磁盘校验之间仍有竞态窗口。
+- [[Roadmap]]
+  - Backend
+    - [[/projects/Index.md]]
+```
 
-创建请求携带 `path` 和 `content`。归档请求携带源 `path`、`destination` 和 `expected_hash`，返回目标 `path`、原 `source_path` 及 `content_hash`。两者都会校验目标路径和忽略规则，创建缺失的父目录，目标已存在时返回 `409`。创建在文件系统明确拒绝硬链接时改用独占创建，其他程序可能看到尚未写完的文件。归档需要硬链接支持，先创建目标再移除源路径，操作中断时可能保留两条路径。成功写入后可通过 SSE 等待索引更新。
+**`projects/Index.md`**
 
-## MCP 接入
+```markdown
+---
+tags: [work/backend]
+tree_scope: project:roadmap
+parent: "[[Roadmap]]"
+supersedes: "[[Legacy]]"
+---
+# Index
 
-将以下配置加入支持 stdio 的 MCP 客户端，替换可执行文件和笔记库的路径。`leaf mcp` 也接受 `-data`、`-model` 和 `-auto-vectors`。
+depends_on:: [[Cache]]
+
+The index uses a cache for repeated reads.
+```
+
+```mermaid
+flowchart LR
+    Nav["Navigation.md"] -->|links_to| Road["Roadmap.md"]
+    Nav -->|links_to| Idx["projects/Index.md"]
+    Idx -->|"parent · moc:Navigation.md"| Road
+    Idx -->|"parent · project:roadmap"| Road
+    Idx -->|depends_on| Cache["Cache.md"]
+    Idx -->|supersedes| Old["Legacy.md"]
+```
+
+Both `parent` edges point from the child to its parent. The outline declaration belongs to `Navigation.md` and the property declaration belongs to `projects/Index.md`. Their scopes let a query select either tree. The inline property produces a `depends_on` edge. `Legacy.md` stays in the graph and is excluded from retrieval results by default.
+
+## schema.yaml reference
+
+Place `schema.yaml` at the vault root to define how Leaf and its MCP clients classify, link, and edit notes. Leaf's [defaults](internal/index/default.yaml) cover ignored directories, metadata keys, and the folder hierarchy.
+
+| Field | Behavior |
+| --- | --- |
+| `entities` | Ordered rules with `entity`, optional `description`, and one or more `match` conditions. The first complete match wins. Unmatched notes use `note`. |
+| `relations` | Each `name` is also the frontmatter or inline property key. The declaring note points to the linked note. |
+| `guidelines` | Optional text for conventions such as updating a state edge or including an entity filter in queries. Use `description` on an entity or relation to explain when to use it. |
+| `properties` | Declares typed, queryable scalar frontmatter fields and automatically allows their names. |
+| `keys` | Adds allowed property keys to `entity`, `title`, `aliases`, `tags`, `tree_scope`, `created_at`, and `archived_at`. Match keys, required keys, and relation names are allowed automatically. |
+| `ignore.paths` | Adds vault-relative globs. Leaf skips these paths during indexing, watching, and live grep. |
+| `hierarchies` | Defaults to `folder_tree` with `source: filesystem_path`. Each `indented_list` rule can specify `only_in_entities`. An empty list disables folder scopes and outline extraction. |
+| `supersession_relation` | Optional name of a declared relation whose targets count as superseded for retrieval and stale-link diagnostics. |
+| `lint.enforce` | Defaults to false. When enabled, Leaf validates note creation, edits and moves before writing, and validates filesystem changes before publishing an index revision. |
+
+Use `match.path` for a vault-relative glob, `filename_regex` for a Go regular expression on the filename, `tag_prefix` for a tag prefix, or `frontmatter: {key: ..., equals: ...}` for a scalar property. Frontmatter keys are case-insensitive and values match exactly. `required_keys` must have nonempty frontmatter values. `protected_blocks` maps block names to fixed Markdown text.
+
+A relation's `from` and `to` each accept one entity or a list. Omit a side to allow any entity. Set `is_hierarchy: true` to use the edge in hierarchy queries, and `acyclic: true` to report cycles in `relation_cycles`. Lint checks all hierarchy edges together within each `tree_scope`, including outline edges. An explicit `acyclic: true` adds a vault-wide check for that relation across scopes. Relations sharing an `exclusive_group` allow at most one outgoing property link from a given note across the group.
+
+Leaf reclassifies notes and updates links on the next scan after a schema change. Cache version 4 rebuilds from Markdown in a new SQLite file and leaves older caches in place. Rebuild vectors for semantic retrieval.
+
+### Typed properties and queries
+
+Use `properties` for scalar YAML frontmatter fields. The following excerpt comes from the [research vault](examples/research/schema.yaml).
+
+```yaml
+properties:
+  status: {type: enum, values: [draft, active, completed], default: draft}
+  priority: {type: integer, min: 1, max: 5}
+  confidence: {type: number, min: 0, max: 1}
+```
+
+- Supported types are `string`, `enum` with distinct string `values`, `boolean`, `integer`, `number`, `date` (YYYY-MM-DD) and `datetime` (RFC 3339 with a time zone). Leaf compares timestamps in UTC. Numeric bounds are inclusive. Use finite numbers and integers with absolute value below 2⁵³. Leave numbers and booleans unquoted in frontmatter.
+- Names are case-insensitive. Reserve `entity`, `tags`, `tree_scope` and relation names for their existing purposes. Declare mandatory fields in the entity's `required_keys`. Typed fields belong in frontmatter. Inline fields remain available for relations.
+- `leaf new` and `scaffold_note` write configured defaults for omitted fields and convert string arguments to the declared scalar types. Opening an existing note, indexing or submitting a raw create/edit never inserts defaults. With enforcement off, invalid values still produce lint findings and are omitted from the indexed `properties` returned by note reads.
+- `where` matches all conditions against indexed properties in every retrieval mode and in context requests. Scalar equality is shorthand for `eq`. All types support `eq` and `ne`. Numbers and dates also accept `gt`, `gte`, `lt` and `lte`. A missing value fails every comparison, including `ne`. Unknown fields, invalid operands and unsupported operators return HTTP 400 or an MCP error. Filters select primary hits. Related context may include other notes.
+
+Run `leaf lint --root examples/research` and open the example with `leaf -root examples/research`. Send this request to `POST /api/query` or `query_vault` to find `experiments/Cache.md`. For the same experiment grouped by subject, use `topics/Caching.md` and `tree_scope: "subjects"`.
 
 ```json
 {
-  "mcpServers": {
-    "leaf": {
-      "command": "D:/workspace/leaf/bin/leaf.exe",
-      "args": ["mcp", "-root", "D:/notes"]
-    }
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["projects/Leaf.md"],
+    "direction": "descendants",
+    "tree_scope": "projects"
+  },
+  "include_entities": ["experiment"],
+  "where": {
+    "status": "active",
+    "priority": {"gte": 3},
+    "confidence": {"gte": 0.8}
   }
 }
 ```
 
-| 工具 | 用途 |
-| --- | --- |
-| `query_vault` | 参数和 `POST /api/query` 一致 |
-| `read_note` | 按 `path` 读取索引正文与 `content_hash` |
-| `inspect_graph` | 输入 `center`，可选 `hops`、`limit` 和边筛选字段，查看局部图 |
-| `create_note` | 参数和 `POST /api/note/create` 一致 |
-| `edit_note` | 参数和 `POST /api/note` 一致，支持全文与局部编辑 |
-| `archive_note` | 参数和 `POST /api/note/archive` 一致 |
-| `pack_context` | 参数和 `POST /api/context` 一致 |
-| `diagnose_vault` | 可选 `limit`，返回和 `GET /api/diagnose` 相同的报告 |
+### Schema commands
 
-## 索引行为
-
-- 递归读取 UTF-8 Markdown。识别普通 Markdown 链接、引用式链接、Wiki 链接和 Markdown 嵌入。代码示例中的链接不会生成图边。文件名或标题有多个候选时保留歧义状态。反链从实际解析成功的有向链接取得。
-- 文档、链接、分块和向量保存在同一个 SQLite 缓存库中。缓存文件名带格式版本，首次打开会为新版格式从 Markdown 建立缓存。模型向量可通过 `POST /api/vectors` 重新生成。全文检索使用 FTS5 trigram，短于三个字符的查询使用子串匹配。
-- Linux 和 macOS 通过 fsnotify 监听目录。Windows 使用单个 `ReadDirectoryChangesW` 句柄递归监听笔记库，让编辑器可以重命名含有子目录的文件夹。各平台都会合并事件，普通编辑按路径核对内容哈希，目录结构变更和事件溢出触发全量核对。`POST /api/reindex` 可随时手动核对整个目录。
-- SQLite 使用 WAL、单写连接及最多四个并发读连接。每个连接的页缓存目标约为 4 MiB。进程启动时从 SQLite 装入节点元数据和双向邻接表，后续在索引事务提交时发布图更新。大库可用带 `center` 的图接口限制返回范围。
-- 如需保留已生成的向量，可在服务正常关闭、WAL 写回后复制对应的 `.sqlite` 文件。运行中备份请使用 SQLite 的在线备份接口。
-- 向量模型通过 `-model`、`LEAF_MODEL_DIR` 或本机默认模型目录指定。已验证 BAAI/bge-small-zh-v1.5 的 ONNX 导出。默认使用 `POST /api/vectors` 手动生成向量，也可用 `-auto-vectors` 自动补齐。精确检索时间随已生成的分块数增长。
-
-## 笔记库规则
-
-在笔记库根目录放置可选的 `schema.yaml`。节点类型取第一条命中的规则，同一条规则中的条件须全部满足，未命中时为 `note`。文件名正则匹配含扩展名的文件名。路径使用相对于库根的正斜杠，标签取自顶层 `tags` 标量或列表。Frontmatter 键名忽略大小写，属性值和标签保留原始大小写。
-
-```yaml
-ignore:
-  paths: ["templates/**"]
-node_types:
-  - type: daily
-    match: {filename_regex: '^\d{4}-\d{2}-\d{2}\.md$'}
-  - type: moc
-    match: {frontmatter: {key: type, equals: moc}}
-  - type: project
-    match: {path: "projects/**", tag_prefix: "work/"}
-relations:
-  - keys: [up, parent, belongs_to]
-    relation: parent
-    is_hierarchy: true
-  - keys: [depends_on, blocked_by]
-    relation: depends_on
-  - keys: [supersedes, replaces]
-    relation: supersedes
-hierarchies:
-  - name: moc_outline
-    source: indented_list
-    only_in_node_types: [moc, project]
-  - name: folder_tree
-    source: filesystem_path
-    enabled: true
+```sh
+leaf schema prompt --entity agent_session --relations parent,depends_on
+leaf new --entity agent_session --parent '[[/sessions/release/Orchestrator.md]]' sessions/release/Research.md
+leaf lint
+leaf doctor
 ```
 
-省略的配置段沿用内置设置。`ignore.paths` 追加到内置忽略规则，扫描、监听和实时 grep 都会跳过匹配路径。关系规则按键覆盖内置别名。显式的 `node_types` 和 `hierarchies` 列表各自替换默认列表，`hierarchies: []` 可关闭大纲提取和目录范围查询。属性值中的完整 Wiki 链接（如 `up: "[[Roadmap]]"`）使用配置的关系。未配置的键以自身的小写名称作为普通关系。可用顶层 `tree_scope` 指定属性边所属的树。[内置设置](internal/index/default.yaml)
+Commands use the current directory as the vault root. Pass `--root DIR` to use another vault. The prompt includes match conditions, descriptions, guidelines, and up to two generated examples that pass lint as sample notes. Use `--set KEY=VALUE` to supply fields when scaffolding. `--parent` applies when the entity has one outgoing hierarchy relation. Use the relation property directly when several can apply.
 
-对于启用大纲的笔记，每个列表项的首个笔记链接代表该项。嵌套项向最近有链接的上级项生成层级边。例如 `MOC.md` 的 `[[Parent]]` 下缩进一个 `[[Child]]`，即声明 `Child → Parent`，作用域为 `moc:MOC.md`。笔记详情按声明文件 `origin` 列出链接。任一端尚未建立时保留原始引用；两端都能解析后，边进入图。修改或删除 MOC 会清理相应声明。修改规则会重算类型、标签和边，字节未变的文件继续使用原分块和向量。
+`leaf lint` checks properties, required fields and blocks, unresolved wikilinks, endpoints, exclusive groups, and cycles. Each issue includes its file and line. `leaf doctor` lists isolated notes. Use `lint_vault` to preview drafts through MCP. When enforcement is enabled, rejected API writes return structured issues immediately. Changes made in external editors still go through the indexing gate, which retains the last accepted index revision until the files are fixed.
 
-### 图筛选
+### From Markdown to graph edges
 
-每条 `hierarchies` 规则需要唯一的 `name`，`source` 可取 `indented_list` 或 `filesystem_path`。`indented_list` 生成的边以 `hierarchy` 标出规则名。一个大纲命中多条规则时，可以按各自的规则名选择。同一个规则生成的多棵 MOC 树可通过 `tree_scope` 区分，例如 `moc:导航.md`。
+```mermaid
+flowchart TD
+    Files["Vault Markdown files"] --> Ignore{"Path excluded?"}
+    Rules["Built-in rules and schema.yaml"] --> Ignore
+    Ignore -->|Yes| Skip["Skip file or directory"]
+    Ignore -->|No| Parse["Read front matter and parse the Markdown AST"]
+    Rules --> Parse
+    Parse --> Node["Classify the note and extract search text"]
+    Parse --> Links["Extract body, property, and outline links"]
+    Links --> Resolve{"Can Leaf resolve both endpoints?"}
+    Resolve -->|Yes| Link["Keep the resolved endpoints"]
+    Resolve -->|No| Issue["Keep the raw reference and status"]
+    Node --> Store["Commit the SQLite index"]
+    Link --> Store
+    Issue --> Store
+    Store --> Graph["Publish the graph from resolved links"]
+```
 
-| 字段 | 含义 |
+| Declaration | Extraction and direction |
 | --- | --- |
-| `include_relations` / `exclude_relations` | 按归一化后的关系名称选择，例如 `parent`、`depends_on` 或 `links_to` |
-| `include_hierarchies` / `exclude_hierarchies` | 按 `hierarchies[].name` 选择，例如 `moc_outline` 或自定义规则名 |
-| `is_hierarchy` | 传 `true` 只使用层级边，传 `false` 只使用普通边。层级属性边也有此标记 |
+| Body link | An internal Markdown link, reference-style link, Wiki link, or Wiki embed produces `source → target` with relation `links_to`. Links inside code examples are skipped. |
+| Front matter property | A value that consists of one complete Wiki link, such as `parent: "[[Roadmap]]"`, produces a property edge from the current note to the linked note. A list can hold multiple link values. |
+| Inline property | A `key::` at the start of a paragraph line or list-item text gives Wiki links on that line a typed edge, for example `depends_on:: [[Cache]]` or `[depends_on:: [[Cache]]]`. A Wiki link in mid-line prose such as `Wait on depends_on:: [[Cache]]` remains a `links_to` edge. |
+| Indented outline | In a note selected by an outline rule, the first internal body link in each list item represents that item. A linked item points to the nearest linked ancestor item with a `parent` edge. Text-only grouping items pass through to the nearest linked ancestor. Each edge carries the rule name in `hierarchy` and `moc:<declaring-path>` in `tree_scope`. The top-level link still produces its regular body link. |
 
-同一包含列表中的名称满足任一即可，不同字段的条件同时成立，排除优先。省略字段或传空列表时沿用全部候选。HTTP 图、邻居、祖先和环路接口用重复的查询参数表示列表，例如 `GET /api/graph?center=Roadmap.md&include_relations=parent&exclude_hierarchies=moc_outline`。有中心节点时，遍历和输出都使用筛选条件。全库图保留节点目录，并按条件筛边。
+Frontmatter and inline relations inherit the note's top-level `tree_scope` by default. Set `tree_scope` on a relation in `relations` to override it for that relation. Outline edges retain a scope per declaring file. With the default `lint.enforce: false`, the index accepts a property key without a declared relation as a lowercased, non-hierarchical relation. `leaf lint` reports a key outside the schema's allowed keys as unknown. With `lint.enforce: true`, that error blocks publication of the index revision.
 
-`POST /api/query` 和 MCP `query_vault` 把同名字段放入 `scope`，MCP `inspect_graph` 放在参数顶层。以下查询沿 `moc_outline` 规则找后代。
+For Wiki links, a bare name resolves by filename stem, then title. For a specific target, use a vault-root path such as `[[/projects/Index.md]]`. Missing or ambiguous targets remain visible in note details and diagnostics. Graph responses contain resolved edges between distinct notes. Repeated declarations of the same edge share one graph edge, while note details retain declarations by `origin`. For an outline edge, `origin` can be a different file from both endpoints.
+
+## Agent workflow
+
+The [example schema](examples/agent-workflow/schema.yaml) defines the orchestrator and session entities and enables outline extraction for the orchestrator.
+
+Extend the example vault with these files under `sessions/release/`. Give `Findings.md` the heading `# Findings`.
+
+**`sessions/release/Orchestrator.md`**
+
+```markdown
+---
+entity: agent_orchestrator
+---
+# Release orchestration
+
+- [[/sessions/release/Orchestrator.md]]
+  - [[/sessions/release/Research.md]]
+  - [[/sessions/release/Review.md]]
+```
+
+**`sessions/release/Research.md`**
+
+```markdown
+---
+entity: agent_session
+tree_scope: session:release
+parent: "[[/sessions/release/Orchestrator.md]]"
+reads_from: "[[/projects/Index.md]]"
+produces: "[[/sessions/release/Findings.md]]"
+hands_off_to: "[[/sessions/release/Review.md]]"
+---
+# Research
+```
+
+**`sessions/release/Review.md`**
+
+```markdown
+---
+entity: agent_session
+tree_scope: session:release
+parent: "[[/sessions/release/Orchestrator.md]]"
+depends_on: "[[/sessions/release/Research.md]]"
+reads_from: "[[/sessions/release/Findings.md]]"
+reviews: "[[/projects/Index.md]]"
+distills_to: "[[/Cache.md]]"
+---
+# Review
+```
+
+The two child notes declare their parent in `session:release`. The outline declares the same relationships in `moc:sessions/release/Orchestrator.md`, with `hierarchy: agent_swarm`. Its top-level self-link anchors the child list under `Orchestrator.md`. Note details retain that `links_to` declaration. Graph responses omit self-edges, and `hierarchy_cycles` and `relation_cycles` skip this ordinary link. Select one scope when traversing the hierarchy. For example, the following query lists the two agent sessions under the orchestrator.
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["sessions/release/Orchestrator.md"],
+    "direction": "descendants",
+    "tree_scope": "session:release",
+    "include_relations": ["parent"]
+  }
+}
+```
+
+### Relation cycle checks
+
+`diagnose_vault` and `GET /api/diagnose` check each relation marked `acyclic: true` independently, following its declared direction across the vault. Each cyclic component contributes a closed `paths` witness and its `relation`. With enforcement disabled, adding a `hands_off_to` link from Review back to Research produces this finding after indexing. With enforcement enabled, lint rejects the cycle before publication.
+
+```json
+{
+  "relation_cycles": {
+    "total": 1,
+    "items": [
+      {
+        "relation": "hands_off_to",
+        "paths": ["sessions/release/Research.md", "sessions/release/Review.md", "sessions/release/Research.md"]
+      }
+    ]
+  }
+}
+```
+
+## Search and retrieval
+
+`POST /api/query` and MCP `query_vault` accept the same query fields. The HTTP request body limit is 64 KiB. Choose a mode for how to find matches. Use `scope` and note filters to control where to look.
+
+| Mode | Use it for | Data and matching |
+| --- | --- | --- |
+| `keyword` | A known term, identifier, or phrase | Matches the indexed path, title, or body. SQLite FTS5 trigram matches queries of at least three Unicode characters as a literal phrase. Shorter queries use substring matching. Title matches rank first. |
+| `semantic` | A concept expressed in different words | Embeds the query with the local model. Each note is ranked by the cosine similarity of its best indexed chunk. HTTP returns `409` when the model or vectors are unavailable. |
+| `hybrid` (default) | A mix of exact terms and conceptual matches | Combines keyword and semantic ranks by reciprocal rank fusion. Uses keyword results alone when the model or vectors are unavailable. |
+| `grep` | Current disk contents, exact case, or a regular expression | Scans UTF-8 Markdown on disk and returns the first matching line per file. Matching is case-sensitive. Set `regex: true` for a Go regular expression. Files with invalid UTF-8 or lines longer than 1 MiB are skipped. With no scope, entity, property or tag filters, newly created files can match before indexing. |
+| `graph_only` | A set of notes selected through relationships, directory scope, or filters | Lists eligible indexed notes without text matching, ordered by distance and then path. `q` may be omitted. |
+
+Semantic search works with partial vector coverage and considers indexed chunks that already have vectors for the current model. Set the model with `-model`, `LEAF_MODEL_DIR`, or the default local model directory. The BAAI/bge-small-zh-v1.5 ONNX export has been verified. Use `POST /api/vectors` to build missing vectors or start with `-auto-vectors` to build them after indexing. See `vectors.indexed/total` in `GET /api/status`.
+
+### How a query is evaluated
+
+```mermaid
+flowchart TD
+    Query["Query request"] --> Scope["Resolve graph and directory scope"]
+    Scope --> Candidates["Filter by entity, properties, tags and supersession"]
+    Candidates --> Mode{"Retrieval mode"}
+    Mode -->|keyword| Text["FTS5 or substring"]
+    Mode -->|semantic| Vec["Chunk similarity"]
+    Mode -->|hybrid| Fusion["Fuse text and vector ranks"]
+    Mode -->|grep| Disk["Scan files on disk"]
+    Mode -->|graph_only| Graph["List candidate notes"]
+    Text --> Rank["Score, sort, and apply limit"]
+    Vec --> Rank
+    Fusion --> Rank
+    Disk --> Rank
+    Graph --> Rank
+    Rank --> Enrich["Optionally add ancestors, related notes, and evidence"]
+    Enrich --> Result["Return mode and items"]
+```
+
+### Scope and filters
+
+With no scope, the query starts from the whole vault. For graph traversal, `scope.anchors` contains vault-relative note paths such as `Roadmap.md`. With multiple anchors, `combine: "union"` selects notes reached from any anchor and is the default. `combine: "intersect"` requires a note to be reached from all anchors. Either mode uses the shortest resulting distance.
+
+| `scope.direction` | Traversal |
+| --- | --- |
+| `self` (default) | Select the anchor notes at depth 0. |
+| `ancestors` | Follow outgoing hierarchy edges from child to parent. |
+| `descendants` | Follow incoming hierarchy edges from parent to child. |
+| `siblings` | Find children of the same immediate parent. Siblings have depth 2. |
+| `neighbors` | Follow incoming or outgoing graph edges, one hop by default. |
+
+The four traversal directions omit the anchors by default. Set `include_self: true` to include them. `max_depth` caps the distance. With `0` or an omitted cap, ancestor and descendant traversal can explore the full reachable tree, and neighbor traversal uses its one-hop default. A `max_depth` of 1 excludes siblings.
+
+- **Tree and edge selection.** `tree_scope` selects edges from one logical tree, such as `moc:Navigation.md`. `include_relations` and `exclude_relations` use canonical relation names. `include_hierarchies` and `exclude_hierarchies` use hierarchy rule names, such as `moc_outline`. `is_hierarchy` selects hierarchical edges with `true` and ordinary edges with `false`. Each inclusion list matches any of its names. Different filters are combined, and exclusions take precedence. Ancestor, descendant, and sibling traversal always requires hierarchy edges.
+- **Directory selection.** With an enabled `filesystem_path` rule, use `folder`, for example `"scope":{"folder":"projects"}`. It can also narrow a graph scope. To traverse a named directory hierarchy, set `tree_scope` to its rule name, pass directory paths in `anchors`, and select `descendants`. Notes directly in an anchored directory have depth 1. Use `.` for the vault root.
+- **Note filters.** `include_entities` matches any listed entity, `exclude_entities` removes listed entities, and `tags` requires every supplied tag. Targets of the configured supersession relation are excluded by default. Set `include_superseded: true` to include them. Scope, entity, and tag filters select from indexed paths, including when used with `grep`.
+
+The graph APIs accept the edge filters as repeated query parameters for lists, such as `GET /api/graph?center=Roadmap.md&include_relations=parent`. A centered graph applies the filters during traversal and edge selection. A whole-vault graph keeps all nodes and filters the returned edges. MCP `inspect_graph` takes the edge filters at the top level.
+
+### Query examples
+
+Search the outline descendants of `Roadmap.md` for `cache`, keeping only notes tagged `work/backend`. With the example vault, this returns `projects/Index.md` at depth 1. The `related` field includes `Cache.md` and the `depends_on` declaration as evidence.
+
+```json
+{
+  "q": "cache",
+  "mode": "keyword",
+  "scope": {
+    "anchors": ["Roadmap.md"],
+    "direction": "descendants",
+    "tree_scope": "moc:Navigation.md"
+  },
+  "tags": ["work/backend"],
+  "enrich": {"ancestors": true, "related": 1, "relations": ["depends_on"]}
+}
+```
+
+List the children of `Roadmap.md` using the front matter relationships in `project:roadmap`.
 
 ```json
 {
@@ -152,55 +349,116 @@ hierarchies:
   "scope": {
     "anchors": ["Roadmap.md"],
     "direction": "descendants",
-    "include_hierarchies": ["moc_outline"]
+    "tree_scope": "project:roadmap",
+    "include_relations": ["parent"],
+    "max_depth": 1
   }
 }
 ```
 
-目录层级以已启用的 `filesystem_path` 规则名作为 `scope.tree_scope`，配合目录锚点和 `direction: "descendants"`，例如 `tree_scope: "folder_tree"` 与 `anchors: ["projects"]`。用 `scope.folder` 可以给逻辑遍历叠加目录裁剪。
-
-## 统一查询
-
-`POST /api/query` 接受最多 64 KiB 的 JSON，沿用 `X-Leaf-Request: 1`。下例在 Roadmap 的后代中检索带指定标签的项目，并附上逻辑祖先和两跳关联笔记。
+List the files directly under `projects` using the filesystem hierarchy.
 
 ```json
 {
-  "q": "索引",
-  "mode": "hybrid",
+  "mode": "graph_only",
   "scope": {
-    "anchors": ["Roadmap.md"],
+    "anchors": ["projects"],
     "direction": "descendants",
-    "tree_scope": "moc:导航.md"
-  },
-  "include_types": ["project"],
-  "tags": ["work/backend"],
-  "limit": 10,
-  "enrich": {"ancestors": true, "related": 2, "relations": ["depends_on", "parent"]}
+    "tree_scope": "folder_tree",
+    "max_depth": 1
+  }
 }
 ```
 
-| 模式 | 召回来源 |
+Find the current line declaring a dependency on `Cache` with `{"mode":"grep","q":"depends_on:: [[Cache]]"}`.
+
+### Ranking and related context
+
+The response is `{mode, items}`. An item includes path, title, score, and depth, plus a snippet or line number where applicable. `limit` defaults to 25 and accepts 1–100. Ties are resolved by path. Text retrieval takes a `q` of 1–1,000 Unicode characters.
+
+- `keyword` uses the reciprocal of the keyword rank, starting at 1. `hybrid` adds `1 / (60 + rank)` for each ranking in which a note appears. `semantic` starts from the best chunk's cosine similarity. `grep` and `graph_only` start at 1.
+- For a scoped query, the depth factor is `1 + 1/(1+depth)`. Positive scores are multiplied by it, negative scores are divided by it, and zero remains zero. Scores compare results within a request.
+- `enrich.ancestors: true` adds up to six levels of logical ancestors, following the query's tree scope and edge filters. `enrich.related` walks one or two hops from each returned note and adds up to 50 related notes per item. It reuses the edge filters, can be narrowed by `enrich.relations`, and can cross the original tree scope and candidate set. It skips superseded notes by default. `via` identifies the previous hop, and `evidence` records the declaring file, relation, scope, and source excerpt. An evidence direction of `out` points from `via` to the related note, and `in` points back to `via`.
+
+Use `POST /api/context` or MCP `pack_context` to turn a query into a Markdown context bundle. Pass a `query` and an optional `max_chars`, which defaults to 6,000 and accepts 1–50,000 Unicode characters. The bundle includes results, ancestors, and related evidence, with repeated excerpts deduplicated. Related traversal defaults to one hop and honors an explicit two-hop setting. The response includes `context`, `characters`, and `truncated`.
+
+## HTTP API
+
+URL-encode query parameters such as paths. A request that encounters a SQLite lock conflict can return `503` with `Retry-After: 1`.
+
+| Method and path | Purpose |
 | --- | --- |
-| `hybrid`（默认） | 融合全文和语义结果。本地模型或向量不可用时使用全文结果 |
-| `keyword` | 在 SQLite 索引中搜索路径、标题、正文，支持 FTS5 和短词子串匹配 |
-| `semantic` | 在允许的路径内按最佳分块的余弦相似度召回。模型或向量未就绪返回 409 |
-| `grep` | 从磁盘逐行区分大小写匹配最新 UTF-8 Markdown。可传 `regex: true` 使用 Go 正则，每篇返回首个匹配的行号和片段。跳过含无效 UTF-8 或单行超过 1 MiB 的文件。已索引笔记使用索引标题，新文件使用文件名去掉扩展名 |
-| `graph_only` | 直接返回满足范围和过滤条件的节点。可省略 `q` |
+| `POST /api/library` | Open a vault and begin indexing. Pass an absolute `root` path. Returns `202`. |
+| `GET /api/status` | Read the active vault, index status, revision, errors, and vector coverage. `watchError` reports file watcher errors. |
+| `GET /api/events` | Subscribe to indexing updates over SSE. |
+| `POST /api/reindex` | Reconcile the vault with the filesystem. Returns `202`. |
+| `GET /api/graph` | Read all graph nodes and matching directed edges. With `center`, returns a bounded subgraph. `hops` accepts 0–6, and `limit` accepts 1–5,000 nodes including the center. |
+| `GET /api/neighbors?path=...` | Page through one-hop neighbors. `direction` accepts `in`, `out`, or `both`. `total` counts distinct neighbor notes. |
+| `GET /api/ancestors?path=...` | Read logical ancestors up to six levels away, farthest first. Use `scope` to select a tree. Omitting it traverses across trees. |
+| `GET /api/parent-cycle` | Find a cycle in the selected tree. `cycle` repeats the starting path at the end, or is empty. Omit `path` to check the entire tree. Omit `scope` to check unscoped edges. |
+| `GET /api/note?path=...` | Read the indexed body, `content_hash`, headings and line numbers, and link declarations. |
+| `POST /api/note` | Edit an existing note guarded by `expected_hash`. |
+| `POST /api/note/create` | Create a note at an unused vault-relative path. Returns `201`. |
+| `POST /api/note/archive` | Move a note to an unused vault-relative path guarded by `expected_hash`. |
+| `POST /api/query` | Search by text, vectors, graph, or live file matching. |
+| `POST /api/context` | Pack search results and evidence into Markdown. |
+| `GET /api/diagnose?limit=100` | Report link issues, hierarchy and acyclic relation cycles, isolated notes, and stale links at a given `graph_revision`. |
+| `POST /api/vectors` | Build missing vectors asynchronously. An interrupted build can be resumed. |
 
-- 省略 `scope` 时查询全库。`direction` 支持 `self`、`ancestors`、`descendants`、`siblings` 和 `neighbors`。后四种默认只返回可达的其他节点，可用 `include_self: true` 加入锚点。`max_depth` 限制跳数；邻居默认一跳，兄弟通过共同父节点计算为两跳。层级遍历会去重并识别已访问节点。
-- 多个锚点默认取并集，`combine: "intersect"` 取交集。`tree_scope` 选择一棵树。边筛选字段作用于锚点遍历，也用于补充祖先与关联证据。
-- `include_types` 匹配任一列出的类型，`exclude_types` 排除指定类型。`tags` 要求全部匹配。默认排除 `supersedes` 边的目标，`include_superseded: true` 可纳入这些笔记。限定范围、标签和类型时使用当前已索引路径；不限范围的 `grep` 也能命中尚未建立索引的新文件。
-- 响应为 `{mode, items}`。每项包含路径、标题、得分、锚点距离及命中摘要。`semantic` 的基础分是最佳分块的余弦相似度，`hybrid` 按名次做 RRF 融合（常数 60），`keyword` 取全文检索名次的倒数（从 1 开始），`grep` 与 `graph_only` 的基础分为 1。限定拓扑或目录范围时，正分乘以 `1 + 1/(1+depth)`，负的语义分数除以同一系数，零分保持为零。限定范围后的语义正分可能超过 1。`limit` 默认 25，可取 1–100，同分时按路径排序。
-- `enrich.ancestors` 附最多六层逻辑面包屑。`enrich.related` 可取 0、1、2，返回最多 50 个关联节点。每一跳都跳过已被替代的笔记，传 `include_superseded: true` 可纳入。`enrich.relations` 可以在边筛选的基础上进一步限定关联关系。关联项的 `via` 是到达该项的上一跳。每条 `evidence` 包含声明文件、关系、层级规则名、作用域和原文片段，`direction: "out"` 表示从 `via` 指向关联笔记，`"in"` 表示关联笔记指向 `via`。
+### Index events
 
-### 上下文打包与巡检
+`GET /api/events` sends a `status` snapshot on connection and reconnection. An `index` event follows a successful SQLite commit and in-memory graph update. An `index_error` event reports a failed retry. Switching vaults closes the old stream.
 
-`pack_context` 接受 `{"query":{"q":"索引","mode":"keyword"},"max_chars":4000}`。它自动补充祖先和关联证据，默认查询一跳，沿用 `query.enrich.related: 2` 查询两跳。返回的 Markdown `context` 按命中、祖先和关联证据排布，重复引文只出现一次。`max_chars` 默认 6000，可取 1–50000，按 Unicode 字符计量 `context`，响应附 `characters` 和 `truncated`。
+An event includes the vault `root`, per-open scan `revision`, persistent `graph_revision`, `indexing` status, and up to 1,024 committed `paths`. Changes to nodes, edges, or directory scopes set `topology_changed`. Refresh the full view when `paths_incomplete` is true, which can indicate that the list exceeded the cap or that another process updated the cache.
 
-`diagnose_vault` 返回 `link_issues`、`hierarchy_cycles`、`isolated_notes` 和 `stale_links`，以及检查所用的 `graph_revision`。链接问题包括缺失、歧义、越界或无效引用，以及缺失或歧义的标题锚点。环路按 `tree_scope` 分组，每项列出同一环路组中相互可达的路径。孤立笔记与其他已索引笔记之间没有已解析的有向边。过时链接指活跃笔记指向了已被 `supersedes` 替代的笔记。每组的 `total` 给出完整数量，`items` 至多返回 `limit` 条，默认 100，可取 1–1000。
+### Note writes
 
-## 后端开发
+Read `content_hash` from the note API and pass it as `expected_hash` when editing or archiving. An edit requires `path` and either complete UTF-8 Markdown in `content`, or `old_text` and `new_text`. The old text must occur exactly once. An empty replacement deletes that passage. A successful edit returns `path`, `content_hash`, and `updated`. A hash mismatch returns `409` with the current hash. A full-replacement conflict also returns `current_content` and `difference` beginning at `start_line`.
 
-数据库基线在 `internal/dbsql/sql/migrations/001_base.sql`，FTS5 定义在 `internal/dbsql/sql/search.sql`，查询在 `internal/dbsql/sql/queries`。修改 SQL 后，用 sqlc v1.30.0 运行 `go generate ./internal/dbsql`，并提交生成的 Go 文件。常规构建只需 Go。设置 `CGO_ENABLED=0` 以及目标 `GOOS`、`GOARCH`，即可交叉构建对应平台的可执行文件。
+Leaf checks the live hash before staging an edit and again before replacing the file. Leaf processes sharing a cache serialize replacements and archive operations. An independent filesystem writer can still race the final check.
 
-`go test ./...` 运行后端测试。已安装本地模型时，设置 `LEAF_TEST_BGE_DIR` 后运行 `go test -count=1 ./internal/semantic` 可执行真实推理测试。
+Creation takes `path` and `content`. Archiving takes the source `path`, `destination`, and `expected_hash`, and returns `path`, `source_path`, and `content_hash`. Both operations check the destination path and ignore rules, create missing parent directories, and return `409` if the destination exists. When the filesystem rejects hard links, creation can fall back to exclusive creation, during which other readers may see a partial write. Archiving requires hard links and creates the destination before removing the source, so an interruption can leave both paths. Use SSE to observe the index update after a write.
+
+## MCP
+
+Add the following to a client that supports stdio MCP. Substitute the executable and vault paths. `leaf mcp` also accepts `-data`, `-model`, and `-auto-vectors`.
+
+```json
+{
+  "mcpServers": {
+    "leaf": {
+      "command": "/path/to/leaf",
+      "args": ["mcp", "-root", "/path/to/notes"]
+    }
+  }
+}
+```
+
+| Tool | Purpose |
+| --- | --- |
+| `query_vault` | Query with the same fields as `POST /api/query`. |
+| `describe_schema` | Read the current vault contract and valid frontmatter examples. Accepts optional `entity` and `relations` filters. |
+| `read_note` | Read an indexed note and its `content_hash` by path. |
+| `inspect_graph` | Read a bounded subgraph using `center`, optional `hops`, `limit`, and edge filters. |
+| `lint_vault` | Check live Markdown or preview a draft in memory using the same rules as `leaf lint`. |
+| `scaffold_note` | Validate and create a schema-based note with its entity metadata and protected blocks. |
+| `create_note` | Create a note using the same fields as `POST /api/note/create`. |
+| `edit_note` | Edit a note using the same fields as `POST /api/note`. |
+| `archive_note` | Archive a note using the same fields as `POST /api/note/archive`. |
+| `pack_context` | Pack context using the same fields as `POST /api/context`. |
+| `diagnose_vault` | Report missing, ambiguous, invalid, or out-of-vault links and unresolved heading anchors, along with hierarchy and acyclic relation cycles, isolated notes, and links to superseded notes. Each group includes a `total` and up to `limit` items. `limit` defaults to 100 and accepts 1–1,000. |
+
+Call `scaffold_note` with `path` and optional `entity`, `title`, `parent`, and string-valued `properties`. It uses the same scaffold as `leaf new` and returns `path`, `content_hash`, and `updated` after creating the note. Lint failures for the new note return structured `issues` before it is written.
+
+Call `lint_vault` with `{}` for the whole vault or with `path` for diagnostics attributed to an existing file. Add `content` to check a new or replacement Markdown draft before calling `create_note` or `edit_note`. Draft checks return vault-wide findings because the draft can affect links declared in other notes. Each issue includes `path`, `line`, `code`, `message`, and `warning`. Lint reads files directly and works even after an indexing failure. MCP initialization includes a compact schema summary. Call `describe_schema` before the first query or write to get the full contract. With `lint.enforce: true`, `create_note`, `edit_note` and `archive_note` validate changes before writing and return structured `issues` on rejection. Equivalent HTTP writes return 422.
+
+Strict mode simulates each archive in memory and validates the resulting vault. A move that breaks or redirects a previously resolved note reference, including a Markdown link or embed, is rejected. Leaf leaves references untouched. Where possible, switch to a unique filename link that resolves before and after the move.
+
+If an external edit fails lint, MCP `read_note` can return the last indexed note with an `index_warning`. Check live files with `lint_vault`. Repair through `edit_note` with the usual disk hash and whole-vault validation. For a full replacement conflict, review `current_content` and `content_hash` and merge the changes before retrying. If initial indexing failed with no accepted snapshot, fix the files on disk first.
+
+## Index operation and development
+
+- Leaf watches the vault using fsnotify on Linux and macOS, and recursive `ReadDirectoryChangesW` on Windows. Watch events are batched. Ordinary edits are reconciled by path and content hash. Directory structure changes and event overflows trigger a full reconciliation. On Linux and macOS, `SIGTERM` initiates a graceful shutdown.
+- Notes, links, chunks, and vectors share a versioned SQLite cache. Leaf uses WAL, one writer connection, and up to four reader connections, with a target page cache of about 4 MiB per connection. It loads in-memory adjacency from SQLite at startup and publishes graph updates after a committed scan. A new cache format rebuilds from Markdown. To retain vector data, use SQLite's online backup API while Leaf is running or copy the cache after a clean shutdown and WAL checkpoint.
+- The database baseline is in [001_base.sql](internal/dbsql/sql/migrations/001_base.sql), full-text indexing is in [search.sql](internal/dbsql/sql/search.sql), and queries are in [internal/dbsql/sql/queries](internal/dbsql/sql/queries). After modifying SQL, run `go generate ./internal/dbsql` with sqlc v1.30.0 and commit the generated Go files. Use `CGO_ENABLED=0` with the target `GOOS` and `GOARCH` for cross-compilation.
+- Run `go test ./...` for backend tests. If the local embedding model is installed, set `LEAF_TEST_BGE_DIR` and run `go test -count=1 ./internal/semantic` to exercise real inference.

@@ -17,6 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
 	"leaf.local/app/internal/index"
 	"leaf.local/app/internal/semantic"
 )
@@ -34,6 +37,7 @@ type application struct {
 	fullScan      bool
 	pending       map[string]struct{}
 	indexErr      string
+	lintRejected  bool
 	watchErr      string
 	watchDone     <-chan struct{}
 	indexDone     chan struct{}
@@ -67,7 +71,7 @@ func (a *application) scheduleIndex(paths []string) {
 	}
 	if !a.indexing {
 		a.indexing = true
-		a.indexErr = ""
+		a.indexErr, a.lintRejected = "", false
 		a.indexDone = make(chan struct{})
 		a.jobs.Add(1)
 		go a.runIndex()
@@ -108,6 +112,8 @@ func (a *application) runIndex() {
 			}
 			log.Printf("index: %v", err)
 			a.indexErr = err.Error()
+			var lint *index.LintError
+			a.lintRejected = errors.As(err, &lint)
 			// The entire transaction rolled back. Reconcile all files once,
 			// including the failed batch; retry on the next event if it persists.
 			arrived := a.fullScan || len(a.pending) != 0
@@ -124,7 +130,7 @@ func (a *application) runIndex() {
 			}
 			a.mu.Lock()
 		} else {
-			a.indexErr = ""
+			a.indexErr, a.lintRejected = "", false
 			a.revision++
 			a.graphRevision = result.GraphRevision
 			a.publishIndex("index", result, a.fullScan || len(a.pending) > 0)
@@ -429,7 +435,7 @@ func (a *application) diagnose(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Limit = limit
 	}
-	result, err := a.store.DiagnoseVault(r.Context(), req)
+	result, err := a.store.DiagnoseVault(r.Context(), a.root, req)
 	if err != nil {
 		reportError(w, err)
 		return
@@ -447,8 +453,25 @@ func reportError(w http.ResponseWriter, err error) {
 		apiError(w, http.StatusConflict, err)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		apiError(w, http.StatusRequestTimeout, err)
+	case isSQLiteLockError(err):
+		w.Header().Set("Retry-After", "1")
+		apiError(w, http.StatusServiceUnavailable, errors.New("索引暂时繁忙，请稍后重试"))
 	default:
 		log.Printf("api: %v", err)
 		apiError(w, http.StatusInternalServerError, errors.New("服务器内部错误"))
+	}
+}
+
+func isSQLiteLockError(err error) bool {
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	// The low byte holds the primary code even for extended result codes.
+	switch sqliteErr.Code() & 0xff {
+	case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
+		return true
+	default:
+		return false
 	}
 }

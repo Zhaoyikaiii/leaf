@@ -9,6 +9,7 @@ import (
 
 func TestDiagnoseVaultFindingsAndLimit(t *testing.T) {
 	s, root := fixture(t)
+	write(t, root, schemaFilename, parentSchema+"  - name: supersedes\nsupersession_relation: supersedes\n")
 	for path, content := range map[string]string{
 		"Readme.md":    "[[Missing]] [[Twin]] [[Old#Absent]] [outside](../outside.md)",
 		"Old.md":       "# Old",
@@ -23,7 +24,7 @@ func TestDiagnoseVaultFindingsAndLimit(t *testing.T) {
 		write(t, root, path, content)
 	}
 	syncNow(t, s, root)
-	got, err := s.DiagnoseVault(t.Context(), DiagnoseRequest{})
+	got, err := s.DiagnoseVault(t.Context(), root, DiagnoseRequest{})
 	if err != nil || got.GraphRevision != s.GraphRevision() || got.LinkIssues.Total != 4 || got.StaleLinks.Total != 1 {
 		t.Fatal(got, err)
 	}
@@ -35,10 +36,61 @@ func TestDiagnoseVaultFindingsAndLimit(t *testing.T) {
 		!slices.Equal(got.HierarchyCycles.Items[1].Paths, []string{"Self.md"}) {
 		t.Fatal(got.HierarchyCycles)
 	}
-	limited, err := s.DiagnoseVault(t.Context(), DiagnoseRequest{Limit: 1})
+	if got.RelationCycles.Total != 0 || got.RelationCycles.Items == nil {
+		t.Fatal(got.RelationCycles)
+	}
+	limited, err := s.DiagnoseVault(t.Context(), root, DiagnoseRequest{Limit: 1})
 	if err != nil || limited.LinkIssues.Total != 4 || len(limited.LinkIssues.Items) != 1 ||
 		limited.IsolatedNotes.Total != 3 || len(limited.IsolatedNotes.Items) != 1 {
 		t.Fatal(limited, err)
+	}
+}
+
+func TestDiagnoseVaultRelationCycles(t *testing.T) {
+	s, root := fixture(t)
+	write(t, root, schemaFilename, "relations:\n  - name: follows\n    acyclic: true\n  - name: visits\n    acyclic: true\n  - name: points_to\n")
+	for path, content := range map[string]string{
+		"A.md":        "---\nfollows: ['[[C]]', '[[D]]']\ntree_scope: alpha\n---",
+		"B.md":        "---\nfollows: '[[A]]'\ntree_scope: beta\n---",
+		"C.md":        "---\nfollows: '[[B]]'\n---",
+		"D.md":        "---\npoints_to: '[[D]]'\n---\n[[D]]",
+		"Research.md": "---\nfollows: '[[Review]]'\n---",
+		"Review.md":   "---\nvisits: '[[Research]]'\npoints_to: '[[Missing]]'\n---",
+	} {
+		write(t, root, path, content)
+	}
+	syncNow(t, s, root)
+	write(t, root, "Self.md", "---\nvisits: '[[Self]]'\n---")
+	if err := s.SyncPaths(t.Context(), root, []string{"Self.md"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.DiagnoseVault(t.Context(), root, DiagnoseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RelationCycles.Total != 2 || len(got.RelationCycles.Items) != 2 {
+		t.Fatal(got.RelationCycles)
+	}
+	cycles := map[string][]string{}
+	for _, cycle := range got.RelationCycles.Items {
+		if len(cycle.Paths) < 2 {
+			t.Fatalf("missing closed path: %v", cycle)
+		}
+		cycles[cycle.Relation] = cycle.Paths
+	}
+	if !slices.Equal(cycles["follows"], []string{"A.md", "C.md", "B.md", "A.md"}) ||
+		!slices.Equal(cycles["visits"], []string{"Self.md", "Self.md"}) {
+		t.Fatal(cycles)
+	}
+	if got.HierarchyCycles.Total != 0 || got.LinkIssues.Total != 1 || got.LinkIssues.Items[0].Status != "missing" {
+		t.Fatal(got)
+	}
+
+	limited, err := s.DiagnoseVault(t.Context(), root, DiagnoseRequest{Limit: 1})
+	if err != nil || limited.RelationCycles.Total != 2 || len(limited.RelationCycles.Items) != 1 ||
+		!slices.Equal(limited.RelationCycles.Items[0].Paths, got.RelationCycles.Items[0].Paths) {
+		t.Fatal(limited.RelationCycles, err)
 	}
 }
 

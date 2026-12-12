@@ -21,7 +21,7 @@ require (
 	github.com/eliben/go-sentencepiece v0.7.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/gofrs/flock v0.13.1 // indirect
-	github.com/gomlx/compute v0.1.16 // indirect
+	github.com/gomlx/compute v0.1.28 // indirect
 	github.com/gomlx/compute-onnx v0.1.15 // indirect
 	github.com/gomlx/exceptions v0.0.3 // indirect
 	github.com/gomlx/go-xla v0.4.16 // indirect

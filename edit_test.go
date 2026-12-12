@@ -115,3 +115,40 @@ func TestNoteLifecycleAndReportHTTP(t *testing.T) {
 		t.Fatal(diagnosis)
 	}
 }
+
+func TestStrictHTTPArchiveAndPropertyFilters(t *testing.T) {
+	h := testLibrary(t, map[string]string{
+		"schema.yaml": "lint: {enforce: true}\nproperties: {priority: {type: integer, min: 1, max: 5}}",
+		"ref.md":      "[[/Target.md]]", "Target.md": "---\npriority: 4\n---\n# Target",
+	}, "", false)
+	handler := h.handler("4317", "")
+	post := func(endpoint string, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4317/api/"+endpoint, strings.NewReader(body))
+		r.Header.Set("X-Leaf-Request", "1")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Fatalf("%s: got %d want %d: %s", endpoint, rec.Code, want, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	note, err := h.current.store.Note(t.Context(), "Target.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := post("note/archive", fmt.Sprintf(`{"path":"Target.md","destination":"archive/Target.md","expected_hash":"%s"}`, note.ContentHash), 422)
+	if !strings.Contains(result, `"path":"ref.md"`) || !strings.Contains(result, `"code":"link"`) {
+		t.Fatal(result)
+	}
+	post("query", `{"mode":"graph_only","where":{"priority":"high"}}`, 400)
+	post("query", `{"mode":"graph_only","where":{"unknown":1}}`, 400)
+	q := `{"mode":"graph_only","where":{"priority":{"gte":3,"lt":5}}}`
+	body := post("query", q, 200)
+	if !strings.Contains(body, "Target.md") || strings.Contains(body, "ref.md") {
+		t.Fatal(body)
+	}
+	if text := post("context", `{"query":`+q+`}`, 200); !strings.Contains(text, "Target.md") {
+		t.Fatal(text)
+	}
+}

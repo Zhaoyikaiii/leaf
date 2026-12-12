@@ -1,5 +1,5 @@
 -- name: ReadNote :one
-SELECT path, title, node_type, tags, content, content_hash, headings FROM notes WHERE path = ?;
+SELECT path, title, entity, tags, properties, content, content_hash, headings FROM notes WHERE path = ?;
 
 -- name: ReadLinks :many
 SELECT origin, source, raw_source, snippet, is_hierarchy, kind, label, raw, fragment, target, status, fragment_status, target_line,
@@ -65,13 +65,13 @@ WHERE NOT EXISTS (
 -- name: DiagnosticLinks :many
 WITH replaced(path) AS (
     SELECT DISTINCT target FROM links
-    WHERE relation = 'supersedes' AND status = 'resolved' AND source <> '' AND target <> ''
-      AND (source <> target OR is_hierarchy = 1)
+    WHERE relation = CAST(sqlc.arg(supersession_relation) AS TEXT) AND kind = 'property'
+      AND status = 'resolved' AND source <> '' AND target <> '' AND source <> target
 ),
 findings AS (
     SELECT l.origin, l.ordinal, l.source, l.raw_source, l.raw, l.target, l.relation,
            l.status, l.fragment, l.fragment_status,
-           CAST(l.status = 'resolved' AND l.relation <> 'supersedes' AND l.source <> ''
+           CAST(l.status = 'resolved' AND (l.kind <> 'property' OR l.relation <> CAST(sqlc.arg(supersession_relation) AS TEXT)) AND l.source <> ''
                 AND replacement.path IS NOT NULL AND source_replaced.path IS NULL AS INTEGER) AS stale
     FROM links l
     LEFT JOIN replaced replacement ON replacement.path = l.target
@@ -82,3 +82,29 @@ FROM findings
 WHERE status IN ('missing', 'ambiguous', 'outside', 'invalid')
    OR fragment_status IN ('missing', 'ambiguous') OR stale = 1
 ORDER BY origin, ordinal;
+
+-- name: PropertySchema :one
+SELECT property_schema FROM vaults WHERE id = 1;
+
+-- name: PathsWithProperties :many
+-- Each predicate requires a matching key. A missing value also fails ne.
+WITH requested(filters) AS (SELECT CAST(sqlc.arg(filters) AS TEXT)), predicates AS (
+    SELECT json_extract(value, '$.key') AS name, json_extract(value, '$.op') AS op,
+           json_extract(value, '$.value') AS operand
+    FROM json_each((SELECT filters FROM requested))
+)
+SELECT n.path FROM notes n
+WHERE n.properties <> '{}' AND NOT EXISTS (
+    SELECT 1 FROM predicates f
+    WHERE NOT EXISTS (
+        SELECT 1 FROM json_each(n.properties) p
+        WHERE p.key = f.name AND CASE f.op
+            WHEN 'eq' THEN p.value = f.operand
+            WHEN 'ne' THEN p.value <> f.operand
+            WHEN 'gt' THEN p.value > f.operand
+            WHEN 'gte' THEN p.value >= f.operand
+            WHEN 'lt' THEN p.value < f.operand
+            WHEN 'lte' THEN p.value <= f.operand
+        END
+    )
+);

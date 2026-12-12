@@ -55,10 +55,27 @@ func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) 
 	if err := ctx.Err(); err != nil {
 		return EditResult{}, err
 	}
+	local := filepath.FromSlash(req.Path)
+	if rules.Lint.Enforce {
+		// Serialize the vault-wide draft check and publication with other
+		// writers sharing this cache.
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return EditResult{}, err
+		}
+		defer tx.Rollback()
+		if _, err := dir.Lstat(local); err == nil {
+			return EditResult{}, ErrNoteExists
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return EditResult{}, err
+		}
+		if err := rules.enforceDraft(ctx, dir, req.Path, *req.Content); err != nil {
+			return EditResult{}, err
+		}
+	}
 	if err := prepareNoteParent(dir, req.Path); err != nil {
 		return EditResult{}, err
 	}
-	local := filepath.FromSlash(req.Path)
 	temp, err := stageNote(dir, local, *req.Content, 0600)
 	if err != nil {
 		return EditResult{}, err
@@ -68,29 +85,31 @@ func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) 
 		return EditResult{}, err
 	}
 	if err := linkNote(dir, temp, local); err != nil {
-		if err := s.createOnLinkError(ctx, dir, local, *req.Content, err); err != nil {
+		if err := s.createOnLinkError(ctx, dir, local, *req.Content, err, rules.Lint.Enforce); err != nil {
 			return EditResult{}, err
 		}
 	}
 	return EditResult{Path: req.Path, ContentHash: digest([]byte(*req.Content)), Updated: true}, nil
 }
 
-func (s *Store) createOnLinkError(ctx context.Context, dir *os.Root, local, content string, linkErr error) error {
+func (s *Store) createOnLinkError(ctx context.Context, dir *os.Root, local, content string, linkErr error, locked bool) error {
 	if !errors.Is(linkErr, errors.ErrUnsupported) {
 		return linkErr
 	}
 	// The final path is visible during the fallback write. Keep indexers
 	// using this cache out until the file is complete or cleaned up.
-	lockCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancel()
-	// Cancellation may interrupt lock acquisition. Keep the lock during I/O.
-	stop := context.AfterFunc(ctx, cancel)
-	tx, err := s.db.BeginTx(lockCtx, nil)
-	stop()
-	if err != nil {
-		return err
+	if !locked {
+		lockCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		defer cancel()
+		// Cancellation may interrupt lock acquisition. Keep the lock during I/O.
+		stop := context.AfterFunc(ctx, cancel)
+		tx, err := s.db.BeginTx(lockCtx, nil)
+		stop()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
 	}
-	defer tx.Rollback()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -154,9 +173,6 @@ func (s *Store) ArchiveNote(ctx context.Context, root string, req ArchiveRequest
 	if err := ctx.Err(); err != nil {
 		return ArchiveResult{}, err
 	}
-	if err := prepareNoteParent(dir, req.Destination); err != nil {
-		return ArchiveResult{}, err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ArchiveResult{}, err
@@ -172,10 +188,30 @@ func (s *Store) ArchiveNote(ctx context.Context, root string, req ArchiveRequest
 	if hash := digest(raw); hash != expected {
 		return ArchiveResult{}, &HashConflict{Path: req.Path, ContentHash: hash}
 	}
+	source, target := filepath.FromSlash(req.Path), filepath.FromSlash(req.Destination)
+	if rules.Lint.Enforce {
+		if _, err := dir.Lstat(target); err == nil {
+			return ArchiveResult{}, ErrNoteExists
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return ArchiveResult{}, err
+		}
+		if err := rules.enforceArchive(ctx, dir, req, raw); err != nil {
+			return ArchiveResult{}, err
+		}
+		current, _, err := readEditableNote(dir, req.Path)
+		if err != nil {
+			return ArchiveResult{}, err
+		}
+		if hash := digest(current); hash != expected {
+			return ArchiveResult{}, &HashConflict{Path: req.Path, ContentHash: hash}
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return ArchiveResult{}, err
 	}
-	source, target := filepath.FromSlash(req.Path), filepath.FromSlash(req.Destination)
+	if err := prepareNoteParent(dir, req.Destination); err != nil {
+		return ArchiveResult{}, err
+	}
 	if err := linkNote(dir, source, target); err != nil {
 		return ArchiveResult{}, err
 	}

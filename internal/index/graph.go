@@ -20,7 +20,7 @@ import (
 // index records a source once even if it has several relations to one target.
 type edgeKind struct {
 	relation, hierarchy, scope string
-	isHierarchy                bool
+	isHierarchy, isProperty    bool
 }
 type graphEdge struct {
 	target int64
@@ -28,12 +28,13 @@ type graphEdge struct {
 }
 
 type adjacency struct {
-	folderHierarchies []string
-	nodes             map[int64]Node
-	paths             map[string]int64
-	out               map[int64][]graphEdge
-	in                map[int64][]int64
-	supersededCount   map[int64]int
+	folderHierarchies    []string
+	supersessionRelation string
+	nodes                map[int64]Node
+	paths                map[string]int64
+	out                  map[int64][]graphEdge
+	in                   map[int64][]int64
+	supersededCount      map[int64]int
 }
 
 type memoryGraph struct {
@@ -65,12 +66,13 @@ func loadGraph(ctx context.Context, tx *sql.Tx) (*memoryGraph, error) {
 		return nil, err
 	default:
 		g.revision = vault.GraphRevision
+		g.supersessionRelation = vault.SupersessionRelation
 		if err := json.Unmarshal([]byte(vault.FolderHierarchies), &g.folderHierarchies); err != nil {
 			return nil, err
 		}
 	}
 	for _, n := range nodes {
-		g.nodes[n.NodeID] = Node{Path: n.Path, Title: n.Title, NodeType: unique.Make(n.NodeType).Value()}
+		g.nodes[n.NodeID] = Node{Path: n.Path, Title: n.Title, Entity: unique.Make(n.Entity).Value()}
 		g.paths[n.Path] = n.NodeID
 	}
 	// Stream this unbounded result. The graph already owns the final
@@ -84,15 +86,16 @@ func loadGraph(ctx context.Context, tx *sql.Tx) (*memoryGraph, error) {
 	// start in path order and duplicate endpoints are consecutive.
 	var e dbsql.GraphEdgesRow
 	for rows.Next() {
-		if err := rows.Scan(&e.SourceID, &e.TargetID, &e.Relation, &e.Hierarchy, &e.TreeScope, &e.IsHierarchy); err != nil {
+		if err := rows.Scan(&e.SourceID, &e.TargetID, &e.Relation, &e.Hierarchy, &e.TreeScope, &e.IsHierarchy, &e.IsProperty); err != nil {
 			return nil, err
 		}
 		in := g.in[e.TargetID]
 		if len(in) == 0 || in[len(in)-1] != e.SourceID {
 			g.in[e.TargetID] = append(in, e.SourceID)
 		}
-		g.out[e.SourceID] = append(g.out[e.SourceID], graphEdge{e.TargetID, unique.Make(edgeKind{e.Relation, e.Hierarchy, e.TreeScope, e.IsHierarchy != 0})})
-		if e.Relation == relationSupersedes {
+		kind := edgeKind{e.Relation, e.Hierarchy, e.TreeScope, e.IsHierarchy != 0, e.IsProperty != 0}
+		g.out[e.SourceID] = append(g.out[e.SourceID], graphEdge{e.TargetID, unique.Make(kind)})
+		if e.SourceID != e.TargetID && g.isSupersession(kind) {
 			g.supersededCount[e.TargetID]++
 		}
 	}
@@ -142,9 +145,9 @@ func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]
 		if err != nil {
 			return false, err
 		}
-		u := graphChange{id: n.NodeID, node: Node{Path: path, Title: n.Title, NodeType: unique.Make(n.NodeType).Value()}}
+		u := graphChange{id: n.NodeID, node: Node{Path: path, Title: n.Title, Entity: unique.Make(n.Entity).Value()}}
 		for _, e := range edges {
-			u.out = append(u.out, graphEdge{e.TargetID, unique.Make(edgeKind{e.Relation, e.Hierarchy, e.TreeScope, e.IsHierarchy != 0})})
+			u.out = append(u.out, graphEdge{e.TargetID, unique.Make(edgeKind{e.Relation, e.Hierarchy, e.TreeScope, e.IsHierarchy != 0, e.IsProperty != 0})})
 		}
 		updates = append(updates, u)
 	}
@@ -167,7 +170,7 @@ func (s *Store) commitGraph(ctx context.Context, tx *sql.Tx, changed map[string]
 }
 
 func (g *adjacency) sameTopology(next *adjacency) bool {
-	if !slices.Equal(g.folderHierarchies, next.folderHierarchies) || len(g.paths) != len(next.paths) {
+	if g.supersessionRelation != next.supersessionRelation || !slices.Equal(g.folderHierarchies, next.folderHierarchies) || len(g.paths) != len(next.paths) {
 		return false
 	}
 	for path, id := range g.paths {
@@ -192,7 +195,7 @@ func (g *adjacency) apply(changed map[string]bool, updates []graphChange) {
 		oldSources[id] = true
 		for _, e := range g.out[id] {
 			touched[e.target] = true
-			if e.kind.Value().relation == relationSupersedes {
+			if id != e.target && g.isSupersession(e.kind.Value()) {
 				g.supersededCount[e.target]--
 				if g.supersededCount[e.target] == 0 {
 					delete(g.supersededCount, e.target)
@@ -212,7 +215,7 @@ func (g *adjacency) apply(changed map[string]bool, updates []graphChange) {
 			g.out[u.id] = u.out
 		}
 		for i, e := range u.out {
-			if e.kind.Value().relation == relationSupersedes {
+			if u.id != e.target && g.isSupersession(e.kind.Value()) {
 				g.supersededCount[e.target]++
 			}
 			if i == 0 || u.out[i-1].target != e.target {
@@ -228,6 +231,10 @@ func (g *adjacency) apply(changed map[string]bool, updates []graphChange) {
 		}
 		slices.SortFunc(g.in[target], g.comparePaths)
 	}
+}
+
+func (g *adjacency) isSupersession(kind edgeKind) bool {
+	return kind.isProperty && kind.relation == g.supersessionRelation
 }
 
 func (g *adjacency) comparePaths(a, b int64) int {

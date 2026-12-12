@@ -131,14 +131,8 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 	if result.ContentHash == expected {
 		return result, nil
 	}
-	local := filepath.FromSlash(req.Path)
-	temp, err := stageNote(dir, local, proposed, mode)
-	if err != nil {
-		return EditResult{}, err
-	}
-	defer dir.Remove(temp)
-	// Stage the replacement before taking the shared writer lock. Recheck
-	// both the index and the live bytes before publishing it.
+	// Check the proposed vault and publish the replacement under the same
+	// writer lock used by other edits and strict creates.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return EditResult{}, err
@@ -147,6 +141,15 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 	if _, err := dbsql.New(tx).RequirePath(ctx, req.Path); err != nil {
 		return EditResult{}, err
 	}
+	if err := rules.enforceDraft(ctx, dir, req.Path, proposed); err != nil {
+		return EditResult{}, err
+	}
+	local := filepath.FromSlash(req.Path)
+	temp, err := stageNote(dir, local, proposed, mode)
+	if err != nil {
+		return EditResult{}, err
+	}
+	defer dir.Remove(temp)
 	if _, _, err := check(); err != nil {
 		return EditResult{}, err
 	}

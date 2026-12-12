@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"html"
 	"net/url"
 	"path"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -24,9 +26,9 @@ import (
 )
 
 type Node struct {
-	Path     string `json:"path"`
-	Title    string `json:"title"`
-	NodeType string `json:"node_type,omitempty"`
+	Path   string `json:"path"`
+	Title  string `json:"title"`
+	Entity string `json:"entity,omitempty"`
 }
 type Edge struct {
 	IsHierarchy bool   `json:"is_hierarchy"`
@@ -62,16 +64,18 @@ type Link struct {
 	Status         string `json:"status"`
 	FragmentStatus string `json:"fragmentStatus,omitempty"`
 	TargetLine     int    `json:"targetLine,omitempty"`
+	line           int
 }
 type Note struct {
-	Tags        []string  `json:"tags"`
-	Path        string    `json:"path"`
-	Title       string    `json:"title"`
-	NodeType    string    `json:"node_type"`
-	Content     string    `json:"content"`
-	ContentHash string    `json:"content_hash"`
-	Headings    []Heading `json:"headings"`
-	Links       []Link    `json:"links"`
+	Properties  map[string]any `json:"properties,omitempty"`
+	Tags        []string       `json:"tags"`
+	Path        string         `json:"path"`
+	Title       string         `json:"title"`
+	Entity      string         `json:"entity"`
+	Content     string         `json:"content"`
+	ContentHash string         `json:"content_hash"`
+	Headings    []Heading      `json:"headings"`
+	Links       []Link         `json:"links"`
 }
 type Hit struct {
 	Score   float64 `json:"score"`
@@ -82,8 +86,19 @@ type Hit struct {
 }
 type chunk struct{ heading, content string }
 type parsed struct {
-	note   Note
-	chunks []chunk
+	note             Note
+	chunks           []chunk
+	fields           []noteField
+	propertyIssues   []LintIssue
+	frontmatterIssue *LintIssue
+	entityRule       *EntityRule
+	protectedMarkers map[string]int
+}
+
+type noteField struct {
+	key   string
+	line  int
+	value *yaml.Node // nil for an inline field
 }
 
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, &wikilink.Extender{}))
@@ -97,6 +112,7 @@ func digest(src []byte) string {
 // An optional delimited header does not participate in Markdown prose. Its
 // syntax and fields impose no constraints on indexing or the note's identity.
 var metadataKey = regexp.MustCompile("^[^][{}#:/]+:(?:\\s|$)")
+var yamlErrorLine = regexp.MustCompile(`line (\d+)`)
 
 func frontmatter(raw string) (header string, body int) {
 	start := len(raw) - len(strings.TrimPrefix(raw, "\uFEFF"))
@@ -119,6 +135,10 @@ func frontmatter(raw string) (header string, body int) {
 			if metadata && !prose {
 				return raw[headerStart:lineStart], offset
 			}
+			candidate := raw[headerStart:lineStart]
+			if strings.HasPrefix(strings.TrimSpace(candidate), "{") {
+				return candidate, offset
+			}
 			return "", start
 		}
 		trimmed := strings.TrimSpace(line)
@@ -136,54 +156,87 @@ func frontmatter(raw string) (header string, body int) {
 
 // Property links are explicit wikilinks in a scalar or list of scalar values.
 // Free text, nested mappings and malformed YAML remain valid note content.
-func (s *Schema) metadata(name, content string) (Note, int) {
+func (s *Schema) metadata(name, content string) (parsed, int) {
 	header, base := frontmatter(content)
-	n := Note{Path: name, Content: content, Tags: []string{}, Headings: []Heading{}, Links: []Link{}}
+	p := parsed{note: Note{Path: name, Content: content, Tags: []string{}, Headings: []Heading{}, Links: []Link{}}}
+	n := &p.note
 	props := map[string]string{}
 	var doc yaml.Node
-	if header != "" && yaml.Unmarshal([]byte(header), &doc) == nil && len(doc.Content) == 1 && doc.Content[0].Kind == yaml.MappingNode {
-		fields := doc.Content[0].Content
-		for i := 0; i < len(fields); i += 2 {
-			k, v := fields[i], fields[i+1]
-			if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" {
-				continue
+	if header != "" {
+		err := yaml.Unmarshal([]byte(header), &doc)
+		if err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+			p.frontmatterIssue = &LintIssue{Path: name, Line: 2, Code: "frontmatter", Message: "frontmatter must be a valid YAML mapping"}
+			if err != nil {
+				p.frontmatterIssue.Message += ": " + err.Error()
+				if match := yamlErrorLine.FindStringSubmatch(err.Error()); match != nil {
+					if line, err := strconv.Atoi(match[1]); err == nil {
+						p.frontmatterIssue.Line = line + 1
+					}
+				}
 			}
-			key := strings.ToLower(strings.TrimSpace(k.Value))
-			if v.Kind == yaml.ScalarNode {
-				props[key] = v.Value
-			}
-			values := []*yaml.Node{v}
-			if v.Kind == yaml.SequenceNode {
-				values = v.Content
-			}
-			for _, item := range values {
-				if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" {
+		} else {
+			fields := doc.Content[0].Content
+			for i := 0; i < len(fields); i += 2 {
+				k, v := fields[i], fields[i+1]
+				if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" {
+					p.frontmatterIssue = &LintIssue{Path: name, Line: k.Line + 1, Code: "frontmatter", Message: "frontmatter keys must be strings"}
 					continue
 				}
-				if key == "tags" {
-					for _, tag := range strings.FieldsFunc(item.Value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
-						tag = strings.TrimPrefix(tag, "#")
-						if tag != "" && !slices.Contains(n.Tags, tag) {
-							n.Tags = append(n.Tags, tag)
+				key := normalizeKey(k.Value)
+				p.fields = append(p.fields, noteField{key: k.Value, line: k.Line + 1, value: v})
+				if v.Kind == yaml.ScalarNode {
+					props[key] = v.Value
+				}
+				if rule, ok := s.Properties[key]; ok {
+					value, err := rule.fromYAML(v)
+					if err != nil {
+						p.propertyIssues = append(p.propertyIssues, LintIssue{Path: name, Line: k.Line + 1, Code: "property_value",
+							Message: fmt.Sprintf("property %q: %v", key, err)})
+					} else {
+						if n.Properties == nil {
+							n.Properties = make(map[string]any)
 						}
+						n.Properties[key] = value
 					}
 					continue
 				}
-				if key == "" || key == "tree_scope" {
-					continue
+				values := []*yaml.Node{v}
+				if v.Kind == yaml.SequenceNode {
+					values = v.Content
 				}
-				rel, hier := s.ResolveRelation(key)
-				appendProperty(&n, k.Value, rel, hier, item.Value)
+				for _, item := range values {
+					if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" {
+						continue
+					}
+					if key == "tags" {
+						for _, tag := range strings.FieldsFunc(item.Value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+							tag = strings.TrimPrefix(tag, "#")
+							if tag != "" && !slices.Contains(n.Tags, tag) {
+								n.Tags = append(n.Tags, tag)
+							}
+						}
+						continue
+					}
+					if key == "" || key == "tree_scope" {
+						continue
+					}
+					rel, hier := s.ResolveRelation(key)
+					appendProperty(n, k.Value, rel, hier, item.Value, item.Line+1)
+				}
+			}
+			for i := range n.Links {
+				n.Links[i].TreeScope = s.propertyScope(n.Links[i].Relation, props["tree_scope"])
 			}
 		}
-		for i := range n.Links {
-			n.Links[i].TreeScope = props["tree_scope"]
-		}
 	}
-	n.NodeType = s.Classify(name, path.Base(name), props, n.Tags)
-	return n, base
+	p.entityRule = s.matchEntity(name, path.Base(name), props, n.Tags)
+	n.Entity = "note"
+	if p.entityRule != nil {
+		n.Entity = p.entityRule.Entity
+	}
+	return p, base
 }
-func appendProperty(n *Note, key, relation string, hierarchy bool, value string) {
+func appendProperty(n *Note, key, relation string, hierarchy bool, value string, line int) {
 	v := strings.TrimSpace(value)
 	v, open := strings.CutPrefix(v, "[[")
 	v, close := strings.CutSuffix(v, "]]")
@@ -198,7 +251,7 @@ func appendProperty(n *Note, key, relation string, hierarchy bool, value string)
 	if !hasLabel {
 		label = raw
 	}
-	n.Links = append(n.Links, Link{Origin: n.Path, Source: n.Path, Kind: "property", IsHierarchy: hierarchy, Snippet: shortSnippet(key + ": " + value), Relation: relation, Raw: raw, Label: strings.TrimSpace(label), Fragment: linkFragment(raw)})
+	n.Links = append(n.Links, Link{Origin: n.Path, Source: n.Path, Kind: "property", IsHierarchy: hierarchy, Snippet: shortSnippet(key + ": " + value), Relation: relation, Raw: raw, Label: strings.TrimSpace(label), Fragment: linkFragment(raw), line: line})
 }
 
 func linkFragment(raw string) string {
@@ -254,28 +307,57 @@ func appendChunks(dst []chunk, heading string, source []byte) []chunk {
 	return dst
 }
 func (rules *Schema) Parse(name string, raw []byte) parsed {
-	note, base := rules.metadata(name, string(raw))
+	return rules.parseNote(name, raw, true)
+}
+
+func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed {
+	starts := lineStarts(raw)
+	result, base := rules.metadata(name, string(raw))
+	if base < starts[min(1, len(starts)-1)] && unclosedFrontmatter(raw) {
+		result.frontmatterIssue = &LintIssue{Path: name, Line: 1, Code: "frontmatter", Message: "invalid or unclosed YAML frontmatter. Close the mapping with --- on its own line."}
+	}
 	src := raw[base:]
 	doc := markdown.Parser().Parse(text.NewReader(src))
-	result := parsed{note: note}
-	var starts = []int{0}
-	for i, b := range src {
-		if b == '\n' {
-			starts = append(starts, i+1)
+	lineBase := sort.SearchInts(starts, base+1) - 1
+	starts = lineStarts(src)
+	inlineFields := make(map[int]string)
+	treeScope := ""
+	for _, field := range result.fields {
+		if normalizeKey(field.key) == "tree_scope" && field.value.Kind == yaml.ScalarNode {
+			treeScope = field.value.Value
 		}
 	}
-	lineBase := bytes.Count(raw[:base], []byte("\n"))
 	section, heading := 0, ""
-	outlineNames := rules.outlineNames(note.NodeType)
+	outlineNames := rules.outlineNames(result.note.Entity)
 	itemRefs := make(map[*ast.ListItem]string)
+	if result.entityRule != nil && len(result.entityRule.ProtectedBlocks) > 0 {
+		result.protectedMarkers = make(map[string]int)
+	}
 	ast.Walk(doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
 		if !enter {
 			return ast.WalkContinue, nil
 		}
 		var link Link
 		switch x := n.(type) {
-		case *ast.CodeBlock, *ast.CodeSpan, *ast.FencedCodeBlock, *ast.Image, *ast.AutoLink, *ast.HTMLBlock, *ast.RawHTML:
+		case *ast.CodeBlock, *ast.CodeSpan, *ast.FencedCodeBlock, *ast.Image, *ast.AutoLink, *ast.RawHTML:
 			return ast.WalkSkipChildren, nil
+		case *ast.HTMLBlock:
+			if result.protectedMarkers != nil && x.HTMLBlockType == ast.HTMLBlockType2 && x.Lines().Len() == 1 && x.Parent() == doc {
+				segment := x.Lines().At(0)
+				marker := strings.TrimRight(string(segment.Value(src)), "\r\n")
+				if strings.HasPrefix(marker, "<!-- leaf:") || strings.HasPrefix(marker, "<!-- /leaf:") {
+					result.protectedMarkers[marker]++
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		case *ast.Text:
+			field, ok := inlineField(x, src, starts)
+			if ok {
+				inlineFields[field.line] = field.key
+				field.line += lineBase
+				result.fields = append(result.fields, field)
+			}
+			return ast.WalkContinue, nil
 		case *ast.Heading:
 			name := inlineText(x, src)
 			pos := max(0, x.Pos())
@@ -284,7 +366,9 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 			if x.Level == 1 && result.note.Title == "" {
 				result.note.Title = name
 			}
-			result.chunks = appendChunks(result.chunks, heading, src[section:starts[line]])
+			if buildChunks {
+				result.chunks = appendChunks(result.chunks, heading, src[section:starts[line]])
+			}
 			last := line
 			if rows := x.Lines(); rows.Len() > 0 && rows.At(0).Start == pos {
 				// A setext heading includes its underline after the last line of text.
@@ -318,8 +402,24 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 			link.Label = inlineText(n, src)
 			link.Relation = relationLinksTo
 			link.Fragment = linkFragment(link.Raw)
+			pos := n.Pos()
+			if child := n.FirstChild(); pos < 0 && child != nil {
+				pos = child.Pos()
+			}
+			if pos < 0 && block != nil && block.Lines().Len() > 0 {
+				pos = block.Lines().At(0).Start
+			}
+			line := max(1, sort.SearchInts(starts, pos+1))
+			link.line = line + lineBase
+			if key := inlineFields[line]; key != "" && link.Kind == "wikilink" {
+				if _, scalar := rules.Properties[normalizeKey(key)]; !scalar {
+					link.Kind = "property"
+					link.Relation, link.IsHierarchy = rules.ResolveRelation(key)
+					link.TreeScope = rules.propertyScope(link.Relation, treeScope)
+				}
+			}
 			result.note.Links = append(result.note.Links, link)
-			if len(outlineNames) > 0 && item != nil && itemRefs[item] == "" {
+			if len(outlineNames) > 0 && item != nil && itemRefs[item] == "" && link.Kind != "property" {
 				ref := link.Raw
 				if link.Kind == "markdown" {
 					dest, frag, hasFrag := strings.Cut(ref, "#")
@@ -343,7 +443,7 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 						target := itemRefs[ancestor]
 						outline := Link{
 							Origin: name, Kind: "outline", RawSource: ref, Raw: target, Fragment: linkFragment(target), Relation: relationParent,
-							TreeScope: "moc:" + name, IsHierarchy: true, Label: link.Label, Snippet: link.Snippet,
+							TreeScope: "moc:" + name, IsHierarchy: true, Label: link.Label, Snippet: link.Snippet, line: link.line,
 						}
 						for _, hierarchy := range outlineNames {
 							outline.Hierarchy = hierarchy
@@ -356,14 +456,52 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 		}
 		return ast.WalkSkipChildren, nil
 	})
-	result.chunks = appendChunks(result.chunks, heading, src[section:])
+	if buildChunks {
+		result.chunks = appendChunks(result.chunks, heading, src[section:])
+	}
 	if result.note.Title == "" {
 		result.note.Title = stem(path.Base(name))
 	}
-	if len(result.chunks) == 0 && len(result.note.Headings) > 0 {
+	if buildChunks && len(result.chunks) == 0 && len(result.note.Headings) > 0 {
 		result.chunks = []chunk{{"", result.note.Title}}
 	}
 	return result
+}
+
+var fieldName = regexp.MustCompile(`^[\pL\pN_][\pL\pN_-]*$`)
+var inlineProperty = regexp.MustCompile(`^(\[?)([\pL\pN_][\pL\pN_-]*)[ \t]*::(?:[ \t]|$)`)
+
+func lineStarts(raw []byte) []int {
+	starts := []int{0}
+	for i, b := range raw {
+		if b == '\n' {
+			starts = append(starts, i+1)
+		}
+	}
+	return starts
+}
+
+func inlineField(node *ast.Text, src []byte, starts []int) (noteField, bool) {
+	block := node.Parent()
+	switch block.(type) {
+	case *ast.Paragraph, *ast.TextBlock:
+	default:
+		return noteField{}, false
+	}
+	pos := node.Segment.Start
+	rows := block.Lines()
+	// Text inside a code span, label or emphasis has a different parent.
+	i := sort.Search(rows.Len(), func(i int) bool { return rows.At(i).Start >= pos })
+	if i >= rows.Len() || rows.At(i).Start != pos {
+		return noteField{}, false
+	}
+	segment := rows.At(i)
+	row := bytes.TrimRight(segment.Value(src), " \t\r\n")
+	parts := inlineProperty.FindSubmatchIndex(row)
+	if parts == nil || parts[2] != parts[3] && !bytes.HasSuffix(row, []byte("]")) {
+		return noteField{}, false
+	}
+	return noteField{key: string(row[parts[4]:parts[5]]), line: sort.SearchInts(starts, pos+1)}, true
 }
 
 // Tight lists use TextBlock in Goldmark; loose lists use Paragraph.

@@ -11,8 +11,11 @@ import (
 	"testing"
 )
 
+const parentSchema = "relations:\n  - name: parent\n    is_hierarchy: true\n"
+
 func TestSubgraphCyclesAndScopedRelations(t *testing.T) {
 	s, root := fixture(t)
+	write(t, root, schemaFilename, parentSchema)
 	write(t, root, "A.md", "---\nparent: '[[B]]'\ntree_scope: work\n---\n# A\n\n[[B]] [[B]] [[A]]")
 	write(t, root, "B.md", "# B\n\n[[A]] [[D]]")
 	write(t, root, "C.md", "# C\n\n[[A]]")
@@ -65,6 +68,11 @@ func TestSupersededPathsSurviveRemovalOfOneReference(t *testing.T) {
 	for _, path := range []string{"One.md", "Two.md"} {
 		write(t, root, path, "---\nsupersedes: '[[Old]]'\n---")
 	}
+	syncNow(t, s, root)
+	if got := s.SupersededPaths(); len(got) != 0 {
+		t.Fatalf("undeclared relation marked notes as superseded: %v", got)
+	}
+	write(t, root, schemaFilename, "relations:\n  - name: supersedes\nsupersession_relation: supersedes\n")
 	syncNow(t, s, root)
 	write(t, root, "One.md", "# One")
 	if err := s.SyncPaths(t.Context(), root, []string{"One.md"}); err != nil {
@@ -192,6 +200,7 @@ func TestSyncGraphAfterAnotherWriter(t *testing.T) {
 
 func TestParentCycleScopeAndSelfReference(t *testing.T) {
 	s, root := fixture(t)
+	write(t, root, schemaFilename, parentSchema)
 	property := func(name, parent, scope string) {
 		t.Helper()
 		write(t, root, name+".md", fmt.Sprintf("---\nparent: '[[%s]]'\ntree_scope: %s\n---\n# %s", parent, scope, name))

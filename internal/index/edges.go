@@ -6,9 +6,8 @@ import (
 )
 
 const (
-	relationLinksTo    = "links_to"
-	relationParent     = "parent"
-	relationSupersedes = "supersedes"
+	relationLinksTo = "links_to"
+	relationParent  = "parent"
 )
 
 // EdgeFilter matches canonical relation names and schema hierarchy rule names.

@@ -14,16 +14,19 @@ func TestNamedHierarchyFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	const schema = `node_types:
-  - type: moc
+	const schema = `entities:
+  - entity: moc
     match: {path: "Map.md"}
+relations:
+  - name: parent
+    is_hierarchy: true
 hierarchies:
   - name: release_outline
     source: indented_list
-    only_in_node_types: [moc]
+    only_in_entities: [moc]
   - name: planning_outline
     source: indented_list
-    only_in_node_types: [moc]
+    only_in_entities: [moc]
   - name: workspace
     source: filesystem_path
 `

@@ -3,7 +3,9 @@ package index
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"maps"
+	"os"
 	"slices"
 
 	"leaf.local/app/internal/dbsql"
@@ -29,6 +31,7 @@ type Diagnosis struct {
 	GraphRevision   int64                    `json:"graph_revision"`
 	LinkIssues      Findings[LinkIssue]      `json:"link_issues"`
 	HierarchyCycles Findings[HierarchyCycle] `json:"hierarchy_cycles"`
+	RelationCycles  Findings[RelationCycle]  `json:"relation_cycles"`
 	IsolatedNotes   Findings[Node]           `json:"isolated_notes"`
 	StaleLinks      Findings[LinkIssue]      `json:"stale_links"`
 }
@@ -52,7 +55,13 @@ type HierarchyCycle struct {
 	Paths     []string `json:"paths"`
 }
 
-func (s *Store) DiagnoseVault(ctx context.Context, req DiagnoseRequest) (Diagnosis, error) {
+// Paths follows the declared relation direction and closes the cycle.
+type RelationCycle struct {
+	Relation string   `json:"relation"`
+	Paths    []string `json:"paths"`
+}
+
+func (s *Store) DiagnoseVault(ctx context.Context, root string, req DiagnoseRequest) (Diagnosis, error) {
 	if req.Limit == 0 {
 		req.Limit = 100
 	}
@@ -60,17 +69,37 @@ func (s *Store) DiagnoseVault(ctx context.Context, req DiagnoseRequest) (Diagnos
 		return Diagnosis{}, invalid("limit must be between 1 and 1000")
 	}
 	report := Diagnosis{
-		LinkIssues: Findings[LinkIssue]{Items: []LinkIssue{}}, StaleLinks: Findings[LinkIssue]{Items: []LinkIssue{}},
-		HierarchyCycles: Findings[HierarchyCycle]{Items: []HierarchyCycle{}}, IsolatedNotes: Findings[Node]{Items: []Node{}},
+		LinkIssues:      Findings[LinkIssue]{Items: []LinkIssue{}},
+		HierarchyCycles: Findings[HierarchyCycle]{Items: []HierarchyCycle{}},
+		RelationCycles:  Findings[RelationCycle]{Items: []RelationCycle{}},
+		IsolatedNotes:   Findings[Node]{Items: []Node{}},
+		StaleLinks:      Findings[LinkIssue]{Items: []LinkIssue{}},
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return Diagnosis{}, err
+	}
+	defer dir.Close()
+	rules, _, err := loadSchema(dir)
+	if err != nil {
+		return Diagnosis{}, err
 	}
 	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Diagnosis{}, err
 	}
 	defer tx.Rollback()
-	trees := make(map[string]*diagnosticTree)
+	trees := make(map[string]*diagnosticGraph)
+	relations := make(map[string]*diagnosticGraph)
+	for name, rule := range rules.relations {
+		if rule.Acyclic {
+			relations[name] = newDiagnosticGraph()
+		}
+	}
+	var supersessionRelation string
 	err = s.readGraphSnapshot(ctx, tx, func(g *adjacency, revision int64) error {
 		report.GraphRevision = revision
+		supersessionRelation = g.supersessionRelation
 		for _, path := range slices.Sorted(maps.Keys(g.paths)) {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -80,15 +109,17 @@ func (s *Store) DiagnoseVault(ctx context.Context, req DiagnoseRequest) (Diagnos
 			for _, e := range g.out[id] {
 				connected = connected || e.target != id
 				kind := e.kind.Value()
+				target := g.nodes[e.target].Path
+				if relation := relations[kind.relation]; relation != nil && (kind.isProperty || kind.hierarchy != "") {
+					relation.addEdge(path, target)
+				}
 				if kind.isHierarchy {
 					tree := trees[kind.scope]
 					if tree == nil {
-						tree = &diagnosticTree{out: make(map[string][]string), in: make(map[string][]string)}
+						tree = newDiagnosticGraph()
 						trees[kind.scope] = tree
 					}
-					target := g.nodes[e.target].Path
-					tree.out[path] = append(tree.out[path], target)
-					tree.in[target] = append(tree.in[target], path)
+					tree.addEdge(path, target)
 				}
 			}
 			if !connected {
@@ -100,22 +131,49 @@ func (s *Store) DiagnoseVault(ctx context.Context, req DiagnoseRequest) (Diagnos
 	if err != nil {
 		return Diagnosis{}, err
 	}
-	if err := report.readLinkIssues(ctx, tx, req.Limit); err != nil {
+	if err := report.readLinkIssues(ctx, tx, supersessionRelation, req.Limit); err != nil {
 		return Diagnosis{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Diagnosis{}, err
 	}
 	for _, scope := range slices.Sorted(maps.Keys(trees)) {
-		if err := trees[scope].cycles(ctx, scope, &report.HierarchyCycles, req.Limit); err != nil {
+		err := trees[scope].visitCyclicComponents(ctx, func(component []string) error {
+			var paths []string
+			if len(report.HierarchyCycles.Items) < req.Limit {
+				paths = slices.Clone(component)
+				slices.Sort(paths)
+			}
+			report.HierarchyCycles.add(HierarchyCycle{TreeScope: scope, Paths: paths}, req.Limit)
+			return nil
+		})
+		if err != nil {
+			return Diagnosis{}, err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(relations)) {
+		relation := relations[name]
+		err := relation.visitCyclicComponents(ctx, func(component []string) error {
+			var paths []string
+			if len(report.RelationCycles.Items) < req.Limit {
+				var err error
+				paths, err = relation.cyclePath(ctx, component)
+				if err != nil {
+					return err
+				}
+			}
+			report.RelationCycles.add(RelationCycle{Relation: name, Paths: paths}, req.Limit)
+			return nil
+		})
+		if err != nil {
 			return Diagnosis{}, err
 		}
 	}
 	return report, ctx.Err()
 }
 
-func (r *Diagnosis) readLinkIssues(ctx context.Context, tx *sql.Tx, limit int) error {
-	rows, err := tx.QueryContext(ctx, dbsql.DiagnosticLinks)
+func (r *Diagnosis) readLinkIssues(ctx context.Context, tx *sql.Tx, supersessionRelation string, limit int) error {
+	rows, err := tx.QueryContext(ctx, dbsql.DiagnosticLinks, supersessionRelation)
 	if err != nil {
 		return err
 	}
@@ -137,14 +195,19 @@ func (r *Diagnosis) readLinkIssues(ctx context.Context, tx *sql.Tx, limit int) e
 	return rows.Err()
 }
 
-type diagnosticTree struct {
+type diagnosticGraph struct {
 	out map[string][]string
 	in  map[string][]string
 }
 
-func (tree *diagnosticTree) cycles(ctx context.Context, scope string, result *Findings[HierarchyCycle], limit int) error {
-	// Walk the tree in finish order, then traverse the reversed edges in the
-	// opposite order to separate strongly connected components.
+func (g *diagnosticGraph) addEdge(source, target string) {
+	g.out[source] = append(g.out[source], target)
+	g.in[target] = append(g.in[target], source)
+}
+
+func (g *diagnosticGraph) visitCyclicComponents(ctx context.Context, visit func([]string) error) error {
+	// Traverse the reversed edges in decreasing finish order to separate
+	// strongly connected components. The component buffer is reused.
 	type frame struct {
 		path string
 		next int
@@ -152,7 +215,7 @@ func (tree *diagnosticTree) cycles(ctx context.Context, scope string, result *Fi
 	var stack []frame
 	var finished []string
 	visited := make(map[string]bool)
-	for _, path := range slices.Sorted(maps.Keys(tree.out)) {
+	for _, path := range slices.Sorted(maps.Keys(g.out)) {
 		if visited[path] {
 			continue
 		}
@@ -163,7 +226,7 @@ func (tree *diagnosticTree) cycles(ctx context.Context, scope string, result *Fi
 				return err
 			}
 			top := &stack[len(stack)-1]
-			neighbors := tree.out[top.path]
+			neighbors := g.out[top.path]
 			if top.next == len(neighbors) {
 				finished = append(finished, top.path)
 				stack = stack[:len(stack)-1]
@@ -193,21 +256,51 @@ func (tree *diagnosticTree) cycles(ctx context.Context, scope string, result *Fi
 			node := pending[len(pending)-1]
 			pending = pending[:len(pending)-1]
 			component = append(component, node)
-			for _, next := range tree.in[node] {
+			for _, next := range g.in[node] {
 				if !visited[next] {
 					visited[next] = true
 					pending = append(pending, next)
 				}
 			}
 		}
-		if len(component) > 1 || slices.Contains(tree.out[path], path) {
-			var paths []string
-			if len(result.Items) < limit {
-				paths = slices.Clone(component)
-				slices.Sort(paths)
+		if len(component) > 1 || slices.Contains(g.out[path], path) {
+			if err := visit(component); err != nil {
+				return err
 			}
-			result.add(HierarchyCycle{TreeScope: scope, Paths: paths}, limit)
 		}
 	}
 	return nil
+}
+
+func (g *diagnosticGraph) cyclePath(ctx context.Context, component []string) ([]string, error) {
+	// A breadth-first walk finds a shortest cycle through the smallest path.
+	start := slices.Min(component)
+	members := make(map[string]bool, len(component))
+	for _, path := range component {
+		members[path] = true
+	}
+	previous := map[string]string{start: ""}
+	queue := []string{start}
+	for i := 0; i < len(queue); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		path := queue[i]
+		for _, next := range g.out[path] {
+			if next == start {
+				cycle := []string{start}
+				for node := path; node != start; node = previous[node] {
+					cycle = append(cycle, node)
+				}
+				cycle = append(cycle, start)
+				slices.Reverse(cycle)
+				return cycle, nil
+			}
+			if _, seen := previous[next]; members[next] && !seen {
+				previous[next] = path
+				queue = append(queue, next)
+			}
+		}
+	}
+	return nil, fmt.Errorf("cyclic component has no path through %q", start)
 }

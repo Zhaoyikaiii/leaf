@@ -26,6 +26,40 @@ func TestReportErrorHidesInternalDetails(t *testing.T) {
 	}
 }
 
+func TestReportErrorReturnsServiceUnavailableForSQLiteLock(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(t.Context(), `CREATE TABLE notes (title TEXT); INSERT INTO notes VALUES ('heading')`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.QueryContext(t.Context(), `SELECT title FROM notes`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatalf("expected an open result set, rows error: %v", rows.Err())
+	}
+	// The active result set locks the table against DROP in the same connection.
+	_, err = tx.ExecContext(t.Context(), `DROP TABLE notes`)
+	if err == nil {
+		t.Fatal("expected SQLite to reject DROP while reading the table")
+	}
+	rec := httptest.NewRecorder()
+	reportError(rec, errors.Join(errors.New("drop table"), err))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("unexpected response to %v: %d %v %s", err, rec.Code, rec.Header(), rec.Body)
+	}
+}
+
 func TestBrowserAPIWithPlainMarkdown(t *testing.T) {
 	root := t.TempDir()
 	data := t.TempDir()

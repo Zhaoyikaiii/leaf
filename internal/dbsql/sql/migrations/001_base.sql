@@ -3,14 +3,17 @@ CREATE TABLE vaults (
     root               TEXT NOT NULL,
     schema_hash        TEXT NOT NULL DEFAULT '',
     folder_hierarchies TEXT NOT NULL DEFAULT '[]',
+    supersession_relation TEXT NOT NULL DEFAULT '',
+    property_schema    TEXT NOT NULL DEFAULT '{}',
     graph_revision     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE notes (
     path         TEXT PRIMARY KEY NOT NULL,
     title        TEXT NOT NULL,
-    node_type    TEXT NOT NULL DEFAULT 'note',
+    entity       TEXT NOT NULL DEFAULT 'note',
     tags         TEXT NOT NULL DEFAULT '[]',
+    properties   TEXT NOT NULL DEFAULT '{}',
     content      TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     headings     TEXT NOT NULL

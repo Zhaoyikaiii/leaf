@@ -29,6 +29,25 @@ func (m names) add(key, p string) {
 type lookup struct {
 	paths, folded, stems, titles names
 	headings                     map[string][]Heading
+	titlesForPath                map[string]string
+}
+
+func newLookup() lookup {
+	return lookup{
+		paths: names{}, folded: names{}, stems: names{}, titles: names{},
+		headings: map[string][]Heading{}, titlesForPath: map[string]string{},
+	}
+}
+
+func (idx lookup) addNote(p, title string, headings []Heading) {
+	idx.headings[p] = headings
+	idx.titlesForPath[p] = title
+	idx.paths.add(p, p)
+	idx.paths.add(stem(p), p)
+	idx.folded.add(strings.ToLower(p), p)
+	idx.folded.add(strings.ToLower(stem(p)), p)
+	idx.stems.add(strings.ToLower(stem(path.Base(p))), p)
+	idx.titles.add(strings.ToLower(title), p)
 }
 
 func (idx lookup) byPath(p string) (string, string) {
@@ -122,24 +141,17 @@ func fragmentLocation(headings []Heading, frag string) (string, int) {
 	return "resolved", line
 }
 func loadDestinations(ctx context.Context, q *dbsql.Queries) (lookup, error) {
-	idx := lookup{names{}, names{}, names{}, names{}, map[string][]Heading{}}
+	idx := newLookup()
 	ns, err := q.LinkDestinations(ctx)
 	if err != nil {
 		return idx, err
 	}
 	for _, n := range ns {
-		p := n.Path
 		var headings []Heading
 		if err := json.Unmarshal([]byte(n.Headings), &headings); err != nil {
 			return idx, err
 		}
-		idx.headings[p] = headings
-		idx.paths.add(p, p)
-		idx.paths.add(stem(p), p)
-		idx.folded.add(strings.ToLower(p), p)
-		idx.folded.add(strings.ToLower(stem(p)), p)
-		idx.stems.add(strings.ToLower(stem(path.Base(p))), p)
-		idx.titles.add(strings.ToLower(n.Title), p)
+		idx.addNote(n.Path, n.Title, headings)
 	}
 	return idx, nil
 }

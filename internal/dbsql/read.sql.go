@@ -87,13 +87,13 @@ func (q *Queries) BatchEdgeSnippets(ctx context.Context, arg BatchEdgeSnippetsPa
 const DiagnosticLinks = `-- name: DiagnosticLinks :many
 WITH replaced(path) AS (
     SELECT DISTINCT target FROM links
-    WHERE relation = 'supersedes' AND status = 'resolved' AND source <> '' AND target <> ''
-      AND (source <> target OR is_hierarchy = 1)
+    WHERE relation = CAST(?1 AS TEXT) AND kind = 'property'
+      AND status = 'resolved' AND source <> '' AND target <> '' AND source <> target
 ),
 findings AS (
     SELECT l.origin, l.ordinal, l.source, l.raw_source, l.raw, l.target, l.relation,
            l.status, l.fragment, l.fragment_status,
-           CAST(l.status = 'resolved' AND l.relation <> 'supersedes' AND l.source <> ''
+           CAST(l.status = 'resolved' AND (l.kind <> 'property' OR l.relation <> CAST(?1 AS TEXT)) AND l.source <> ''
                 AND replacement.path IS NOT NULL AND source_replaced.path IS NULL AS INTEGER) AS stale
     FROM links l
     LEFT JOIN replaced replacement ON replacement.path = l.target
@@ -120,8 +120,8 @@ type DiagnosticLinksRow struct {
 	Stale          int64
 }
 
-func (q *Queries) DiagnosticLinks(ctx context.Context) ([]DiagnosticLinksRow, error) {
-	rows, err := q.db.QueryContext(ctx, DiagnosticLinks)
+func (q *Queries) DiagnosticLinks(ctx context.Context, supersessionRelation string) ([]DiagnosticLinksRow, error) {
+	rows, err := q.db.QueryContext(ctx, DiagnosticLinks, supersessionRelation)
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +145,53 @@ func (q *Queries) DiagnosticLinks(ctx context.Context) ([]DiagnosticLinksRow, er
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const PathsWithProperties = `-- name: PathsWithProperties :many
+WITH requested(filters) AS (SELECT CAST(?1 AS TEXT)), predicates AS (
+    SELECT json_extract(value, '$.key') AS name, json_extract(value, '$.op') AS op,
+           json_extract(value, '$.value') AS operand
+    FROM json_each((SELECT filters FROM requested))
+)
+SELECT n.path FROM notes n
+WHERE n.properties <> '{}' AND NOT EXISTS (
+    SELECT 1 FROM predicates f
+    WHERE NOT EXISTS (
+        SELECT 1 FROM json_each(n.properties) p
+        WHERE p.key = f.name AND CASE f.op
+            WHEN 'eq' THEN p.value = f.operand
+            WHEN 'ne' THEN p.value <> f.operand
+            WHEN 'gt' THEN p.value > f.operand
+            WHEN 'gte' THEN p.value >= f.operand
+            WHEN 'lt' THEN p.value < f.operand
+            WHEN 'lte' THEN p.value <= f.operand
+        END
+    )
+)
+`
+
+// Each predicate requires a matching key. A missing value also fails ne.
+func (q *Queries) PathsWithProperties(ctx context.Context, filters string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, PathsWithProperties, filters)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -185,6 +232,17 @@ func (q *Queries) PathsWithTags(ctx context.Context, tags string) ([]string, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const PropertySchema = `-- name: PropertySchema :one
+SELECT property_schema FROM vaults WHERE id = 1
+`
+
+func (q *Queries) PropertySchema(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, PropertySchema)
+	var property_schema string
+	err := row.Scan(&property_schema)
+	return property_schema, err
 }
 
 const ReadLinks = `-- name: ReadLinks :many
@@ -253,7 +311,7 @@ func (q *Queries) ReadLinks(ctx context.Context, origin string) ([]ReadLinksRow,
 }
 
 const ReadNote = `-- name: ReadNote :one
-SELECT path, title, node_type, tags, content, content_hash, headings FROM notes WHERE path = ?
+SELECT path, title, entity, tags, properties, content, content_hash, headings FROM notes WHERE path = ?
 `
 
 func (q *Queries) ReadNote(ctx context.Context, path string) (Note, error) {
@@ -262,8 +320,9 @@ func (q *Queries) ReadNote(ctx context.Context, path string) (Note, error) {
 	err := row.Scan(
 		&i.Path,
 		&i.Title,
-		&i.NodeType,
+		&i.Entity,
 		&i.Tags,
+		&i.Properties,
 		&i.Content,
 		&i.ContentHash,
 		&i.Headings,

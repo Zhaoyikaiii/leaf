@@ -123,7 +123,7 @@ func (m textMatcher) find(ctx context.Context, r io.Reader) (line int, snippet s
 		}
 	}
 }
-func grep(ctx context.Context, root string, m textMatcher, allowed, excluded map[string]bool, limit int) ([]Hit, error) {
+func (s *Store) grep(ctx context.Context, root string, m textMatcher, allowed, excluded map[string]bool, limit int) ([]Hit, error) {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
@@ -132,6 +132,9 @@ func grep(ctx context.Context, root string, m textMatcher, allowed, excluded map
 	rules, _, err := loadSchema(dir)
 	if err != nil {
 		return nil, err
+	}
+	if rules.Lint.Enforce {
+		return s.grepAccepted(ctx, m, allowed, excluded, limit)
 	}
 	group, ctx := errgroup.WithContext(ctx)
 	jobs := make(chan string)
@@ -223,4 +226,31 @@ func grep(ctx context.Context, root string, m textMatcher, allowed, excluded map
 		return nil, err
 	}
 	return best, nil
+}
+
+func (s *Store) grepAccepted(ctx context.Context, m textMatcher, allowed, excluded map[string]bool, limit int) ([]Hit, error) {
+	rows, err := s.readDB.QueryContext(ctx, "SELECT path, title, content FROM notes ORDER BY path")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var hits []Hit
+	for len(hits) < limit && rows.Next() {
+		var hit Hit
+		var content string
+		if err := rows.Scan(&hit.Path, &hit.Title, &content); err != nil {
+			return nil, err
+		}
+		if excluded[hit.Path] || allowed != nil && !allowed[hit.Path] {
+			continue
+		}
+		hit.Line, hit.Snippet, err = m.find(ctx, strings.NewReader(content))
+		if err != nil {
+			return nil, err
+		}
+		if hit.Line > 0 {
+			hits = append(hits, hit)
+		}
+	}
+	return hits, rows.Err()
 }

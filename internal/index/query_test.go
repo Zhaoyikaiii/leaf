@@ -16,8 +16,16 @@ import (
 func TestOutlineOwnershipAndSchemaReindex(t *testing.T) {
 	s, root := fixture(t)
 	ctx := t.Context()
-	const cfg = "node_types:\n  - type: moc\n    match: {frontmatter: {key: category, equals: list}}\n"
-	write(t, root, schemaFilename, cfg)
+	const cfg = `entities:
+  - entity: moc
+    match: {frontmatter: {key: category, equals: list}}
+`
+	const hierarchies = `hierarchies:
+  - name: moc_outline
+    source: indented_list
+    only_in_entities: [moc]
+`
+	write(t, root, schemaFilename, cfg+hierarchies)
 	write(t, root, "MOC.md", "---\ncategory: list\n---\n- [[Parent]]\n  - [[Child]] rationale\n    - [[Grand]]\n")
 	write(t, root, "Parent.md", "# Parent")
 	syncNow(t, s, root)
@@ -81,7 +89,7 @@ func TestOutlineOwnershipAndSchemaReindex(t *testing.T) {
 	if _, err := s.ResolveScope(ScopeSpec{Folder: "."}); !errors.Is(err, ErrInvalidQuery) {
 		t.Fatal(err)
 	}
-	write(t, root, schemaFilename, cfg)
+	write(t, root, schemaFilename, cfg+hierarchies)
 	syncNow(t, s, root)
 	check(map[string]int{"Child.md": 1, "Grand.md": 2})
 	if _, err := s.db.Exec("DROP TRIGGER preserve_chunks"); err != nil {
@@ -111,17 +119,16 @@ func TestQueryScopeFiltersAndFusion(t *testing.T) {
 	s, root := fixture(t)
 	ctx := t.Context()
 	write(t, root, schemaFilename, `ignore: {paths: ["templates/**"]}
-node_types:
-  - type: log
+entities:
+  - entity: log
     match: {filename_regex: '^[0-9]{4}\.md$'}
-  - type: task
+  - entity: task
     match: {path: "work/**", tag_prefix: "area/"}
 relations:
-  - keys: [under]
-    relation: contains_inverse
+  - name: under
     is_hierarchy: true
-  - keys: [replaces]
-    relation: supersedes
+  - name: replaces
+supersession_relation: replaces
 `)
 	write(t, root, "P.md", "---\nunder: '[[Root]]'\n---\n# P")
 	write(t, root, "Root.md", "# Root")
@@ -133,7 +140,7 @@ relations:
 	write(t, root, "2026.md", "# common term")
 	syncNow(t, s, root)
 	daily, err := s.Note(ctx, "2026.md")
-	if err != nil || daily.NodeType != "log" {
+	if err != nil || daily.Entity != "log" {
 		t.Fatal(daily, err)
 	}
 	if len(s.SupersededPaths()) != 1 || !s.SupersededPaths()["work/C.md"] {
@@ -153,7 +160,7 @@ relations:
 			t.Fatal(tc, m, e)
 		}
 	}
-	req := QueryRequest{Q: "common term", Mode: "hybrid", IncludeTypes: []string{"task"}, Tags: []string{"#blue", "area/dev"}, Scope: ScopeSpec{Anchors: []string{"P.md"}, Direction: "descendants", Folder: "work"}}
+	req := QueryRequest{Q: "common term", Mode: "hybrid", IncludeEntities: []string{"task"}, Tags: []string{"#blue", "area/dev"}, Scope: ScopeSpec{Anchors: []string{"P.md"}, Direction: "descendants", Folder: "work"}}
 	vec := &stubVectors{hits: []Hit{{Path: "work/B.md"}, {Path: "2026.md"}}}
 	res, err := s.Query(ctx, root, req, vec)
 	if err != nil || !maps.Equal(vec.allowed, map[string]bool{"work/A.md": true, "work/B.md": true}) || len(res.Items) != 2 || res.Items[0].Path != "work/B.md" || res.Items[0].Score <= res.Items[1].Score {
@@ -167,7 +174,7 @@ relations:
 	if err != nil || len(res.Items) != 1 || res.Items[0].Path != "work/A.md" {
 		t.Fatal(res, err)
 	}
-	req.ExcludeTypes = []string{"task"}
+	req.ExcludeEntities = []string{"task"}
 	res, err = s.Query(ctx, root, req, nil)
 	if err != nil || len(res.Items) != 0 {
 		t.Fatal(res, err)
@@ -312,7 +319,7 @@ func TestSemanticScores(t *testing.T) {
 func TestEmptyQueryCandidatesPreserveValidation(t *testing.T) {
 	s, root := fixture(t)
 	absent := filepath.Join(root, "absent")
-	req := QueryRequest{Mode: "grep", Q: "needle", IncludeTypes: []string{"missing"}}
+	req := QueryRequest{Mode: "grep", Q: "needle", IncludeEntities: []string{"missing"}}
 	results, err := s.Query(t.Context(), absent, req, nil)
 	if err != nil || results.Items == nil || len(results.Items) != 0 {
 		t.Fatal(results, err)
@@ -329,6 +336,7 @@ func TestEmptyQueryCandidatesPreserveValidation(t *testing.T) {
 
 func TestRelatedFiltersEachHopAndItsEvidence(t *testing.T) {
 	s, root := fixture(t)
+	write(t, root, schemaFilename, parentSchema+"  - name: supersedes\nsupersession_relation: supersedes\n")
 	write(t, root, "Root.md", "---\nmentions:\n"+strings.Repeat("  - '[[Keep]]'\n", 6)+"depends_on: ['[[Keep]]', '[[Old]]']\n---")
 	write(t, root, "Keep.md", "---\nparent: '[[Root]]'\n---\n[[Other]]")
 	write(t, root, "Other.md", "# Other")
@@ -456,7 +464,7 @@ func TestRelatedEvidenceReadsSharedCacheRevision(t *testing.T) {
 func TestHierarchyFlagControlsCyclesAndAncestors(t *testing.T) {
 	s, root := fixture(t)
 	ctx := t.Context()
-	write(t, root, schemaFilename, "relations:\n  - keys: [within]\n    relation: contains_inverse\n    is_hierarchy: true\n  - keys: [parent]\n    relation: parent\n    is_hierarchy: false\n")
+	write(t, root, schemaFilename, "relations:\n  - name: within\n    is_hierarchy: true\n  - name: parent\n    is_hierarchy: false\n")
 	write(t, root, "A.md", "---\nwithin: '[[B]]'\n---")
 	write(t, root, "B.md", "---\nwithin: '[[A]]'\nparent: '[[C]]'\n---")
 	write(t, root, "C.md", "---\nparent: '[[C]]'\n---")
@@ -465,7 +473,7 @@ func TestHierarchyFlagControlsCyclesAndAncestors(t *testing.T) {
 	if err != nil || !slices.Equal(cycle, []string{"A.md", "B.md", "A.md"}) {
 		t.Fatal(cycle, err)
 	}
-	cycle, err = s.ParentCycle(ctx, "A.md", "", EdgeFilter{ExcludeRelations: []string{"contains_inverse"}})
+	cycle, err = s.ParentCycle(ctx, "A.md", "", EdgeFilter{ExcludeRelations: []string{"within"}})
 	if err != nil || len(cycle) != 0 {
 		t.Fatal(cycle, err)
 	}
@@ -477,7 +485,7 @@ func TestHierarchyFlagControlsCyclesAndAncestors(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].Path != "B.md" {
 		t.Fatal(items, err)
 	}
-	items, err = s.Ancestors(ctx, "A.md", "", EdgeFilter{ExcludeRelations: []string{"contains_inverse"}})
+	items, err = s.Ancestors(ctx, "A.md", "", EdgeFilter{ExcludeRelations: []string{"within"}})
 	if err != nil || items == nil || len(items) != 0 {
 		t.Fatal(items, err)
 	}

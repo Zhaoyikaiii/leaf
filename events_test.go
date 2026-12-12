@@ -62,6 +62,49 @@ func waitForIndex(t *testing.T, a *application) {
 	}
 }
 
+func TestWatcherGatesSchemaDriftAndRecovers(t *testing.T) {
+	h := testLibrary(t, map[string]string{
+		"schema.yaml": "lint: {enforce: true}\n",
+		"a.md":        "# A\n\naccepted\n",
+	}, "", false)
+	a := h.current
+	done, err := index.Watch(a.ctx, a.root, a.scheduleIndex, a.watchStatus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.watchDone = done
+	wait := func(test func() bool) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		for !test() {
+			select {
+			case <-tick.C:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+	}
+	writeLibraryFile(t, a.root, "a.md", "---\nneeds: '[[A]]'\n---\n# A\n\nunaccepted\n")
+	wait(func() bool {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		return !a.indexing && strings.Contains(a.indexErr, `a.md:2: unknown property key "needs"`)
+	})
+	note, err := a.store.Note(t.Context(), "a.md")
+	if err != nil || note.Content != "# A\n\naccepted\n" {
+		t.Fatal(note, err)
+	}
+	writeLibraryFile(t, a.root, "a.md", "# A\n\nrepaired\n")
+	wait(func() bool {
+		note, err := a.store.Note(t.Context(), "a.md")
+		return err == nil && note.Content == "# A\n\nrepaired\n"
+	})
+	waitForIndex(t, a)
+}
+
 func TestIndexEventsAfterCommit(t *testing.T) {
 	h := testLibrary(t, map[string]string{"a.md": "# A", "b.md": "# B"}, "", false)
 	a := h.current

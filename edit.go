@@ -20,6 +20,10 @@ type hashConflictResponse struct {
 	*index.HashConflict
 }
 
+type lintResult struct {
+	Issues []index.LintIssue `json:"issues"`
+}
+
 func noteConflict(err error) (any, bool) {
 	var full *index.EditConflict
 	if errors.As(err, &full) {
@@ -42,6 +46,14 @@ func (a *application) saveNote(ctx context.Context, req index.EditRequest) (inde
 
 func (a *application) createNote(ctx context.Context, req index.CreateRequest) (index.EditResult, error) {
 	result, err := a.store.CreateNote(ctx, a.root, req)
+	if err == nil {
+		a.scheduleIndex([]string{result.Path})
+	}
+	return result, err
+}
+
+func (a *application) scaffoldNote(ctx context.Context, req index.ScaffoldRequest) (index.EditResult, error) {
+	result, err := a.store.Scaffold(ctx, a.root, req)
 	if err == nil {
 		a.scheduleIndex([]string{result.Path})
 	}
@@ -87,8 +99,11 @@ func noteMutation[Req, Res any](write func(*application, context.Context, Req) (
 			return
 		}
 		result, err := write(a, r.Context(), req)
+		var lintErr *index.LintError
 		if conflict, ok := noteConflict(err); ok {
 			writeJSON(w, http.StatusConflict, conflict)
+		} else if errors.As(err, &lintErr) {
+			writeJSON(w, http.StatusUnprocessableEntity, lintResult{Issues: lintErr.Issues})
 		} else if err != nil {
 			reportError(w, err)
 		} else {

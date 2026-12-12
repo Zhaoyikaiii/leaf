@@ -28,14 +28,15 @@ func (q *Queries) BindVault(ctx context.Context, root string) error {
 }
 
 const BoundVault = `-- name: BoundVault :one
-SELECT root, schema_hash, folder_hierarchies, graph_revision FROM vaults WHERE id = 1
+SELECT root, schema_hash, folder_hierarchies, supersession_relation, graph_revision FROM vaults WHERE id = 1
 `
 
 type BoundVaultRow struct {
-	Root              string
-	SchemaHash        string
-	FolderHierarchies string
-	GraphRevision     int64
+	Root                 string
+	SchemaHash           string
+	FolderHierarchies    string
+	SupersessionRelation string
+	GraphRevision        int64
 }
 
 func (q *Queries) BoundVault(ctx context.Context) (BoundVaultRow, error) {
@@ -45,6 +46,7 @@ func (q *Queries) BoundVault(ctx context.Context) (BoundVaultRow, error) {
 		&i.Root,
 		&i.SchemaHash,
 		&i.FolderHierarchies,
+		&i.SupersessionRelation,
 		&i.GraphRevision,
 	)
 	return i, err
@@ -350,17 +352,23 @@ func (q *Queries) OwnedSources(ctx context.Context, origin string) ([]string, er
 }
 
 const ReclassifyNote = `-- name: ReclassifyNote :exec
-UPDATE notes SET node_type=?, tags=? WHERE path=?
+UPDATE notes SET entity=?, tags=?, properties=? WHERE path=?
 `
 
 type ReclassifyNoteParams struct {
-	NodeType string
-	Tags     string
-	Path     string
+	Entity     string
+	Tags       string
+	Properties string
+	Path       string
 }
 
 func (q *Queries) ReclassifyNote(ctx context.Context, arg ReclassifyNoteParams) error {
-	_, err := q.db.ExecContext(ctx, ReclassifyNote, arg.NodeType, arg.Tags, arg.Path)
+	_, err := q.db.ExecContext(ctx, ReclassifyNote,
+		arg.Entity,
+		arg.Tags,
+		arg.Properties,
+		arg.Path,
+	)
 	return err
 }
 
@@ -408,25 +416,32 @@ func (q *Queries) SameDestination(ctx context.Context, arg SameDestinationParams
 }
 
 const SetSchemaHash = `-- name: SetSchemaHash :exec
-UPDATE vaults SET schema_hash = ?, folder_hierarchies = ? WHERE id = 1
+UPDATE vaults SET schema_hash = ?, folder_hierarchies = ?, supersession_relation = ?, property_schema = ? WHERE id = 1
 `
 
 type SetSchemaHashParams struct {
-	SchemaHash        string
-	FolderHierarchies string
+	SchemaHash           string
+	FolderHierarchies    string
+	SupersessionRelation string
+	PropertySchema       string
 }
 
 func (q *Queries) SetSchemaHash(ctx context.Context, arg SetSchemaHashParams) error {
-	_, err := q.db.ExecContext(ctx, SetSchemaHash, arg.SchemaHash, arg.FolderHierarchies)
+	_, err := q.db.ExecContext(ctx, SetSchemaHash,
+		arg.SchemaHash,
+		arg.FolderHierarchies,
+		arg.SupersessionRelation,
+		arg.PropertySchema,
+	)
 	return err
 }
 
 const UpsertNote = `-- name: UpsertNote :exec
-INSERT INTO notes(path,title,content,content_hash,headings,node_type,tags)
-VALUES(?,?,?,?,?,?,?)
+INSERT INTO notes(path,title,content,content_hash,headings,entity,tags,properties)
+VALUES(?,?,?,?,?,?,?,?)
 ON CONFLICT(path) DO UPDATE SET title=excluded.title, content=excluded.content,
  content_hash=excluded.content_hash, headings=excluded.headings,
- node_type=excluded.node_type, tags=excluded.tags
+ entity=excluded.entity, tags=excluded.tags, properties=excluded.properties
 `
 
 type UpsertNoteParams struct {
@@ -435,8 +450,9 @@ type UpsertNoteParams struct {
 	Content     string
 	ContentHash string
 	Headings    string
-	NodeType    string
+	Entity      string
 	Tags        string
+	Properties  string
 }
 
 func (q *Queries) UpsertNote(ctx context.Context, arg UpsertNoteParams) error {
@@ -446,8 +462,9 @@ func (q *Queries) UpsertNote(ctx context.Context, arg UpsertNoteParams) error {
 		arg.Content,
 		arg.ContentHash,
 		arg.Headings,
-		arg.NodeType,
+		arg.Entity,
 		arg.Tags,
+		arg.Properties,
 	)
 	return err
 }

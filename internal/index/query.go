@@ -25,15 +25,16 @@ type VectorSearcher interface {
 }
 
 type QueryRequest struct {
-	Q                 string    `json:"q,omitempty" jsonschema:"Search text, optional in graph_only mode"`
-	Mode              string    `json:"mode,omitempty" jsonschema:"Retrieval mode, defaults to hybrid"`
-	Scope             ScopeSpec `json:"scope,omitempty"`
-	IncludeTypes      []string  `json:"include_types,omitempty"`
-	ExcludeTypes      []string  `json:"exclude_types,omitempty"`
-	Tags              []string  `json:"tags,omitempty"`
-	IncludeSuperseded bool      `json:"include_superseded,omitempty"`
-	Regex             bool      `json:"regex,omitempty"`
-	Limit             int       `json:"limit,omitempty"`
+	Q                 string         `json:"q,omitempty" jsonschema:"Search text, optional in graph_only mode"`
+	Mode              string         `json:"mode,omitempty" jsonschema:"Retrieval mode, defaults to hybrid"`
+	Scope             ScopeSpec      `json:"scope,omitempty"`
+	IncludeEntities   []string       `json:"include_entities,omitempty"`
+	ExcludeEntities   []string       `json:"exclude_entities,omitempty"`
+	Tags              []string       `json:"tags,omitempty"`
+	Where             map[string]any `json:"where,omitempty" jsonschema:"Match all declared frontmatter properties by scalar equality or eq/ne. Use gt/gte/lt/lte for numbers and dates."`
+	IncludeSuperseded bool           `json:"include_superseded,omitempty"`
+	Regex             bool           `json:"regex,omitempty"`
+	Limit             int            `json:"limit,omitempty"`
 	Enrich            struct {
 		Ancestors bool     `json:"ancestors,omitempty"`
 		Related   int      `json:"related,omitempty"`
@@ -105,6 +106,13 @@ type candidates struct {
 }
 
 func (s *Store) candidates(ctx context.Context, req QueryRequest) (c candidates, err error) {
+	var matching map[string]bool
+	if len(req.Where) > 0 {
+		matching, err = s.propertyPaths(ctx, req.Where)
+		if err != nil {
+			return c, err
+		}
+	}
 	var tagged map[string]bool
 	if len(req.Tags) > 0 {
 		tags := make([]string, len(req.Tags))
@@ -134,7 +142,7 @@ func (s *Store) candidates(ctx context.Context, req QueryRequest) (c candidates,
 	if !req.IncludeSuperseded {
 		c.superseded = g.superseded()
 	}
-	filtered := c.depth != nil || tagged != nil || len(req.IncludeTypes)+len(req.ExcludeTypes) > 0
+	filtered := c.depth != nil || matching != nil || tagged != nil || len(req.IncludeEntities)+len(req.ExcludeEntities) > 0
 	// An unrestricted grep walks the live vault, including files still waiting
 	// for the watcher. Superseded targets can be excluded during that walk.
 	if !filtered && req.Mode != "graph_only" && (req.Mode == "grep" || len(c.superseded) == 0) {
@@ -145,10 +153,10 @@ func (s *Store) candidates(ctx context.Context, req QueryRequest) (c candidates,
 		if _, ok := c.depth[n.Path]; c.depth != nil && !ok {
 			continue
 		}
-		if c.superseded[n.Path] || (tagged != nil && !tagged[n.Path]) {
+		if c.superseded[n.Path] || (matching != nil && !matching[n.Path]) || (tagged != nil && !tagged[n.Path]) {
 			continue
 		}
-		if (len(req.IncludeTypes) > 0 && !slices.Contains(req.IncludeTypes, n.NodeType)) || slices.Contains(req.ExcludeTypes, n.NodeType) {
+		if (len(req.IncludeEntities) > 0 && !slices.Contains(req.IncludeEntities, n.Entity)) || slices.Contains(req.ExcludeEntities, n.Entity) {
 			continue
 		}
 		c.allowed[n.Path] = true
@@ -198,7 +206,7 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 		if !hasCandidates {
 			return result, ctx.Err()
 		}
-		list, err := grep(ctx, root, m, c.allowed, c.superseded, recall)
+		list, err := s.grep(ctx, root, m, c.allowed, c.superseded, recall)
 		if err != nil {
 			return result, err
 		}

@@ -2,10 +2,10 @@
 INSERT INTO vaults(id, root) VALUES (1, ?) ON CONFLICT(id) DO NOTHING;
 
 -- name: BoundVault :one
-SELECT root, schema_hash, folder_hierarchies, graph_revision FROM vaults WHERE id = 1;
+SELECT root, schema_hash, folder_hierarchies, supersession_relation, graph_revision FROM vaults WHERE id = 1;
 
 -- name: SetSchemaHash :exec
-UPDATE vaults SET schema_hash = ?, folder_hierarchies = ? WHERE id = 1;
+UPDATE vaults SET schema_hash = ?, folder_hierarchies = ?, supersession_relation = ?, property_schema = ? WHERE id = 1;
 
 -- name: GraphRevision :one
 SELECT CAST(COALESCE((SELECT graph_revision FROM vaults WHERE id = 1), 0) AS INTEGER);
@@ -20,17 +20,17 @@ SELECT path, content_hash FROM notes;
 SELECT content_hash FROM notes WHERE path = ?;
 
 -- name: UpsertNote :exec
-INSERT INTO notes(path,title,content,content_hash,headings,node_type,tags)
-VALUES(?,?,?,?,?,?,?)
+INSERT INTO notes(path,title,content,content_hash,headings,entity,tags,properties)
+VALUES(?,?,?,?,?,?,?,?)
 ON CONFLICT(path) DO UPDATE SET title=excluded.title, content=excluded.content,
  content_hash=excluded.content_hash, headings=excluded.headings,
- node_type=excluded.node_type, tags=excluded.tags;
+ entity=excluded.entity, tags=excluded.tags, properties=excluded.properties;
 
 -- name: DeleteNote :execrows
 DELETE FROM notes WHERE path = ?;
 
 -- name: ReclassifyNote :exec
-UPDATE notes SET node_type=?, tags=? WHERE path=?;
+UPDATE notes SET entity=?, tags=?, properties=? WHERE path=?;
 
 -- name: SameDestination :one
 SELECT CAST(title=sqlc.arg(title) AND headings=sqlc.arg(headings) AS INTEGER) AS same

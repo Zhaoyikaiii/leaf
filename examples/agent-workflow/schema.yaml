@@ -1,0 +1,68 @@
+# Copy to the vault root to enable the README workflow.
+guidelines: |
+  Use a single handoff direction from the current session to its successor.
+  When listing sessions under an orchestrator, use include_entities: ["agent_session"].
+
+lint:
+  enforce: true
+
+entities:
+  - entity: moc
+    description: A navigation note whose nested list organizes other notes.
+    match: {frontmatter: {key: entity, equals: moc}}
+  - entity: agent_orchestrator
+    description: The hub for one run. It organizes session notes without recording their results.
+    match: {frontmatter: {key: entity, equals: agent_orchestrator}}
+  - entity: agent_session
+    description: A single session's work, linked to its orchestrator.
+    match: {frontmatter: {key: entity, equals: agent_session}}
+    required_keys: [parent]
+  - entity: daily
+    description: A dated log identified by its filename.
+    match: {filename_regex: '^\d{4}-\d{2}-\d{2}\.md$'}
+  - entity: project
+    description: A work note in the projects folder with a work tag.
+    match: {path: "projects/**", tag_prefix: "work/"}
+
+relations:
+  - name: parent
+    description: Points from a child to its direct parent within a hierarchy.
+    from: [agent_session, project, note]
+    to: [agent_orchestrator, note]
+    is_hierarchy: true
+    exclusive_group: container
+  - name: depends_on
+    description: Points from the waiting note to work that must finish first.
+    acyclic: true
+  - name: hands_off_to
+    description: Points from a session to the session that should continue its work.
+    from: agent_session
+    to: agent_session
+    acyclic: true
+  - name: reads_from
+    description: Points to input the session actually used.
+    from: agent_session
+  - name: produces
+    description: Points to a result produced by this session.
+    from: agent_session
+  - name: reviews
+    description: Points to the artifact reviewed during this session.
+    from: agent_session
+  - name: distills_to
+    description: Points to a durable note that captures the reusable findings.
+    from: agent_session
+  - name: supersedes
+    description: Points from a current note to a version it replaces.
+    acyclic: true
+
+supersession_relation: supersedes
+
+hierarchies:
+  - name: moc_outline
+    source: indented_list
+    only_in_entities: [moc]
+  - name: agent_swarm
+    source: indented_list
+    only_in_entities: [agent_orchestrator]
+  - name: folder_tree
+    source: filesystem_path

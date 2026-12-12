@@ -37,8 +37,9 @@ type Link struct {
 type Note struct {
 	Path        string
 	Title       string
-	NodeType    string
+	Entity      string
 	Tags        string
+	Properties  string
 	Content     string
 	ContentHash string
 	Headings    string
@@ -58,9 +59,11 @@ type SemanticVector struct {
 }
 
 type Vault struct {
-	ID                int64
-	Root              string
-	SchemaHash        string
-	FolderHierarchies string
-	GraphRevision     int64
+	ID                   int64
+	Root                 string
+	SchemaHash           string
+	FolderHierarchies    string
+	SupersessionRelation string
+	PropertySchema       string
+	GraphRevision        int64
 }
