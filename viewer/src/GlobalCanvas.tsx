@@ -48,8 +48,8 @@ export default function GlobalCanvas(props: Props) {
   const {walk, cards} = props.board
   const {id, scope} = walk.group
   const layer = center ? 'local' : scope.relation || nodes.length !== cards.size ? 'filtered' : 'global'
-  // Invalidate temporary node positions when the index snapshot changes.
-  const {views, save} = useMemo(() => createSnapshot(walk), [cards, walk.root])
+  const {views, save} = useMemo(() => createSnapshot(walk), [walk.root])
+  const prevCards = useRef(cards)
   const canvas = useRef<HTMLCanvasElement>(null),
     mini = useRef<HTMLCanvasElement>(null)
   const cached = useMemo(() => views.find(nodes, edges), [views, nodes, edges])
@@ -62,6 +62,12 @@ export default function GlobalCanvas(props: Props) {
   const live = useRef({...props, mode})
   const controller = useRef<{update: () => void; action: (a: Action) => void} | null>(null)
   const busy = !drawing
+  useLayoutEffect(() => {
+    if (prevCards.current === cards) return
+    prevCards.current = cards
+    // Invalidate temporary node positions after the previous effect flushes its camera.
+    views.invalidate(walk.groups)
+  }, [views, cards])
   useLayoutEffect(() => {
     views.prune(walk.groups)
     save()

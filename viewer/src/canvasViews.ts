@@ -99,6 +99,14 @@ export class CanvasViews {
     this.cameras.set(id, {cam: copy(cam), home: home && copy(home)})
   }
 
+  invalidate(groups: Group[]) {
+    this.scenes.clear()
+    this.startup.clear()
+    for (const {id, walk} of groups) {
+      if (this.cameras.has(id)) this.startup.set(id, walk.jump)
+    }
+  }
+
   prune(groups: Group[]) {
     const keep = new Set(groups.map((group) => group.id))
     for (const map of [this.scenes, this.cameras, this.startup]) {

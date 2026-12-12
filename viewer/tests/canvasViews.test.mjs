@@ -71,3 +71,19 @@ test('ignores bad storage and unknown groups while retaining other valid cameras
   assert.equal(views.resume('one'), undefined)
   assert.deepEqual(JSON.parse(views.serialize()), {two: {cam, home}})
 })
+
+test('invalidate clears cached scenes while preserving latest in-memory cameras', () => {
+  const views = new CanvasViews(groups)
+  const first = views.enter('one', 'global', drawing)
+  first.view = {cam, home, p: {x: [32, 18]}, moved: new Set([0]), lastJump: groups[0].walk.jump}
+  const latest = {x: -45, y: 80, zoom: 1.25}
+  views.remember('one', latest, home)
+  const nextGroups = [{id: 'one', walk: {jump: {to: 'B.md'}}}, groups[1]]
+  views.invalidate(nextGroups)
+  assert.equal(views.find(nodes, edges), undefined)
+  const resumed = views.resume('one')
+  assert.deepEqual(resumed.cam, latest)
+  assert.deepEqual(resumed.home, home)
+  assert.equal(resumed.lastJump, nextGroups[0].walk.jump)
+  assert.equal(views.resume('two'), undefined)
+})

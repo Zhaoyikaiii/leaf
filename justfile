@@ -7,6 +7,7 @@ build:
 
 test:
     go test ./...
+    npm --prefix viewer test
 
 generate:
     go generate ./internal/dbsql

@@ -11,7 +11,12 @@ if (![port, apiPort].every((n) => Number.isInteger(n) && n >= 1 && n <= 65535) |
 }
 const origin = 'http://' + host + ':' + port
 const cwd = process.env.INIT_CWD || process.cwd()
-const bin = process.env.LEAF_BIN || resolve('../bin', process.platform === 'win32' ? 'leaf.exe' : 'leaf')
+const envBin = process.env.LEAF_BIN
+const bin = envBin
+  ? /[/\\]/.test(envBin)
+    ? resolve(cwd, envBin)
+    : envBin
+  : resolve('../bin', process.platform === 'win32' ? 'leaf.exe' : 'leaf')
 const args = ['-port', String(apiPort), '-viewer-origin', origin]
 if (process.argv[2]) args.push('-root', resolve(cwd, process.argv[2]))
 if (process.env.LEAF_DATA) args.push('-data', resolve(cwd, process.env.LEAF_DATA))
