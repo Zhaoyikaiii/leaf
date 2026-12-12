@@ -14,7 +14,7 @@ var baseSQL string
 var searchSQL string
 
 // CacheVersion identifies the baseline format and the corresponding file name.
-const CacheVersion = 4
+const CacheVersion = 5
 
 func Initialize(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)

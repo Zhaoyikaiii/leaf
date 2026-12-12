@@ -52,10 +52,96 @@ func archiveNote(a *application, ctx context.Context, req index.ArchiveRequest) 
 	return result, err
 }
 
+func moveNote(a *application, ctx context.Context, req index.ArchiveRequest) (index.ArchiveResult, error) {
+	result, err := a.store.MoveNote(ctx, a.root, req)
+	if err == nil && result.Path != "" {
+		a.scheduleIndex(nil)
+	}
+	return result, err
+}
+
 func query(a *application, ctx context.Context, req index.QueryRequest) (index.QueryResult, error) {
 	return a.store.Query(ctx, a.root, req, a.vectors)
 }
 
 func packContext(a *application, ctx context.Context, req index.ContextRequest) (index.PackedContext, error) {
 	return a.store.PackContext(ctx, a.root, req, a.vectors)
+}
+
+type canvasRequest[T any] struct {
+	Root string `json:"root"`
+	Note T      `json:"note"`
+}
+
+func canvasOperation[Req, Res any](run operation[Req, Res]) operation[canvasRequest[Req], Res] {
+	return func(a *application, ctx context.Context, req canvasRequest[Req]) (Res, error) {
+		if req.Root != a.root {
+			var zero Res
+			return zero, index.ErrInvalidEdit
+		}
+		return run(a, ctx, req.Note)
+	}
+}
+
+func canvasEdit(a *application, ctx context.Context, req index.EditRequest) (SaveResult, error) {
+	result, err := a.store.EditNote(ctx, a.root, req)
+	if conflict, ok := errors.AsType[*index.EditConflict](err); ok {
+		return SaveResult{Conflict: conflict}, nil
+	}
+	if err == nil && result.Updated {
+		a.indexCanvas(ctx, []string{result.Path})
+	}
+	return SaveResult{ContentHash: result.ContentHash}, err
+}
+
+func canvasCreate(a *application, ctx context.Context, req index.CreateRequest) (index.EditResult, error) {
+	result, err := a.store.CreateNote(ctx, a.root, req)
+	if err == nil {
+		a.indexCanvas(ctx, []string{result.Path})
+	}
+	return result, err
+}
+
+func createCanvasNote(a *application, ctx context.Context, req index.CanvasNoteRequest) (index.EditResult, error) {
+	result, err := a.store.CreateCanvasNote(ctx, a.root, req)
+	if err == nil {
+		paths := []string{result.Path}
+		if req.Source != "" && !req.Reverse {
+			paths = append(paths, req.Source)
+		}
+		a.indexCanvas(ctx, paths)
+	}
+	return result, err
+}
+
+func canvasWorkspace(a *application, ctx context.Context, _ struct{}) (index.Workspace, error) {
+	return a.store.Workspace(ctx, a.root)
+}
+
+func canvasLint(a *application, ctx context.Context, req index.LintRequest) ([]index.LintIssue, error) {
+	issues, err := index.LintVault(ctx, a.root, req)
+	if issues == nil {
+		issues = []index.LintIssue{}
+	}
+	return issues, err
+}
+
+type assetUpload struct {
+	Folder string `json:"folder"`
+	Name   string `json:"name"`
+	Data   string `json:"data"`
+}
+
+func canvasUpload(a *application, _ context.Context, req assetUpload) (string, error) {
+	return index.SaveAsset(a.root, req.Folder, req.Name, req.Data)
+}
+
+type assetRead struct {
+	Origin string `json:"origin"`
+	Target string `json:"target"`
+	Wiki   bool   `json:"wiki"`
+}
+
+func canvasAsset(a *application, ctx context.Context, req assetRead) (string, error) {
+	return index.ReadAsset(ctx, a.root, req.Origin, req.Target, req.Wiki)
 }

@@ -1,11 +1,20 @@
-import {useMemo, useRef, type ReactNode} from 'react'
-import {Lexer, type Token} from 'marked'
-import {native, type Document} from './api'
+import {useMemo, useRef, useEffect, useState, type ReactNode} from 'react'
+import type {Token} from 'marked'
+import {lex, taskOffsets, blockSpans, type BlockSpan} from './markdown'
+import {Asset, isMedia, CodeBlock, Formula} from './Rich'
+import {useDesk, readNote} from './desk'
+import {frontmatter, resolveWiki, section} from './vault'
+import {errorText, native, type Document} from './api'
 import {Icon} from './Icon'
+import {NoteOutline} from './NoteOutline'
+import {headingOffset, headingTargets} from './outline'
 
 interface Props {
   doc: Document
   children?: ReactNode
+  change?: (content: string) => void
+  ancestors?: string[]
+  block?: (node: ReactNode, span: BlockSpan, index: number) => ReactNode
   open: (path: string) => void
 }
 const headingTags = ['h2', 'h2', 'h3', 'h4', 'h5', 'h6', 'h6'] as const
@@ -25,47 +34,106 @@ function webURL(target: string) {
   }
 }
 
-export function Reading({doc, open, children}: Props) {
+function Embed({path, line, ancestors, open}: {path: string; line?: number; ancestors: string[]; open: Props['open']}) {
+  const {revision} = useDesk()
+  const [note, setNote] = useState<Document>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const ctl = new AbortController()
+    readNote(path, ctl.signal)
+      .then((n) => {
+        if (ctl.signal.aborted) return
+        const content = line ? section(n.content, n.headings || [], line) : frontmatter(n.content).body
+        setNote({...n, content, headings: []})
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) setError(errorText(e))
+      })
+    return () => ctl.abort()
+  }, [path, line, revision])
+  return (
+    <span className="note-embed">
+      <button className="reading-link" onClick={() => open(path)}>
+        {note?.title || path}
+      </button>
+      {error || (note && <Reading doc={note} open={open} ancestors={ancestors} />)}
+    </span>
+  )
+}
+
+export function Reading({doc, open, children, change, block, ancestors = []}: Props) {
+  const desk = useDesk()
+  const nested = ancestors.length > 0
   const article = useRef<HTMLElement>(null)
   const outline = useRef<HTMLDetailsElement>(null)
   const headings = doc.headings || []
   const body = useMemo(() => {
-    const front = doc.content.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)
-    const source = front ? doc.content.slice(front[0].length) : doc.content
+    const {body: source} = frontmatter(doc.content)
+    const tokens = source.trim() ? lex(source) : []
     return {
-      meta: front?.[1],
-      tokens: source.trim() ? new Lexer({gfm: true}).lex(source) : [],
+      spans: blockSpans(doc.content, source, tokens),
+      tokens,
+      tasks: taskOffsets(source, tokens).map((i) => (i < 0 ? -1 : i + doc.content.length - source.length)),
     }
   }, [doc.content])
   const byRaw = useMemo(() => new Map((doc.links || []).map((l) => [l.kind + '\0' + l.raw.trim(), l])), [doc.links])
 
+  let taskIndex = 0
   function jumpTo(index: number) {
-    const rendered = article.current?.querySelectorAll<HTMLElement>('h2,h3,h4,h5,h6')
-    if (!rendered || !headings[index]) return
-    const target =
-      rendered.length === headings.length
-        ? rendered[index]
-        : [...rendered].find((h) => h.textContent === headings[index].text)
+    if (!article.current) return
+    const target = headingTargets(article.current, headings)[index]
     if (!target) return
     if (outline.current) outline.current.open = false
-    target.focus({preventScroll: true})
     // Only move the note's own scroll area, even on a transformed canvas.
     const viewport = target.closest<HTMLElement>('.note-scroll')
-    if (viewport) {
-      const rect = viewport.getBoundingClientRect()
-      const scale = rect.height / viewport.offsetHeight || 1
-      viewport.scrollTop += (target.getBoundingClientRect().top - rect.top) / scale - 12
-    } else {
-      target.scrollIntoView({block: 'start'})
-    }
+    if (viewport) viewport.scrollTop = headingOffset(viewport, target) - 12
+    else target.scrollIntoView({block: 'start'})
+    target.focus({preventScroll: true})
+    return target
   }
 
   function link(target: string, label: ReactNode, key: number, kind: string) {
     // The index classifies wikilinks in inline properties separately.
-    const ref =
+    let ref =
       byRaw.get(kind + '\0' + target.trim()) ??
       (kind === 'wikilink' ? byRaw.get('property\0' + target.trim()) : undefined)
+    if (isMedia(target) && (kind === 'image' || kind === 'embed' || kind === 'markdown') && !/^https?:/i.test(target))
+      return (
+        <Asset
+          key={key}
+          origin={doc.path}
+          target={target}
+          wiki={kind === 'embed'}
+          label={typeof label === 'string' ? label : ''}
+        />
+      )
+    if (!ref && desk && (kind === 'wikilink' || kind === 'embed')) {
+      const found = resolveWiki(target, doc.path, desk.nodes, desk.info.aliases)
+      ref = {
+        kind,
+        raw: target,
+        status: found ? 'resolved' : found === null ? 'ambiguous' : 'missing',
+        target: found || undefined,
+      }
+    }
     if (ref?.target && ref.status === 'resolved') {
+      if (
+        kind === 'embed' &&
+        !ancestors.includes(ref.target) &&
+        ref.target !== doc.path &&
+        ancestors.length < 3 &&
+        (!target.includes('#') || ref.targetLine)
+      ) {
+        return (
+          <Embed
+            key={ref.target + '#' + key}
+            path={ref.target}
+            line={ref.targetLine}
+            open={open}
+            ancestors={[...ancestors, doc.path]}
+          />
+        )
+      }
       const path = ref.target
       const index = path === doc.path && ref.targetLine ? headings.findIndex((h) => h.line === ref.targetLine) : -1
       return (
@@ -83,6 +151,17 @@ export function Reading({doc, open, children}: Props) {
       )
     }
     if (ref) {
+      if (desk && ref.status === 'missing' && (kind === 'wikilink' || kind === 'embed'))
+        return (
+          <button
+            className="unresolved-link"
+            key={key}
+            title={'新建 ' + target}
+            onClick={() => desk.missing(target, doc.path, ancestors[0])}
+          >
+            {label}
+          </button>
+        )
       const reason = unresolved.get(ref.status) || '当前索引未解析此链接'
       return (
         <span className="unresolved-link" key={key} title={reason + ' · ' + target}>
@@ -111,17 +190,32 @@ export function Reading({doc, open, children}: Props) {
   }
 
   function text(value: string) {
-    return value.split(/(!?\[\[[^\]\n]+\]\])/g).map((part, i) => {
-      if (i % 2 === 0) return part
-      const embed = part.startsWith('!')
-      const [target, ...alias] = part.slice(embed ? 3 : 2, -2).split('|')
-      return link(target, alias.join('|').trim() || target, i, embed ? 'embed' : 'wikilink')
-    })
+    return value.split(/((?<![\p{L}\p{N}_/])#[\p{L}\p{N}_/-]+)/gu).map((part, i) =>
+      i % 2 && !/^#\p{N}+$/u.test(part) ? (
+        <button className="reading-tag" key={i} onClick={() => desk.searchTag(part.slice(1))}>
+          {part}
+        </button>
+      ) : (
+        part
+      )
+    )
   }
 
   function nodes(parts: Token[] | undefined, insideLink = false): ReactNode {
     return parts?.map((t, i): ReactNode => {
       switch (t.type) {
+        case 'wiki': {
+          if (insideLink) return t.raw
+          const embed = t.raw.startsWith('!')
+          const [target, ...alias] = t.raw.slice(embed ? 3 : 2, -2).split('|')
+          return link(target, alias.join('|').trim() || target, i, embed ? 'embed' : 'wikilink')
+        }
+        case 'formula': {
+          const block = t.raw.startsWith('$$')
+          return <Formula key={i} value={t.raw.trim().slice(block ? 2 : 1, block ? -2 : -1)} block={block} />
+        }
+        case 'def':
+        case 'checkbox':
         case 'space':
           return null
         case 'heading': {
@@ -140,14 +234,29 @@ export function Reading({doc, open, children}: Props) {
           return <em key={i}>{nodes(t.tokens, insideLink)}</em>
         case 'del':
           return <del key={i}>{nodes(t.tokens, insideLink)}</del>
-        case 'blockquote':
-          return <blockquote key={i}>{nodes(t.tokens)}</blockquote>
-        case 'code':
+        case 'blockquote': {
+          const callout = t.text.match(/^\[!([\w-]+)\]([+-]?)[ \t]*([^\n]*)\n?/)
+          if (!callout) return <blockquote key={i}>{nodes(t.tokens)}</blockquote>
+          const [, kind, fold, title] = callout
+          const inner = nodes(lex(t.text.slice(callout[0].length)))
           return (
-            <pre key={i}>
-              <code>{t.text}</code>
-            </pre>
+            <aside key={i} className="callout" data-kind={kind.toLowerCase()}>
+              {fold ? (
+                <details open={fold === '+'}>
+                  <summary>{title || kind}</summary>
+                  {inner}
+                </details>
+              ) : (
+                <>
+                  <strong>{title || kind}</strong>
+                  {inner}
+                </>
+              )}
+            </aside>
           )
+        }
+        case 'code':
+          return <CodeBlock key={i} code={t.text} language={t.lang || ''} />
         case 'codespan':
           return <code key={i}>{t.text}</code>
         case 'link':
@@ -159,12 +268,26 @@ export function Reading({doc, open, children}: Props) {
         case 'hr':
           return <hr key={i} />
         case 'list': {
-          const list = t.items.map((item: {tokens: Token[]; task?: boolean; checked?: boolean}, j: number) => (
-            <li key={j}>
-              {item.task && <input type="checkbox" checked={!!item.checked} readOnly disabled />}
-              {nodes(item.tokens)}
-            </li>
-          ))
+          const list = t.items.map((item: {tokens: Token[]; task?: boolean; checked?: boolean}, j: number) => {
+            const at = item.task ? body.tasks[taskIndex++] : -1
+            return (
+              <li key={j}>
+                {item.task && (
+                  <input
+                    type="checkbox"
+                    checked={!!item.checked}
+                    disabled={!change || nested || !(at >= 0)}
+                    aria-label="切换任务状态"
+                    onChange={() => {
+                      if (!/^[ xX]$/.test(doc.content[at])) return
+                      change?.(doc.content.slice(0, at) + (item.checked ? ' ' : 'x') + doc.content.slice(at + 1))
+                    }}
+                  />
+                )}
+                {nodes(item.tokens)}
+              </li>
+            )
+          })
           return t.ordered ? (
             <ol key={i} start={Number(t.start) || 1}>
               {list}
@@ -209,11 +332,8 @@ export function Reading({doc, open, children}: Props) {
 
   return (
     <article className="reading" ref={article}>
-      {body.meta && (
-        <details className="frontmatter">
-          <summary>笔记属性</summary>
-          <pre>{body.meta}</pre>
-        </details>
+      {!nested && headings.length > 0 && (
+        <NoteOutline article={article} headings={headings} title={doc.title || doc.path} jumpTo={jumpTo} />
       )}
       {headings.length >= 4 && (
         <details className="reading-outline" ref={outline}>
@@ -229,7 +349,14 @@ export function Reading({doc, open, children}: Props) {
           </ol>
         </details>
       )}
-      {body.tokens.length ? nodes(body.tokens) : children}
+      {body.tokens.length
+        ? block
+          ? (nodes(body.tokens) as ReactNode[]).map((node, i) => {
+              const span = body.spans[i]
+              return node && span ? block(node, span, i) : node
+            })
+          : nodes(body.tokens)
+        : children}
     </article>
   )
 }

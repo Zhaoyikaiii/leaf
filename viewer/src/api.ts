@@ -30,6 +30,8 @@ export interface NoteLink {
   targetLine?: number
 }
 export interface Document {
+  content_hash: string
+  entity?: string
   path: string
   title: string
   content: string
@@ -64,7 +66,7 @@ export async function openFolder(root: string, signal?: AbortSignal) {
   return opened.root
 }
 
-function webPost<T>(action: string, data: object, signal?: AbortSignal) {
+export function webPost<T>(action: string, data: object, signal?: AbortSignal) {
   return request<T>('/api/' + action, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-Leaf-Request': '1'},
@@ -82,6 +84,10 @@ async function request<T>(path: string, options: RequestInit): Promise<T> {
 async function failure(response: Response) {
   try {
     const detail = await response.json()
+    if (detail.issues?.length)
+      return detail.issues
+        .map((i: {path: string; line: number; message: string}) => i.path + ' · ' + i.line + ' · ' + i.message)
+        .join('\n')
     if (typeof detail.error === 'string') return detail.error
     if (typeof detail.message === 'string') return detail.message
   } catch {
@@ -91,4 +97,41 @@ async function failure(response: Response) {
 }
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
+}
+
+export function editDocument(root: string, note: import('./mygo').EditRequest) {
+  return native ? Library.editNote(root, note) : webPost<import('./mygo').SaveResult>('canvas/edit', {root, note})
+}
+export function createDocument(root: string, note: import('./mygo').CreateRequest) {
+  return native ? Library.createNote(root, note) : webPost<import('./mygo').EditResult>('canvas/create', {root, note})
+}
+
+export function workspaceInfo(root: string, signal: AbortSignal) {
+  return native
+    ? Library.workspace.with({signal})(root)
+    : webPost<import('./mygo').Workspace>('canvas/workspace', {root, note: {}}, signal)
+}
+
+export function createCanvasNote(root: string, note: import('./mygo').CanvasNoteRequest) {
+  return native
+    ? Library.createCanvasNote(root, note)
+    : webPost<import('./mygo').EditResult>('canvas/new', {root, note})
+}
+
+export function lintDocument(root: string, note: import('./mygo').LintRequest, signal: AbortSignal) {
+  return native
+    ? Library.lintVault.with({signal})(root, note)
+    : webPost<import('./mygo').LintIssue[]>('canvas/lint', {root, note}, signal)
+}
+
+export function uploadAsset(root: string, folder: string, name: string, data: string) {
+  return native
+    ? Library.saveAsset(root, folder, name, data)
+    : webPost<string>('canvas/upload', {root, note: {folder, name, data}})
+}
+
+export function readAsset(root: string, origin: string, target: string, wiki: boolean, signal: AbortSignal) {
+  return native
+    ? Library.readAsset.with({signal})(root, origin, target, wiki)
+    : webPost<string>('canvas/asset', {root, note: {origin, target, wiki}}, signal)
 }

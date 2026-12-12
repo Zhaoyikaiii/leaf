@@ -24,23 +24,32 @@ type PropertyRule struct {
 	Default     any       `yaml:"-" json:"-"`
 }
 
-func (s *Schema) compileProperties() error {
-	rules := make(map[string]PropertyRule, len(s.Properties))
-	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
+func (s *Schema) compilePropertyMap(raw map[string]PropertyRule, owner string) (map[string]PropertyRule, error) {
+	rules := make(map[string]PropertyRule, len(raw))
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
 		key := normalizeKey(name)
-		r := s.Properties[name]
+		r := raw[name]
 		_, duplicate := rules[key]
 		_, relation := s.relations[key]
 		if key == "" || duplicate || relation || key == "entity" || key == "tags" || key == "tree_scope" {
-			return fmt.Errorf("empty, duplicate, reserved or conflicting property name %q", name)
+			if owner != "" {
+				return nil, fmt.Errorf("entity %q: empty, duplicate, reserved or conflicting property name %q", owner, name)
+			}
+			return nil, fmt.Errorf("empty, duplicate, reserved or conflicting property name %q", name)
 		}
 		if err := r.validate(); err != nil {
-			return fmt.Errorf("property %q: %w", key, err)
+			if owner != "" {
+				return nil, fmt.Errorf("entity %q property %q: %w", owner, key, err)
+			}
+			return nil, fmt.Errorf("property %q: %w", key, err)
 		}
 		if r.DefaultNode.Kind != 0 {
 			v, err := r.fromYAML(&r.DefaultNode)
 			if err != nil {
-				return fmt.Errorf("property %q default: %w", key, err)
+				if owner != "" {
+					return nil, fmt.Errorf("entity %q property %q default: %w", owner, key, err)
+				}
+				return nil, fmt.Errorf("property %q default: %w", key, err)
 			}
 			r.Default = v
 			r.DefaultNode = yaml.Node{}
@@ -48,8 +57,110 @@ func (s *Schema) compileProperties() error {
 		rules[key] = r
 		s.allowedKeys[key] = true
 	}
-	s.Properties = rules
+	return rules, nil
+}
+
+func mergeQueryProperty(merged map[string]PropertyRule, owner, key string, rule PropertyRule) error {
+	if existing, ok := merged[key]; ok {
+		if existing.Type != rule.Type {
+			return fmt.Errorf("%s property %q type %q conflicts with %q", owner, key, rule.Type, existing.Type)
+		}
+		if existing.Type == "enum" {
+			union := slices.Clone(existing.Values)
+			for _, v := range rule.Values {
+				if !slices.Contains(union, v) {
+					union = append(union, v)
+				}
+			}
+			existing.Values = union
+		}
+		if existing.Min != nil && rule.Min != nil && *rule.Min < *existing.Min {
+			v := *rule.Min
+			existing.Min = &v
+		} else if rule.Min == nil {
+			existing.Min = nil
+		}
+		if existing.Max != nil && rule.Max != nil && *rule.Max > *existing.Max {
+			v := *rule.Max
+			existing.Max = &v
+		} else if rule.Max == nil {
+			existing.Max = nil
+		}
+		merged[key] = existing
+		return nil
+	}
+	merged[key] = rule
 	return nil
+}
+
+func (s *Schema) compileProperties() error {
+	rules, err := s.compilePropertyMap(s.Properties, "")
+	if err != nil {
+		return err
+	}
+	s.Properties = rules
+
+	merged := maps.Clone(rules)
+	if merged == nil {
+		merged = make(map[string]PropertyRule)
+	}
+	for i := range s.scopedProperties {
+		sp := &s.scopedProperties[i]
+		compiled, err := s.compilePropertyMap(sp.properties, sp.dir+"/"+schemaFilename)
+		if err != nil {
+			return err
+		}
+		sp.properties = compiled
+		for key, rule := range compiled {
+			if err := mergeQueryProperty(merged, sp.dir+"/"+schemaFilename, key, rule); err != nil {
+				return err
+			}
+		}
+	}
+	for i := range s.Entities {
+		e := &s.Entities[i]
+		if len(e.Properties) == 0 {
+			continue
+		}
+		owner := "entity " + e.Entity
+		if e.ScopeDir != "" {
+			owner = e.ScopeDir + "/" + schemaFilename + " entity " + e.Entity
+		}
+		ep, err := s.compilePropertyMap(e.Properties, owner)
+		if err != nil {
+			return err
+		}
+		e.Properties = ep
+		for key, rule := range ep {
+			if err := mergeQueryProperty(merged, owner, key, rule); err != nil {
+				return err
+			}
+		}
+	}
+	s.queryProperties = merged
+	return nil
+}
+
+func (s *Schema) hasTypedProperty(key string) bool {
+	_, ok := s.queryProperties[key]
+	return ok
+}
+
+func (s *Schema) propertyRule(entityRule *EntityRule, notePath, key string) (PropertyRule, bool) {
+	if entityRule != nil {
+		if r, ok := entityRule.Properties[key]; ok {
+			return r, true
+		}
+	}
+	for _, sp := range s.scopedProperties {
+		if pathInDir(notePath, sp.dir) {
+			if r, ok := sp.properties[key]; ok {
+				return r, true
+			}
+		}
+	}
+	r, ok := s.Properties[key]
+	return r, ok
 }
 
 func (r PropertyRule) validate() error {
@@ -216,26 +327,30 @@ func (r PropertyRule) example() string {
 	}
 }
 
+func formatPropertySpec(k string, r PropertyRule) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %s", k, r.Type)
+	if len(r.Values) > 0 {
+		fmt.Fprintf(&b, " %q", r.Values)
+	}
+	if r.Min != nil {
+		fmt.Fprintf(&b, " min=%g", *r.Min)
+	}
+	if r.Max != nil {
+		fmt.Fprintf(&b, " max=%g", *r.Max)
+	}
+	if r.Default != nil {
+		fmt.Fprintf(&b, " default=%v", r.Default)
+	}
+	return b.String()
+}
+
 func (s *Schema) writeProperties(out *strings.Builder) {
 	if len(s.Properties) == 0 {
 		return
 	}
 	out.WriteString("Typed frontmatter keys support query where filters (scalar equality, eq, ne, and gt/gte/lt/lte for numbers and dates). Defaults apply only to scaffolded notes.\n")
 	for _, k := range slices.Sorted(maps.Keys(s.Properties)) {
-		r := s.Properties[k]
-		fmt.Fprintf(out, "- %s: %s", k, r.Type)
-		if len(r.Values) > 0 {
-			fmt.Fprintf(out, " %q", r.Values)
-		}
-		if r.Min != nil {
-			fmt.Fprintf(out, " min=%g", *r.Min)
-		}
-		if r.Max != nil {
-			fmt.Fprintf(out, " max=%g", *r.Max)
-		}
-		if r.Default != nil {
-			fmt.Fprintf(out, " default=%v", r.Default)
-		}
-		out.WriteByte('\n')
+		fmt.Fprintf(out, "- %s\n", formatPropertySpec(k, s.Properties[k]))
 	}
 }

@@ -57,3 +57,7 @@ export function bounds(cards: readonly Rect[]): Rect {
   }
   return {x, y, w: right - x, h: bottom - y}
 }
+
+export function canvasPoint(camera: {x: number; y: number; zoom: number}, dx = 0, dy = 0) {
+  return {x: (dx - camera.x) / camera.zoom, y: (dy - camera.y) / camera.zoom}
+}

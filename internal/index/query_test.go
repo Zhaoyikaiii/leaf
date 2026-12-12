@@ -557,3 +557,97 @@ func TestLiveGrepCutoffAndReplacedDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectIncompleteTasksAndDirectionalRelations(t *testing.T) {
+	s, root := fixture(t)
+	ctx := t.Context()
+	write(t, root, schemaFilename, `lint: {enforce: true}
+entities:
+  - entity: project
+    match: {path: "projects/**"}
+  - entity: task
+    match: {path: "tasks/**"}
+    required_keys: [status]
+properties:
+  status: {type: enum, values: [todo, doing, done], default: todo}
+relations:
+  - name: parent
+    is_hierarchy: true
+  - name: depends_on
+    acyclic: true
+`)
+	write(t, root, "projects/Alpha.md", "# Alpha\n")
+	write(t, root, "projects/Beta.md", "# Beta\n")
+	write(t, root, "tasks/T1.md", "---\nstatus: todo\nparent: \"[[/projects/Alpha.md]]\"\ndepends_on: \"[[/tasks/T2.md]]\"\n---\n# T1\n")
+	write(t, root, "tasks/T2.md", "---\nstatus: doing\nparent: \"[[/projects/Alpha.md]]\"\ndepends_on: \"[[/tasks/T3.md]]\"\n---\n# T2\n")
+	write(t, root, "tasks/T3.md", "---\nstatus: done\nparent: \"[[/projects/Alpha.md]]\"\n---\n# T3\n")
+	write(t, root, "tasks/Other.md", "---\nstatus: todo\nparent: \"[[/projects/Beta.md]]\"\n---\n# Other\n")
+	syncNow(t, s, root)
+
+	// 1. Relation query: Which tasks in Alpha are not done yet?
+	res, err := s.Query(ctx, root, QueryRequest{
+		Mode:            "graph_only",
+		IncludeEntities: []string{"task"},
+		Scope: ScopeSpec{
+			Anchors:   []string{"projects/Alpha.md"},
+			Direction: "descendants",
+		},
+		Where: map[string]any{
+			"status": map[string]any{"ne": "done"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(res.Items))
+	for i, item := range res.Items {
+		got[i] = item.Path
+	}
+	if !slices.Equal(got, []string{"tasks/T1.md", "tasks/T2.md"}) {
+		t.Fatalf("incomplete tasks in Alpha = %v", got)
+	}
+	if len(res.EntityCounts) != 1 || res.EntityCounts["task"] != 3 {
+		t.Fatalf("scoped entity counts for Alpha descendants = %v, want map[task:3]", res.EntityCounts)
+	}
+	if len(res.PropertyCounts) != 1 || res.PropertyCounts["status"] != 3 {
+		t.Fatalf("scoped property counts for Alpha task descendants = %v, want map[status:3]", res.PropertyCounts)
+	}
+
+	// 2. Directional outgoing relation (1-hop vs 2-hop depends_on from T1).
+	out1, err := s.Query(ctx, root, QueryRequest{
+		Mode: "graph_only",
+		Scope: ScopeSpec{
+			Anchors:    []string{"tasks/T1.md"},
+			Direction:  "outgoing",
+			EdgeFilter: EdgeFilter{IncludeRelations: []string{"depends_on"}},
+		},
+	}, nil)
+	if err != nil || len(out1.Items) != 1 || out1.Items[0].Path != "tasks/T2.md" {
+		t.Fatalf("outgoing 1-hop depends_on = %+v, %v", out1, err)
+	}
+	out2, err := s.Query(ctx, root, QueryRequest{
+		Mode: "graph_only",
+		Scope: ScopeSpec{
+			Anchors:    []string{"tasks/T1.md"},
+			Direction:  "outgoing",
+			MaxDepth:   2,
+			EdgeFilter: EdgeFilter{IncludeRelations: []string{"depends_on"}},
+		},
+	}, nil)
+	if err != nil || len(out2.Items) != 2 || out2.Items[0].Path != "tasks/T2.md" || out2.Items[1].Path != "tasks/T3.md" {
+		t.Fatalf("outgoing 2-hop depends_on = %+v, %v", out2, err)
+	}
+
+	// 3. Directional incoming relation (who depends on T2? Only T1, NOT T3).
+	in1, err := s.Query(ctx, root, QueryRequest{
+		Mode: "graph_only",
+		Scope: ScopeSpec{
+			Anchors:    []string{"tasks/T2.md"},
+			Direction:  "incoming",
+			EdgeFilter: EdgeFilter{IncludeRelations: []string{"depends_on"}},
+		},
+	}, nil)
+	if err != nil || len(in1.Items) != 1 || in1.Items[0].Path != "tasks/T1.md" {
+		t.Fatalf("incoming depends_on to T2 = %+v, %v", in1, err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -150,7 +151,7 @@ func readVaultNotes(ctx context.Context, dir *os.Root, rules *Schema) (map[strin
 func noteDestinations(notes map[string]parsed) lookup {
 	idx := newLookup()
 	for _, p := range notes {
-		idx.addNote(p.note.Path, p.note.Title, p.note.Headings)
+		idx.addNote(p.note.Path, p.note.Title, p.note.Headings, p.note.Aliases)
 	}
 	return idx
 }
@@ -216,9 +217,48 @@ func (s *Schema) enforceArchive(ctx context.Context, dir *os.Root, req ArchiveRe
 	return lintErrors(issues)
 }
 
+var assetExtensions = map[string]bool{
+	".pdf": true, ".epub": true, ".png": true, ".jpg": true, ".jpeg": true,
+	".gif": true, ".webp": true, ".svg": true, ".m4a": true, ".mp3": true,
+	".wav": true, ".mp4": true, ".mov": true, ".zip": true, ".csv": true,
+	".xlsx": true, ".docx": true, ".pptx": true,
+}
+
+func isNonMarkdownAsset(raw string) bool {
+	target, _, _ := strings.Cut(strings.TrimSpace(raw), "#")
+	target, _, _ = strings.Cut(target, "?")
+	ext := strings.ToLower(path.Ext(strings.TrimSpace(target)))
+	return assetExtensions[ext]
+}
+
+func isLocalMarkdownLink(raw string) bool {
+	target, _, _ := strings.Cut(strings.TrimSpace(raw), "#")
+	target, _, _ = strings.Cut(target, "?")
+	target = strings.TrimSpace(target)
+	if target == "" || externalURL.MatchString(target) || strings.HasPrefix(target, "//") {
+		return false
+	}
+	return markdownPath(target)
+}
+
 func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx lookup) ([]LintIssue, error) {
 	var issues []LintIssue
 	checks := make(cycleChecks)
+	superseded := map[string]bool{}
+	if s.SupersessionRelation != "" {
+		for _, p := range notes {
+			for i := range p.note.Links {
+				link := &p.note.Links[i]
+				if link.Relation != s.SupersessionRelation || (link.Kind != "property" && link.Kind != "outline") {
+					continue
+				}
+				source, target, status := resolveDeclaration(idx, link)
+				if status == "resolved" && source != "" && target != "" && source != target {
+					superseded[target] = true
+				}
+			}
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(notes)) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -228,26 +268,55 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 		exclusiveLinks := make(map[string][]*Link)
 		for i := range p.note.Links {
 			link := &p.note.Links[i]
-			// Markdown URLs and embeds can point to assets outside the note graph.
-			if link.Kind == "markdown" || link.Kind == "embed" {
+			// Embeds, binary assets, and non-Markdown URLs live outside the note graph.
+			if link.Kind == "embed" {
+				continue
+			}
+			if (link.Kind == "wikilink" || link.Kind == "property") && isNonMarkdownAsset(link.Raw) {
+				continue
+			}
+			if link.Kind == "markdown" && !isLocalMarkdownLink(link.Raw) {
 				continue
 			}
 			source, target, status := resolveDeclaration(idx, link)
 			if status != "resolved" || source == "" {
 				message := fmt.Sprintf("wikilink [[%s]] is %s. Use an existing vault-relative Markdown path.", link.Raw, status)
-				if source == "" {
+				if link.Kind == "markdown" {
+					message = fmt.Sprintf("Markdown link %q is %s. Use an existing vault-relative Markdown path.", link.Raw, status)
+				} else if source == "" {
 					message = fmt.Sprintf("outline child [[%s]] could not be resolved. Use an existing vault-relative Markdown path.", link.RawSource)
 				}
 				issues = append(issues, LintIssue{Path: name, Line: link.line, Code: "link", Message: message})
 				continue
 			}
+			if link.Fragment != "" {
+				if fragStatus, _ := fragmentLocation(idx.headings[target], link.Fragment); fragStatus == "missing" || fragStatus == "ambiguous" {
+					issues = append(issues, LintIssue{
+						Path: name, Line: link.line, Code: "fragment",
+						Message: fmt.Sprintf("heading fragment #%s in %q is %s.", link.Fragment, target, fragStatus),
+					})
+				}
+			}
+			if !superseded[source] && superseded[target] && link.Relation != s.SupersessionRelation {
+				issues = append(issues, LintIssue{
+					Path: name, Line: link.line, Code: "stale_link", Warning: true,
+					Message: fmt.Sprintf("link to superseded note %q. Update it to point to the newer replacement.", target),
+				})
+			}
 			if link.Kind != "property" && link.Kind != "outline" {
+				continue
+			}
+			rule, defined := s.relations[link.Relation]
+			if source == target && link.Relation == s.SupersessionRelation && !(link.IsHierarchy || (defined && rule.Acyclic)) {
+				issues = append(issues, LintIssue{
+					Path: name, Line: link.line, Code: "self_relation",
+					Message: fmt.Sprintf("relation %q cannot reference the note itself (%q).", link.Relation, source),
+				})
 				continue
 			}
 			if link.IsHierarchy {
 				checks.add(cycleKey{scope: link.TreeScope}, source, target, link)
 			}
-			rule, defined := s.relations[link.Relation]
 			if !defined {
 				continue
 			}
@@ -340,7 +409,7 @@ func (s *Schema) lintFields(p parsed) []LintIssue {
 		if field.value != nil || !seen {
 			fields[key] = field
 		}
-		if _, typed := s.Properties[key]; typed && field.value == nil {
+		if _, typed := s.propertyRule(p.entityRule, name, key); typed && field.value == nil {
 			add(field.line, "property_value", fmt.Sprintf("property %q must be set in YAML frontmatter", field.key))
 		}
 		if !s.allowedKeys[key] {
@@ -367,6 +436,13 @@ func (s *Schema) lintFields(p parsed) []LintIssue {
 				field.value.Kind == yaml.ScalarNode && strings.TrimSpace(field.value.Value) == "" ||
 				(field.value.Kind == yaml.SequenceNode || field.value.Kind == yaml.MappingNode) && len(field.value.Content) == 0 {
 				add(1, "required_key", fmt.Sprintf("%s requires a nonempty frontmatter key %q.", r.Entity, key))
+			}
+		}
+		for _, want := range r.RequiredHeadings {
+			if !slices.ContainsFunc(p.note.Headings, func(h Heading) bool {
+				return strings.EqualFold(strings.TrimSpace(h.Text), want)
+			}) {
+				add(1, "required_heading", fmt.Sprintf("%s requires a Markdown heading %q.", r.Entity, want))
 			}
 		}
 		if len(r.ProtectedBlocks) == 0 {

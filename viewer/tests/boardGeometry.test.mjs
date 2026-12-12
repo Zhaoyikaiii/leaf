@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {bounds, connector, place} from '../src/boardGeometry.ts'
+import {bounds, canvasPoint, connector, place} from '../src/boardGeometry.ts'
 
 test('center the first card and continue from the last card by default', () => {
   const first = place([], undefined, 300, 200)
@@ -48,4 +48,10 @@ test('bounds include every outer edge and handle an empty board', () => {
     ]),
     {x: -80, y: -20, w: 120, h: 130}
   )
+})
+
+test('viewport center and double click positions undo both pan and zoom', () => {
+  const camera = {x: 120, y: -55, zoom: 0.5}
+  assert.deepEqual(canvasPoint(camera), {x: -240, y: 110})
+  assert.deepEqual(canvasPoint(camera, 135, -45), {x: 30, y: 20})
 })

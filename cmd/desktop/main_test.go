@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"leaf.local/app/internal/leaf"
@@ -38,8 +39,53 @@ func TestRememberOnlyOpenedFolder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Root != canonical || got.Model != "model" || got != d.config {
+		if got.Root != canonical || got.Model != "model" || !reflect.DeepEqual(got, d.config) {
 			t.Fatalf("invalid saved settings %+v", got)
 		}
+	}
+}
+
+func TestDesktopRecentAndAtlas(t *testing.T) {
+	base := t.TempDir()
+	lib := leaf.NewLibrary(t.Context(), filepath.Join(base, "cache"), "")
+	defer leaf.CloseLibrary(lib)
+	d := Desktop{library: lib, configPath: filepath.Join(base, "prefs", "desktop.json")}
+	root, err := d.TryAtlas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "schema.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "My.md"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.OpenRecent(base); err == nil {
+		t.Fatal("opened unapproved path")
+	}
+	blank, err := initVault(base, "Blank", "blank")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(blank, "schema.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initVault(base, "Blank", "atlas"); !os.IsExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := d.open(blank); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := d.OpenRecent(root); dir != root || err != nil {
+		t.Fatal(dir, err)
+	}
+	if _, err := d.TryAtlas(); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Preferences().Recent; len(got) != 2 || got[0] != root {
+		t.Fatal(got)
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "My.md")); err != nil || string(raw) != "keep" {
+		t.Fatal(err)
 	}
 }

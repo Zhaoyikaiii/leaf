@@ -12,6 +12,7 @@ CREATE TABLE notes (
     path         TEXT PRIMARY KEY NOT NULL,
     title        TEXT NOT NULL,
     entity       TEXT NOT NULL DEFAULT 'note',
+    aliases      TEXT NOT NULL DEFAULT '[]',
     tags         TEXT NOT NULL DEFAULT '[]',
     properties   TEXT NOT NULL DEFAULT '{}',
     content      TEXT NOT NULL,

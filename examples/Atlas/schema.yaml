@@ -1,11 +1,38 @@
 lint: {enforce: true}
 
+guidelines: |
+  Organize notes by semantic folder: 导航/ (moc), 基础概念/ (knowledge), 设计实践/ (project_note), 实验记录/ (evidence).
+  Use parent for hierarchy, depends_on for prerequisites, and supersedes when a newer note replaces an older conclusion.
+
 entities:
   - entity: moc
+    description: 主题导航与结构大纲
     match: {path: "导航/**"}
   - entity: knowledge
+    description: 基础概念与原理
     match: {path: "基础概念/**"}
   - entity: project_note
+    description: 设计实践与工程方案
     match: {path: "设计实践/**"}
   - entity: evidence
+    description: 实验记录与基准证据
     match: {path: "实验记录/**"}
+
+relations:
+  - name: parent
+    description: 逻辑上下级层级关系
+    is_hierarchy: true
+  - name: depends_on
+    description: 前置依赖或设计前提
+    acyclic: true
+  - name: supersedes
+    description: 标记新笔记替代旧结论
+
+supersession_relation: supersedes
+
+hierarchies:
+  - name: folder_tree
+    source: filesystem_path
+  - name: moc_outline
+    source: indented_list
+    only_in_entities: [moc]

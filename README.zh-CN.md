@@ -13,7 +13,11 @@
 
 ## 桌面版
 
-双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹，按 `⌘ K` 搜索。点正文链接或反向链接就能在无限画布上展开下一篇笔记。桌面版内嵌 Leaf Viewer，直接调用 Go 检索和索引。
+双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹，按 `⌘ K` 搜索。`⌘ K` 同时提供「实体检索」（全文、混合、语义、实时 grep，以及实体、目录、标签和强类型属性条件）和「关联检索」（从起点笔记沿层级或指定关系出发的结构化图查询），并可按库保存常用视图。点正文链接、反向链接或卡片「关联笔记 → 关联查询」的结果，就能在无限画布上展开下一篇笔记。桌面版内嵌 Leaf Viewer，直接调用 Go 读写和索引。
+
+单击段落可直接编辑，点「源码」可编辑全文，点「属性」可修改 Frontmatter。三种操作共用自动保存、草稿恢复和磁盘冲突处理。双击卡片标题栏可以居中展开，再次双击还原。阅读卡片支持 KaTeX 数学公式、代码高亮、Mermaid 图表、Callout 提示框、任务复选框、可点击的 `#标签`、笔记/章节嵌入以及本地图片与 PDF 附件。
+
+按 `⌘ N` 或双击画布空白处新建笔记。在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Leaf/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](viewer/README.md#在画布中写作)。
 
 从源码构建时，安装 [go.mod](go.mod) 指定的 Go 版本和 Node.js 24，再从仓库根目录运行以下命令。
 
@@ -23,7 +27,7 @@ npm --prefix viewer ci
 mygo build -skip-dmg
 ```
 
-Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Leaf.app`。MyGo 会从 [Go 入口](cmd/desktop/main.go) 生成前端绑定并嵌入 `viewer/dist-desktop`。桌面版在用户缓存目录的 `Leaf/desktop` 单独保存每个库的索引，在用户配置目录的 `Leaf/desktop.json` 记录最近打开的文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
+Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Leaf.app`。MyGo 会从 [Go 入口](cmd/desktop/main.go) 生成前端绑定并嵌入 `viewer/dist-desktop`。桌面版在用户缓存目录的 `Leaf/desktop` 单独保存每个库的索引，在用户配置目录的 `Leaf/desktop.json` 记录最近打开的 10 个文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
 
 ## 网页版
 
@@ -124,7 +128,7 @@ flowchart LR
 
 ## schema.yaml 配置参考
 
-将 `schema.yaml` 放在库根目录，用它约定 Leaf 和 MCP 客户端如何分类、连接和编辑笔记。[默认配置](internal/index/default.yaml) 提供物理路径忽略规则、通用元数据键和目录层级。
+将 `schema.yaml` 放在库根目录，用它约定 Leaf 和 MCP 客户端如何分类、连接和编辑笔记。子目录中也可以放置局部 `schema.yaml`，为该目录新增或覆盖 `entities`、`properties`、`relations`、`hierarchies`、`keys` 和 `guidelines`（更深层目录优先，局部 `match.path` 相对该目录解析，省略时默认为 `<dir>/**`）。[默认配置](internal/index/default.yaml) 提供物理路径忽略规则（含 `.leaf/**`）、通用元数据键和目录层级。
 
 | 字段 | 行为 |
 | --- | --- |
@@ -138,11 +142,11 @@ flowchart LR
 | `supersession_relation` | 可选，指定一条已声明关系。它指向的笔记视为已替代，用于查询过滤和过时链接诊断。 |
 | `lint.enforce` | 默认为 false。启用后，创建、编辑或归档笔记会在写前校验，磁盘变更也会在发布索引前校验。 |
 
-`match.path` 接受库内 glob，`filename_regex` 对文件名应用 Go 正则，`tag_prefix` 匹配标签前缀，`frontmatter: {key: ..., equals: ...}` 匹配顶层标量。Frontmatter 的键不区分大小写，值按原样匹配。`required_keys` 指定必须填写的 Frontmatter 字段，`protected_blocks` 将区块名映射到固定 Markdown 内容。
+`match.path` 接受库内 glob，`filename_regex` 对文件名应用 Go 正则，`tag_prefix` 匹配标签前缀（同时覆盖 Frontmatter `tags` 和正文中的行内 `#标签`），`frontmatter: {key: ..., equals: ...}` 匹配顶层标量。Frontmatter 的键不区分大小写，值按原样匹配。`required_keys` 指定必须填写的 Frontmatter 字段，`required_headings` 指定正文必须包含的标题（创建脚手架时自动生成 `## <标题>`）。实体也可以声明专属的 `properties`（跨实体同名属性须保持类型兼容）。`protected_blocks` 将区块名映射到固定 Markdown 内容。
 
 关系的 `from` 和 `to` 各接受单个实体名或列表。省略的一端允许任意实体。`is_hierarchy: true` 让边参与层级查询，`acyclic: true` 让诊断把该关系的环路列入 `relation_cycles`。层级检查按 `tree_scope` 分组，同一作用域内的不同层级关系一起检查，包括大纲边。显式声明 `acyclic: true` 时，另按关系名跨作用域检查全库环路。共享 `exclusive_group` 的关系在同一笔记中最多只能有一条属性出边。
 
-修改 Schema 后，Leaf 在下一次扫描中重新分类并更新链接。第 4 版缓存会从 Markdown 重建到新的 SQLite 文件，旧缓存保留。需要语义检索时请重新生成向量。
+修改 Schema 后，Leaf 在下一次扫描中重新分类并更新链接。第 5 版缓存会从 Markdown 重建到新的 SQLite 文件，旧缓存保留。需要语义检索时请重新生成向量。
 
 ### 属性类型与查询
 
@@ -190,7 +194,7 @@ leaf doctor
 
 命令默认以当前目录为库根，也可以用 `--root DIR` 指定目录。提示包含匹配条件、描述、协作约定和最多两组通过 lint 的示例笔记。创建脚手架时用可重复的 `--set KEY=VALUE` 填写字段。该实体只有一种适用的出向层级关系时，可以使用 `--parent`。有多种时直接设置对应的关系属性。
 
-`leaf lint` 校验属性、必填项、受保护区块、断链、关系端点、互斥组和环路，并给出文件与行号。`leaf doctor` 列出孤立笔记。可通过 MCP 的 `lint_vault` 预检草稿。开启校验时，API 会即时返回拒绝写入的结构化问题。在外部编辑器产生的变更仍会经过索引校验，修好前会保留上一份已接受的索引。
+`leaf lint` 校验属性、必填字段、必填标题（`required_headings`）、受保护区块、断链（含库内 Markdown 链接）、标题 `#锚点`、关系端点、互斥组、环路以及指向已替代笔记的过时链接，并给出文件与行号。`leaf doctor` 列出孤立笔记。可通过 MCP 的 `lint_vault` 预检草稿。开启校验时，API 会即时返回拒绝写入的结构化问题。在外部编辑器产生的变更仍会经过索引校验，修好前会保留上一份已接受的索引。
 
 ### 从 Markdown 到图边
 
@@ -221,7 +225,7 @@ flowchart TD
 
 Frontmatter 和行内关系默认继承笔记顶层的 `tree_scope`。在 `relations` 的某项中设置 `tree_scope` 可以覆盖该关系的作用域。大纲边仍按声明文件独立分组。默认 `lint.enforce: false` 时，未声明关系的属性键按自身的小写名称生成非层级关系。若某个键未被 Schema 允许，`leaf lint` 会报告未知属性键。启用 `lint.enforce: true` 后，这类错误会阻止新索引版本发布。
 
-Wiki 链接中的裸名称先按文件名去掉扩展名匹配，再按标题匹配。要指向特定文件，可以使用库根路径，例如 `[[/projects/Index.md]]`。缺失或歧义的引用保留在笔记详情和巡检报告中。图谱接口返回不同笔记之间解析成功的边。同一条边的多处声明在图中合并，笔记详情仍按 `origin` 保留声明记录。大纲边的 `origin` 可以与两个端点都不同。
+Wiki 链接中的裸名称依次匹配文件名（去掉扩展名）、标题和 Frontmatter 的 `aliases`。带目录的 `[[sub/Note]]` 优先匹配库内路径，再匹配唯一的路径后缀。要指向特定文件，可以使用库根路径，例如 `[[/projects/Index.md]]`。缺失或歧义的引用保留在笔记详情和巡检报告中。图谱接口返回不同笔记之间解析成功的边。同一条边的多处声明在图中合并，笔记详情仍按 `origin` 保留声明记录。大纲边的 `origin` 可以与两个端点都不同。
 
 ## Agent 工作流
 
@@ -348,9 +352,11 @@ flowchart TD
 | `ancestors` | 从子节点沿层级边的出边向上找父节点。 |
 | `descendants` | 从父节点沿层级边的入边向下找子节点。 |
 | `siblings` | 通过共同的直接父节点找同级笔记，深度为 2。 |
+| `outgoing` | 从锚点沿出边向外遍历，默认一跳。 |
+| `incoming` | 沿指向锚点的入边反向遍历，默认一跳。 |
 | `neighbors` | 沿入边和出边遍历，默认一跳。 |
 
-后四种方向默认省略锚点。设 `include_self: true` 可把锚点加入结果。`max_depth` 限制距离。省略或设为 `0` 时，祖先和后代遍历可覆盖全部可达节点，邻居遍历仍默认一跳。`max_depth` 为 1 时不会返回同级笔记。
+后六种方向默认省略锚点。设 `include_self: true` 可把锚点加入结果。`max_depth` 限制距离。省略或设为 `0` 时，祖先和后代遍历可覆盖全部可达节点，`outgoing`、`incoming` 和 `neighbors` 仍默认一跳。`max_depth` 为 1 时不会返回同级笔记。
 
 - **选择树和边。** `tree_scope` 选一棵逻辑树，例如 `moc:Navigation.md`。`include_relations` 和 `exclude_relations` 使用规范关系名，`include_hierarchies` 和 `exclude_hierarchies` 使用层级规则名，例如 `moc_outline`。`is_hierarchy` 为 `true` 时选择层级边，为 `false` 时选择普通边。每个包含列表匹配其中任一名字，不同过滤字段同时生效，排除优先。祖先、后代和同级遍历使用层级边。
 - **选择目录。** 启用 `filesystem_path` 规则后，可直接使用 `"scope":{"folder":"projects"}`。也可用 `folder` 裁剪图查询结果。要按命名目录层级查询，将层级规则名设为 `tree_scope`，在 `anchors` 中传入目录路径，并使用 `descendants`。锚点目录下的直接文件深度为 1。用 `.` 表示库根。
@@ -405,11 +411,27 @@ flowchart TD
 }
 ```
 
+沿 `depends_on` 出边查找 `projects/Index.md` 两跳以内的前置依赖：
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["projects/Index.md"],
+    "direction": "outgoing",
+    "include_relations": ["depends_on"],
+    "max_depth": 2
+  }
+}
+```
+
+将 `direction` 改为 `"incoming"` 则可反向查找依赖该目标的笔记。
+
 用 `{"mode":"grep","q":"depends_on:: [[Cache]]"}` 查找磁盘上声明 `Cache` 依赖的行。
 
 ### 排序与关联上下文
 
-返回结构为 `{mode, items}`。每项包含路径、标题、得分和深度，适用时附摘要或行号。`limit` 默认 25，可取 1–100。同分按路径排序。文本检索的 `q` 接受 1–1,000 个 Unicode 字符。
+返回结构为 `{mode, items}`；在限定图/目录范围时会附带 `entity_counts`，在限定范围或筛选实体时会附带 `property_counts`（统计 `where` 条件应用前的范围内候选分布）。每项包含路径、标题、得分和深度，适用时附摘要或行号。`limit` 默认 25，可取 1–100。同分按路径排序。文本检索的 `q` 接受 1–1,000 个 Unicode 字符。
 
 - `keyword` 取全文检索名次的倒数，名次从 1 开始。`hybrid` 对每个命中的排名列表累加 `1 / (60 + rank)`。`semantic` 的基础分是最佳分块的余弦相似度。`grep` 和 `graph_only` 的基础分为 1。
 - 限定查询范围时，深度系数为 `1 + 1/(1+depth)`。正分乘以该系数，负分除以该系数，零分保持。得分用于同一请求内排序。
@@ -435,6 +457,7 @@ flowchart TD
 | `POST /api/note` | 用 `expected_hash` 校验后编辑已有笔记。 |
 | `POST /api/note/create` | 在未占用的库内路径创建笔记，返回 `201`。 |
 | `POST /api/note/archive` | 用 `expected_hash` 校验后将笔记移动到未占用的库内路径。 |
+| `POST /api/canvas/*` | 画布工作区接口（`edit`、`create`、`new`、`workspace`、`lint`、`asset`、`upload`），按当前库 `root` 校验，用于画布内编辑、创建关联笔记、读取合并后的 Schema/元数据、草稿校验与本地图片/PDF 附件。 |
 | `POST /api/query` | 按全文、向量、图范围或实时磁盘内容检索。 |
 | `POST /api/context` | 将检索结果和证据打包成 Markdown。 |
 | `GET /api/diagnose?limit=100` | 返回指定索引快照的链接问题、层级环路、无环关系中的环路、孤立笔记和过时链接，并附 `graph_revision`。 |
@@ -479,7 +502,8 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 | `scaffold_note` | 按 Schema 校验并创建笔记，生成实体字段和受保护区块。 |
 | `create_note` | 使用与 `POST /api/note/create` 相同的字段创建笔记。 |
 | `edit_note` | 使用与 `POST /api/note` 相同的字段编辑笔记。 |
-| `archive_note` | 使用与 `POST /api/note/archive` 相同的字段归档笔记。 |
+| `move_note` | 用 `expected_hash` 校验后重命名或移动笔记，并自动更新全库的双链、关系属性与相对 Markdown 链接。 |
+| `archive_note` | 使用与 `POST /api/note/archive` 相同的字段归档笔记，不改写指向它的链接。 |
 | `pack_context` | 使用与 `POST /api/context` 相同的字段打包上下文。 |
 | `diagnose_vault` | 报告缺失、歧义、无效或越界链接，以及标题锚点异常、层级环路、无环关系中的环路、孤立笔记和指向已替代笔记的链接。每组含有 `total`，最多返回 `limit` 项。`limit` 默认为 100，可取 1–1,000。 |
 

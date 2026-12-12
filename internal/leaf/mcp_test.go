@@ -90,7 +90,7 @@ relations:
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"archive_note", "create_note", "describe_schema", "diagnose_vault", "edit_note", "inspect_graph", "lint_vault", "pack_context", "query_vault", "read_note", "scaffold_note"}) {
+	if !slices.Equal(names, []string{"archive_note", "create_note", "describe_schema", "diagnose_vault", "edit_note", "inspect_graph", "lint_vault", "move_note", "pack_context", "query_vault", "read_note", "scaffold_note"}) {
 		t.Fatal(names)
 	}
 	call := func(name string, args any, wantError bool, out any) {

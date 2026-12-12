@@ -1,6 +1,7 @@
 import {useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
 import {nodeColor, nodeTypeLabel, format, type GlobalData} from './globalTypes'
 import {Icon} from './Icon'
+import {native} from './api'
 
 const pageSize = 150
 const names = new Intl.Collator('zh-CN', {numeric: true})
@@ -48,11 +49,13 @@ export function NoteList({
   openNote,
   focus,
   filtered,
+  context,
 }: GlobalData & {
   active: string | null
   openNote: (path: string) => void
   focus: (path: string) => void
   filtered: boolean
+  context: (e: React.MouseEvent, p: string) => void
 }) {
   const [order, setOrder] = useState(0)
   const [page, setPage] = useState(0)
@@ -118,7 +121,17 @@ export function NoteList({
             const linkCount = format(links)
             const tabIndex = current || (i === 0 && (index < start || index >= start + pageSize)) ? 0 : -1
             return (
-              <li key={node.path} data-active={current} onKeyDown={navigateNotes}>
+              <li
+                key={node.path}
+                draggable={native}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('application/x-leaf-note', node.path)
+                  e.dataTransfer.effectAllowed = 'move'
+                }}
+                onContextMenu={(e) => context(e, node.path)}
+                data-active={current}
+                onKeyDown={navigateNotes}
+              >
                 <button
                   className="sidebar-note-open"
                   title={node.path + ' · ' + type + ' · ' + linkCount + ' 条关联'}

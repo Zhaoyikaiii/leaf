@@ -265,7 +265,8 @@ func inWatchRoot(root, path string, rules *Schema) bool {
 }
 
 func isSchemaFile(rel string) bool {
-	return rel == schemaFilename || runtime.GOOS == "windows" && strings.EqualFold(rel, schemaFilename)
+	base := filepath.Base(rel)
+	return base == schemaFilename || runtime.GOOS == "windows" && strings.EqualFold(base, schemaFilename)
 }
 
 // Keep draining the OS channels while the worker registers directories. On

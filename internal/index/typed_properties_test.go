@@ -194,3 +194,183 @@ func TestResearchExample(t *testing.T) {
 		}
 	}
 }
+
+func TestPerEntityPropertyEnums(t *testing.T) {
+	s, root := fixture(t)
+	ctx := t.Context()
+	write(t, root, schemaFilename, `
+properties:
+  status:
+    type: enum
+    values: [draft, active, archived]
+    default: active
+entities:
+  - entity: project
+    match: {path: "projects/**"}
+    required_keys: [status]
+    properties:
+      status:
+        type: enum
+        values: [active, paused, archived]
+        default: active
+  - entity: task
+    match: {path: "tasks/**"}
+    required_keys: [status]
+    properties:
+      status:
+        type: enum
+        values: [todo, in_progress, blocked, done]
+        default: todo
+`)
+	// Scaffold should apply each entity's own default status.
+	if _, err := s.Scaffold(ctx, root, ScaffoldRequest{Path: "projects/Alpha.md", Entity: "project"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Scaffold(ctx, root, ScaffoldRequest{Path: "tasks/T1.md", Entity: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "tasks/Bad.md", "---\nstatus: active\n---\n# Bad Task\n")
+	write(t, root, "projects/Bad.md", "---\nstatus: todo\n---\n# Bad Project\n")
+	write(t, root, "notes/Ok.md", "---\nstatus: draft\n---\n# General Note\n")
+	syncNow(t, s, root)
+
+	// Lint must reject cross-entity enum values even when valid on another entity.
+	issues, err := Lint(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPaths := map[string]string{}
+	for _, issue := range issues {
+		badPaths[issue.Path] = issue.Message
+	}
+	if _, ok := badPaths["tasks/Bad.md"]; !ok {
+		t.Fatalf("expected lint error for tasks/Bad.md (status: active), got %+v", issues)
+	}
+	if _, ok := badPaths["projects/Bad.md"]; !ok {
+		t.Fatalf("expected lint error for projects/Bad.md (status: todo), got %+v", issues)
+	}
+	if _, ok := badPaths["tasks/T1.md"]; ok {
+		t.Fatalf("unexpected lint error on scaffolded task: %+v", issues)
+	}
+	if _, ok := badPaths["projects/Alpha.md"]; ok {
+		t.Fatalf("unexpected lint error on scaffolded project: %+v", issues)
+	}
+	if _, ok := badPaths["notes/Ok.md"]; ok {
+		t.Fatalf("unexpected lint error on general note: %+v", issues)
+	}
+
+	// Cross-entity Where query must accept enum values declared on any entity.
+	q, err := s.Query(ctx, root, QueryRequest{
+		Mode:            "graph_only",
+		IncludeEntities: []string{"task"},
+		Where:           map[string]any{"status": "todo"},
+	}, nil)
+	if err != nil || len(q.Items) != 1 || q.Items[0].Path != "tasks/T1.md" {
+		t.Fatalf("task status=todo query = %+v, %v", q, err)
+	}
+
+	// SchemaPrompt should expose entity-specific enum values.
+	prompt, err := SchemaPrompt(root, "task", nil)
+	if err != nil || !strings.Contains(prompt, `status: enum ["todo" "in_progress" "blocked" "done"]`) {
+		t.Fatalf("SchemaPrompt missing entity enum: %s (%v)", prompt, err)
+	}
+}
+
+func TestHierarchicalLocalSchemas(t *testing.T) {
+	s, root := fixture(t)
+	ctx := t.Context()
+	write(t, root, schemaFilename, `
+properties:
+  status:
+    type: enum
+    values: [draft, active, archived]
+    default: active
+entities:
+  - entity: project
+    match: {frontmatter: {key: kind, equals: project}}
+    properties:
+      status: {type: enum, values: [active, paused, archived], default: active}
+  - entity: project_note
+    match: {path: "projects/**"}
+`)
+	write(t, root, "projects/dataLink/schema.yaml", `
+guidelines: DataLink shared task and scenario rules.
+entities:
+  - entity: design
+    match: {path: "*/design/**"}
+    properties:
+      status: {type: enum, values: [active, archived], default: active}
+  - entity: task
+    match: {frontmatter: {key: kind, equals: task}}
+    required_keys: [status]
+    properties:
+      status: {type: enum, values: [todo, in_progress, blocked, done], default: todo}
+  - entity: scenario
+    match: {path: "*/scenarios/**"}
+    properties:
+      status: {type: enum, values: [active, superseded, archived], default: active}
+`)
+	write(t, root, "projects/dataLink/unifyQuery/schema.yaml", `
+entities:
+  - entity: design
+    match: {path: "design/**"}
+    properties:
+      status: {type: enum, values: [draft, review, approved, superseded], default: draft}
+`)
+	// 同名实体的局部默认值只适用于本目录，其他项目沿用父目录规则。
+	designs := []struct{ path, status string }{
+		{"projects/dataLink/unifyQuery/design/new.md", "draft"},
+		{"projects/dataLink/metadata/design/new.md", "active"},
+	}
+	for _, tc := range designs {
+		if _, err := s.Scaffold(ctx, root, ScaffoldRequest{Path: tc.path, Entity: "design"}); err != nil {
+			t.Fatalf("scaffold %s: %v", tc.path, err)
+		}
+	}
+	write(t, root, "projects/dataLink/unifyQuery/README.md", "---\nkind: project\nstatus: active\n---\n# UQ\n")
+	write(t, root, "projects/dataLink/unifyQuery/design/d1.md", "---\nstatus: review\n---\n# Design 1\n")
+	write(t, root, "projects/dataLink/unifyQuery/scenarios/s1.md", "---\nstatus: superseded\n---\n# Scenario 1\n")
+	write(t, root, "projects/dataLink/unifyQuery/tasks/t1.md", "---\nkind: task\nstatus: todo\n---\n# Task 1\n")
+	write(t, root, "projects/dataLink/unifyQuery/design/bad.md", "---\nstatus: todo\n---\n# Bad Design\n")
+	write(t, root, "projects/other/design/n1.md", "---\nstatus: draft\n---\n# Other Note\n")
+	syncNow(t, s, root)
+	for _, tc := range designs {
+		n, err := s.Note(ctx, tc.path)
+		if err != nil || n.Entity != "design" || n.Properties["status"] != tc.status {
+			t.Fatalf("note %s: entity=%q properties=%v err=%v, want design with status %q", tc.path, n.Entity, n.Properties, err, tc.status)
+		}
+	}
+
+	// Verify entity classification respects directory isolation and deepest-first precedence.
+	wantEntities := map[string]string{
+		"projects/dataLink/unifyQuery/README.md":       "project",
+		"projects/dataLink/unifyQuery/design/d1.md":    "design",
+		"projects/dataLink/unifyQuery/scenarios/s1.md": "scenario",
+		"projects/dataLink/unifyQuery/tasks/t1.md":     "task",
+		"projects/other/design/n1.md":                  "project_note",
+	}
+	for p, want := range wantEntities {
+		n, err := s.Note(ctx, p)
+		if err != nil || n.Entity != want {
+			t.Fatalf("note %s entity = %q (err=%v), want %q", p, n.Entity, err, want)
+		}
+	}
+
+	// Verify lint catches design/bad.md (status: todo not allowed on design) and passes everything else.
+	issues, err := Lint(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || issues[0].Path != "projects/dataLink/unifyQuery/design/bad.md" {
+		t.Fatalf("unexpected lint issues: %+v", issues)
+	}
+
+	// Verify Workspace exposes merged YAML containing local entities and scope_dir.
+	ws, err := s.Workspace(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ws.Schema, "entity: design") || !strings.Contains(ws.Schema, "scope_dir: projects/dataLink/unifyQuery") {
+		t.Fatalf("Workspace.Schema missing merged local entities:\n%s", ws.Schema)
+	}
+}

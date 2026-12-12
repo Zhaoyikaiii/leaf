@@ -201,7 +201,8 @@ func (s *Schema) renderExample(example exampleNote, links map[string]string, tar
 	var blocks map[string]string
 	if r := example.rule; r != nil {
 		for _, key := range r.RequiredKeys {
-			properties[key] = s.Properties[key].example()
+			rule, _ := s.propertyRule(r, example.path, key)
+			properties[key] = rule.example()
 			if rule, ok := s.relations[key]; ok && target.path != "" && rule.allows(example.entity, target.entity) {
 				properties[key] = "[[/" + target.path + "]]"
 			}
@@ -212,7 +213,7 @@ func (s *Schema) renderExample(example exampleNote, links map[string]string, tar
 	for relation, dest := range links {
 		properties[relation] = "[[/" + dest + "]]"
 	}
-	content, err := s.renderScaffold("Example "+example.entity, properties, blocks)
+	content, err := s.renderScaffold("Example "+example.entity, example.path, example.rule, properties, blocks)
 	if err != nil {
 		return parsed{}
 	}

@@ -121,11 +121,11 @@ func (s *Store) commitScan(ctx context.Context, root string, plan *scanPlan, beg
 	if err != nil {
 		return SyncResult{}, nil, err
 	}
-	rawSchema, err := readSchema(plan.dir)
+	schemaHash, err := currentSchemaDigest(plan.dir)
 	if err != nil {
 		return SyncResult{}, nil, err
 	}
-	if bound != plan.baseline || schemaDigest(rawSchema) != plan.schemaHash {
+	if bound != plan.baseline || schemaHash != plan.schemaHash {
 		return SyncResult{}, nil, errScanBaselineChanged
 	}
 	// Leaf edits and archives serialize on this writer, but can change
@@ -181,7 +181,7 @@ func (s *Store) applyScan(ctx context.Context, tx *sql.Tx, plan *scanPlan) (Sync
 		if err != nil {
 			return SyncResult{}, err
 		}
-		properties, err := json.Marshal(plan.rules.Properties)
+		properties, err := json.Marshal(plan.rules.queryProperties)
 		if err != nil {
 			return SyncResult{}, err
 		}
@@ -518,6 +518,10 @@ type scanBatch struct {
 func (b *scanBatch) putNote(ctx context.Context, p parsed, hash string, exists, metadataOnly bool) error {
 	n := p.note
 	q := b.q
+	aliases, err := json.Marshal(n.Aliases)
+	if err != nil {
+		return err
+	}
 	headings, err := json.Marshal(n.Headings)
 	if err != nil {
 		return err
@@ -525,7 +529,7 @@ func (b *scanBatch) putNote(ctx context.Context, p parsed, hash string, exists, 
 	if !exists {
 		b.destinationsChanged = true
 	} else if !b.destinationsChanged {
-		same, err := q.SameDestination(ctx, dbsql.SameDestinationParams{Title: n.Title, Headings: string(headings), Path: n.Path})
+		same, err := q.SameDestination(ctx, dbsql.SameDestinationParams{Title: n.Title, Headings: string(headings), Aliases: string(aliases), Path: n.Path})
 		if err != nil {
 			return err
 		}
@@ -544,11 +548,11 @@ func (b *scanBatch) putNote(ctx context.Context, p parsed, hash string, exists, 
 		properties = string(raw)
 	}
 	if metadataOnly {
-		err = q.ReclassifyNote(ctx, dbsql.ReclassifyNoteParams{Path: n.Path, Entity: n.Entity, Tags: string(tags), Properties: properties})
+		err = q.ReclassifyNote(ctx, dbsql.ReclassifyNoteParams{Path: n.Path, Entity: n.Entity, Aliases: string(aliases), Tags: string(tags), Properties: properties})
 	} else {
 		err = q.UpsertNote(ctx, dbsql.UpsertNoteParams{
 			Path: n.Path, Title: n.Title, Content: n.Content, ContentHash: hash,
-			Headings: string(headings), Entity: n.Entity, Tags: string(tags), Properties: properties,
+			Headings: string(headings), Entity: n.Entity, Aliases: string(aliases), Tags: string(tags), Properties: properties,
 		})
 	}
 	if err != nil {

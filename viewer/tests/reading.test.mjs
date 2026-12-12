@@ -67,3 +67,18 @@ test('only valid HTTP(S) addresses become external links, including bare URLs', 
   assert.equal(html.match(/<a /g)?.length, 1)
   assert.match(html, /在默认浏览器中打开 · localhost:4318/)
 })
+
+test('extended Markdown renders math, callouts, literal code and tag controls', () => {
+  const html = web({
+    path: 'A.md',
+    content: '> [!warning]- 注意\n> #主题\n\n$e^{i\\pi}$\n\n```js\nconst x = "<img src=x>";\n```\n\n- [x] 已完成',
+  })
+  assert.match(html, /data-kind="warning"/)
+  assert.match(html, /<summary>注意<\/summary>/)
+  assert.match(html, /reading-tag/)
+  assert.match(html, /katex-mathml/)
+  assert.match(html, /hljs-keyword/)
+  assert.doesNotMatch(html, /<img src=x>/)
+  assert.equal(html.match(/type="checkbox"/g).length, 1)
+  assert.doesNotMatch(html, /\[x\]/)
+})

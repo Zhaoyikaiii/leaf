@@ -1,5 +1,5 @@
 ignore:
-  paths: ["**/.git/**", "**/.obsidian/**", "**/.trash/**", "**/.forest/**", "**/node_modules/**"]
+  paths: [".leaf/**", "**/.git/**", "**/.obsidian/**", "**/.trash/**", "**/.forest/**", "**/node_modules/**"]
 
 keys: [entity, title, aliases, tags, tree_scope, created_at, archived_at]
 

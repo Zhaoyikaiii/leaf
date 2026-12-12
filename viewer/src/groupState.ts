@@ -243,3 +243,31 @@ export function createGroup(
   const moved = transfer(next, paths, id, copy)
   return moved === next ? state : moved
 }
+
+// Keep saved groups and navigation histories attached to renamed notes.
+export function relocate(state: GroupState, from: string, to: string): GroupState {
+  const map = (p: string) => (p === from || p.startsWith(from + '/') ? (to ? to + p.slice(from.length) : '') : p)
+  return {
+    ...state,
+    groups: state.groups.map((group) => {
+      const scope = {
+        ...group.scope,
+        folder: map(group.scope.folder),
+        trail: group.scope.trail.map((t) => ({...t, path: map(t.path), folder: map(t.folder)})).filter((t) => t.path),
+      }
+      const w = group.walk
+      if (!to) return {...group, scope, walk: closeCards(w, new Set([from]))}
+      return {
+        ...group,
+        scope,
+        walk: {
+          ...w,
+          items: w.items.map((c) => ({...c, path: map(c.path)})),
+          history: w.history.map(map),
+          hops: w.hops.map((h) => ({from: map(h.from), to: map(h.to)})),
+          jump: null,
+        },
+      }
+    }),
+  }
+}

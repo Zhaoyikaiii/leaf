@@ -17,6 +17,8 @@ const (
 	ScopeDescendants ScopeDirection = "descendants"
 	ScopeSiblings    ScopeDirection = "siblings"
 	ScopeNeighbors   ScopeDirection = "neighbors"
+	ScopeOutgoing    ScopeDirection = "outgoing"
+	ScopeIncoming    ScopeDirection = "incoming"
 )
 
 type ScopeCombination string

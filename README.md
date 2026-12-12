@@ -13,7 +13,11 @@
 
 ## Desktop app
 
-Open `Leaf.app`, use `⌘ O` to choose a Markdown folder and press `⌘ K` to search. Follow a link or backlink to open the next note on the canvas. The app embeds Leaf Viewer and calls the Go index directly. It runs as a standalone desktop application.
+Open `Leaf.app`, use `⌘ O` to choose a Markdown folder and press `⌘ K` to search. `⌘ K` supports both **实体检索** (full-text, hybrid, semantic, or live grep with entity, tag, folder, and typed property conditions) and **关联检索** (structured graph queries from an anchor note along hierarchy or typed relations), with saved per-vault query views. Follow a link, backlink, or **关联笔记 → 关联查询** result to open the next note on the canvas. The app embeds Leaf Viewer and calls the Go index directly. It runs as a standalone desktop application.
+
+Click a paragraph to edit it in place or use **源码** to edit the entire note. The **属性** tab edits frontmatter. Both editors and the property form share autosave, local draft recovery, and disk conflict handling. Double-click the card header to expand it for longer writing sessions. Reading cards also render KaTeX formulas, syntax-highlighted code blocks, Mermaid diagrams, callouts, interactive task checkboxes, clickable `#tags`, note/heading embeds, and local image or PDF assets.
+
+Press `⌘ N` or double-click blank canvas space to create a note. Choose **关联笔记 → ＋ 关联新笔记** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
 
 To build from source, install the Go version specified in [go.mod](go.mod) and Node.js 24. Run these commands from the repository root.
 
@@ -23,7 +27,7 @@ npm --prefix viewer ci
 mygo build -skip-dmg
 ```
 
-On Apple silicon the output is `build/darwin-arm64/Leaf.app`. MyGo generates TypeScript bindings from the [desktop entry point](cmd/desktop/main.go) and embeds `viewer/dist-desktop`. The app keeps per-vault indexes in `Leaf/desktop` under the user cache directory. It stores the last folder and optional model path in `Leaf/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
+On Apple silicon the output is `build/darwin-arm64/Leaf.app`. MyGo generates TypeScript bindings from the [desktop entry point](cmd/desktop/main.go) and embeds `viewer/dist-desktop`. The app keeps per-vault indexes in `Leaf/desktop` under the user cache directory. It stores up to ten recent folders and the optional model path in `Leaf/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
 
 ## Web viewer
 
@@ -124,7 +128,7 @@ Both `parent` edges point from the child to its parent. The outline declaration 
 
 ## schema.yaml reference
 
-Place `schema.yaml` at the vault root to define how Leaf and its MCP clients classify, link, and edit notes. Leaf's [defaults](internal/index/default.yaml) cover ignored directories, metadata keys, and the folder hierarchy.
+Place `schema.yaml` at the vault root to define how Leaf and its MCP clients classify, link, and edit notes. Subdirectories can also contain local `schema.yaml` files that add or override `entities`, `properties`, `relations`, `hierarchies`, `keys`, and `guidelines` for notes under that directory (deeper directories take precedence, and `match.path` is relative to the local directory, defaulting to `<dir>/**`). Leaf's [defaults](internal/index/default.yaml) cover ignored directories (including `.leaf/**`), metadata keys, and the folder hierarchy.
 
 | Field | Behavior |
 | --- | --- |
@@ -138,11 +142,11 @@ Place `schema.yaml` at the vault root to define how Leaf and its MCP clients cla
 | `supersession_relation` | Optional name of a declared relation whose targets count as superseded for retrieval and stale-link diagnostics. |
 | `lint.enforce` | Defaults to false. When enabled, Leaf validates note creation, edits and moves before writing, and validates filesystem changes before publishing an index revision. |
 
-Use `match.path` for a vault-relative glob, `filename_regex` for a Go regular expression on the filename, `tag_prefix` for a tag prefix, or `frontmatter: {key: ..., equals: ...}` for a scalar property. Frontmatter keys are case-insensitive and values match exactly. `required_keys` must have nonempty frontmatter values. `protected_blocks` maps block names to fixed Markdown text.
+Use `match.path` for a vault-relative glob, `filename_regex` for a Go regular expression on the filename, `tag_prefix` for a tag prefix (matching both frontmatter `tags` and inline `#tags` in the note body), or `frontmatter: {key: ..., equals: ...}` for a scalar property. Frontmatter keys are case-insensitive and values match exactly. `required_keys` must have nonempty frontmatter values. `required_headings` lists headings that must appear in the note body (and are scaffolded as `## <Heading>`). Entities can also declare entity-scoped `properties` (with types compatible across the vault). `protected_blocks` maps block names to fixed Markdown text.
 
 A relation's `from` and `to` each accept one entity or a list. Omit a side to allow any entity. Set `is_hierarchy: true` to use the edge in hierarchy queries, and `acyclic: true` to report cycles in `relation_cycles`. Lint checks all hierarchy edges together within each `tree_scope`, including outline edges. An explicit `acyclic: true` adds a vault-wide check for that relation across scopes. Relations sharing an `exclusive_group` allow at most one outgoing property link from a given note across the group.
 
-Leaf reclassifies notes and updates links on the next scan after a schema change. Cache version 4 rebuilds from Markdown in a new SQLite file and leaves older caches in place. Rebuild vectors for semantic retrieval.
+Leaf reclassifies notes and updates links on the next scan after a schema change. Cache version 5 rebuilds from Markdown in a new SQLite file and leaves older caches in place. Rebuild vectors for semantic retrieval.
 
 ### Typed properties and queries
 
@@ -190,7 +194,7 @@ leaf doctor
 
 Commands use the current directory as the vault root. Pass `--root DIR` to use another vault. The prompt includes match conditions, descriptions, guidelines, and up to two generated examples that pass lint as sample notes. Use `--set KEY=VALUE` to supply fields when scaffolding. `--parent` applies when the entity has one outgoing hierarchy relation. Use the relation property directly when several can apply.
 
-`leaf lint` checks properties, required fields and blocks, unresolved wikilinks, endpoints, exclusive groups, and cycles. Each issue includes its file and line. `leaf doctor` lists isolated notes. Use `lint_vault` to preview drafts through MCP. When enforcement is enabled, rejected API writes return structured issues immediately. Changes made in external editors still go through the indexing gate, which retains the last accepted index revision until the files are fixed.
+`leaf lint` checks properties, required fields, required headings and protected blocks, unresolved wikilinks and local Markdown links, heading `#fragment` anchors, endpoints, exclusive groups, cycles, and stale links to superseded notes. Each issue includes its file and line. `leaf doctor` lists isolated notes. Use `lint_vault` to preview drafts through MCP. When enforcement is enabled, rejected API writes return structured issues immediately. Changes made in external editors still go through the indexing gate, which retains the last accepted index revision until the files are fixed.
 
 ### From Markdown to graph edges
 
@@ -221,7 +225,7 @@ flowchart TD
 
 Frontmatter and inline relations inherit the note's top-level `tree_scope` by default. Set `tree_scope` on a relation in `relations` to override it for that relation. Outline edges retain a scope per declaring file. With the default `lint.enforce: false`, the index accepts a property key without a declared relation as a lowercased, non-hierarchical relation. `leaf lint` reports a key outside the schema's allowed keys as unknown. With `lint.enforce: true`, that error blocks publication of the index revision.
 
-For Wiki links, a bare name resolves by filename stem, then title. For a specific target, use a vault-root path such as `[[/projects/Index.md]]`. Missing or ambiguous targets remain visible in note details and diagnostics. Graph responses contain resolved edges between distinct notes. Repeated declarations of the same edge share one graph edge, while note details retain declarations by `origin`. For an outline edge, `origin` can be a different file from both endpoints.
+For Wiki links, a bare name resolves by filename stem, then title, then frontmatter `aliases`. A partial path such as `[[sub/Note]]` resolves by vault-relative path first, then by unique path suffix. For a specific target, use a vault-root path such as `[[/projects/Index.md]]`. Missing or ambiguous targets remain visible in note details and diagnostics. Graph responses contain resolved edges between distinct notes. Repeated declarations of the same edge share one graph edge, while note details retain declarations by `origin`. For an outline edge, `origin` can be a different file from both endpoints.
 
 ## Agent workflow
 
@@ -348,9 +352,11 @@ With no scope, the query starts from the whole vault. For graph traversal, `scop
 | `ancestors` | Follow outgoing hierarchy edges from child to parent. |
 | `descendants` | Follow incoming hierarchy edges from parent to child. |
 | `siblings` | Find children of the same immediate parent. Siblings have depth 2. |
+| `outgoing` | Follow outgoing graph edges from the anchor, one hop by default. |
+| `incoming` | Follow incoming graph edges pointing to the anchor, one hop by default. |
 | `neighbors` | Follow incoming or outgoing graph edges, one hop by default. |
 
-The four traversal directions omit the anchors by default. Set `include_self: true` to include them. `max_depth` caps the distance. With `0` or an omitted cap, ancestor and descendant traversal can explore the full reachable tree, and neighbor traversal uses its one-hop default. A `max_depth` of 1 excludes siblings.
+The six traversal directions omit the anchors by default. Set `include_self: true` to include them. `max_depth` caps the distance. With `0` or an omitted cap, ancestor and descendant traversal can explore the full reachable tree, while `outgoing`, `incoming`, and `neighbors` use a one-hop default. A `max_depth` of 1 excludes siblings.
 
 - **Tree and edge selection.** `tree_scope` selects edges from one logical tree, such as `moc:Navigation.md`. `include_relations` and `exclude_relations` use canonical relation names. `include_hierarchies` and `exclude_hierarchies` use hierarchy rule names, such as `moc_outline`. `is_hierarchy` selects hierarchical edges with `true` and ordinary edges with `false`. Each inclusion list matches any of its names. Different filters are combined, and exclusions take precedence. Ancestor, descendant, and sibling traversal always requires hierarchy edges.
 - **Directory selection.** With an enabled `filesystem_path` rule, use `folder`, for example `"scope":{"folder":"projects"}`. It can also narrow a graph scope. To traverse a named directory hierarchy, set `tree_scope` to its rule name, pass directory paths in `anchors`, and select `descendants`. Notes directly in an anchored directory have depth 1. Use `.` for the vault root.
@@ -405,11 +411,27 @@ List the files directly under `projects` using the filesystem hierarchy.
 }
 ```
 
+List notes that `projects/Index.md` depends on (directional relation traversal, up to two hops):
+
+```json
+{
+  "mode": "graph_only",
+  "scope": {
+    "anchors": ["projects/Index.md"],
+    "direction": "outgoing",
+    "include_relations": ["depends_on"],
+    "max_depth": 2
+  }
+}
+```
+
+Use `"direction": "incoming"` to find notes that depend on a given target instead.
+
 Find the current line declaring a dependency on `Cache` with `{"mode":"grep","q":"depends_on:: [[Cache]]"}`.
 
 ### Ranking and related context
 
-The response is `{mode, items}`. An item includes path, title, score, and depth, plus a snippet or line number where applicable. `limit` defaults to 25 and accepts 1–100. Ties are resolved by path. Text retrieval takes a `q` of 1–1,000 Unicode characters.
+The response is `{mode, items}` plus optional `entity_counts` (for scoped queries) and `property_counts` (for scoped or entity-filtered queries), which count eligible notes in scope before `where` filters are applied. An item includes path, title, score, and depth, plus a snippet or line number where applicable. `limit` defaults to 25 and accepts 1–100. Ties are resolved by path. Text retrieval takes a `q` of 1–1,000 Unicode characters.
 
 - `keyword` uses the reciprocal of the keyword rank, starting at 1. `hybrid` adds `1 / (60 + rank)` for each ranking in which a note appears. `semantic` starts from the best chunk's cosine similarity. `grep` and `graph_only` start at 1.
 - For a scoped query, the depth factor is `1 + 1/(1+depth)`. Positive scores are multiplied by it, negative scores are divided by it, and zero remains zero. Scores compare results within a request.
@@ -435,6 +457,7 @@ URL-encode query parameters such as paths. A request that encounters a SQLite lo
 | `POST /api/note` | Edit an existing note guarded by `expected_hash`. |
 | `POST /api/note/create` | Create a note at an unused vault-relative path. Returns `201`. |
 | `POST /api/note/archive` | Move a note to an unused vault-relative path guarded by `expected_hash`. |
+| `POST /api/canvas/*` | Viewer workspace endpoints (`edit`, `create`, `new`, `workspace`, `lint`, `asset`, `upload`) guarded by active vault `root` for in-canvas editing, linked-note creation, merged schema/metadata reads, live draft lint, and local media/PDF attachments. |
 | `POST /api/query` | Search by text, vectors, graph, or live file matching. |
 | `POST /api/context` | Pack search results and evidence into Markdown. |
 | `GET /api/diagnose?limit=100` | Report link issues, hierarchy and acyclic relation cycles, isolated notes, and stale links at a given `graph_revision`. |
@@ -479,7 +502,8 @@ Add the following to a client that supports stdio MCP. Substitute the executable
 | `scaffold_note` | Validate and create a schema-based note with its entity metadata and protected blocks. |
 | `create_note` | Create a note using the same fields as `POST /api/note/create`. |
 | `edit_note` | Edit a note using the same fields as `POST /api/note`. |
-| `archive_note` | Archive a note using the same fields as `POST /api/note/archive`. |
+| `move_note` | Rename or move a note guarded by `expected_hash`, updating wikilinks, relation properties, and relative Markdown links across the vault. |
+| `archive_note` | Move a note using the same fields as `POST /api/note/archive` without rewriting incoming links. |
 | `pack_context` | Pack context using the same fields as `POST /api/context`. |
 | `diagnose_vault` | Report missing, ambiguous, invalid, or out-of-vault links and unresolved heading anchors, along with hierarchy and acyclic relation cycles, isolated notes, and links to superseded notes. Each group includes a `total` and up to `limit` items. `limit` defaults to 100 and accepts 1–1,000. |
 

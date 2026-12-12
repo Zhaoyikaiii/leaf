@@ -42,8 +42,10 @@ type QueryRequest struct {
 	} `json:"enrich,omitempty"`
 }
 type QueryResult struct {
-	Mode  string      `json:"mode"`
-	Items []QueryItem `json:"items"`
+	Mode           string         `json:"mode"`
+	Items          []QueryItem    `json:"items"`
+	EntityCounts   map[string]int `json:"entity_counts,omitempty"`
+	PropertyCounts map[string]int `json:"property_counts,omitempty"`
 }
 type QueryItem struct {
 	Hit
@@ -103,6 +105,8 @@ type candidates struct {
 	depth             map[string]int
 	allowed, excluded map[string]bool
 	items             []QueryItem
+	entityCounts      map[string]int
+	propertyCounts    map[string]int
 }
 
 func (s *Store) candidates(ctx context.Context, req QueryRequest) (c candidates, err error) {
@@ -161,19 +165,41 @@ func (c *candidates) selectNotes(ctx context.Context, g *adjacency, req QueryReq
 	} else {
 		c.allowed = make(map[string]bool)
 	}
+	if c.depth != nil {
+		c.entityCounts = make(map[string]int)
+	}
+	if c.depth != nil || len(req.IncludeEntities) > 0 {
+		c.propertyCounts = make(map[string]int)
+	}
 notes:
 	for _, p := range paths {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		n := g.nodes[p]
-		if !req.IncludeSuperseded && g.superseded[p] ||
-			len(req.IncludeEntities) > 0 && !slices.Contains(req.IncludeEntities, n.Entity) || slices.Contains(req.ExcludeEntities, n.Entity) {
+		if !req.IncludeSuperseded && g.superseded[p] || slices.Contains(req.ExcludeEntities, n.Entity) {
 			continue
 		}
 		for _, t := range req.Tags {
 			if !slices.Contains(n.tags, strings.TrimPrefix(t, "#")) {
 				continue notes
+			}
+		}
+		if c.entityCounts != nil {
+			ent := n.Entity
+			if ent == "" {
+				ent = "note"
+			}
+			c.entityCounts[ent]++
+		}
+		if len(req.IncludeEntities) > 0 && !slices.Contains(req.IncludeEntities, n.Entity) {
+			continue
+		}
+		if c.propertyCounts != nil && len(n.properties) > 0 {
+			for k := range n.properties {
+				if _, ok := g.properties[k]; ok {
+					c.propertyCounts[k]++
+				}
 			}
 		}
 		for _, f := range filters {
@@ -185,9 +211,11 @@ notes:
 			c.allowed[p] = true
 			continue
 		}
-		// Paths are already ranked. No need to materialize later matches.
-		c.items = append(c.items, c.item(Hit{Path: p, Title: n.Title, Score: 1}))
-		if len(c.items) == req.Limit {
+		if len(c.items) < req.Limit {
+			// Paths are already ranked. Only materialize up to the requested limit.
+			c.items = append(c.items, c.item(Hit{Path: p, Title: n.Title, Score: 1}))
+		}
+		if c.entityCounts == nil && c.propertyCounts == nil && len(c.items) == req.Limit {
 			break
 		}
 	}
@@ -216,6 +244,8 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 	if err != nil {
 		return result, err
 	}
+	result.EntityCounts = c.entityCounts
+	result.PropertyCounts = c.propertyCounts
 	if req.Mode == "graph_only" {
 		result.Items = c.items
 	} else {

@@ -2,6 +2,7 @@ package index
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -216,4 +217,66 @@ func readTestNote(t *testing.T, root, name string) string {
 		t.Fatal(err)
 	}
 	return string(got)
+}
+
+func TestTightenedLinterRules(t *testing.T) {
+	s, root := fixture(t)
+	ctx := t.Context()
+	write(t, root, schemaFilename, `lint: {enforce: true}
+entities:
+  - entity: experiment
+    match: {path: "experiments/**"}
+    required_headings: [Hypothesis, Conclusion]
+relations:
+  - name: supersedes
+supersession_relation: supersedes
+`)
+	write(t, root, "Target.md", "# Target\n\n## Real Heading\n")
+	write(t, root, "Old.md", "# Old\n")
+	write(t, root, "New.md", "---\nsupersedes: \"[[/Old.md]]\"\n---\n# New\n")
+	write(t, root, "SelfSup.md", "---\nsupersedes: \"[[/SelfSup.md]]\"\n---\n# SelfSup\n")
+	write(t, root, "Broken.md", "# Broken\n\n[[/Target.md#Missing]] [md](./NoSuch.md) [[/Old.md]] [ext](https://example.com/a.md)\n")
+	write(t, root, "experiments/Bad.md", "# Bad\n\n## Hypothesis\n")
+
+	issues, err := Lint(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"Broken.md:fragment:false":                false,
+		"Broken.md:link:false":                    false,
+		"Broken.md:stale_link:true":               false,
+		"SelfSup.md:self_relation:false":          false,
+		"experiments/Bad.md:required_heading:false": false,
+	}
+	for _, issue := range issues {
+		key := fmt.Sprintf("%s:%s:%v", issue.Path, issue.Code, issue.Warning)
+		if _, ok := want[key]; ok {
+			want[key] = true
+		} else {
+			t.Fatalf("unexpected lint issue: %+v", issue)
+		}
+	}
+	for key, seen := range want {
+		if !seen {
+			t.Fatalf("missing expected lint issue %s; got %+v", key, issues)
+		}
+	}
+
+	// Scaffold automatically inserts required_headings and passes lint.
+	write(t, root, "SelfSup.md", "# SelfSup\n")
+	write(t, root, "Broken.md", "# Broken\n\n[[/Target.md#Real Heading]] [ext](https://example.com/a.md)\n")
+	write(t, root, "experiments/Bad.md", "# Bad\n\n## Hypothesis\n## Conclusion\n")
+	syncNow(t, s, root)
+	if _, err := s.Scaffold(ctx, root, ScaffoldRequest{Path: "experiments/Good.md", Entity: "experiment"}); err != nil {
+		t.Fatal(err)
+	}
+	got := readTestNote(t, root, "experiments/Good.md")
+	if !strings.Contains(got, "## Hypothesis") || !strings.Contains(got, "## Conclusion") {
+		t.Fatalf("scaffold missing required headings:\n%s", got)
+	}
+	prompt, err := SchemaPrompt(root, "experiment", nil)
+	if err != nil || !strings.Contains(prompt, "required headings: [Hypothesis, Conclusion]") {
+		t.Fatalf("SchemaPrompt missing required headings: %v\n%s", err, prompt)
+	}
 }

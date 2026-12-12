@@ -8,6 +8,9 @@ import {api, errorText, native, onMenuCommand, openFolder, post, type Status} fr
 import {Library} from './Library'
 import {Icon} from './Icon'
 import {Search, Modal} from './Search'
+import {Desk, useWorkspace} from './desk'
+import {WorkspaceDialogs, VaultPicker} from './WorkspaceDialogs'
+import {Desktop} from './mygo'
 
 const empty: GlobalData = {nodes: [], edges: []}
 const themeNames = {system: '跟随系统', light: '浅色', dark: '深色'}
@@ -68,7 +71,7 @@ export default function App() {
   const {group, groups, setScope, selectGroup} = walk
   const {folder, query, kind, relation, connected, trail} = group.scope
   const center = trail.at(-1)?.path ?? null
-  const [menu, setMenu] = useState<'filter' | 'display' | null>(null)
+  const [menu, setMenu] = useState<'filter' | 'display' | 'notes' | null>(null)
   const [groupAction, setGroupAction] = useState<GroupAction | null>(null)
   const [labels, setLabels] = useState(true),
     [minimap, setMinimap] = useState(true)
@@ -80,8 +83,12 @@ export default function App() {
   useEffect(() => {
     if (!menu) return
     if (menu === 'filter') filterInput.current?.focus()
+    const inside =
+      menu === 'notes'
+        ? '.group-notes,.group-select[aria-expanded=true]'
+        : '.tool-menus > :is(.popover,.filter-button,.display)'
     function dismiss(e: PointerEvent) {
-      if (!(e.target as Element).closest('.tool-menus > :is(.popover,.filter-button,.display)')) setMenu(null)
+      if (!(e.target as Element).closest(inside)) setMenu(null)
     }
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
@@ -227,7 +234,22 @@ export default function App() {
     }
     return {nodes, edges}
   }, [data, cards, links, center, folder, text, kind, connected, relation])
-  function search() {
+  const [searchTag, setSearchTag] = useState('')
+  const desk = useWorkspace(
+    walk.root,
+    revision,
+    data.nodes,
+    () => setRevision((v) => v + 1),
+    (tag) => search(tag),
+    walk.open,
+    (path, placement) => {
+      setMenu(null)
+      if (window.innerWidth < 800) setLibraryOpen(false)
+      walk.created(path, placement)
+    }
+  )
+  function search(tag = '') {
+    setSearchTag(tag)
     setMenu(null)
     setDialog('search')
   }
@@ -260,7 +282,12 @@ export default function App() {
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (e.isComposing || e.defaultPrevented || groupAction) return
+      if (e.isComposing || e.defaultPrevented || groupAction || desk.job) return
+      if (desk.root && !dialog && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        desk.file('create', folder)
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && (!dialog || dialog === 'search')) {
         e.preventDefault()
         if (dialog) setDialog(null)
@@ -300,7 +327,7 @@ export default function App() {
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
-  }, [dialog, groupAction, menu, libraryOpen, center, trail, groups, selectGroup, setScope])
+  }, [dialog, groupAction, menu, libraryOpen, center, trail, groups, selectGroup, setScope, desk, folder])
   async function submit(action: 'reindex' | 'vectors') {
     if (actionRequest.current || switching.current) return
     const ctl = new AbortController()
@@ -322,23 +349,20 @@ export default function App() {
   }
   function showLibrary() {
     setMenu(null)
-    if (native) {
-      void changeLibrary()
-      return
-    }
+    if (!desk.clean()) return
     setLibraryPath(status?.root || '')
     setLibraryError('')
     setDialog('library')
   }
-  async function changeLibrary() {
+  async function changeLibrary(pick?: () => Promise<string>) {
     if (switching.current || (!native && !libraryPath.trim())) return
     const ctl = new AbortController()
     switching.current = ctl
     setSwitchBusy(true)
     setLibraryError('')
-    if (native) setDialog(null)
+
     try {
-      const root = await openFolder(libraryPath.trim(), ctl.signal)
+      const root = pick ? await pick() : await openFolder(libraryPath.trim(), ctl.signal)
       if (ctl.signal.aborted || !root) return
       await checkStatus(true)
       setDialog(null)
@@ -353,9 +377,10 @@ export default function App() {
     }
   }
   const handleMenuCommand = useEffectEvent((action: string) => {
-    if (switching.current || groupAction) return
+    if (switching.current || groupAction || desk.job) return
     if (action === 'open') showLibrary()
     else if (action === 'search') search()
+    else if (action === 'new' && desk.root && !dialog) desk.file('create', folder)
   })
   useEffect(() => onMenuCommand(handleMenuCommand), [])
   const vectors = status?.vectors
@@ -383,199 +408,73 @@ export default function App() {
     cards,
     links,
     revision,
-    search,
+    search: () => search(),
     local,
+    create: (point?: {x: number; y: number}) => desk.newNote(folder, {point}),
     organize: (path: string) => showGroup({type: 'transfer', path}),
   }
   return (
-    <div className="app" data-library={libraryOpen}>
-      <div className="layout">
-        {libraryOpen && (
-          <>
-            <button aria-label="收起目录" className="side-scrim" onClick={() => setLibraryOpen(false)} />
-            <aside className="library">
-              <div className="brand-row">
-                <div className="wordmark">
-                  <img src="./assets/leaf.svg" alt="" />
-                  Leaf
+    <Desk value={desk}>
+      <div className="app" data-library={libraryOpen}>
+        <div className="layout">
+          {libraryOpen && (
+            <>
+              <button aria-label="收起目录" className="side-scrim" onClick={() => setLibraryOpen(false)} />
+              <aside className="library">
+                <div className="brand-row">
+                  <div className="wordmark">
+                    <img src="./assets/leaf.svg" alt="" />
+                    Leaf
+                  </div>
+                  {sidebarToggle}
                 </div>
-                {sidebarToggle}
-              </div>
-              <button className="open-search" onClick={search}>
-                <Icon name="search" />
-                <span>搜索笔记</span>
-                <kbd>{command}K</kbd>
-              </button>
-              <Library
-                key={JSON.stringify([walk.root, group.id])}
-                nodes={data.nodes}
-                folder={folder}
-                select={chooseFolder}
-                local={!!center}
-                type={kind}
-                setType={setKind}
-                visible={visible}
-                active={walk.active}
-                openNote={addCard}
-                focus={local}
-                filtered={hasFilter}
-              />
-              <footer className="sidebar-footer">
-                <button
-                  className="index-open"
-                  title={indexIssue || '索引管理'}
-                  aria-label="索引管理"
-                  onClick={() => {
-                    setDialog('index')
-                    if (window.innerWidth < 800) setLibraryOpen(false)
-                  }}
-                >
-                  <i data-status={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'} />
-                  <span>
-                    {indexIssue ? '索引异常' : indexBusy ? '更新索引中' : !status?.root ? '未打开文件夹' : '索引就绪'}
-                  </span>
+                <button className="open-search" onClick={() => search()}>
+                  <Icon name="search" />
+                  <span>搜索笔记</span>
+                  <kbd>{command}K</kbd>
                 </button>
-                <label className="theme-control" title={'外观 · ' + themeNames[theme]}>
-                  <Icon name={themeIcon} />
-                  <select aria-label="外观" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
-                    {Object.entries(themeNames).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  className="icon-button"
-                  aria-label="操作指南"
-                  title="操作指南  ?"
-                  onClick={() => setDialog('help')}
-                >
-                  <Icon name="help" />
-                </button>
-              </footer>
-            </aside>
-          </>
-        )}
-        <main className="workspace">
-          <header className="workspace-heading">
-            <div className="workspace-title">
-              {!libraryOpen && sidebarToggle}
-              <button
-                className="vault-name"
-                aria-label="打开文件夹"
-                title={status?.root || '打开文件夹'}
-                disabled={switchBusy}
-                onClick={showLibrary}
-              >
-                <Icon name="folderOpen" />
-                <span>{status?.name || '打开文件夹'}</span>
-                <Icon name="down" />
-              </button>
-              <span className="crumb">/</span>
-              {(center || folder) && (
-                <button
-                  className="icon-button"
-                  title="上一步"
-                  aria-label="上一步"
-                  onClick={() => (center ? back() : chooseFolder(''))}
-                >
-                  <Icon name="left" />
-                </button>
-              )}
-              <h1 title={title}>{title}</h1>
-              <div className="graph-stats" role="status">
-                <span>{format(visible.nodes.length)} 篇笔记</span>
-                <i />
-                <span>{format(visible.edges.length)} 条关系</span>
-              </div>
-            </div>
-            {!!walk.root && <GroupBar walk={walk} show={showGroup} />}
-            <div className="tool-menus">
-              <WalkBar board={board} showSearch={!libraryOpen} />
-              {(!!walk.items.length || !libraryOpen) && <i className="divider" />}
-              <button
-                className="filter-button"
-                aria-label="筛选"
-                aria-expanded={menu === 'filter'}
-                data-active={hasFilter}
-                title="筛选  /"
-                onClick={() => setMenu(menu === 'filter' ? null : 'filter')}
-              >
-                <Icon name="funnel" />
-                <span>筛选</span>
-              </button>
-              <button
-                className="icon-button display"
-                aria-label="视图设置"
-                title="视图设置"
-                aria-expanded={menu === 'display'}
-                onClick={() => setMenu(menu === 'display' ? null : 'display')}
-              >
-                <Icon name="filter" />
-              </button>
-              {menu === 'filter' && (
-                <div className="popover filters" role="group" aria-label="筛选笔记">
-                  <header>
-                    <strong>筛选笔记</strong>
-                    <button className="text-button" disabled={!hasFilter} onClick={clear}>
-                      重置
+                <Library
+                  key={JSON.stringify([walk.root, group.id])}
+                  nodes={data.nodes}
+                  folder={folder}
+                  select={chooseFolder}
+                  local={!!center}
+                  type={kind}
+                  setType={setKind}
+                  visible={visible}
+                  active={walk.active}
+                  openNote={addCard}
+                  focus={local}
+                  filtered={hasFilter}
+                />
+                <footer className="sidebar-footer">
+                  <button
+                    className="index-open"
+                    title={indexIssue || '索引管理'}
+                    aria-label="索引管理"
+                    onClick={() => {
+                      setDialog('index')
+                      if (window.innerWidth < 800) setLibraryOpen(false)
+                    }}
+                  >
+                    <i data-status={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'} />
+                    <span>
+                      {indexIssue ? '索引异常' : indexBusy ? '更新索引中' : !status?.root ? '未打开文件夹' : '索引就绪'}
+                    </span>
+                  </button>
+                  {native && (
+                    <button
+                      className="icon-button"
+                      title="设置"
+                      aria-label="设置"
+                      onClick={() => desk.file('settings')}
+                    >
+                      <Icon name="filter" />
                     </button>
-                  </header>
-                  <label className="map-filter">
-                    <Icon name="search" />
-                    <input
-                      ref={filterInput}
-                      aria-label="过滤笔记"
-                      placeholder="名称或路径"
-                      value={query}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) setMenu(null)
-                      }}
-                      onChange={(e) => setScope({query: e.target.value})}
-                    />
-                  </label>
-                  <label>
-                    笔记类型
-                    <select value={kind} onChange={(e) => setKind(e.target.value)}>
-                      <option value="">全部类型</option>
-                      {nodeTypes.map((t) => (
-                        <option key={t} value={t}>
-                          {nodeTypeLabel(t)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    关系
-                    <select value={relation} onChange={(e) => setScope({relation: e.target.value})}>
-                      <option value="">全部关系</option>
-                      {relations.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    隐藏孤立节点
-                    <input
-                      type="checkbox"
-                      checked={connected || !!relation}
-                      disabled={!!relation}
-                      onChange={(e) => setScope({connected: e.target.checked})}
-                    />
-                  </label>
-                </div>
-              )}
-              {menu === 'display' && (
-                <div className="popover settings" role="group" aria-label="视图设置">
-                  <header>
-                    <strong>视图设置</strong>
-                  </header>
-                  <label>
-                    外观
-                    <select aria-label="视图外观" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+                  )}
+                  <label className="theme-control" title={'外观 · ' + themeNames[theme]}>
+                    <Icon name={themeIcon} />
+                    <select aria-label="外观" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
                       {Object.entries(themeNames).map(([key, label]) => (
                         <option key={key} value={key}>
                           {label}
@@ -583,195 +482,385 @@ export default function App() {
                       ))}
                     </select>
                   </label>
-                  <label>
-                    显示标题
-                    <input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} />
-                  </label>
-                  <label>
-                    背景网格
-                    <input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} />
-                  </label>
-                  <label>
-                    导航缩略图
-                    <input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} />
-                  </label>
-                  <hr />
                   <button
-                    onClick={() => {
-                      setMenu(null)
-                      setDialog('index')
-                    }}
-                  >
-                    <Icon name="database" />
-                    索引管理
-                  </button>
-                  <button
-                    onClick={() => {
-                      setMenu(null)
-                      setDialog('help')
-                    }}
+                    className="icon-button"
+                    aria-label="操作指南"
+                    title="操作指南  ?"
+                    onClick={() => setDialog('help')}
                   >
                     <Icon name="help" />
-                    操作指南
                   </button>
+                </footer>
+              </aside>
+            </>
+          )}
+          <main className="workspace">
+            <header className="workspace-heading">
+              <div className="workspace-title">
+                {!libraryOpen && sidebarToggle}
+                <button
+                  className="vault-name"
+                  aria-label="打开文件夹"
+                  title={status?.root || '打开文件夹'}
+                  disabled={switchBusy}
+                  onClick={showLibrary}
+                >
+                  <Icon name="folderOpen" />
+                  <span>{status?.name || '打开文件夹'}</span>
+                  <Icon name="down" />
+                </button>
+                <span className="crumb">/</span>
+                {(center || folder) && (
+                  <button
+                    className="icon-button"
+                    title="上一步"
+                    aria-label="上一步"
+                    onClick={() => (center ? back() : chooseFolder(''))}
+                  >
+                    <Icon name="left" />
+                  </button>
+                )}
+                <h1 title={title}>{title}</h1>
+                <div className="graph-stats" role="status">
+                  <span>{format(visible.nodes.length)} 篇笔记</span>
+                  <i />
+                  <span>{format(visible.edges.length)} 条关系</span>
                 </div>
-              )}
-            </div>
-          </header>
-          <section className="map-area" aria-label="无限画布" data-grid={grid}>
-            {(center || hasFilter) && (
-              <div className="scope-tools">
-                {center && (
-                  <button className="scope-pill" onClick={() => chooseFolder('')}>
-                    <Icon name="network" />
-                    返回全局
-                  </button>
-                )}
-                {hasFilter && (
-                  <button className="scope-pill" title="清除筛选" aria-label="清除筛选" onClick={clear}>
-                    <span>
-                      {!visible.nodes.length && '无匹配 · '}
-                      {[query, kind && nodeTypeLabel(kind), relation, connected && !relation && '隐藏孤立节点']
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                    <Icon name="close" />
-                  </button>
-                )}
               </div>
-            )}
-            {loadError ? (
-              <div className="plot-message" role="alert">
-                <Icon name="network" />
-                <p>{loadError}</p>
-                <button className="plain-button" onClick={() => setRevision((v) => v + 1)}>
-                  重新读取
-                </button>
-              </div>
-            ) : (loading || status?.indexing) && !data.nodes.length ? (
-              <div className="plot-message" role="status">
-                {status?.indexing ? '正在索引当前文件夹…' : '正在读取图谱…'}
-              </div>
-            ) : status && !status.root ? (
-              <div className="plot-message">
-                <Icon name="folderOpen" />
-                <h2>打开 Markdown 文件夹</h2>
-                <button className="primary-button" disabled={switchBusy} onClick={showLibrary}>
-                  选择文件夹
-                </button>
-              </div>
-            ) : (
-              <>
-                <GlobalCanvas
-                  key={walk.root}
-                  {...visible}
-                  center={center}
-                  board={board}
-                  motion={motion}
-                  labels={labels}
-                  minimap={minimap}
+              {!!walk.root && (
+                <GroupBar
+                  walk={walk}
+                  cards={cards}
+                  show={showGroup}
+                  expanded={menu === 'notes'}
+                  setExpanded={(open) => setMenu(open ? 'notes' : null)}
                 />
-                {!visible.nodes.length && !walk.items.length && (
-                  <div className="plot-message">
-                    <Icon name="network" />
-                    <h2>{data.nodes.length ? '没有匹配的笔记' : '还没有已索引的笔记'}</h2>
-                    {data.nodes.length ? (
-                      <button className="plain-button" onClick={() => (hasFilter ? clear() : chooseFolder(''))}>
-                        清除筛选
+              )}
+              <div className="tool-menus">
+                {!!walk.root && (
+                  <button
+                    className="plain-button new-note"
+                    title={'新建笔记  ' + command + 'N'}
+                    onClick={() => board.create()}
+                  >
+                    ＋ 新建
+                  </button>
+                )}
+                <WalkBar board={board} showSearch={!libraryOpen} />
+                {(!!walk.items.length || !libraryOpen) && <i className="divider" />}
+                <button
+                  className="filter-button"
+                  aria-label="筛选"
+                  aria-expanded={menu === 'filter'}
+                  data-active={hasFilter}
+                  title="筛选  /"
+                  onClick={() => setMenu(menu === 'filter' ? null : 'filter')}
+                >
+                  <Icon name="funnel" />
+                  <span>筛选</span>
+                </button>
+                <button
+                  className="icon-button display"
+                  aria-label="视图设置"
+                  title="视图设置"
+                  aria-expanded={menu === 'display'}
+                  onClick={() => setMenu(menu === 'display' ? null : 'display')}
+                >
+                  <Icon name="filter" />
+                </button>
+                {menu === 'filter' && (
+                  <div className="popover filters" role="group" aria-label="筛选笔记">
+                    <header>
+                      <strong>筛选笔记</strong>
+                      <button className="text-button" disabled={!hasFilter} onClick={clear}>
+                        重置
                       </button>
-                    ) : (
-                      <button className="plain-button" onClick={() => setDialog('index')}>
-                        查看索引
-                      </button>
+                    </header>
+                    <label className="map-filter">
+                      <Icon name="search" />
+                      <input
+                        ref={filterInput}
+                        aria-label="过滤笔记"
+                        placeholder="名称或路径"
+                        value={query}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) setMenu(null)
+                        }}
+                        onChange={(e) => setScope({query: e.target.value})}
+                      />
+                    </label>
+                    {nodeTypes.length > 1 && (
+                      <label>
+                        笔记类型
+                        <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                          <option value="">全部类型</option>
+                          {nodeTypes.map((t) => (
+                            <option key={t} value={t}>
+                              {nodeTypeLabel(t)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                     )}
+                    <label>
+                      关系
+                      <select value={relation} onChange={(e) => setScope({relation: e.target.value})}>
+                        <option value="">全部关系</option>
+                        {relations.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      隐藏孤立节点
+                      <input
+                        type="checkbox"
+                        checked={connected || !!relation}
+                        disabled={!!relation}
+                        onChange={(e) => setScope({connected: e.target.checked})}
+                      />
+                    </label>
                   </div>
                 )}
-              </>
-            )}
-          </section>
-        </main>
-      </div>
-      {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
-      {dialog === 'help' && (
-        <Modal title="操作指南" close={() => setDialog(null)}>
-          <div className="modal-head">
-            <h2>操作指南</h2>
-            <button className="icon-button" aria-label="关闭操作指南" onClick={() => setDialog(null)}>
-              <Icon name="close" />
-            </button>
-          </div>
-          <div className="shortcuts">
-            {[
-              ['在画布打开笔记', '点节点、侧栏笔记或搜索结果'],
-              ['切换工作组', '点组名或 ⌥ 1–9'],
-              ['整理卡片', '点标题栏的工作组图标'],
-              ['沿链接展开', '点正文链接或关联笔记'],
-              ['后退 / 前进', '⌥ ← / ⌥ →'],
-              ['移动 / 调整大小', '拖动标题栏 / 右下角'],
-              ['展开 / 还原阅读', '双击卡片标题栏'],
-              ['收进 Dock / 恢复', '点卡片的 − / 点底部笔记'],
-              ['查看局部关系', '点卡片上的连线图标'],
-              ['移动节点', '拖动节点'],
-              ['平移画布', '拖动空白处或按住空格'],
-              ['缩放', '滚轮或双指捏合'],
-              ['选择 / 平移工具', 'V / H'],
-              ['定位所选 / 查看全部', 'F / 0'],
-              ['恢复阅读比例', '点按缩放百分比'],
-              ['搜索笔记', command + 'K'],
-              ['筛选画布与列表', '/'],
-              ['关闭或返回', 'Esc'],
-            ].map(([label, key]) => (
-              <div key={label}>
-                <span>{label}</span>
-                <kbd>{key}</kbd>
+                {menu === 'display' && (
+                  <div className="popover settings" role="group" aria-label="视图设置">
+                    <header>
+                      <strong>视图设置</strong>
+                    </header>
+                    <label>
+                      外观
+                      <select aria-label="视图外观" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+                        {Object.entries(themeNames).map(([key, label]) => (
+                          <option key={key} value={key}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      显示标题
+                      <input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} />
+                    </label>
+                    <label>
+                      背景网格
+                      <input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} />
+                    </label>
+                    <label>
+                      导航缩略图
+                      <input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} />
+                    </label>
+                    <hr />
+                    <button
+                      onClick={() => {
+                        setMenu(null)
+                        setDialog('index')
+                      }}
+                    >
+                      <Icon name="database" />
+                      索引管理
+                    </button>
+                    <button
+                      onClick={() => {
+                        setMenu(null)
+                        setDialog('help')
+                      }}
+                    >
+                      <Icon name="help" />
+                      操作指南
+                    </button>
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
-        </Modal>
-      )}
-      {dialog === 'search' && (
-        <Search
-          close={() => setDialog(null)}
-          choose={(p) => {
-            setDialog(null)
-            addCard(p)
-          }}
-          vectors={vectors}
-          nodes={data.nodes}
-          nodeTypes={nodeTypes}
-          revision={revision}
-          openIndex={() => setDialog('index')}
-        />
-      )}
-      {dialog === 'library' && (
-        <Modal
-          title="打开文件夹"
-          close={() => {
-            if (!switchBusy) setDialog(null)
-          }}
-        >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              void changeLibrary()
-            }}
-          >
+            </header>
+            <section className="map-area" aria-label="无限画布" data-grid={grid}>
+              {(center || hasFilter) && (
+                <div className="scope-tools">
+                  {center && (
+                    <button className="scope-pill" onClick={() => chooseFolder('')}>
+                      <Icon name="network" />
+                      返回全局
+                    </button>
+                  )}
+                  {hasFilter && (
+                    <button className="scope-pill" title="清除筛选" aria-label="清除筛选" onClick={clear}>
+                      <span>
+                        {!visible.nodes.length && '无匹配 · '}
+                        {[query, kind && nodeTypeLabel(kind), relation, connected && !relation && '隐藏孤立节点']
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                      <Icon name="close" />
+                    </button>
+                  )}
+                </div>
+              )}
+              {loadError ? (
+                <div className="plot-message" role="alert">
+                  <Icon name="network" />
+                  <p>{loadError}</p>
+                  <button className="plain-button" onClick={() => setRevision((v) => v + 1)}>
+                    重新读取
+                  </button>
+                </div>
+              ) : (loading || status?.indexing) && !data.nodes.length ? (
+                <div className="plot-message" role="status">
+                  {status?.indexing ? '正在索引当前文件夹…' : '正在读取图谱…'}
+                </div>
+              ) : status && !status.root ? (
+                <div className="plot-message">
+                  <Icon name="folderOpen" />
+                  <h2>打开 Markdown 文件夹</h2>
+                  <button className="primary-button" disabled={switchBusy} onClick={showLibrary}>
+                    {native ? '打开或新建知识库' : '选择文件夹'}
+                  </button>
+                  {native && (
+                    <button
+                      className="plain-button"
+                      disabled={switchBusy}
+                      onClick={() => void changeLibrary(() => Desktop.tryAtlas())}
+                    >
+                      体验 Atlas 示例库
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <GlobalCanvas
+                    key={walk.root}
+                    {...visible}
+                    center={center}
+                    board={board}
+                    motion={motion}
+                    labels={labels}
+                    minimap={minimap}
+                  />
+                  {!visible.nodes.length && !walk.items.length && (
+                    <div className="plot-message">
+                      <Icon name="network" />
+                      <h2>{data.nodes.length ? '没有匹配的笔记' : '还没有已索引的笔记'}</h2>
+                      {data.nodes.length ? (
+                        <button className="plain-button" onClick={() => (hasFilter ? clear() : chooseFolder(''))}>
+                          清除筛选
+                        </button>
+                      ) : (
+                        <button className="primary-button" onClick={() => board.create()}>
+                          新建第一篇笔记
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          </main>
+        </div>
+        {groupAction && (
+          <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />
+        )}
+        {dialog === 'help' && (
+          <Modal title="操作指南" close={() => setDialog(null)}>
             <div className="modal-head">
-              <div>
-                <Icon name="folderOpen" />
-                <h2>{native ? '无法打开文件夹' : '打开文件夹'}</h2>
-              </div>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="关闭打开文件夹"
-                disabled={switchBusy}
-                onClick={() => setDialog(null)}
-              >
+              <h2>操作指南</h2>
+              <button className="icon-button" aria-label="关闭操作指南" onClick={() => setDialog(null)}>
                 <Icon name="close" />
               </button>
             </div>
-            {!native && (
+            <div className="shortcuts">
+              {[
+                ['在画布打开笔记', '点节点、侧栏笔记或搜索结果'],
+                ['切换工作组', '点组名或 ⌥ 1–9'],
+                ['组内笔记', '点当前组名，双击定位或点 × 关闭'],
+                ['保留固定笔记', '点图钉固定，在组内列表关闭未固定的笔记'],
+                ['整理卡片', '点标题栏的工作组图标'],
+                ['沿链接展开', '点正文链接或关联笔记'],
+                ['后退 / 前进', '⌥ ← / ⌥ →'],
+                ['移动 / 调整大小', '拖动标题栏 / 右下角'],
+                ['展开 / 还原阅读', '双击卡片标题栏'],
+                ['跳转到章节', '点画布右上角「本文目录」中的标题'],
+                ['收进 Dock / 恢复', '点卡片的 − / 点底部笔记'],
+                ['查看局部关系', '点卡片上的连线图标'],
+                ['移动节点', '拖动节点'],
+                ['平移画布', '拖动空白处或按住空格'],
+                ['缩放', '滚轮或双指捏合'],
+                ['选择 / 平移工具', 'V / H'],
+                ['定位所选 / 查看全部', 'F / 0'],
+                ['恢复阅读比例', '点按缩放百分比'],
+                ['搜索笔记', command + 'K'],
+                ['筛选画布与列表', '/'],
+                ['新建笔记', '双击空白处 / ' + command + 'N'],
+                ['新建关联笔记', '关联笔记 → ＋ 关联新笔记'],
+                ['编辑段落 / 全文', '点击段落 / 点「源码」'],
+                ['保存当前卡片', command + 'S'],
+                ['跟随双链或新建笔记', command + '点击双链'],
+                ['加粗选区', command + 'B'],
+                ['切换二级标题', command + 'Shift H'],
+                ['插入代码块', command + 'Alt C'],
+                ['关闭或返回', 'Esc'],
+              ].map(([label, key]) => (
+                <div key={label}>
+                  <span>{label}</span>
+                  <kbd>{key}</kbd>
+                </div>
+              ))}
+            </div>
+          </Modal>
+        )}
+        {dialog === 'search' && (
+          <Search
+            initialTag={searchTag}
+            activeNote={walk.active || center || ''}
+            close={() => setDialog(null)}
+            choose={(p) => {
+              setDialog(null)
+              addCard(p)
+            }}
+            vectors={vectors}
+            nodes={data.nodes}
+            nodeTypes={nodeTypes}
+            revision={revision}
+            openIndex={() => setDialog('index')}
+          />
+        )}
+        {dialog === 'library' && native && (
+          <VaultPicker
+            choose={(pick) => void changeLibrary(pick)}
+            busy={switchBusy}
+            error={libraryError}
+            close={() => {
+              if (!switchBusy) setDialog(null)
+            }}
+          />
+        )}
+        {dialog === 'library' && !native && (
+          <Modal
+            title="打开文件夹"
+            close={() => {
+              if (!switchBusy) setDialog(null)
+            }}
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                void changeLibrary()
+              }}
+            >
+              <div className="modal-head">
+                <div>
+                  <Icon name="folderOpen" />
+                  <h2>打开文件夹</h2>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="关闭打开文件夹"
+                  disabled={switchBusy}
+                  onClick={() => setDialog(null)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
               <label className="path-field">
                 Markdown 文件夹路径
                 <input
@@ -783,83 +872,92 @@ export default function App() {
                   onChange={(e) => setLibraryPath(e.target.value)}
                 />
               </label>
-            )}
-            {libraryError && (
+              {libraryError && (
+                <p className="inline-error" role="alert">
+                  {libraryError}
+                </p>
+              )}
+              <div className="modal-actions">
+                <button type="button" className="plain-button" disabled={switchBusy} onClick={() => setDialog(null)}>
+                  取消
+                </button>
+                <button className="primary-button" disabled={switchBusy || !libraryPath.trim()}>
+                  {switchBusy ? '正在打开…' : '打开并索引'}
+                </button>
+              </div>
+            </form>
+          </Modal>
+        )}
+        {dialog === 'index' && (
+          <Modal title="索引管理" close={() => setDialog(null)}>
+            <div className="modal-head">
+              <div>
+                <Icon name="database" />
+                <h2>索引管理</h2>
+              </div>
+              <button autoFocus className="icon-button" aria-label="关闭索引管理" onClick={() => setDialog(null)}>
+                <Icon name="close" />
+              </button>
+            </div>
+            {status?.root && <p className="index-root">{status.root}</p>}
+            <div className="index-row">
+              <div>
+                <h3>笔记与链接</h3>
+                <p>
+                  {status?.indexing
+                    ? '正在更新索引…'
+                    : format(data.nodes.length) + ' 篇笔记 · ' + format(data.edges.length) + ' 条链接'}
+                </p>
+              </div>
+              <button
+                className="plain-button"
+                disabled={!status?.root || submitting || indexBusy}
+                onClick={() => void submit('reindex')}
+              >
+                <Icon name="refresh" />
+                刷新索引
+              </button>
+            </div>
+            <div className="index-row">
+              <div>
+                <h3>语义搜索</h3>
+                <p>
+                  {!vectors
+                    ? '正在读取状态…'
+                    : !vectors.enabled
+                      ? '尚未配置向量模型'
+                      : vectors.busy
+                        ? '正在建立向量索引…'
+                        : !vectors.indexed
+                          ? '模型已配置，尚未建立向量索引'
+                          : format(vectors.indexed) + ' / ' + format(vectors.total) + ' 已索引'}
+                </p>
+              </div>
+              <button
+                className="plain-button"
+                disabled={!vectors?.enabled || submitting || indexBusy}
+                onClick={() => void submit('vectors')}
+              >
+                {vectors?.indexed ? '更新向量' : '建立向量'}
+              </button>
+            </div>
+            {(actionError || indexIssue) && (
               <p className="inline-error" role="alert">
-                {libraryError}
+                {actionError || indexIssue}
               </p>
             )}
-            <div className="modal-actions">
-              <button type="button" className="plain-button" disabled={switchBusy} onClick={() => setDialog(null)}>
-                取消
-              </button>
-              <button className="primary-button" disabled={switchBusy || (!native && !libraryPath.trim())}>
-                {switchBusy ? '正在打开…' : native ? '重新选择' : '打开并索引'}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
-      {dialog === 'index' && (
-        <Modal title="索引管理" close={() => setDialog(null)}>
-          <div className="modal-head">
-            <div>
-              <Icon name="database" />
-              <h2>索引管理</h2>
-            </div>
-            <button autoFocus className="icon-button" aria-label="关闭索引管理" onClick={() => setDialog(null)}>
+          </Modal>
+        )}
+        {desk.job && (native || desk.job.action === 'create') && <WorkspaceDialogs moved={walk.relocate} />}
+        {desk.issue && (
+          <div className="workspace-message" role="alert">
+            {desk.issue}
+            <button className="icon-button" aria-label="关闭提示" onClick={() => desk.setIssue('')}>
               <Icon name="close" />
             </button>
           </div>
-          {status?.root && <p className="index-root">{status.root}</p>}
-          <div className="index-row">
-            <div>
-              <h3>笔记与链接</h3>
-              <p>
-                {status?.indexing
-                  ? '正在更新索引…'
-                  : format(data.nodes.length) + ' 篇笔记 · ' + format(data.edges.length) + ' 条链接'}
-              </p>
-            </div>
-            <button
-              className="plain-button"
-              disabled={!status?.root || submitting || indexBusy}
-              onClick={() => void submit('reindex')}
-            >
-              <Icon name="refresh" />
-              刷新索引
-            </button>
-          </div>
-          <div className="index-row">
-            <div>
-              <h3>语义搜索</h3>
-              <p>
-                {!vectors
-                  ? '正在读取状态…'
-                  : !vectors.enabled
-                    ? '尚未配置向量模型'
-                    : vectors.busy
-                      ? '正在建立向量索引…'
-                      : !vectors.indexed
-                        ? '模型已配置，尚未建立向量索引'
-                        : format(vectors.indexed) + ' / ' + format(vectors.total) + ' 已索引'}
-              </p>
-            </div>
-            <button
-              className="plain-button"
-              disabled={!vectors?.enabled || submitting || indexBusy}
-              onClick={() => void submit('vectors')}
-            >
-              {vectors?.indexed ? '更新向量' : '建立向量'}
-            </button>
-          </div>
-          {(actionError || indexIssue) && (
-            <p className="inline-error" role="alert">
-              {actionError || indexIssue}
-            </p>
-          )}
-        </Modal>
-      )}
-    </div>
+        )}
+      </div>
+    </Desk>
   )
 }

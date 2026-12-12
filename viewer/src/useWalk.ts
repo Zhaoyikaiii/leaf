@@ -8,12 +8,15 @@ import {
   activate,
   change,
   closeCard,
+  closeUnpinned,
   minimize,
   openCard,
   restoreAll,
   splitCards,
   step,
+  togglePin,
   toggleSize,
+  type Placement,
   type WalkState,
 } from './walkState'
 
@@ -68,22 +71,37 @@ export function useWalk(root: string) {
     return () => clearTimeout(timer)
   }, [state, flush])
 
+  const viewportCenter = useRef<Point>({x: 0, y: 0})
   const {selected} = state
   const commands = useMemo(() => {
     const update = (apply: (state: GroupState) => GroupState) => setState(groups.groupUpdate(root, selected, apply))
     const walk = (apply: (state: WalkState) => WalkState) => update((prev) => groups.updateWalk(prev, apply))
-    return {
-      open(path: string, from?: string, anchor?: Point) {
-        const w = Math.max(282, Math.min(390, window.innerWidth - 32))
-        const h = Math.max(270, Math.min(466, window.innerHeight - 210))
-        walk((prev) =>
-          openCard(prev, path, from, (cards, source) => {
+    function reveal(path: string, from?: string, anchor?: Point, placement?: Placement) {
+      const w = Math.max(282, Math.min(390, window.innerWidth - 32))
+      const h = Math.max(270, Math.min(466, window.innerHeight - 210))
+      const point = placement && (placement.point ?? viewportCenter.current)
+      walk((prev) =>
+        openCard(
+          prev,
+          path,
+          from,
+          (cards, source) => {
+            if (point && !source) return {x: point.x - w / 2, y: point.y - h / 2, w, h}
             if (anchor && !cards.length) return {x: anchor.x + 65, y: anchor.y - h / 2, w, h}
             return place(cards, source, w, h)
-          })
+          },
+          placement?.reverse
         )
-      },
+      )
+    }
+    return {
+      viewportCenter,
+      open: (path: string, from?: string, anchor?: Point) => reveal(path, from, anchor),
+      created: (path: string, placement: Placement) => reveal(path, placement.from, undefined, placement),
+      relocate: (from: string, to: string) => update((prev) => groups.relocate(prev, from, to)),
       close: (path: string) => walk((prev) => closeCard(prev, path)),
+      closeUnpinned: () => walk(closeUnpinned),
+      togglePin: (path: string) => walk((prev) => togglePin(prev, path)),
       change: (path: string, rect: Rect) => walk((prev) => change(prev, path, rect)),
       toggleSize: (path: string, width: number, height: number) =>
         walk((prev) => toggleSize(prev, path, width, height)),

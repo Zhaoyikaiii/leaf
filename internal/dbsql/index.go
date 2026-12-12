@@ -57,20 +57,20 @@ func (q *Queries) NoteHashes(ctx context.Context, paths string) ([]NoteHashesRow
 }
 
 type Note struct {
-	Path, Title, Content, ContentHash  string
-	Headings, Entity, Tags, Properties string
+	Path, Title, Content, ContentHash           string
+	Headings, Entity, Aliases, Tags, Properties string
 }
 
 type UpsertNoteParams = Note
 
 func (q *Queries) UpsertNote(ctx context.Context, n Note) error {
 	return q.exec(ctx, `
-INSERT INTO notes(path, title, content, content_hash, headings, entity, tags, properties)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO notes(path, title, content, content_hash, headings, entity, aliases, tags, properties)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(path) DO UPDATE SET title = excluded.title, content = excluded.content,
     content_hash = excluded.content_hash, headings = excluded.headings,
-    entity = excluded.entity, tags = excluded.tags, properties = excluded.properties`,
-		n.Path, n.Title, n.Content, n.ContentHash, n.Headings, n.Entity, n.Tags, n.Properties)
+    entity = excluded.entity, aliases = excluded.aliases, tags = excluded.tags, properties = excluded.properties`,
+		n.Path, n.Title, n.Content, n.ContentHash, n.Headings, n.Entity, n.Aliases, n.Tags, n.Properties)
 }
 
 // OptimizeFTS merges the segments left by the initial bulk import.
@@ -82,23 +82,23 @@ func (q *Queries) DeleteNote(ctx context.Context, path string) error {
 	return q.exec(ctx, "DELETE FROM notes WHERE path = ?", path)
 }
 
-type ReclassifyNoteParams struct{ Entity, Tags, Properties, Path string }
+type ReclassifyNoteParams struct{ Entity, Aliases, Tags, Properties, Path string }
 
 func (q *Queries) ReclassifyNote(ctx context.Context, n ReclassifyNoteParams) error {
-	return q.exec(ctx, "UPDATE notes SET entity = ?, tags = ?, properties = ? WHERE path = ?",
-		n.Entity, n.Tags, n.Properties, n.Path)
+	return q.exec(ctx, "UPDATE notes SET entity = ?, aliases = ?, tags = ?, properties = ? WHERE path = ?",
+		n.Entity, n.Aliases, n.Tags, n.Properties, n.Path)
 }
 
-type SameDestinationParams struct{ Title, Headings, Path string }
+type SameDestinationParams struct{ Title, Headings, Aliases, Path string }
 
 func (q *Queries) SameDestination(ctx context.Context, n SameDestinationParams) (int64, error) {
-	return scalar[int64](q.db.QueryRowContext(ctx, "SELECT title = ? AND headings = ? FROM notes WHERE path = ?",
-		n.Title, n.Headings, n.Path))
+	return scalar[int64](q.db.QueryRowContext(ctx, "SELECT title = ? AND headings = ? AND aliases = ? FROM notes WHERE path = ?",
+		n.Title, n.Headings, n.Aliases, n.Path))
 }
 
 func (q *Queries) LinkDestinations(ctx context.Context) ([]SameDestinationParams, error) {
-	return many(ctx, q, "SELECT path, title, headings FROM notes", func(n *SameDestinationParams) []any {
-		return []any{&n.Path, &n.Title, &n.Headings}
+	return many(ctx, q, "SELECT path, title, headings, aliases FROM notes", func(n *SameDestinationParams) []any {
+		return []any{&n.Path, &n.Title, &n.Headings, &n.Aliases}
 	})
 }
 

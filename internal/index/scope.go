@@ -50,7 +50,7 @@ func (g *adjacency) scope(ctx context.Context, spec ScopeSpec) (map[string]int, 
 		spec.Direction = enum.ScopeSelf
 	}
 	switch spec.Direction {
-	case enum.ScopeSelf, enum.ScopeAncestors, enum.ScopeDescendants, enum.ScopeSiblings, enum.ScopeNeighbors:
+	case enum.ScopeSelf, enum.ScopeAncestors, enum.ScopeDescendants, enum.ScopeSiblings, enum.ScopeNeighbors, enum.ScopeOutgoing, enum.ScopeIncoming:
 	default:
 		return nil, invalid("unknown scope direction %q", spec.Direction)
 	}
@@ -159,13 +159,27 @@ func (g *adjacency) step(id string, direction enum.ScopeDirection, matches edgeM
 			}
 			return
 		}
+		hierarchyOnly := direction == enum.ScopeAncestors || direction == enum.ScopeDescendants
 		edges := g.out[id]
-		if direction == enum.ScopeDescendants {
+		if direction == enum.ScopeDescendants || direction == enum.ScopeIncoming {
 			edges = g.in[id]
 		}
+		var seen map[string]bool
 		for _, e := range edges {
 			k := e.kind.Value()
-			if k.isHierarchy && matches.allows(k) && !yield(e.target) {
+			if (hierarchyOnly && !k.isHierarchy) || !matches.allows(k) {
+				continue
+			}
+			if !hierarchyOnly {
+				if seen == nil {
+					seen = map[string]bool{}
+				}
+				if seen[e.target] {
+					continue
+				}
+				seen[e.target] = true
+			}
+			if !yield(e.target) {
 				return
 			}
 		}
@@ -193,7 +207,7 @@ func (g *adjacency) reachable(ctx context.Context, start string, s ScopeSpec, ma
 		return result, ctx.Err()
 	}
 	depthLimit := s.MaxDepth
-	if depthLimit == 0 && s.Direction == enum.ScopeNeighbors {
+	if depthLimit == 0 && (s.Direction == enum.ScopeNeighbors || s.Direction == enum.ScopeOutgoing || s.Direction == enum.ScopeIncoming) {
 		depthLimit = 1
 	}
 	if depthLimit == 0 {

@@ -281,3 +281,73 @@ func TestViewerAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestCanvasAPIGuardsVaultAndIndexesBothFiles(t *testing.T) {
+	l := desktopLibrary(t)
+	root, err := OpenFolder(l, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForIndex(t, l.host.current)
+	handler := l.host.handler("4317", "")
+	call := func(route, vault string, note any, status int, out any) {
+		t.Helper()
+		raw, err := json.Marshal(canvasRequest[any]{Root: vault, Note: note})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "http://127.0.0.1:4317/api/canvas/"+route, strings.NewReader(string(raw)))
+		r.Header.Set("X-Leaf-Request", "1")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		if rec.Code != status {
+			t.Fatalf("%s: %d %s", route, rec.Code, rec.Body)
+		}
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, route := range []string{"new", "workspace", "lint", "upload", "asset", "edit", "create"} {
+		call(route, root+"-old", struct{}{}, http.StatusBadRequest, nil)
+	}
+	var created index.EditResult
+	call("new", root, index.CanvasNoteRequest{Path: "A.md"}, http.StatusCreated, &created)
+	if created.ContentHash == "" {
+		t.Fatal(created)
+	}
+	req := index.CanvasNoteRequest{Source: created.Path, Path: "B.md", ExpectedHash: created.ContentHash, Relation: "links_to"}
+	call("new", root, req, http.StatusCreated, nil)
+	ctx := t.Context()
+	doc, err := l.Note(ctx, created.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := doc.(index.Note)
+	if len(note.Links) != 1 || note.Links[0].Target != "B.md" {
+		t.Fatal(note)
+	}
+	req.Path = "C.md"
+	call("new", root, req, http.StatusConflict, nil)
+	req.ExpectedHash = note.ContentHash
+	if _, err := l.CreateCanvasNote(ctx, root, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Note(ctx, "C.md"); err != nil {
+		t.Fatal(err)
+	}
+	var issues []index.LintIssue
+	draft := "[[Missing]]"
+	call("lint", root, index.LintRequest{Path: "A.md", Content: &draft}, http.StatusOK, &issues)
+	if len(issues) != 1 || issues[0].Code != "link" {
+		t.Fatal(issues)
+	}
+	var name, asset string
+	const png = "iVBORw0KGgo="
+	call("upload", root, assetUpload{Folder: "Files", Name: "a.png", Data: png}, http.StatusCreated, &name)
+	call("asset", root, assetRead{Origin: "A.md", Target: name, Wiki: true}, http.StatusOK, &asset)
+	if asset != "data:image/png;base64,"+png {
+		t.Fatal(asset)
+	}
+}

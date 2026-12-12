@@ -10,7 +10,55 @@ export interface Ancestor {
   depth: number;
 }
 
+export interface ArchiveRequest {
+  path: string;
+  destination: string;
+  expected_hash: string;
+}
+
+export interface ArchiveResult {
+  path: string;
+  source_path: string;
+  content_hash: string;
+}
+
+export interface CanvasNoteRequest {
+  path: string;
+  entity?: string;
+  properties?: Record<string, string>;
+  source?: string;
+  expected_hash?: string;
+  relation?: string;
+  reverse?: boolean;
+}
+
+export interface CreateRequest {
+  path: string;
+  content: string | null;
+}
+
 export type EdgeDirection = "in" | "out" | "both";
+
+export interface EditConflict {
+  path: string;
+  content_hash: string;
+  current_content: string;
+  difference: LineDifference;
+}
+
+export interface EditRequest {
+  path: string;
+  expected_hash: string;
+  content?: string;
+  old_text?: string;
+  new_text?: string;
+}
+
+export interface EditResult {
+  path: string;
+  content_hash: string;
+  updated: boolean;
+}
 
 export interface Evidence {
   origin: string;
@@ -22,6 +70,25 @@ export interface Evidence {
   hierarchy?: string;
   tree_scope?: string;
   snippet: string;
+}
+
+export interface LineDifference {
+  start_line: number;
+  proposed: string;
+  current: string;
+}
+
+export interface LintIssue {
+  path: string;
+  line: number;
+  code: string;
+  message: string;
+  warning: boolean;
+}
+
+export interface LintRequest {
+  path?: string;
+  content?: string;
 }
 
 export interface QueryItem {
@@ -52,6 +119,8 @@ export interface QueryRequest {
 export interface QueryResult {
   mode: string;
   items: QueryItem[];
+  entity_counts?: Record<string, number>;
+  property_counts?: Record<string, number>;
 }
 
 export interface RelatedNote {
@@ -62,9 +131,29 @@ export interface RelatedNote {
   evidence?: Evidence[];
 }
 
+/**
+ * Preview operates on the live vault. Apply must match the exact set of paths,
+ * contents and replacement from the prior preview.
+ */
+export interface ReplaceMatch {
+  path: string;
+  count: number;
+  snippet: string;
+}
+
+export interface ReplaceResult {
+  matches: ReplaceMatch[];
+  token: string;
+}
+
+export interface SaveResult {
+  content_hash: string;
+  conflict?: EditConflict;
+}
+
 export type ScopeCombination = "union" | "intersect";
 
-export type ScopeDirection = "self" | "ancestors" | "descendants" | "siblings" | "neighbors";
+export type ScopeDirection = "self" | "ancestors" | "descendants" | "siblings" | "neighbors" | "outgoing" | "incoming";
 
 export interface ScopeSpec {
   anchors?: string[];
@@ -81,6 +170,20 @@ export interface ScopeSpec {
   is_hierarchy?: boolean;
 }
 
+export interface Settings {
+  recent?: string[];
+  root: string;
+  model?: string;
+}
+
+export interface Workspace {
+  schema: string;
+  folders: string[];
+  tags: string[];
+  relations: string[];
+  aliases: Record<string, string[]>;
+}
+
 // ---- Services ----
 
 /**
@@ -88,21 +191,41 @@ export interface ScopeSpec {
  * Folder selection and shutdown stay with the native host.
  */
 export const Library = {
+  archiveNote: bind<[string, ArchiveRequest], ArchiveResult>("Library.ArchiveNote", (root: string, req: ArchiveRequest) => [root, req]),
+  createCanvasNote: bind<[string, CanvasNoteRequest], EditResult>("Library.CreateCanvasNote", (root: string, req: CanvasNoteRequest) => [root, req]),
+  createFolder: bind<[string, string], void>("Library.CreateFolder", (root: string, path: string) => [root, path]),
+  createNote: bind<[string, CreateRequest], EditResult>("Library.CreateNote", (root: string, req: CreateRequest) => [root, req]),
+  editNote: bind<[string, EditRequest], SaveResult>("Library.EditNote", (root: string, req: EditRequest) => [root, req]),
   graph: bind<[], unknown>("Library.Graph", () => []),
+  lintVault: bind<[string, LintRequest], LintIssue[]>("Library.LintVault", (root: string, req: LintRequest) => [root, req]),
+  moveNote: bind<[string, ArchiveRequest], ArchiveResult>("Library.MoveNote", (root: string, req: ArchiveRequest) => [root, req]),
   note: bind<[string], unknown>("Library.Note", (path: string) => [path]),
   query: bind<[QueryRequest], QueryResult>("Library.Query", (req: QueryRequest) => [req]),
+  readAsset: bind<[string, string, string, boolean], string>("Library.ReadAsset", (root: string, origin: string, target: string, wiki: boolean) => [root, origin, target, wiki]),
   reindex: bind<[], void>("Library.Reindex", () => []),
+  renameFolder: bind<[string, string, string], ArchiveResult>("Library.RenameFolder", (root: string, from: string, to: string) => [root, from, to]),
+  renameNote: bind<[string, ArchiveRequest], ArchiveResult>("Library.RenameNote", (root: string, req: ArchiveRequest) => [root, req]),
+  replace: bind<[string, string, string, string], ReplaceResult>("Library.Replace", (root: string, find: string, replacement: string, token: string) => [root, find, replacement, token]),
+  saveAsset: bind<[string, string, string, string], string>("Library.SaveAsset", (root: string, folder: string, name: string, data: string) => [root, folder, name, data]),
   status: bind<[], unknown>("Library.Status", () => []),
+  trashNote: bind<[string, string, string], ArchiveResult>("Library.TrashNote", (root: string, path: string, hash: string) => [root, path, hash]),
   vectors: bind<[], void>("Library.Vectors", () => []),
+  workspace: bind<[string], Workspace>("Library.Workspace", (root: string) => [root]),
 } as const;
 
 /**
- * Desktop has no method taking a vault path from the webview. The user grants
- * access via the system folder picker or an explicit launch argument.
+ * Only folders previously granted by a picker or launch argument can be
+ * reopened by name. New vaults require a native parent picker.
  */
 export const Desktop = {
   chooseFolder: bind<[], string>("Desktop.ChooseFolder", () => []),
+  chooseModel: bind<[], string>("Desktop.ChooseModel", () => []),
   copyPath: bind<[string], void>("Desktop.CopyPath", (path: string) => [path]),
+  createVault: bind<[string, string], string>("Desktop.CreateVault", (name: string, template: string) => [name, template]),
+  mcpCommand: bind<[], string>("Desktop.MCPCommand", () => []),
+  openRecent: bind<[string], string>("Desktop.OpenRecent", (root: string) => [root]),
+  preferences: bind<[], Settings>("Desktop.Preferences", () => []),
+  tryAtlas: bind<[], string>("Desktop.TryAtlas", () => []),
 } as const;
 
 // ---- Events ----

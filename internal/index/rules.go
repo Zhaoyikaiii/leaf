@@ -40,20 +40,52 @@ type Schema struct {
 	Lint                 struct {
 		Enforce bool `yaml:"enforce"`
 	} `yaml:"lint"`
-	relations   map[string]RelationRule
-	allowedKeys map[string]bool
-	entityNames []string
-	outlines    []HierarchyRule
-	folders     []string
-	ignoreParts map[string]bool
-	ignoreGlobs []string
-	digest      string
+	relations        map[string]RelationRule
+	queryProperties  map[string]PropertyRule
+	scopedProperties []scopedPropertyMap
+	localGuidelines  []scopedGuideline
+	localFiles       []string
+	allowedKeys      map[string]bool
+	entityNames      []string
+	outlines         []HierarchyRule
+	folders          []string
+	ignoreParts      map[string]bool
+	ignoreGlobs      []string
+	digest           string
 }
+
+type scopedPropertyMap struct {
+	dir        string
+	properties map[string]PropertyRule
+}
+
+type scopedGuideline struct {
+	dir  string
+	text string
+}
+
+type localSchemaFile struct {
+	dir string
+	raw []byte
+}
+
+type localSchemaYAML struct {
+	Properties  map[string]PropertyRule `yaml:"properties"`
+	Entities    []EntityRule            `yaml:"entities"`
+	Relations   []RelationRule          `yaml:"relations"`
+	Hierarchies []HierarchyRule         `yaml:"hierarchies"`
+	Keys        []string                `yaml:"keys"`
+	Guidelines  string                  `yaml:"guidelines"`
+}
+
 type EntityRule struct {
-	Entity          string            `yaml:"entity"`
-	Description     string            `yaml:"description"`
-	RequiredKeys    []string          `yaml:"required_keys"`
-	ProtectedBlocks map[string]string `yaml:"protected_blocks"`
+	Entity           string                  `yaml:"entity"`
+	Description      string                  `yaml:"description"`
+	ScopeDir         string                  `yaml:"scope_dir,omitempty"`
+	RequiredKeys     []string                `yaml:"required_keys"`
+	RequiredHeadings []string                `yaml:"required_headings"`
+	Properties       map[string]PropertyRule `yaml:"properties"`
+	ProtectedBlocks  map[string]string       `yaml:"protected_blocks"`
 	Match           struct {
 		Path          string `yaml:"path"`
 		FilenameRegex string `yaml:"filename_regex"`
@@ -131,21 +163,32 @@ func openVault(root string) (*os.Root, *Schema, error) {
 var lastSchema atomic.Pointer[Schema]
 
 func loadSchema(root *os.Root) (*Schema, string, error) {
-	raw, err := readSchema(root)
+	raw, locals, err := readSchemas(root)
 	if err != nil {
 		return nil, "", err
 	}
-	hash := schemaDigest(raw)
+	hash := schemasDigest(raw, locals)
 	if s := lastSchema.Load(); s != nil && s.digest == hash {
 		return s, hash, nil
 	}
-	s, err := compileSchema(raw)
+	s, err := compileSchemas(raw, locals)
 	if err != nil {
-		return nil, "", fmt.Errorf("%s: %w", schemaFilename, err)
+		if !strings.Contains(err.Error(), schemaFilename) {
+			return nil, "", fmt.Errorf("%s: %w", schemaFilename, err)
+		}
+		return nil, "", err
 	}
 	s.digest = hash
 	lastSchema.Store(s)
 	return s, hash, nil
+}
+
+func currentSchemaDigest(root *os.Root) (string, error) {
+	raw, locals, err := readSchemas(root)
+	if err != nil {
+		return "", err
+	}
+	return schemasDigest(raw, locals), nil
 }
 
 func readSchema(root *os.Root) ([]byte, error) {
@@ -163,12 +206,116 @@ func readSchema(root *os.Root) ([]byte, error) {
 	return raw, err
 }
 
-func schemaDigest(raw []byte) string {
-	// Both layers affect persisted metadata, including when the vault has no
-	// schema.yaml. A change to the effective rules must reclassify old notes.
-	return digest(bytes.Join([][]byte{defaults, raw}, []byte{0}))
+func compileIgnoreFilter(raw []byte) (*Schema, error) {
+	s := &Schema{}
+	if err := yaml.Unmarshal(defaults, s); err != nil {
+		return nil, err
+	}
+	defaultIgnore := s.Ignore.Paths
+	if len(raw) > 0 {
+		var onlyIgnore struct {
+			Ignore struct {
+				Paths []string `yaml:"paths"`
+			} `yaml:"ignore"`
+		}
+		if err := yaml.Unmarshal(raw, &onlyIgnore); err == nil && len(onlyIgnore.Ignore.Paths) > 0 {
+			s.Ignore.Paths = append(onlyIgnore.Ignore.Paths, defaultIgnore...)
+		}
+	}
+	validGlob := func(glob string) bool {
+		return fs.ValidPath(glob) && !strings.Contains(glob, "\\") && doublestar.ValidatePattern(glob)
+	}
+	s.ignoreParts = make(map[string]bool)
+	for _, glob := range s.Ignore.Paths {
+		if !validGlob(glob) {
+			continue
+		}
+		part, prefix := strings.CutPrefix(glob, "**/")
+		part, suffix := strings.CutSuffix(part, "/**")
+		if prefix && suffix && !strings.ContainsAny(part, "/*?{[") {
+			s.ignoreParts[part] = true
+		} else {
+			s.ignoreGlobs = append(s.ignoreGlobs, glob)
+		}
+	}
+	return s, nil
 }
+
+func readSchemas(root *os.Root) ([]byte, []localSchemaFile, error) {
+	raw, err := readSchema(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	filter, err := compileIgnoreFilter(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	var locals []localSchemaFile
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if p == "." {
+				return walkErr
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if p != "." && (p == ".leaf" || filter.IsIgnored(p)) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if p == schemaFilename || path.Base(p) != schemaFilename {
+			return nil
+		}
+		if filter.IsIgnored(p) {
+			return nil
+		}
+		info, err := root.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s must be a regular file", p)
+		}
+		data, err := root.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		locals = append(locals, localSchemaFile{dir: path.Dir(p), raw: data})
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	// Deepest directories first so more specific local schemas take precedence.
+	slices.SortFunc(locals, func(a, b localSchemaFile) int {
+		da := strings.Count(a.dir, "/")
+		db := strings.Count(b.dir, "/")
+		return cmp.Or(cmp.Compare(db, da), strings.Compare(a.dir, b.dir))
+	})
+	return raw, locals, nil
+}
+
+func schemaDigest(raw []byte) string {
+	return schemasDigest(raw, nil)
+}
+
+func schemasDigest(raw []byte, locals []localSchemaFile) string {
+	// All schema layers affect persisted metadata, including when the vault has no
+	// schema.yaml. Any change to root or local rules must reclassify notes.
+	parts := make([][]byte, 0, 2+len(locals)*2)
+	parts = append(parts, defaults, raw)
+	for _, local := range locals {
+		parts = append(parts, []byte(local.dir), local.raw)
+	}
+	return digest(bytes.Join(parts, []byte{0}))
+}
+
 func compileSchema(raw []byte) (*Schema, error) {
+	return compileSchemas(raw, nil)
+}
+
+func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 	s := &Schema{relations: map[string]RelationRule{}, allowedKeys: map[string]bool{}}
 	if err := yaml.Unmarshal(defaults, s); err != nil {
 		return nil, err
@@ -179,17 +326,65 @@ func compileSchema(raw []byte) (*Schema, error) {
 		dec := yaml.NewDecoder(bytes.NewReader(raw))
 		dec.KnownFields(true)
 		if err := dec.Decode(s); err != nil && err != io.EOF {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", schemaFilename, err)
 		}
 		var extra yaml.Node
 		if err := dec.Decode(&extra); err != io.EOF {
-			return nil, fmt.Errorf("expected one YAML document")
+			return nil, fmt.Errorf("%s: expected one YAML document", schemaFilename)
 		}
 		for _, glob := range defaultIgnore {
 			if !slices.Contains(s.Ignore.Paths, glob) {
 				s.Ignore.Paths = append(s.Ignore.Paths, glob)
 			}
 		}
+	}
+
+	// Parse and layer local subdirectory schema.yaml files (deepest first).
+	var localEntities []EntityRule
+	for _, local := range locals {
+		filePath := path.Join(local.dir, schemaFilename)
+		if len(bytes.TrimSpace(local.raw)) == 0 {
+			continue
+		}
+		var sub localSchemaYAML
+		dec := yaml.NewDecoder(bytes.NewReader(local.raw))
+		dec.KnownFields(true)
+		if err := dec.Decode(&sub); err != nil && err != io.EOF {
+			return nil, fmt.Errorf("%s: %w", filePath, err)
+		}
+		var extra yaml.Node
+		if err := dec.Decode(&extra); err != io.EOF {
+			return nil, fmt.Errorf("%s: expected one YAML document", filePath)
+		}
+		s.localFiles = append(s.localFiles, filePath)
+		for i := range sub.Entities {
+			e := &sub.Entities[i]
+			e.ScopeDir = local.dir
+			if e.Match.Path != "" {
+				if strings.HasPrefix(e.Match.Path, "/") || strings.Contains(e.Match.Path, "..") {
+					return nil, fmt.Errorf("%s: entity %q path %q must be relative to %s/", filePath, e.Entity, e.Match.Path, local.dir)
+				}
+				e.Match.Path = path.Join(local.dir, e.Match.Path)
+			} else {
+				e.Match.Path = local.dir + "/**"
+			}
+			localEntities = append(localEntities, *e)
+		}
+		if len(sub.Properties) > 0 {
+			s.scopedProperties = append(s.scopedProperties, scopedPropertyMap{
+				dir:        local.dir,
+				properties: sub.Properties,
+			})
+		}
+		s.Relations = append(s.Relations, sub.Relations...)
+		s.Hierarchies = append(s.Hierarchies, sub.Hierarchies...)
+		s.Keys = append(s.Keys, sub.Keys...)
+		if g := strings.TrimSpace(sub.Guidelines); g != "" {
+			s.localGuidelines = append(s.localGuidelines, scopedGuideline{dir: local.dir, text: g})
+		}
+	}
+	if len(localEntities) > 0 {
+		s.Entities = append(localEntities, s.Entities...)
 	}
 	for _, key := range slices.Concat(defaultKeys, s.Keys) {
 		if key = normalizeKey(key); key == "" {
@@ -247,6 +442,13 @@ func compileSchema(raw []byte) (*Schema, error) {
 			}
 			r.RequiredKeys[i] = key
 			s.allowedKeys[key] = true
+		}
+		for i, heading := range r.RequiredHeadings {
+			heading = strings.TrimSpace(heading)
+			if heading == "" {
+				return nil, fmt.Errorf("entity %q has an empty required heading", r.Entity)
+			}
+			r.RequiredHeadings[i] = heading
 		}
 		for _, block := range slices.Sorted(maps.Keys(r.ProtectedBlocks)) {
 			content := r.ProtectedBlocks[block]
@@ -389,3 +591,87 @@ func (s *Schema) relationNames(from string, match func(RelationRule) bool) []str
 }
 
 func normalizeKey(key string) string { return strings.ToLower(strings.TrimSpace(key)) }
+
+func pathInDir(notePath, dir string) bool {
+	if dir == "" {
+		return true
+	}
+	return notePath == dir || strings.HasPrefix(notePath, dir+"/")
+}
+
+// MergedYAML serializes the effective vault schema (root + all local schemas)
+// for the frontend UI.
+func (s *Schema) MergedYAML() (string, error) {
+	type exportProperty struct {
+		Type    string   `yaml:"type"`
+		Values  []string `yaml:"values,omitempty"`
+		Min     *float64 `yaml:"min,omitempty"`
+		Max     *float64 `yaml:"max,omitempty"`
+		Default any      `yaml:"default,omitempty"`
+	}
+	exportProps := func(in map[string]PropertyRule) map[string]exportProperty {
+		if len(in) == 0 {
+			return nil
+		}
+		out := make(map[string]exportProperty, len(in))
+		for k, r := range in {
+			out[k] = exportProperty{Type: r.Type, Values: r.Values, Min: r.Min, Max: r.Max, Default: r.Default}
+		}
+		return out
+	}
+	type exportEntity struct {
+		Entity           string                    `yaml:"entity"`
+		Description      string                    `yaml:"description,omitempty"`
+		ScopeDir         string                    `yaml:"scope_dir,omitempty"`
+		RequiredKeys     []string                  `yaml:"required_keys,omitempty"`
+		RequiredHeadings []string                  `yaml:"required_headings,omitempty"`
+		Properties       map[string]exportProperty `yaml:"properties,omitempty"`
+		ProtectedBlocks  map[string]string         `yaml:"protected_blocks,omitempty"`
+		Match            any                       `yaml:"match"`
+	}
+	type exportScopedProps struct {
+		ScopeDir   string                    `yaml:"scope_dir"`
+		Properties map[string]exportProperty `yaml:"properties"`
+	}
+	type exportDoc struct {
+		Properties           map[string]exportProperty `yaml:"properties,omitempty"`
+		ScopedProperties     []exportScopedProps       `yaml:"scoped_properties,omitempty"`
+		Entities             []exportEntity            `yaml:"entities,omitempty"`
+		Relations            []RelationRule            `yaml:"relations,omitempty"`
+		Keys                 []string                  `yaml:"keys,omitempty"`
+		SupersessionRelation string                    `yaml:"supersession_relation,omitempty"`
+		Lint                 struct {
+			Enforce bool `yaml:"enforce,omitempty"`
+		} `yaml:"lint,omitempty"`
+	}
+	doc := exportDoc{
+		Properties:           exportProps(s.Properties),
+		Relations:            s.Relations,
+		Keys:                 s.Keys,
+		SupersessionRelation: s.SupersessionRelation,
+	}
+	doc.Lint.Enforce = s.Lint.Enforce
+	for _, sp := range s.scopedProperties {
+		doc.ScopedProperties = append(doc.ScopedProperties, exportScopedProps{
+			ScopeDir:   sp.dir,
+			Properties: exportProps(sp.properties),
+		})
+	}
+	for _, e := range s.Entities {
+		doc.Entities = append(doc.Entities, exportEntity{
+			Entity:           e.Entity,
+			Description:      e.Description,
+			ScopeDir:         e.ScopeDir,
+			RequiredKeys:     e.RequiredKeys,
+			RequiredHeadings: e.RequiredHeadings,
+			Properties:       exportProps(e.Properties),
+			ProtectedBlocks:  e.ProtectedBlocks,
+			Match:            e.Match,
+		})
+	}
+	data, err := yaml.Marshal(doc)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}

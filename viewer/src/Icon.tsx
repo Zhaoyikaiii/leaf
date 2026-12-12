@@ -1,5 +1,6 @@
 import type {ReactNode} from 'react'
 const shapes: Record<string, ReactNode> = {
+  edit: <path d="m4 16-1 5 5-1L21 7l-4-4zM14 6l4 4"/>,
   groups: (
     <>
       <rect x="3" y="3" width="7" height="7" rx="2" />
@@ -9,6 +10,12 @@ const shapes: Record<string, ReactNode> = {
     </>
   ),
   more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3.2" />,
+  pin: (
+    <g transform="rotate(36 12 12)">
+      <path d="M7 3h10v2l-1.5 1v5l3 3v1h-13v-1l3-3V6L7 5Z" />
+      <path d="M12 15v7" />
+    </g>
+  ),
   dock: <path d="M12 3v11m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
   expand: <path d="M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7" />,
   shrink: <path d="M20 10h-6V4m0 6 7-7M4 14h6v6m0-6-7 7" />,

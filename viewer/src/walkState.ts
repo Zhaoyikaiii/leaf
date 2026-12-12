@@ -1,7 +1,14 @@
 import type {Rect} from './boardGeometry'
 
+export interface Placement {
+  point?: {x: number; y: number}
+  from?: string
+  reverse?: boolean
+}
+
 export interface Card extends Rect {
   path: string
+  pinned?: boolean
   minimized?: boolean
   originalSize?: {w: number; h: number}
 }
@@ -63,6 +70,7 @@ export function restoreLayout(root: string, {items, hops, history, index}: WalkS
         Number.isFinite(c.y) &&
         validSize(c) &&
         (c.originalSize === undefined || validSize(c.originalSize)) &&
+        (c.pinned === undefined || typeof c.pinned === 'boolean') &&
         (c.minimized === undefined || typeof c.minimized === 'boolean')
     ) ||
     !hops.every((e) => paths.has(e.from) && paths.has(e.to)) ||
@@ -95,6 +103,7 @@ export const walkFields = [
   'y',
   'w',
   'h',
+  'pinned',
   'minimized',
   'originalSize',
   'from',
@@ -119,15 +128,17 @@ export function openCard(
   state: WalkState,
   path: string,
   from: string | undefined,
-  create: (items: Card[], source?: Card) => Rect
+  create: (items: Card[], source?: Card) => Rect,
+  reverse = false
 ): WalkState {
   if (!path) return state
   const source = from ? state.items.find((c) => c.path === from) : undefined
   const card = state.items.find((c) => c.path === path)
   const items = card ? reveal(state.items, card) : [...state.items, {...create(state.items, source), path}]
   let hops = state.hops
-  if (source && source.path !== path && !hops.some((e) => e.from === source.path && e.to === path)) {
-    hops = [...hops, {from: source.path, to: path}]
+  if (source && source.path !== path) {
+    const hop = reverse ? {from: path, to: source.path} : {from: source.path, to: path}
+    if (!hops.some((e) => e.from === hop.from && e.to === hop.to)) hops = [...hops, hop]
   }
   // Reopening a docked entry ahead of the cursor is equivalent to moving
   // forward to it. Keep the rest of that branch available.
@@ -148,6 +159,18 @@ export function restoreAll(state: WalkState): WalkState {
   if (!state.items.some((c) => c.minimized)) return state
   const items = state.items.map(show)
   return {...state, items, jump: {to: state.history[state.index], fit: true}}
+}
+
+export function togglePin(state: WalkState, path: string): WalkState {
+  const card = state.items.find((c) => c.path === path)
+  if (!card) return state
+  const {pinned, ...rest} = card
+  const next = pinned ? rest : {...rest, pinned: true}
+  return {...state, items: state.items.map((c) => (c === card ? next : c))}
+}
+
+export function closeUnpinned(state: WalkState): WalkState {
+  return closeCards(state, new Set(state.items.filter((c) => !c.pinned).map((c) => c.path)))
 }
 
 export function closeCard(state: WalkState, path: string): WalkState {

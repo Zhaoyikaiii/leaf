@@ -11,8 +11,8 @@ func (q *Queries) RequirePath(ctx context.Context, path string) (string, error) 
 func (q *Queries) ReadNote(ctx context.Context, path string) (Note, error) {
 	var n Note
 	err := q.db.QueryRowContext(ctx, `
-SELECT path, title, entity, tags, properties, content, content_hash, headings FROM notes WHERE path = ?`,
-		path).Scan(&n.Path, &n.Title, &n.Entity, &n.Tags, &n.Properties, &n.Content, &n.ContentHash, &n.Headings)
+SELECT path, title, entity, aliases, tags, properties, content, content_hash, headings FROM notes WHERE path = ?`,
+		path).Scan(&n.Path, &n.Title, &n.Entity, &n.Aliases, &n.Tags, &n.Properties, &n.Content, &n.ContentHash, &n.Headings)
 	return n, err
 }
 

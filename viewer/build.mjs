@@ -12,6 +12,8 @@ const result = await build({
   entryPoints: {app: 'src/index.tsx', globalLayout: 'src/globalLayout.worker.ts'},
   outdir: assets,
   bundle: true,
+  splitting: true,
+  loader: {'.woff': 'file', '.woff2': 'file', '.ttf': 'file'},
   minify: true,
   format: 'esm',
   target: 'es2022',

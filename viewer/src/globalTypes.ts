@@ -13,51 +13,24 @@ export interface GlobalData {
   edges: GlobalEdge[]
 }
 
-const nodeTypeLabels = new Map([
-  ['attachment', '附件资料'],
-  ['book', '书籍与读书笔记'],
-  ['clipping', '剪藏'],
-  ['config', '配置'],
-  ['evidence', '证据'],
-  ['knowledge', '知识与课程'],
-  ['moc', '导航索引'],
-  ['note', '笔记'],
-  ['project', '项目入口'],
-  ['project_note', '项目笔记'],
-  ['prompt', '提示词'],
-  ['resume', '求职与面试'],
-  ['rule', '规则'],
-  ['task', '任务'],
-])
-
 export function nodeTypeLabel(type: string) {
-  return nodeTypeLabels.get(type) ?? type
+  return type === 'note' ? '笔记' : type
 }
 
-const colors = new Map([
-  ['project_note', '#259e81'],
-  ['knowledge', '#4c88e9'],
-  ['evidence', '#ec9b39'],
-  ['moc', '#9369d7'],
-  ['clipping', '#e97678'],
-  ['project', '#107965'],
-  ['resume', '#cc68b3'],
-  ['task', '#de7e49'],
-  ['attachment', '#8093a8'],
-  ['rule', '#4c73b7'],
-  ['config', '#7c8b9e'],
-  ['note', '#30a7bb'],
-  ['book', '#b98251'],
-  ['prompt', '#8caa46'],
-])
+const palette = ['#259e81', '#4c88e9', '#ec9b39', '#9369d7', '#e97678', '#107965', '#cc68b3', '#de7e49', '#8caa46', '#30a7bb']
 
-export function typeColor(type: string) {
-  if (colors.has(type)) return colors.get(type)!
+export function typeColor(key: string) {
+  if (key === 'note' || !key) return '#30a7bb'
   let seed = 0
-  for (const c of type) seed = (seed * 31 + c.charCodeAt(0)) >>> 0
-  return 'hsl(' + (seed % 360) + ' 55% 53%)'
+  for (const c of key) seed = (seed * 31 + c.charCodeAt(0)) >>> 0
+  return palette[seed % palette.length]
 }
-export const nodeColor = (note: GlobalNode) => typeColor(note.node_type || 'note')
+
+export const nodeColor = (note: GlobalNode) => {
+  if (note.node_type && note.node_type !== 'note') return typeColor(note.node_type)
+  const slash = note.path.indexOf('/')
+  return typeColor(slash > 0 ? note.path.slice(0, slash) : 'note')
+}
 export const format = (n: number) => n.toLocaleString('zh-CN')
 
 // Current Leaf names the property entity. Older exports use node_type.

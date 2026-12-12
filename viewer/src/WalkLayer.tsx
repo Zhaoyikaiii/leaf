@@ -13,6 +13,7 @@ export interface Board {
   revision: number
   search: () => void
   local: (path: string) => void
+  create: (point?: {x: number; y: number}) => void
   organize: (path: string) => void
 }
 
@@ -20,7 +21,9 @@ export interface Board {
 // only when framing a card, never in the pan/zoom animation.
 export function readingArea(plot: Element, cardWidth: number) {
   const {clientHeight: height, clientWidth: width} = plot
-  const top = plot.parentElement?.querySelector('.scope-tools') ? 58 : 22
+  // Keep the top-right outline toggle clear of the close and resize controls
+  // even on first open, before the note's headings have loaded.
+  const top = width - cardWidth < 144 ? 72 : plot.parentElement?.querySelector('.scope-tools') ? 58 : 22
   let bottom = height - 78
   for (const panel of plot.querySelectorAll<HTMLElement>('.dock-space,.minimap')) {
     if (!panel.offsetHeight) continue
@@ -32,6 +35,21 @@ export function readingArea(plot: Element, cardWidth: number) {
 
 const Content = memo(CardContent)
 
+export function CardPin({walk, card, title}: {walk: Walk; card: Card; title: string}) {
+  const label = card.pinned ? '取消固定' : '固定'
+  return (
+    <button
+      className="icon-button card-pin"
+      aria-label={label + ' ' + title}
+      aria-pressed={!!card.pinned}
+      title={card.pinned ? label : '固定笔记，批量关闭时保留'}
+      onClick={() => walk.togglePin(card.path)}
+    >
+      <Icon name="pin" />
+    </button>
+  )
+}
+
 function Sheet({board, card, active}: {board: Board; card: Card; active: boolean}) {
   const {walk, links, revision, cards} = board
   const {path, x, y, w, h} = card
@@ -40,7 +58,7 @@ function Sheet({board, card, active}: {board: Board; card: Card; active: boolean
   const open = useCallback((to: string) => walk.open(to, path), [walk.open, path])
   function toggleSize(element: HTMLElement) {
     const viewport = element.closest('.global-plot')!
-    const width = Math.min(760, Math.max(282, viewport.clientWidth - 36))
+    const width = Math.min(1120, Math.max(282, viewport.clientWidth - 48))
     walk.toggleSize(path, width, Math.max(224, readingArea(viewport, width).height))
   }
   // A parked note restored on startup doesn't need a document request until
@@ -88,6 +106,7 @@ function Sheet({board, card, active}: {board: Board; card: Card; active: boolean
       className="walk-card"
       aria-label={note?.title || path}
       data-active={active}
+      data-expanded={!!card.originalSize}
       hidden={!!card.minimized}
       style={{width: w, height: h, transform: 'translate(' + x + 'px,' + y + 'px)'}}
       onPointerDownCapture={(e) => {
@@ -108,6 +127,7 @@ function Sheet({board, card, active}: {board: Board; card: Card; active: boolean
       >
         <i className="note-dot" style={{background: note ? nodeColor(note) : 'var(--muted)'}} />
         <h2 title={(note?.node_type ? nodeTypeLabel(note.node_type) + ' · ' : '') + path}>{note?.title || path}</h2>
+        <CardPin walk={walk} card={card} title={note?.title || path} />
         <button
           className="icon-button"
           aria-label="移到工作组"
@@ -334,19 +354,19 @@ export function WalkDock({board}: {board: Board}) {
             if (!e.deltaX && !e.ctrlKey && !e.metaKey) e.currentTarget.scrollLeft += e.deltaY
           }}
         >
-          {walk.docked.map(({path}) => {
+          {walk.docked.map(({path, pinned}) => {
             const note = cards.get(path)
             const title = note?.title || path
             return (
               <div className="dock-item" key={path}>
                 <button
                   className="dock-note"
-                  title={'展开 · ' + path}
+                  title={(pinned ? '已固定 · ' : '') + '展开 · ' + path}
                   aria-label={'展开 ' + title}
                   onClick={() => walk.open(path)}
                 >
                   <i style={{color: note ? nodeColor(note) : 'var(--muted)'}}>
-                    <Icon name="file" />
+                    <Icon name={pinned ? 'pin' : 'file'} />
                   </i>
                   <span>{title}</span>
                 </button>

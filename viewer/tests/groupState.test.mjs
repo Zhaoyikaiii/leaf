@@ -3,7 +3,17 @@ import test from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {build} from 'esbuild'
 import {place} from '../src/boardGeometry.ts'
-import {change, closeCard, minimize, openCard, restoreWalk, saveWalk, toggleSize} from '../src/walkState.ts'
+import {
+  change,
+  closeCard,
+  closeUnpinned,
+  minimize,
+  openCard,
+  restoreWalk,
+  saveWalk,
+  togglePin,
+  toggleSize,
+} from '../src/walkState.ts'
 
 // Bundle extensionless TypeScript imports without writing a test build to disk.
 const {outputFiles} = await build({
@@ -13,6 +23,7 @@ const {outputFiles} = await build({
   write: false,
 })
 const {
+  relocate,
   restoreGroups,
   saveGroups,
   current,
@@ -179,6 +190,21 @@ test('a single transfer focuses a docked duplicate without replacing its destina
   assert.deepEqual(moved.groups[0].walk.hops, current(start).walk.hops.slice(1))
 })
 
+test('copies keep their initial pin but changing pins and closing unpinned cards is group-local', () => {
+  const start = updateWalk(initial(), (walk) => togglePin(walk, 'B'))
+  const copy = createGroup(start, 'two', '研究', 1, ['A', 'B', 'C'], true)
+  assert.equal(current(copy).walk.items[1].pinned, true)
+  const changed = updateWalk(copy, (walk) => togglePin(togglePin(walk, 'B'), 'A'))
+  const saved = restoreGroups('vault', saveGroups(changed))
+  const result = updateWalk(saved, closeUnpinned)
+  assert.deepEqual(paths(current(result).walk), ['A'])
+  const original = selectGroup(result, 'default')
+  assert.deepEqual(current(original).walk.items, current(start).walk.items)
+  const remaining = current(updateWalk(original, closeUnpinned)).walk
+  assert.deepEqual(paths(remaining), ['B'])
+  assert.equal(remaining.items[0].minimized, true)
+})
+
 test('invalid moves are atomic and stale callbacks cannot modify a different group or vault', () => {
   const start = initial()
   assert.equal(createGroup(start, 'two', 'X', 1, ['A', 'missing']), start)
@@ -191,4 +217,17 @@ test('invalid moves are atomic and stale callbacks cannot modify a different gro
   const other = restoreGroups('other', null, legacy)
   assert.equal(close(other), other)
   assert.deepEqual(paths(current(close(start)).walk), ['B', 'C', 'D'])
+})
+
+test('a folder move updates cards, history, hops and scopes, and trash removes the card', () => {
+  let state = restoreGroups('vault')
+  const walk = open(open(current(state).walk, 'dir/A.md'), 'dir/B.md', 'dir/A.md')
+  state = updateWalk(state, () => walk)
+  state = setScope(state, {folder: 'dir/'})
+  const moved = relocate(state, 'dir', 'new/dir')
+  const group = current(restoreGroups('vault', saveGroups(moved)))
+  assert.equal(group.scope.folder, 'new/dir/')
+  assert.deepEqual(group.walk.history, ['new/dir/A.md', 'new/dir/B.md'])
+  assert.deepEqual(group.walk.hops, [{from: 'new/dir/A.md', to: 'new/dir/B.md'}])
+  assert.deepEqual(current(relocate(moved, 'new/dir/A.md', '')).walk.history, ['new/dir/B.md'])
 })

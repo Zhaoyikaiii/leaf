@@ -175,6 +175,13 @@ func (host *libraryHost) handler(port, viewer string) http.Handler {
 	for _, route := range []string{"status", "note", "diagnose", "graph", "neighbors", "ancestors", "parent-cycle"} {
 		mux.HandleFunc("GET /api/"+route, host.using((*application).read))
 	}
+	mux.HandleFunc("POST /api/canvas/edit", host.using(post(canvasOperation(canvasEdit), noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/canvas/create", host.using(post(canvasOperation(canvasCreate), noteBody, http.StatusCreated)))
+	mux.HandleFunc("POST /api/canvas/new", host.using(post(canvasOperation(createCanvasNote), noteBody, http.StatusCreated)))
+	mux.HandleFunc("POST /api/canvas/workspace", host.using(post(canvasOperation(canvasWorkspace), noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/canvas/lint", host.using(post(canvasOperation(canvasLint), noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/canvas/asset", host.using(post(canvasOperation(canvasAsset), noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/canvas/upload", host.using(post(canvasOperation(canvasUpload), requestBody{44 << 20, "附件请求格式错误", true}, http.StatusCreated)))
 	mux.HandleFunc("POST /api/note", host.using(post(writeNote((*index.Store).EditNote), noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/note/create", host.using(post(writeNote((*index.Store).CreateNote), noteBody, http.StatusCreated)))
 	mux.HandleFunc("POST /api/note/archive", host.using(post(archiveNote, noteBody, http.StatusOK)))

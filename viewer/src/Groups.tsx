@@ -1,7 +1,8 @@
 import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from 'react'
 import {Icon} from './Icon'
 import {Modal} from './Search'
-import type {GlobalNode} from './globalTypes'
+import {CardPin} from './WalkLayer'
+import {nodeColor, type GlobalNode} from './globalTypes'
 import type {Walk} from './useWalk'
 import './groups.css'
 
@@ -16,23 +17,160 @@ const colors = [
   ['青色', '#24a2b1'],
 ]
 
-export function GroupBar({walk, show}: {walk: Walk; show: (action: GroupAction) => void}) {
-  const {groups, group, selectGroup} = walk
+interface GroupProps {
+  walk: Walk
+  cards: Map<string, GlobalNode>
+}
+
+function GroupNotes({walk, cards, close}: GroupProps & {close: () => void}) {
+  const pinned = walk.items.filter((card) => card.pinned).length
+  const unpinned = walk.items.length - pinned
+  function locate(path: string) {
+    walk.open(path)
+    close()
+  }
+
+  return (
+    <div className="popover group-notes" id="group-notes" role="group" aria-label={'「' + walk.group.name + '」组内笔记'}>
+      <header>
+        <strong>组内笔记</strong>
+        {!!walk.items.length && <small>双击定位</small>}
+      </header>
+      {!walk.items.length && <p>这个组还没有打开的笔记</p>}
+      <ul>
+        {walk.items.map((card, i) => {
+          const {path, minimized} = card
+          const note = cards.get(path)
+          const title = note?.title || path
+          const active = path === walk.active
+          return (
+            <li
+              key={path}
+              data-active={active}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+                e.preventDefault()
+                const row = e.currentTarget
+                const next = e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling
+                next?.querySelector('button')?.focus()
+              }}
+            >
+              <button
+                className="group-note"
+                autoFocus={active || (!walk.active && i === 0)}
+                aria-current={active || undefined}
+                title={title === path ? path : title + '\n' + path}
+                onClick={(e) => {
+                  // Keyboard and assistive technology activate buttons without a click count.
+                  if (!e.detail) locate(path)
+                  else e.currentTarget.focus({preventScroll: true})
+                }}
+                onDoubleClick={() => locate(path)}
+              >
+                <i className="note-dot" style={{background: note ? nodeColor(note) : 'var(--muted)'}} />
+                <span>{title}</span>
+                {active ? <small>当前</small> : minimized && <small>Dock</small>}
+              </button>
+              <CardPin walk={walk} card={card} title={title} />
+              <button
+                className="icon-button group-note-close"
+                aria-label={'关闭 ' + title}
+                title="关闭卡片"
+                onClick={(e) => {
+                  const row = e.currentTarget.parentElement!
+                  const next = row.nextElementSibling ?? row.previousElementSibling
+                  walk.close(path)
+                  if (next) next.querySelector('button')?.focus({preventScroll: true})
+                  else close()
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      {!!walk.items.length && (
+        <footer>
+          <button
+            className="text-button"
+            disabled={!unpinned}
+            title={unpinned ? '关闭本组中未固定的 ' + unpinned + ' 张卡片，保留笔记文件' : '本组笔记已全部固定'}
+            onClick={() => {
+              walk.closeUnpinned()
+              close()
+            }}
+          >
+            关闭未固定的笔记（{unpinned}）
+          </button>
+          <small>已固定 {pinned} 篇</small>
+        </footer>
+      )}
+    </div>
+  )
+}
+
+export function GroupBar({
+  walk,
+  cards,
+  show,
+  expanded,
+  setExpanded,
+}: GroupProps & {
+  show: (action: GroupAction) => void
+  expanded: boolean
+  setExpanded: (open: boolean) => void
+}) {
+  const {groups, group} = walk
   const list = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
   const [overflow, setOverflow] = useState(false)
+  function selectGroup(id: string) {
+    setExpanded(false)
+    walk.selectGroup(id)
+  }
+  function closeNotes() {
+    setExpanded(false)
+    trigger.current?.focus({preventScroll: true})
+  }
   useLayoutEffect(() => {
     const el = list.current!
+    // The popover sits outside the scrolling tab strip so it isn't clipped.
+    const heading = el.closest('.workspace-heading')!
+    function align() {
+      if (!expanded) return
+      const left = trigger.current!.getBoundingClientRect().left - heading.getBoundingClientRect().left
+      el.parentElement!.style.setProperty('--group-left', left + 'px')
+    }
     function measure() {
       setOverflow(el.scrollWidth > el.clientWidth + 1)
-      el.querySelector('[aria-current=true]')?.scrollIntoView({inline: 'nearest', block: 'nearest'})
+      trigger.current?.parentElement?.scrollIntoView({inline: 'nearest', block: 'nearest'})
+      align()
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)
-    return () => observer.disconnect()
-  }, [group.id, group.name, groups.length, walk.items.length])
+    observer.observe(heading)
+    el.addEventListener('scroll', align)
+    return () => {
+      observer.disconnect()
+      el.removeEventListener('scroll', align)
+    }
+  }, [group.id, group.name, groups.length, walk.items.length, expanded])
   return (
-    <nav className="group-bar" aria-label="工作组">
+    <nav
+      className="group-bar"
+      aria-label="工作组"
+      onKeyDown={(e) => {
+        if (expanded && e.key === 'Escape') {
+          e.preventDefault()
+          closeNotes()
+        }
+      }}
+      onBlur={(e) => {
+        if (expanded && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setExpanded(false)
+      }}
+    >
       <div
         className="group-tabs"
         ref={list}
@@ -67,15 +205,21 @@ export function GroupBar({walk, show}: {walk: Walk; show: (action: GroupAction) 
             <div className="group-tab" key={item.id} data-current={current}>
               <button
                 className="group-select"
-                aria-label={'切换到工作组「' + item.name + '」'}
+                ref={current ? trigger : undefined}
+                aria-label={current ? '查看「' + item.name + '」组内笔记' : '切换到工作组「' + item.name + '」'}
                 aria-current={current}
-                title={item.name + ' · ' + total + ' 张卡片' + (i < 9 ? '   ⌥ ' + (i + 1) : '')}
-                onClick={() => selectGroup(item.id)}
+                aria-expanded={current ? expanded : undefined}
+                aria-controls={current && expanded ? 'group-notes' : undefined}
+                title={
+                  item.name + ' · ' + total + ' 张卡片' + (current ? ' · 查看组内笔记' : i < 9 ? '   ⌥ ' + (i + 1) : '')
+                }
+                onClick={() => (current ? setExpanded(!expanded) : selectGroup(item.id))}
                 onDoubleClick={() => show({type: 'edit'})}
               >
                 <i style={{background: colors[item.color][1]}} />
                 <span>{item.name}</span>
                 {total > 0 && <small>{total}</small>}
+                {current && <Icon name="down" />}
               </button>
               {current && (
                 <button
@@ -91,6 +235,7 @@ export function GroupBar({walk, show}: {walk: Walk; show: (action: GroupAction) 
           )
         })}
       </div>
+      {expanded && <GroupNotes walk={walk} cards={cards} close={closeNotes} />}
       {overflow && (
         <label className="icon-button group-jump" title="所有工作组">
           <Icon name="down" />
@@ -116,10 +261,8 @@ export function GroupDialog({
   walk,
   cards,
   close,
-}: {
+}: GroupProps & {
   action: GroupAction
-  walk: Walk
-  cards: Map<string, GlobalNode>
   close: () => void
 }) {
   const {group, groups, items} = walk

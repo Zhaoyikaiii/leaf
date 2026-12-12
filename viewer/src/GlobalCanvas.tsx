@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {layoutSteps} from './globalLayout'
 import {CanvasViews, type Drawing} from './canvasViews'
 import {native} from './api'
@@ -7,7 +7,9 @@ import type {GlobalData} from './globalTypes'
 import {Icon} from './Icon'
 
 import {WalkLayer, WalkDock, readingArea, type Board} from './WalkLayer'
-import {bounds, type Rect} from './boardGeometry'
+import {OutlineHost} from './NoteOutline'
+import {bounds, canvasPoint, type Rect} from './boardGeometry'
+import './noteOutline.css'
 
 interface Props extends GlobalData {
   board: Board
@@ -61,6 +63,7 @@ export default function GlobalCanvas(props: Props) {
   const [zoom, setZoom] = useState(100)
   const live = useRef({...props, mode})
   const controller = useRef<{update: () => void; action: (a: Action) => void} | null>(null)
+  const locate = useCallback(() => controller.current?.action('locate'), [])
   const busy = !drawing
   useLayoutEffect(() => {
     if (prevCards.current === cards) return
@@ -107,7 +110,7 @@ export default function GlobalCanvas(props: Props) {
       run()
     }
     try {
-      worker = new Worker(new URL('assets/globalLayout.js', document.baseURI))
+      worker = new Worker(new URL('assets/globalLayout.js', document.baseURI), {type: 'module'})
       worker.onmessage = ({data}) => {
         if (cancelled) return
         worker?.terminate()
@@ -173,6 +176,7 @@ export default function GlobalCanvas(props: Props) {
     function render() {
       frame = 0
       const cards = sheets()
+      walk.viewportCenter.current = canvasPoint(cam)
       if (plane.current) plane.current.style.transform = transform(cam)
       const gap = 22 * 2 ** (Math.log2(cam.zoom) % 1)
       el.style.backgroundSize = gap + 'px ' + gap + 'px'
@@ -406,14 +410,7 @@ export default function GlobalCanvas(props: Props) {
       hover = -1
       cursor()
       draw()
-      if (
-        !moved &&
-        e.type === 'pointerup' &&
-        !space &&
-        live.current.mode === 'cursor' &&
-        e.button === 0 &&
-        id >= 0
-      ) {
+      if (!moved && e.type === 'pointerup' && !space && live.current.mode === 'cursor' && e.button === 0 && id >= 0) {
         live.current.board.walk.open(graph.nodes[id].path, undefined, {x: p.x[id], y: p.y[id]})
       }
     }
@@ -457,7 +454,7 @@ export default function GlobalCanvas(props: Props) {
         e.altKey &&
         (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
         !document.querySelector('dialog[open], .popover') &&
-        !(e.target instanceof HTMLInputElement)
+        !(e.target instanceof HTMLElement && e.target.closest('input,select,textarea,[contenteditable]'))
       ) {
         e.preventDefault()
         live.current.board.walk.step(e.key === 'ArrowLeft' ? -1 : 1)
@@ -487,8 +484,7 @@ export default function GlobalCanvas(props: Props) {
       else if (e.key.toLowerCase() === 'v') setMode('cursor')
       else if (e.key.toLowerCase() === 'h') setMode('hand')
       else if (e.key.toLowerCase() === 'f') action(pinned >= 0 || sheets().length ? 'locate' : 'fit')
-      else if (e.key === 'Enter' && pinned >= 0 && e.target === el)
-        live.current.board.local(graph.nodes[pinned].path)
+      else if (e.key === 'Enter' && pinned >= 0 && e.target === el) live.current.board.local(graph.nodes[pinned].path)
     }
     function blur() {
       space = false
@@ -513,6 +509,15 @@ export default function GlobalCanvas(props: Props) {
     }
     const events = new AbortController(),
       options = {signal: events.signal}
+    el.addEventListener(
+      'dblclick',
+      (e) => {
+        const point = local(e)
+        if (!space && live.current.mode === 'cursor' && hit(p, cam, point, 4) < 0)
+          live.current.board.create(canvasPoint(cam, point.x - p.width / 2, point.y - p.height / 2))
+      },
+      options
+    )
     el.addEventListener('pointerdown', down, options)
     el.addEventListener('pointermove', pointer, options)
     el.addEventListener('pointerleave', leave, options)
@@ -579,7 +584,9 @@ export default function GlobalCanvas(props: Props) {
         role="img"
         aria-label={nodes.length + ' 个节点、' + edges.length + ' 条关系的图谱'}
       />
-      <WalkLayer board={props.board} plane={plane} />
+      <OutlineHost locate={locate} cardWidth={walk.visible.find((c) => c.path === walk.active)?.w ?? 0}>
+        <WalkLayer board={props.board} plane={plane} />
+      </OutlineHost>
       {!!walk.docked.length && <WalkDock board={props.board} />}
       {busy && (
         <div className="global-progress" role={error ? 'alert' : 'status'}>

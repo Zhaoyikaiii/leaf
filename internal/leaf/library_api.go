@@ -2,8 +2,10 @@ package leaf
 
 import (
 	"context"
+	"errors"
 
 	"leaf.local/app/internal/index"
+	"leaf.local/app/internal/semantic"
 )
 
 // Library exposes only the operations available to the desktop renderer.
@@ -20,6 +22,26 @@ func NewLibrary(ctx context.Context, data, model string) *Library {
 
 func OpenFolder(l *Library, root string) (string, error) {
 	return l.host.open(root)
+}
+
+// ConfigureModel is called only after native folder selection. Desktop
+// indexing never runs automatic inference, so all vector users are pinned
+// by libraryCall while we swap services.
+func ConfigureModel(l *Library, dir string) {
+	h := &l.host
+	h.switchMu.Lock()
+	defer h.switchMu.Unlock()
+	h.modelDir = dir
+	if h.current == nil {
+		return
+	}
+	reader, writer := h.current.store.Databases()
+	next := semantic.New(reader, writer, dir)
+	h.mu.Lock()
+	old := h.current.vectors
+	h.current.vectors = next
+	h.mu.Unlock()
+	old.Close()
 }
 
 func CloseLibrary(l *Library) {
@@ -93,4 +115,115 @@ func (l *Library) Vectors(ctx context.Context) error {
 		return struct{}{}, a.startVectors(ctx)
 	})
 	return err
+}
+
+// The renderer supplies the root it observed. It is only a precondition,
+// never a way to open a directory or redirect an in-flight write.
+func workspaceCall[T any](l *Library, ctx context.Context, root string, run func(*application, context.Context) (T, error)) (T, error) {
+	return libraryCall(l, ctx, func(a *application, ctx context.Context) (T, error) {
+		if a.root != root {
+			var zero T
+			return zero, errors.New("当前笔记库已切换，请重新打开笔记")
+		}
+		return run(a, ctx)
+	})
+}
+
+func desktopWrite[Req, Res any](l *Library, ctx context.Context, root string, req Req, run func(*index.Store, context.Context, string, Req) (Res, error), paths ...string) (Res, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (Res, error) {
+		result, err := run(a.store, ctx, a.root, req)
+		if err == nil {
+			a.indexCanvas(ctx, paths)
+		}
+		return result, err
+	})
+}
+
+func (a *application) indexCanvas(ctx context.Context, paths []string) {
+	a.scheduleIndex(paths)
+	a.mu.RLock()
+	done := a.indexDone
+	a.mu.RUnlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (l *Library) CreateCanvasNote(ctx context.Context, root string, req index.CanvasNoteRequest) (index.EditResult, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (index.EditResult, error) {
+		return createCanvasNote(a, ctx, req)
+	})
+}
+
+type SaveResult struct {
+	ContentHash string              `json:"content_hash"`
+	Conflict    *index.EditConflict `json:"conflict,omitempty"`
+}
+
+func (l *Library) EditNote(ctx context.Context, root string, req index.EditRequest) (SaveResult, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (SaveResult, error) {
+		return canvasEdit(a, ctx, req)
+	})
+}
+func (l *Library) CreateNote(ctx context.Context, root string, req index.CreateRequest) (index.EditResult, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (index.EditResult, error) {
+		return canvasCreate(a, ctx, req)
+	})
+}
+func (l *Library) ArchiveNote(ctx context.Context, root string, req index.ArchiveRequest) (index.ArchiveResult, error) {
+	return desktopWrite(l, ctx, root, req, (*index.Store).ArchiveNote, req.Path, req.Destination)
+}
+func (l *Library) MoveNote(ctx context.Context, root string, req index.ArchiveRequest) (index.ArchiveResult, error) {
+	return desktopWrite(l, ctx, root, req, (*index.Store).MoveNote)
+}
+func (l *Library) RenameNote(ctx context.Context, root string, req index.ArchiveRequest) (index.ArchiveResult, error) {
+	return desktopWrite(l, ctx, root, req, (*index.Store).RenameNote)
+}
+func (l *Library) RenameFolder(ctx context.Context, root, from, to string) (index.ArchiveResult, error) {
+	return desktopWrite(l, ctx, root, from, func(s *index.Store, ctx context.Context, root, from string) (index.ArchiveResult, error) {
+		return s.RenameFolder(ctx, root, from, to)
+	})
+}
+func (l *Library) TrashNote(ctx context.Context, root, path, hash string) (index.ArchiveResult, error) {
+	return desktopWrite(l, ctx, root, path, func(s *index.Store, ctx context.Context, root, p string) (index.ArchiveResult, error) {
+		return s.TrashNote(ctx, root, p, hash)
+	}, path)
+}
+func (l *Library) CreateFolder(ctx context.Context, root, path string) error {
+	_, err := workspaceCall(l, ctx, root, func(a *application, _ context.Context) (struct{}, error) {
+		return struct{}{}, index.CreateFolder(a.root, path)
+	})
+	return err
+}
+func (l *Library) LintVault(ctx context.Context, root string, req index.LintRequest) ([]index.LintIssue, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) ([]index.LintIssue, error) {
+		return canvasLint(a, ctx, req)
+	})
+}
+func (l *Library) Workspace(ctx context.Context, root string) (index.Workspace, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (index.Workspace, error) {
+		return a.store.Workspace(ctx, a.root)
+	})
+}
+func (l *Library) SaveAsset(ctx context.Context, root, folder, name, data string) (string, error) {
+	return workspaceCall(l, ctx, root, func(a *application, _ context.Context) (string, error) {
+		return index.SaveAsset(a.root, folder, name, data)
+	})
+}
+func (l *Library) ReadAsset(ctx context.Context, root, origin, target string, wiki bool) (string, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (string, error) {
+		return index.ReadAsset(ctx, a.root, origin, target, wiki)
+	})
+}
+func (l *Library) Replace(ctx context.Context, root, find, replacement, token string) (index.ReplaceResult, error) {
+	run := func(s *index.Store, ctx context.Context, root, token string) (index.ReplaceResult, error) {
+		return s.Replace(ctx, root, find, replacement, token)
+	}
+	if token == "" {
+		return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (index.ReplaceResult, error) {
+			return run(a.store, ctx, a.root, token)
+		})
+	}
+	return desktopWrite(l, ctx, root, token, run)
 }

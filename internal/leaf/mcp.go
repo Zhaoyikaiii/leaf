@@ -44,7 +44,7 @@ type schemaResult struct {
 }
 
 func newMCPServer(a *application) *mcp.Server {
-	instructions := "Call describe_schema before your first query or write. It reads the current vault contract, including authoring examples. Use lint_vault to preview a draft."
+	instructions := "Call describe_schema before your first query or write. Leaf binds schema.yaml to each note's Markdown AST (frontmatter properties, headings, nested outline lists, inline relations, wikilinks, and protected blocks). Use scaffold_note for entity notes, edit_note/move_note for guarded updates, and lint_vault to validate drafts."
 	if summary, err := index.SchemaSummary(a.root); err == nil {
 		instructions += "\n\n" + summary
 	}
@@ -84,12 +84,12 @@ func newMCPServer(a *application) *mcp.Server {
 			}
 			return a.store.InspectGraph(ctx, index.GraphRequest{Center: req.Center, Hops: hops, Limit: limit, EdgeFilter: req.EdgeFilter})
 		})
-	addTool(read, "describe_schema", "Read the vault's entity rules, allowed properties and relation constraints for editing notes.",
+	addTool(read, "describe_schema", "Read the vault's schema.yaml contract (entities, typed properties, relations, hierarchies, protected blocks, guidelines) together with its live folder structure.",
 		func(a *application, _ context.Context, req schemaInput) (schemaResult, error) {
 			prompt, err := index.SchemaPrompt(a.root, req.Entity, req.Relations)
 			return schemaResult{Prompt: prompt}, err
 		})
-	addTool(read, "lint_vault", "Check Markdown on disk or preview a draft without writing it. Returns schema diagnostics with paths and lines.",
+	addTool(read, "lint_vault", "Validate Markdown AST and schema.yaml constraints on disk or preview a draft without writing it. Returns diagnostics with paths and lines.",
 		func(a *application, ctx context.Context, req index.LintRequest) (lintResult, error) {
 			issues, err := index.LintVault(ctx, a.root, req)
 			if issues == nil {
@@ -100,7 +100,8 @@ func newMCPServer(a *application) *mcp.Server {
 	addTool(create, "create_note", "Create a UTF-8 Markdown note at an unused vault path. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).CreateNote))
 	addTool(create, "scaffold_note", "Validate and create a note using schema.yaml, including entity metadata and protected blocks.", writeNote((*index.Store).Scaffold))
 	addTool(edit, "edit_note", "Edit an existing note with content or a unique old_text/new_text patch guarded by expected_hash. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).EditNote))
-	addTool(edit, "archive_note", "Move a note if expected_hash matches. Strict vaults reject moves that would violate lint, including broken wikilinks.", archiveNote)
+	addTool(edit, "move_note", "Rename or move a note if expected_hash matches, automatically updating wikilinks, relation properties, and relative Markdown links across the vault.", moveNote)
+	addTool(edit, "archive_note", "Move a note if expected_hash matches without rewriting incoming links. Strict vaults reject moves that would violate lint, including broken wikilinks.", archiveNote)
 	return server
 }
 

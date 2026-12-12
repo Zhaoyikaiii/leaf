@@ -67,10 +67,15 @@ func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) 
 			return EditResult{}, err
 		}
 	}
-	if err := prepareNoteParent(dir, req.Path); err != nil {
+	return s.publishNote(ctx, dir, req.Path, *req.Content, rules.Lint.Enforce)
+}
+
+func (s *Store) publishNote(ctx context.Context, dir *os.Root, name, content string, locked bool) (EditResult, error) {
+	local := filepath.FromSlash(name)
+	if err := prepareNoteParent(dir, name); err != nil {
 		return EditResult{}, err
 	}
-	temp, err := stageNote(dir, local, *req.Content, 0600)
+	temp, err := stageNote(dir, local, content, 0600)
 	if err != nil {
 		return EditResult{}, err
 	}
@@ -79,11 +84,11 @@ func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) 
 		return EditResult{}, err
 	}
 	if err := linkNote(dir, temp, local); err != nil {
-		if err := s.createOnLinkError(ctx, dir, local, *req.Content, err, rules.Lint.Enforce); err != nil {
+		if err := s.createOnLinkError(ctx, dir, local, content, err, locked); err != nil {
 			return EditResult{}, err
 		}
 	}
-	return EditResult{Path: req.Path, ContentHash: digest([]byte(*req.Content)), Updated: true}, nil
+	return EditResult{Path: name, ContentHash: digest([]byte(content)), Updated: true}, nil
 }
 
 func (s *Store) createOnLinkError(ctx context.Context, dir *os.Root, local, content string, linkErr error, locked bool) error {
@@ -191,6 +196,9 @@ func (s *Store) ArchiveNote(ctx context.Context, root string, req ArchiveRequest
 		return ArchiveResult{}, err
 	}
 	if err := prepareNoteParent(dir, req.Destination); err != nil {
+		return ArchiveResult{}, err
+	}
+	if _, _, err := readEditableNote(dir, req.Path, expected, nil); err != nil {
 		return ArchiveResult{}, err
 	}
 	if err := linkNote(dir, source, target); err != nil {

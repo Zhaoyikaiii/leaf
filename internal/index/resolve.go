@@ -27,19 +27,19 @@ func (m names) add(key, p string) {
 }
 
 type lookup struct {
-	paths, folded, stems, titles names
-	headings                     map[string][]Heading
-	titlesForPath                map[string]string
+	paths, folded, stems, titles, aliases, suffixes names
+	headings                                        map[string][]Heading
+	titlesForPath                                   map[string]string
 }
 
 func newLookup() lookup {
 	return lookup{
-		paths: names{}, folded: names{}, stems: names{}, titles: names{},
+		paths: names{}, folded: names{}, stems: names{}, titles: names{}, aliases: names{}, suffixes: names{},
 		headings: map[string][]Heading{}, titlesForPath: map[string]string{},
 	}
 }
 
-func (idx lookup) addNote(p, title string, headings []Heading) {
+func (idx lookup) addNote(p, title string, headings []Heading, aliases []string) {
 	idx.headings[p] = headings
 	idx.titlesForPath[p] = title
 	idx.paths.add(p, p)
@@ -48,6 +48,14 @@ func (idx lookup) addNote(p, title string, headings []Heading) {
 	idx.folded.add(strings.ToLower(stem(p)), p)
 	idx.stems.add(strings.ToLower(stem(path.Base(p))), p)
 	idx.titles.add(strings.ToLower(title), p)
+	for _, a := range aliases {
+		idx.aliases.add(strings.ToLower(a), p)
+	}
+	for suffix := strings.ToLower(p); strings.Contains(suffix, "/"); {
+		idx.suffixes.add(suffix, p)
+		idx.suffixes.add(stem(suffix), p)
+		_, suffix, _ = strings.Cut(suffix, "/")
+	}
 }
 
 func (idx lookup) byPath(p string) (string, string) {
@@ -96,12 +104,21 @@ func (idx lookup) resolve(source, kind, raw string) (string, string) {
 		if p == ".." || strings.HasPrefix(p, "../") {
 			return "", "outside"
 		}
-		return idx.byPath(p)
+		found, status := idx.byPath(p)
+		if status == "missing" && kind != "markdown" && !strings.HasPrefix(name, "/") && !strings.HasPrefix(name, "./") && !strings.HasPrefix(name, "../") {
+			if match, ok := idx.suffixes[strings.ToLower(p)]; ok {
+				return choice(match)
+			}
+		}
+		return found, status
 	}
 	if found, ok := idx.stems[strings.ToLower(stem(name))]; ok {
 		return choice(found)
 	}
 	if found, ok := idx.titles[strings.ToLower(name)]; ok {
+		return choice(found)
+	}
+	if found, ok := idx.aliases[strings.ToLower(name)]; ok {
 		return choice(found)
 	}
 	return "", "missing"
@@ -151,7 +168,11 @@ func loadDestinations(ctx context.Context, q *dbsql.Queries) (lookup, error) {
 		if err := json.Unmarshal([]byte(n.Headings), &headings); err != nil {
 			return idx, err
 		}
-		idx.addNote(n.Path, n.Title, headings)
+		var aliases []string
+		if err := json.Unmarshal([]byte(n.Aliases), &aliases); err != nil {
+			return idx, err
+		}
+		idx.addNote(n.Path, n.Title, headings, aliases)
 	}
 	return idx, nil
 }

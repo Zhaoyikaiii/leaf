@@ -5,6 +5,7 @@ import {
   activate,
   change,
   closeCard,
+  closeUnpinned,
   minimize,
   openCard,
   restoreAll,
@@ -12,6 +13,7 @@ import {
   saveWalk,
   splitCards,
   step,
+  togglePin,
   toggleSize,
 } from '../src/walkState.ts'
 
@@ -90,6 +92,42 @@ test('close removes just that path, skips hidden neighbors and clears storage af
   assert.deepEqual(closeCard(minimize(start, 'C.md'), 'C.md').hops, [start.hops[0]])
 })
 
+test('pinning is independent of focus, card size and Dock state, and survives reload', () => {
+  const start = board()
+  const pinned = togglePin(start, 'A.md')
+  assert.equal(pinned.history, start.history)
+  assert.equal(pinned.index, start.index)
+  assert.equal(pinned.jump, start.jump)
+  assert.equal(togglePin(pinned, 'missing.md'), pinned)
+  assert.deepEqual(togglePin(pinned, 'A.md'), start)
+  const expanded = toggleSize(pinned, 'A.md', 670, 490)
+  const hidden = minimize(expanded, 'A.md')
+  const restored = restoreWalk('vault', saveWalk(hidden))
+  assert.deepEqual(restored.items, hidden.items)
+  assert.equal(restored.items[0].pinned, true)
+  assert.deepEqual(open(restored, 'A.md').items, expanded.items)
+  assert.equal(closeCard(restored, 'A.md').items.length, 2)
+})
+
+test('closing unpinned cards keeps pinned links, history and Dock entries, refocusing a visible pin', () => {
+  const start = minimize(togglePin(togglePin(board(), 'A.md'), 'B.md'), 'B.md')
+  const result = closeUnpinned(start)
+  assert.deepEqual(result.items, start.items.slice(0, 2))
+  assert.deepEqual(result.hops, [start.hops[0]])
+  assert.deepEqual(result.history, ['A.md', 'B.md'])
+  assert.equal(result.index, 0)
+  assert.deepEqual(result.jump, {to: 'A.md'})
+  assert.equal(closeUnpinned(result), result)
+  assert.deepEqual(closeUnpinned(board()), restoreWalk('vault'))
+  const docked = closeUnpinned(togglePin(start, 'A.md'))
+  assert.deepEqual(docked.items, [start.items[1]])
+  assert.equal(docked.jump, null)
+  const active = togglePin(board(), 'C.md')
+  const kept = closeUnpinned(active)
+  assert.equal(kept.jump, active.jump)
+  assert.equal(kept.history[kept.index], 'C.md')
+})
+
 test('v1 layouts need no migration and only paths and layout data are saved', () => {
   const {items, history, index, hops} = board()
   const legacy = {items, history, index, hops}
@@ -105,6 +143,7 @@ test('v1 layouts need no migration and only paths and layout data are saved', ()
     {items: [...items, items[0]]},
     {hops: [{from: 'A.md', to: 'unknown'}]},
     {items: items.map((c) => ({...c, minimized: 'true'}))},
+    {items: items.map((c) => ({...c, pinned: 'true'}))},
     {items: items.map((c) => ({...c, originalSize: {w: 0, h: 300}}))},
   ]) {
     assert.deepEqual(restoreWalk('vault', JSON.stringify({...legacy, ...bad})).items, [])
@@ -132,4 +171,13 @@ test('manual resizing establishes the next reading size baseline', () => {
   const resized = change(expanded, 'C.md', {...expanded.items[2], w: 600})
   assert.equal(resized.items[2].originalSize, undefined)
   assert.deepEqual(toggleSize(resized, 'C.md', 820, 570).items[2].originalSize, {w: 600, h: 550})
+})
+
+test('a reverse relation opens the new note on the right and keeps the declared arrow direction', () => {
+  const first = open(restoreWalk('vault'), 'Parent.md')
+  const next = openCard(first, 'Child.md', 'Parent.md', (cards, source) => place(cards, source, 320, 250), true)
+  assert.ok(next.items[1].x > next.items[0].x + next.items[0].w)
+  assert.deepEqual(next.jump, {from: 'Parent.md', to: 'Child.md'})
+  assert.deepEqual(next.hops, [{from: 'Child.md', to: 'Parent.md'}])
+  assert.deepEqual(restoreWalk(next.root, saveWalk(next)).hops, next.hops)
 })

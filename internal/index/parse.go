@@ -67,6 +67,7 @@ type Link struct {
 	line           int
 }
 type Note struct {
+	Aliases     []string       `json:"aliases,omitempty"`
 	Properties  map[string]any `json:"properties,omitempty"`
 	Tags        []string       `json:"tags"`
 	Path        string         `json:"path"`
@@ -158,7 +159,7 @@ func frontmatter(raw string) (header string, body int) {
 // Free text, nested mappings and malformed YAML remain valid note content.
 func (s *Schema) metadata(name, content string) (parsed, int) {
 	header, base := frontmatter(content)
-	p := parsed{note: Note{Path: name, Content: content, Tags: []string{}, Headings: []Heading{}, Links: []Link{}}}
+	p := parsed{note: Note{Path: name, Content: content, Aliases: []string{}, Tags: []string{}, Headings: []Heading{}, Links: []Link{}}}
 	n := &p.note
 	props := map[string]string{}
 	var doc yaml.Node
@@ -187,17 +188,7 @@ func (s *Schema) metadata(name, content string) (parsed, int) {
 				if v.Kind == yaml.ScalarNode {
 					props[key] = v.Value
 				}
-				if rule, ok := s.Properties[key]; ok {
-					value, err := rule.fromYAML(v)
-					if err != nil {
-						p.propertyIssues = append(p.propertyIssues, LintIssue{Path: name, Line: k.Line + 1, Code: "property_value",
-							Message: fmt.Sprintf("property %q: %v", key, err)})
-					} else {
-						if n.Properties == nil {
-							n.Properties = make(map[string]any)
-						}
-						n.Properties[key] = value
-					}
+				if s.hasTypedProperty(key) {
 					continue
 				}
 				values := []*yaml.Node{v}
@@ -206,6 +197,12 @@ func (s *Schema) metadata(name, content string) (parsed, int) {
 				}
 				for _, item := range values {
 					if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" {
+						continue
+					}
+					if key == "aliases" || key == "alias" {
+						if a := strings.TrimSpace(item.Value); a != "" && !slices.Contains(n.Aliases, a) {
+							n.Aliases = append(n.Aliases, a)
+						}
 						continue
 					}
 					if key == "tags" {
@@ -234,7 +231,40 @@ func (s *Schema) metadata(name, content string) (parsed, int) {
 	if p.entityRule != nil {
 		n.Entity = p.entityRule.Entity
 	}
+	s.evalTypedProperties(&p)
 	return p, base
+}
+
+func (s *Schema) evalTypedProperties(p *parsed) {
+	p.propertyIssues = nil
+	p.note.Properties = nil
+	for _, field := range p.fields {
+		if field.value == nil {
+			continue
+		}
+		key := normalizeKey(field.key)
+		rule, ok := s.propertyRule(p.entityRule, p.note.Path, key)
+		if !ok {
+			continue
+		}
+		value, err := rule.fromYAML(field.value)
+		if err != nil {
+			msg := fmt.Sprintf("property %q: %v", key, err)
+			if p.entityRule != nil {
+				if _, scoped := p.entityRule.Properties[key]; scoped {
+					msg = fmt.Sprintf("property %q (entity %q): %v", key, p.entityRule.Entity, err)
+				}
+			}
+			p.propertyIssues = append(p.propertyIssues, LintIssue{
+				Path: p.note.Path, Line: field.line, Code: "property_value", Message: msg,
+			})
+		} else {
+			if p.note.Properties == nil {
+				p.note.Properties = make(map[string]any)
+			}
+			p.note.Properties[key] = value
+		}
+	}
 }
 func appendProperty(n *Note, key, relation string, hierarchy bool, value string, line int) {
 	v := strings.TrimSpace(value)
@@ -310,6 +340,8 @@ func (rules *Schema) Parse(name string, raw []byte) parsed {
 	return rules.parseNote(name, raw, true)
 }
 
+var bodyTag = regexp.MustCompile(`(?:^|[\s(（])#([\pL\pN_/-]+)`)
+
 func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed {
 	result, base := rules.metadata(name, string(raw))
 	lineBase := bytes.Count(raw[:base], []byte{'\n'})
@@ -318,6 +350,43 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 	}
 	src := raw[base:]
 	doc := markdown.Parser().Parse(text.NewReader(src))
+	// Tag-based entities affect both outline parsing and protected markers.
+	// Classify before visiting declarations, skipping code and link labels.
+	if bytes.Contains(src, []byte("#")) {
+		ast.Walk(doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
+			if !enter {
+				return ast.WalkContinue, nil
+			}
+			switch x := n.(type) {
+			case *ast.CodeBlock, *ast.CodeSpan, *ast.FencedCodeBlock, *ast.Image, *ast.AutoLink, *ast.Link, *wikilink.Node, *ast.RawHTML, *ast.HTMLBlock:
+				return ast.WalkSkipChildren, nil
+			case *ast.Text:
+				for _, match := range bodyTag.FindAllSubmatch(x.Segment.Value(src), -1) {
+					tag := string(match[1])
+					if strings.IndexFunc(tag, func(r rune) bool { return !unicode.IsNumber(r) }) >= 0 && !slices.Contains(result.note.Tags, tag) {
+						result.note.Tags = append(result.note.Tags, tag)
+					}
+				}
+			}
+			return ast.WalkContinue, nil
+		})
+		if len(result.note.Tags) > 0 && len(rules.Entities) > 0 {
+			props := map[string]string{}
+			for _, f := range result.fields {
+				if f.value != nil && f.value.Kind == yaml.ScalarNode {
+					props[normalizeKey(f.key)] = f.value.Value
+				}
+			}
+			prevRule := result.entityRule
+			result.entityRule = rules.matchEntity(name, path.Base(name), props, result.note.Tags)
+			if result.entityRule != nil {
+				result.note.Entity = result.entityRule.Entity
+			}
+			if result.entityRule != prevRule {
+				rules.evalTypedProperties(&result)
+			}
+		}
+	}
 	starts := lineStarts(src)
 	inlineFields := make(map[int]string)
 	treeScope := ""
@@ -388,6 +457,8 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 			if x.Fragment != nil {
 				link.Raw += "#" + string(x.Fragment)
 			}
+			// GFM tables escape wikilink alias separators as \|, leaving a trailing \.
+			link.Raw = strings.TrimSuffix(link.Raw, "\\")
 			if x.Embed {
 				link.Kind = "embed"
 			}
@@ -411,7 +482,7 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 			line := max(1, sort.SearchInts(starts, pos+1))
 			link.line = line + lineBase
 			if key := inlineFields[line]; key != "" && link.Kind == "wikilink" {
-				if _, scalar := rules.Properties[normalizeKey(key)]; !scalar {
+				if !rules.hasTypedProperty(normalizeKey(key)) {
 					link.Kind = "property"
 					link.Relation, link.IsHierarchy = rules.ResolveRelation(key)
 					link.TreeScope = rules.propertyScope(link.Relation, treeScope)

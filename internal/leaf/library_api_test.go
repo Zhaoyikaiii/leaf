@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func TestLibraryBindingsAndEmptyState(t *testing.T) {
 	for i := range typ.NumMethod() {
 		methods = append(methods, typ.Method(i).Name)
 	}
-	if !slices.Equal(methods, []string{"Graph", "Note", "Query", "Reindex", "Status", "Vectors"}) {
+	if !slices.Equal(methods, []string{"ArchiveNote", "CreateCanvasNote", "CreateFolder", "CreateNote", "EditNote", "Graph", "LintVault", "MoveNote", "Note", "Query", "ReadAsset", "Reindex", "RenameFolder", "RenameNote", "Replace", "SaveAsset", "Status", "TrashNote", "Vectors", "Workspace"}) {
 		t.Fatal(methods)
 	}
 
@@ -173,5 +174,92 @@ func TestLibraryCancellation(t *testing.T) {
 	}
 	if _, err := OpenFolder(l, t.TempDir()); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestDesktopWriteConflictAndSwitch(t *testing.T) {
+	ctx := t.Context()
+	l := desktopLibrary(t)
+	root, err := OpenFolder(l, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForIndex(t, l.host.current)
+	text := "# One"
+	created, err := l.CreateNote(ctx, root, index.CreateRequest{Path: "A.md", Content: &text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Note(ctx, created.Path); err != nil {
+		t.Fatal(err)
+	}
+	draft := "[[Missing]]"
+	issues, err := l.LintVault(ctx, root, index.LintRequest{Path: "A.md", Content: &draft})
+	if err != nil || len(issues) != 1 || issues[0].Line != 1 {
+		t.Fatal(issues, err)
+	}
+	writeLibraryFile(t, root, "A.md", "external")
+	req := index.EditRequest{Path: "A.md", ExpectedHash: created.ContentHash, Content: &draft}
+	conflict, err := l.EditNote(ctx, root, req)
+	if err != nil || conflict.Conflict == nil || conflict.Conflict.CurrentContent != "external" {
+		t.Fatal(conflict, err)
+	}
+	req.ExpectedHash = conflict.Conflict.ContentHash
+	if saved, err := l.EditNote(ctx, root, req); err != nil || saved.Conflict != nil || saved.ContentHash == "" {
+		t.Fatal(saved, err)
+	}
+	second := t.TempDir()
+	writeLibraryFile(t, second, "A.md", text)
+	if _, err := OpenFolder(l, second); err != nil {
+		t.Fatal(err)
+	}
+	waitForIndex(t, l.host.current)
+	req.ExpectedHash = created.ContentHash
+	if _, err := l.EditNote(ctx, root, req); err == nil {
+		t.Fatal("old tab changed a new vault")
+	}
+	if doc, err := l.Note(ctx, "A.md"); err != nil || doc.(index.Note).Content != text {
+		t.Fatal(doc, err)
+	}
+}
+
+func TestLibrarySchemaQueryEngine(t *testing.T) {
+	ctx := t.Context()
+	l := desktopLibrary(t)
+	researchRoot, err := filepath.Abs(filepath.Join("..", "..", "examples", "research"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := OpenFolder(l, researchRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForIndex(t, l.host.current)
+	w, err := l.Workspace(ctx, root)
+	if err != nil || !strings.Contains(w.Schema, "experiment") || len(w.Relations) == 0 {
+		t.Fatalf("expected research schema workspace: %+v %v", w, err)
+	}
+	issues, err := l.LintVault(ctx, root, index.LintRequest{})
+	if err != nil || len(issues) != 0 {
+		t.Fatalf("research example should pass tightened lint: %+v %v", issues, err)
+	}
+	req := index.QueryRequest{
+		Mode:            "graph_only",
+		IncludeEntities: []string{"experiment"},
+		Scope: index.ScopeSpec{
+			Anchors:   []string{"projects/Leaf.md"},
+			Direction: "descendants",
+			TreeScope: "projects",
+		},
+		Where: map[string]any{
+			"status":     "active",
+			"priority":   map[string]any{"gte": 3},
+			"confidence": map[string]any{"gte": 0.8},
+		},
+	}
+	req.Enrich.Ancestors = true
+	res, err := l.Query(ctx, req)
+	if err != nil || len(res.Items) != 1 || res.Items[0].Path != "experiments/Cache.md" || len(res.Items[0].Ancestors) == 0 {
+		t.Fatalf("full schema query failed: %+v %v", res, err)
 	}
 }

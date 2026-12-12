@@ -1,9 +1,26 @@
-import {memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode} from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  useState,
+  type ReactNode,
+  type CSSProperties,
+} from 'react'
 import {Desktop} from './mygo'
-import {api, errorText, native, type Document} from './api'
+import {useDesk} from './desk'
+import {native} from './api'
 import {format, nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {Icon} from './Icon'
-import {Reading} from './Reading'
+import {CardEditor} from './CardEditor'
+import {CardRelationQuery} from './CardRelationQuery'
+import {Properties} from './Properties'
+import type {CanvasDraft} from './canvasDraft'
+import {CanvasReading} from './CanvasReading'
+import {ActiveReader} from './NoteOutline'
 import './cardContent.css'
 
 export interface Connections {
@@ -52,60 +69,64 @@ function CopyPath({path}: {path: string}) {
   )
 }
 
-type BodyProps = Pick<NoteContentProps, 'revision' | 'open'> & {
-  path: string
-  count: number
-  showLinks: () => void
-}
-
-const NoteBody = memo(function NoteBody({path, revision, open, count, showLinks}: BodyProps) {
-  const [doc, setDoc] = useState<Document | null>(null)
-  const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
-  useEffect(() => {
-    const ctl = new AbortController()
-    setError('')
-    api<Document>('/api/note?' + new URLSearchParams({path}), ctl.signal)
-      .then((value) => {
-        if (!ctl.signal.aborted) setDoc(value)
-      })
-      .catch((reason) => {
-        if (!ctl.signal.aborted) {
-          setDoc(null)
-          setError(errorText(reason) || '无法读取笔记正文')
-        }
-      })
-    return () => ctl.abort()
-  }, [path, revision, retry])
-
-  if (error)
-    return (
-      <div className="inline-error" role="alert">
-        {error}
-        <button className="text-button" onClick={() => setRetry((n) => n + 1)}>
-          重新读取
-        </button>
-      </div>
-    )
-  if (!doc || doc.path !== path)
-    return (
-      <p className="empty-inline" role="status">
-        正在读取正文…
-      </p>
-    )
+function DraftAlerts({session}: {session: CanvasDraft}) {
+  const {recover, conflict, busy, error, loadError} = session.snapshot()
+  const [discard, setDiscard] = useState(false)
+  useEffect(() => setDiscard(false), [error])
   return (
-    <Reading doc={doc} open={open}>
-      <p className="empty-inline">这篇笔记还没有正文。</p>
-      {count > 0 && (
-        <button className="text-button show-note-links" onClick={showLinks}>
-          <Icon name="link" />
-          查看 {format(count)} 篇关联笔记
-          <Icon name="right" />
-        </button>
+    <>
+      {loadError && (
+        <div className="draft-alert" role="alert">
+          {loadError}
+          <button onClick={() => void session.load()}>重新读取</button>
+        </div>
       )}
-    </Reading>
+      {recover && (
+        <div className="draft-alert" role="alert">
+          上次有未保存的草稿
+          <button onClick={() => session.recover(true)}>恢复草稿</button>
+          <button onClick={() => session.recover(false)}>放弃草稿</button>
+        </div>
+      )}
+      {conflict && (
+        <div className="draft-alert" role="alert">
+          磁盘冲突 · 第 {conflict.difference.start_line} 行起
+          <button disabled={busy} onClick={session.discard}>
+            重新加载
+          </button>
+          <button disabled={busy} onClick={() => void session.save('overwrite')}>
+            覆盖磁盘
+          </button>
+          <button disabled={busy} onClick={() => void session.save('copy')}>
+            保留副本
+          </button>
+          <details>
+            <summary>查看磁盘差异</summary>
+            <pre>{conflict.difference.current}</pre>
+          </details>
+        </div>
+      )}
+      {error && (
+        <div className="draft-alert" role="alert">
+          {error}
+          {!conflict && (
+            <>
+              <button disabled={busy} onClick={() => void session.save()}>
+                重试
+              </button>
+              <button disabled={busy} onClick={() => void session.save('copy')}>
+                另存副本
+              </button>
+              <button disabled={busy} onClick={() => (discard ? session.discard() : setDiscard(true))}>
+                {discard ? '确认放弃' : '放弃更改'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </>
   )
-})
+}
 
 const pageSize = 35
 const sections = [
@@ -219,11 +240,24 @@ function RelatedNotes(props: LinkProps) {
   )
 }
 
-type Tab = 'document' | 'connections'
+const tabs = ['document', 'properties', 'connections'] as const
+type Tab = (typeof tabs)[number]
 
 // Mount on first visit. Hiding the panel preserves scrolling, open sections,
 // pagination and the search input independently for every note on the board.
-function Panel({id, visible, tab, children}: {id: string; visible: boolean; tab: Tab; children: ReactNode}) {
+function Panel({
+  id,
+  visible,
+  tab,
+  children,
+  source,
+}: {
+  id: string
+  visible: boolean
+  tab: Tab
+  children: ReactNode
+  source?: boolean
+}) {
   const [visited, setVisited] = useState(visible)
   useEffect(() => {
     if (visible) setVisited(true)
@@ -234,7 +268,7 @@ function Panel({id, visible, tab, children}: {id: string; visible: boolean; tab:
       id={id}
       aria-labelledby={id + '-tab'}
       hidden={!visible}
-      className={tab === 'document' ? 'note-scroll card-body-scroll' : 'card-links'}
+      className={tab === 'connections' ? 'card-links' : source ? 'card-source' : 'note-scroll card-body-scroll'}
       tabIndex={tab === 'document' ? 0 : undefined}
     >
       {(visible || visited) && children}
@@ -242,9 +276,41 @@ function Panel({id, visible, tab, children}: {id: string; visible: boolean; tab:
   )
 }
 
-function NotePanels({note, cards, links, revision, open}: NoteContentProps) {
+function statusText({uploads, busy, conflict, recover, dirty}: ReturnType<CanvasDraft['snapshot']>) {
+  if (uploads) return '上传中…'
+  if (busy) return '保存中…'
+  if (conflict) return '磁盘冲突'
+  if (recover) return '待恢复'
+  return dirty ? '未保存 · 保存' : '已保存'
+}
+
+function NotePanels({note, cards, links, revision, open, active}: NoteContentProps & {active: boolean}) {
+  const desk = useDesk()
   const id = useId()
+  const session = useMemo(() => desk.drafts.get(note.path), [desk.drafts, note.path])
+  const snapshot = useSyncExternalStore(session.subscribe, session.snapshot)
+  const {doc, busy, dirty, recover, conflict, issues, loadError} = snapshot
+  useEffect(() => {
+    void session.load(revision)
+  }, [session, revision])
+  const cursor = useRef(0)
+  const [source, setSource] = useState(false)
+  const [lintPanel, setLintPanel] = useState(0)
   const [tab, setTab] = useState<Tab>('document')
+  const [linkMode, setLinkMode] = useState<'direct' | 'query'>('direct')
+  useEffect(() => {
+    // Lint reads the whole vault. Only refresh visible diagnostics on focus
+    // or index changes, while edits trigger their own debounced checks.
+    if (active && session.snapshot().issues) session.check()
+  }, [active, session, revision])
+  const fresh = active && desk.created === note.path && !!doc
+  useEffect(() => {
+    if (fresh) {
+      setSource(false)
+      setTab('document')
+      desk.setCreated('')
+    }
+  }, [fresh])
   const paths = useMemo(
     () => ({
       outgoing: links.outgoing.get(note.path) || [],
@@ -262,7 +328,17 @@ function NotePanels({note, cards, links, revision, open}: NoteContentProps) {
     [id]
   )
   const showLinks = useCallback(() => select('connections'), [select])
-  const tabs: Tab[] = ['document', 'connections']
+  const showDocument = useCallback(() => setTab('document'), [])
+  function toggleSource() {
+    setSource(!source || tab !== 'document')
+    setTab('document')
+    setLintPanel(0)
+  }
+  function inspect() {
+    setTab('document')
+    setSource(true)
+    setLintPanel((v) => v + 1)
+  }
 
   return (
     <>
@@ -281,13 +357,20 @@ function NotePanels({note, cards, links, revision, open}: NoteContentProps) {
                 if (e.altKey || e.metaKey || e.ctrlKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key))
                   return
                 e.preventDefault()
-                const next = e.key === 'Home' ? 0 : e.key === 'End' ? 1 : 1 - tabs.indexOf(view)
+                const next =
+                  e.key === 'Home'
+                    ? 0
+                    : e.key === 'End'
+                      ? tabs.length - 1
+                      : (tabs.indexOf(view) + (e.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length
                 select(tabs[next])
               }}
             >
-              <Icon name={view === 'document' ? 'file' : 'link'} />
+              {view !== 'properties' && <Icon name={view === 'document' ? 'file' : 'link'} />}
               {view === 'document' ? (
                 '正文'
+              ) : view === 'properties' ? (
+                '属性'
               ) : (
                 <>
                   关联笔记<small title={format(count) + ' 篇笔记（双向链接只计一次）'}>{format(count)}</small>
@@ -296,22 +379,117 @@ function NotePanels({note, cards, links, revision, open}: NoteContentProps) {
             </button>
           ))}
         </div>
+        <button
+          className="text-button edit-card"
+          disabled={!doc || !!recover}
+          aria-pressed={source && tab === 'document'}
+          onClick={toggleSource}
+        >
+          {source && tab === 'document' ? '阅读' : '源码'}
+        </button>
         <CopyPath path={note.path} />
       </div>
-      <Panel id={id + 'document'} key={'doc:' + note.path} tab="document" visible={tab === 'document'}>
-        <NoteBody path={note.path} revision={revision} open={open} count={count} showLinks={showLinks} />
+      {doc && (
+        <div className="card-status" role="status">
+          <button
+            disabled={busy || !dirty || !!conflict || !!recover}
+            onClick={() => void session.save()}
+            title="立即保存"
+          >
+            {statusText(snapshot)}
+          </button>
+          <button
+            disabled={!!recover}
+            data-issues={!!issues?.length}
+            onClick={inspect}
+            title={issues?.map((i) => '第 ' + i.line + ' 行 · ' + i.message).join('\n') || '在源码中查看校验结果'}
+          >
+            {issues ? 'Lint · ' + issues.length : '校验'}
+          </button>
+          <span>{doc.content.replace(/\s/g, '').length} 字</span>
+        </div>
+      )}
+      <DraftAlerts session={session} />
+      <Panel id={id + 'document'} tab="document" visible={tab === 'document'} source={source}>
+        {!doc ? (
+          !loadError && (
+            <p className="empty-inline" role="status">
+              正在读取正文…
+            </p>
+          )
+        ) : source ? (
+          <CardEditor session={session} open={open} cursor={cursor} lintPanel={lintPanel} />
+        ) : (
+          <ActiveReader value={active ? showDocument : null}>
+            <CanvasReading session={session} open={open} cursor={cursor} fresh={fresh}>
+              <p className="empty-inline">这篇笔记还没有正文。</p>
+              {count > 0 && (
+                <button className="text-button show-note-links" onClick={showLinks}>
+                  <Icon name="link" />
+                  查看 {format(count)} 篇关联笔记
+                  <Icon name="right" />
+                </button>
+              )}
+            </CanvasReading>
+          </ActiveReader>
+        )}
       </Panel>
-      <Panel id={id + 'connections'} key={'links:' + note.path} tab="connections" visible={tab === 'connections'}>
-        <RelatedNotes paths={paths} cards={cards} open={open} />
+      <Panel id={id + 'properties'} tab="properties" visible={tab === 'properties'}>
+        {doc && (
+          <div
+            onKeyDown={(e) => {
+              if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault()
+                void session.save()
+              }
+            }}
+          >
+            <Properties
+              content={doc.content}
+              entity={note.node_type}
+              notePath={note.path}
+              change={recover ? undefined : session.replace}
+            />
+          </div>
+        )}
+      </Panel>
+      <Panel id={id + 'connections'} tab="connections" visible={tab === 'connections'}>
+        <div className="card-links-bar">
+          <div className="query-kind-tabs" role="tablist" aria-label="关联视图">
+            <button role="tab" aria-selected={linkMode === 'direct'} onClick={() => setLinkMode('direct')}>
+              直连
+            </button>
+            <button role="tab" aria-selected={linkMode === 'query'} onClick={() => setLinkMode('query')}>
+              关联查询
+            </button>
+          </div>
+          <button
+            className="text-button related-new"
+            disabled={!doc || !!recover || !!conflict}
+            onClick={() => desk.newNote(note.path.slice(0, note.path.lastIndexOf('/') + 1), {from: note.path})}
+          >
+            ＋ 关联新笔记
+          </button>
+        </div>
+        {linkMode === 'direct' ? (
+          <RelatedNotes paths={paths} cards={cards} open={open} />
+        ) : (
+          <CardRelationQuery note={note} cards={cards} revision={revision} open={open} />
+        )}
       </Panel>
     </>
   )
 }
 
 export function CardContent({active, ...props}: NoteContentProps & {active: boolean}) {
+  const {prefs} = useDesk()
   return (
-    <div className="card-content" data-active={active}>
-      <NotePanels key={props.note.path} {...props} />
+    <div
+      className="card-content"
+      data-active={active}
+      style={{'--writing-font': prefs.font + 'px', '--writing-width': prefs.width + 'px'} as CSSProperties}
+    >
+      <NotePanels key={props.note.path} {...props} active={active} />
     </div>
   )
 }

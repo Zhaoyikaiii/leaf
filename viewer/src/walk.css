@@ -22,8 +22,10 @@
 .card-handle{display:flex;align-items:center;flex:none;gap:3px;min-height:49px;padding:5px 10px 0 17px;cursor:grab;touch-action:none}
 .card-handle:active{cursor:grabbing}
 .card-handle h2{flex:1;min-width:0;padding:0 6px 0 7px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:15px;font-weight:600;letter-spacing:-.01em}
-.card-handle .icon-button{width:28px;height:28px}
+.card-handle .icon-button{width:clamp(24px,8%,28px);height:28px}
 .card-handle .icon{width:16px;height:16px}
+.card-pin:is(:hover,[aria-pressed=true]){color:var(--accent)}
+.card-pin[aria-pressed=true] .icon{fill:currentColor}
 .card-handle .close-card:hover{color:var(--danger)}
 .card-resize{position:absolute;right:0;bottom:0;display:grid;place-items:center;width:21px;height:21px;color:var(--faint);background:var(--paper);border-top-left-radius:9px;cursor:nwse-resize;touch-action:none}
 .card-resize .icon{height:14px;width:14px;stroke-width:2}
