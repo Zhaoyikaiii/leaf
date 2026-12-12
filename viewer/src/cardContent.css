@@ -1,0 +1,186 @@
+.card-content, .card-links {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.card-content {
+  container: note-card / inline-size;
+  color: var(--text);
+  cursor: auto;
+  background: var(--paper);
+  border-radius: inherit;
+}
+
+.card-tabs {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.card-tabs .note-tabs {
+  display: flex;
+  border-bottom: 0;
+  padding-right: 0;
+}
+
+.card-tabs .note-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.card-tabs .note-tabs .icon, .show-note-links .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.card-tabs .note-tabs button[aria-selected=true] {
+  font-weight: 550;
+  color: var(--accent);
+}
+
+.card-tabs .note-tabs button[aria-selected=true]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.card-tabs small {
+  min-width: 18px;
+  padding-inline: 5px;
+  border-radius: 7px;
+  background: var(--active);
+  color: var(--accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-tabs .copy-path {
+  margin-right: 10px;
+  white-space: nowrap;
+}
+
+.card-content .note-scroll, .card-links .note-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overscroll-behavior: contain;
+  touch-action: pan-y pan-x;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.card-content .card-body-scroll {
+  padding: 15px 17px 22px;
+}
+
+.card-body-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 5px;
+}
+
+.card-content .reading {
+  font-size: 13.5px;
+  line-height: 1.75;
+  cursor: text;
+}
+
+.card-content .reading :is(h2,h3,h4,h5,h6,strong) {
+  color: var(--ink);
+}
+
+.card-content .reading :is(pre,code) {
+  background: var(--soft);
+}
+
+.card-content .reading a, .card-content .reading-link {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-decoration-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  text-underline-offset: .2em;
+  border-radius: 3px;
+}
+
+.card-content .reading a:hover, .card-content .reading-link:enabled:hover {
+  text-decoration-color: currentColor;
+  background: var(--active);
+}
+
+.card-content .reading-outline ol {
+  max-height: 138px;
+  margin-block: 6px;
+  overscroll-behavior: contain;
+}
+
+.show-note-links {
+  background: var(--active);
+  font-weight: 530;
+}
+
+.card-link-search {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  margin: 12px 15px 0;
+  padding: 6px 9px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: text;
+}
+
+.card-link-search .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.card-link-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 12.5px;
+  user-select: text;
+}
+
+.card-link-search input:focus-visible {
+  outline: none;
+}
+
+.card-link-search:focus-within {
+  border-color: var(--accent);
+}
+
+.card-links .card-links-scroll {
+  padding-top: 14px;
+}
+
+.card-content[data-active=true] .edge-section li:hover .icon:last-child {
+  color: var(--accent);
+}
+
+@container note-card (max-width: 310px) {
+  .card-tabs .note-tabs {
+    gap: 10px;
+    padding-left: 10px;
+  }
+  .card-tabs .note-tabs .icon {
+    display: none;
+  }
+  .card-tabs .copy-path {
+    margin-right: 5px;
+  }
+}

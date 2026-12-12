@@ -1,0 +1,71 @@
+.walk-plane{
+  position:absolute;left:50%;top:50%;width:0;height:0;transform-origin:0 0;
+  pointer-events:none;isolation:isolate;
+}
+.walk-wires{position:absolute;inset:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+.walk-edge{stroke:var(--accent);opacity:.48;stroke-width:1.85;fill:none}
+.walk-edge[data-active=true]{opacity:1;stroke-width:2.25}
+.walk-card{
+  display:flex;flex-direction:column;position:absolute;top:0;left:0;pointer-events:auto;
+  border-radius:16px;overflow:hidden;color:var(--ink);background:var(--paper);
+  box-shadow:0 0 0 1px light-dark(#1a344222,#f6fcff21),0 2px 5px #18283208,0 10px 28px light-dark(#18343e10,#0003);
+  transition:box-shadow .15s;
+}
+.walk-card[data-active=true]{
+  z-index:1;
+  box-shadow:0 0 0 1.5px color-mix(in srgb,var(--accent) 84%,transparent),
+    0 0 0 5px color-mix(in srgb,var(--accent) 8%,transparent),
+    0 4px 8px #1d373011,0 14px 36px light-dark(#18284016,#0005);
+}
+.open-sheet{display:none}
+.global-plot[data-overview=true] .open-sheet{display:block;position:absolute;inset:0;z-index:2;cursor:zoom-in}
+.card-handle{display:flex;align-items:center;flex:none;gap:3px;min-height:49px;padding:5px 10px 0 17px;cursor:grab;touch-action:none}
+.card-handle:active{cursor:grabbing}
+.card-handle h2{flex:1;min-width:0;padding:0 6px 0 7px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:15px;font-weight:600;letter-spacing:-.01em}
+.card-handle .icon-button{width:28px;height:28px}
+.card-handle .icon{width:16px;height:16px}
+.card-handle .close-card:hover{color:var(--danger)}
+.card-resize{position:absolute;right:0;bottom:0;display:grid;place-items:center;width:21px;height:21px;color:var(--faint);background:var(--paper);border-top-left-radius:9px;cursor:nwse-resize;touch-action:none}
+.card-resize .icon{height:14px;width:14px;stroke-width:2}
+.card-resize:hover{color:var(--accent)}
+.missing-card{margin:auto;text-align:center;color:var(--muted)}
+.missing-card button{margin:5px auto}
+.global-plot:is([data-space=true],[data-mode=hand]) .walk-card{pointer-events:none}
+.global-plot[data-reading=true] .global-stage{opacity:.26}
+.global-plot[data-reading=true] .global-stage[data-hovered=true]{opacity:.76}
+.global-plot[data-reading=true] .minimap canvas{background-color:var(--paper)}
+.walk-bar{position:absolute;display:flex;align-items:center;right:17px;top:15px;gap:9px}
+.walk-nav,.add-note{display:flex;align-items:center;height:34px;box-shadow:var(--float);border-radius:10px;background:var(--glass);backdrop-filter:blur(15px);padding:3px;color:var(--text)}
+.walk-nav .icon-button{width:27px;height:27px}
+.walk-nav .icon-button .icon{width:16px;height:16px}
+.walk-nav>i{height:15px;width:1px;background:var(--line);margin:0 4px}
+.walk-nav summary{list-style:none;display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 5px;font-size:12px;border-radius:6px}
+.walk-nav summary:hover,.walk-nav details[open] summary{background:var(--hover)}
+.walk-nav summary::-webkit-details-marker{display:none}
+.walk-nav summary .icon{width:15px;height:15px;color:var(--muted)}
+.walk-nav summary .icon:last-child{width:12px;height:12px}
+.walk-nav .walk-picker{position:absolute;top:43px;right:0;padding:5px;max-height:min(44dvh,360px);width:min(300px,calc(100cqw - 135px))}
+.walk-picker button{display:flex;align-items:center;font-size:12px;gap:8px;padding:7px 10px;border-radius:7px;min-height:33px;width:100%}
+.walk-picker span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1;text-align:left}
+.walk-picker button[aria-current=true]{color:var(--accent);background:var(--active)}
+.walk-picker .icon{width:14px;height:14px}
+.add-note{font-size:12.5px;gap:5px;padding-inline:11px;color:var(--accent);font-weight:520}
+.add-note .icon{width:16px;height:16px;stroke-width:2}
+.walk-bar .add-note:enabled:hover{background:var(--active)}
+.map-area:has(.walk-bar) .scope-tools{right:280px}
+@media(prefers-reduced-motion:no-preference){
+  .global-stage{transition:opacity .15s}
+  .walk-card{animation:sheet-in .19s ease-out}
+  @keyframes sheet-in{from{opacity:.2;scale:.98}}
+}
+@container(max-width:940px){.workspace-title .graph-stats{display:none}}
+@container(max-width:750px){
+ .walk-bar{top:11px;right:11px}
+ .map-area:has(.walk-bar) .scope-tools{right:12px;top:55px;max-width:92%}
+}
+@container(max-width:475px){
+ .tool-menus .segments button{padding-inline:7px}
+ .tool-menus .quick-search{display:none!important}
+ .app[data-library=false] .tool-menus .quick-search{display:grid!important}
+ .tool-menus .segments button{width:30px}
+}
