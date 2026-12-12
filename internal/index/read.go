@@ -162,13 +162,17 @@ func (s *Store) Ancestors(ctx context.Context, path, scope string, filter EdgeFi
 	if _, ok := g.nodes[path]; !ok {
 		return nil, sql.ErrNoRows
 	}
+	return g.ancestors(ctx, path, filter.matcher().inTree(scope)), ctx.Err()
+}
+
+func (g *adjacency) ancestors(ctx context.Context, path string, parents edgeMatch) []Ancestor {
 	items := []Ancestor{}
-	g.walk(ctx, path, enum.ScopeAncestors, 6, filter.matcher().inTree(scope), true, func(_, p string, depth int) bool {
+	g.walk(ctx, path, enum.ScopeAncestors, 6, parents, true, func(_, p string, depth int) bool {
 		items = append(items, Ancestor{Path: p, Title: g.nodes[p].Title, Depth: depth})
 		return true
 	})
 	slices.SortFunc(items, func(a, b Ancestor) int {
 		return cmp.Or(cmp.Compare(b.Depth, a.Depth), strings.Compare(a.Path, b.Path))
 	})
-	return items, ctx.Err()
+	return items
 }

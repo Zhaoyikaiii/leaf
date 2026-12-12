@@ -2,11 +2,14 @@ export interface GlobalNode {
   path: string
   title: string
   node_type?: string
+  status?: string
 }
 export interface GlobalEdge {
   source: string
   target: string
   relation: string
+  is_hierarchy?: boolean
+  tree_scope?: string
 }
 export interface GlobalData {
   nodes: GlobalNode[]

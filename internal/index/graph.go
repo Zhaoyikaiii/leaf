@@ -62,6 +62,7 @@ func (g *adjacency) addNode(row dbsql.GraphNodesRow) error {
 		if err := json.Unmarshal([]byte(row.Properties), &n.properties); err != nil {
 			return err
 		}
+		n.Status, _ = n.properties["status"].(string)
 	}
 	g.nodes[row.Path] = n
 	return nil

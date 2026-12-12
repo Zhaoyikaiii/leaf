@@ -156,6 +156,12 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 				}
 				fmt.Fprintf(&out, " | where=%s", filters)
 			}
+			if v.TreeScope != "" && v.Ancestors && v.Query == "" {
+				fmt.Fprintf(&out, " | parent_groups by direct parent in %s, counted before limit", v.TreeScope)
+			}
+			if v.Anchor != "" && v.Folder == "" && len(s.folders) > 0 {
+				fmt.Fprintf(&out, " | anchor=%s (narrow by scope.folder)", v.Anchor)
+			}
 			out.WriteByte('\n')
 		}
 	}

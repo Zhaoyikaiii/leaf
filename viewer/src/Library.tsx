@@ -2,6 +2,7 @@ import {useEffect, memo, useMemo, useState, type KeyboardEvent} from 'react'
 import {type GlobalNode, type GlobalData, nodeTypeLabel, typeColor, format} from './globalTypes'
 import {Icon} from './Icon'
 import {NoteList} from './NoteList'
+import {viewGroups} from './viewGroups'
 import './sidebar.css'
 import {useDesk} from './desk'
 import {errorText, native, viewPaths} from './api'
@@ -126,6 +127,8 @@ export const Library = memo(function Library({
     }
   }, [desk.root, desk.revision, view, days])
   const current = view && result?.view === view && result.days === days ? result : undefined
+  const rule = desk.info.views.find(v => v.name === view?.name)
+  const groups = useMemo(() => viewGroups({nodes, edges}, current?.paths, rule), [nodes, edges, current, rule])
   const matches = useMemo(() => current ? nodes.filter((n) => current.paths.has(n.path)) : [], [nodes, current])
   const root = useMemo(() => directories(nodes, desk.info.folders), [nodes, desk.info.folders])
   const [menu, setMenu] = useState<{x: number; y: number; path: string; folder: boolean}>()
@@ -344,6 +347,7 @@ export const Library = memo(function Library({
       <NoteList
         nodes={view ? matches : visible.nodes}
         edges={view ? edges : visible.edges}
+        groups={groups}
         view={view && {name: view.name, days, setDays, clear: () => selectView('')}}
         loading={!!view && !current}
         error={current?.error}

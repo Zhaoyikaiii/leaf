@@ -155,6 +155,12 @@ export interface NoteSchemaExplanation {
   guidelines: SchemaGuidelineInfo[];
 }
 
+export interface ParentGroup {
+  title: string;
+  count: number;
+  status_counts?: Record<string, number>;
+}
+
 /** PermissionOption is one choice offered by an agent in session/request_permission. */
 export interface PermissionOption {
   optionId: string;
@@ -232,6 +238,7 @@ export interface QueryItem {
   title: string;
   snippet: string;
   depth: number;
+  status?: string;
   ancestors?: Ancestor[];
   related?: RelatedNote[];
 }
@@ -256,6 +263,7 @@ export interface QueryResult {
   items: QueryItem[];
   entity_counts?: Record<string, number>;
   property_counts?: Record<string, number>;
+  parent_groups?: Record<string, ParentGroup>;
 }
 
 export interface RelatedNote {

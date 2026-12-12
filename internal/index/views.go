@@ -129,6 +129,8 @@ func (s *Store) ViewPaths(ctx context.Context, root string, view ViewRequest) ([
 	if err := req.normalize(); err != nil {
 		return nil, err
 	}
+	// 这里只返回路径，侧栏在时间筛选后按图中的上级分组。
+	req.Enrich.Ancestors = false
 	req.Limit = math.MaxInt
 	c, err := s.candidates(ctx, req)
 	if err != nil {

@@ -2,9 +2,11 @@ import {useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent} from 're
 import {nodeColor, nodeTypeLabel, format, type GlobalData} from './globalTypes'
 import {Icon} from './Icon'
 import {native} from './api'
+import type {ViewGroup} from './viewGroups'
 
 const pageSize = 150
 const names = new Intl.Collator('zh-CN', {numeric: true})
+const statusLabels = new Map([['todo', '待处理'], ['in_progress', '进行中'], ['blocked', '已阻塞'], ['done', '已完成']])
 const orders = [
   {key: 'links', label: '关联数', direction: -1},
   {key: 'links', label: '关联数', direction: 1},
@@ -45,6 +47,7 @@ function navigateNotes(e: KeyboardEvent<HTMLLIElement>) {
 export function NoteList({
   nodes,
   edges,
+  groups,
   active,
   openNote,
   focus,
@@ -54,6 +57,7 @@ export function NoteList({
   loading,
   error,
 }: GlobalData & {
+  groups?: ViewGroup[]
   view?: {name: string; days: number; setDays: (days: number) => void; clear: () => void}
   loading: boolean
   error?: string
@@ -65,6 +69,8 @@ export function NoteList({
 }) {
   const [order, setOrder] = useState(0)
   const [page, setPage] = useState(0)
+  const [selection, setSelection] = useState<{view: string; path: string}>()
+  const selected = groups?.find(g => selection?.view === view?.name && selection?.path === g.path)
   const scroll = useRef<HTMLDivElement>(null)
   const sort = orders[order]
   const counts = useMemo(() => {
@@ -76,17 +82,26 @@ export function NoteList({
     return totals
   }, [edges])
   const items = useMemo(() => {
-    const rows = nodes.map((node) => ({
+    const parents = new Map<string, ViewGroup>()
+    for (const group of groups || []) {
+      for (const path of group.members) {
+        if (!parents.has(path) || group === selected) parents.set(path, group)
+      }
+    }
+    const visible = selected ? nodes.filter(n => selected.members.has(n.path)) : nodes
+    const rows = visible.map((node) => ({
       node,
+      group: parents.get(node.path),
       title: node.title || node.path,
       type: nodeTypeLabel(node.node_type || 'note'),
       links: counts.get(node.path) || 0,
     }))
     return rows.sort((a, b) => {
+      if (a.group !== b.group) return names.compare(b.group?.path || '', a.group?.path || '')
       const delta = sort.key === 'links' ? a.links - b.links : names.compare(a[sort.key], b[sort.key])
       return delta * sort.direction || names.compare(a.node.path, b.node.path)
     })
-  }, [nodes, counts, sort])
+  }, [nodes, counts, sort, groups, selected])
   const index = useMemo(() => (active ? items.findIndex(({node}) => node.path === active) : -1), [items, active])
   const pages = Math.ceil(items.length / pageSize)
   const start = page * pageSize
@@ -141,6 +156,15 @@ export function NoteList({
           ))}
         </div>
       )}
+      {view && !!groups?.length && (
+        <select className="sidebar-view-group" aria-label="按归属筛选" value={selected?.path || ''}
+          onChange={e => setSelection({view: view.name, path: e.target.value})}>
+          <option value="">全部分组（{format(groups.length)}）</option>
+          {groups.map(g => (
+            <option key={g.path} value={g.path} title={g.path}>{g.title} · {format(g.members.size)}</option>
+          ))}
+        </select>
+      )}
       <div className="sidebar-note-scroll" ref={scroll} aria-busy={loading}>
         {loading && <p role="status">正在读取视图…</p>}
         {error && <p className="inline-error" role="alert">{error}</p>}
@@ -148,7 +172,7 @@ export function NoteList({
           <p>{view?.days ? `近 ${view.days} 天没有更新` : filtered ? '没有匹配的笔记' : '暂无笔记'}</p>
         )}
         <ul>
-          {items.slice(start, start + pageSize).map(({node, title, type, links}, i) => {
+          {items.slice(start, start + pageSize).map(({node, title, type, links, group}, i) => {
             const current = node.path === active
             const linkCount = format(links)
             const tabIndex = current || (i === 0 && (index < start || index >= start + pageSize)) ? 0 : -1
@@ -164,6 +188,12 @@ export function NoteList({
                 data-active={current}
                 onKeyDown={navigateNotes}
               >
+                {group && !selected && (i === 0 || items[start + i - 1].group !== group) && (
+                  <div className="sidebar-group-title" title={group.path}>
+                    <span>{group.title}</span>
+                    <b>{format(group.members.size)}</b>
+                  </div>
+                )}
                 <button
                   className="sidebar-note-open"
                   title={node.path + ' · ' + type + ' · ' + linkCount + ' 条关联'}
@@ -174,6 +204,7 @@ export function NoteList({
                 >
                   <i className="note-dot" style={{background: nodeColor(node)}} />
                   <span>{title}</span>
+                  {group && node.status && <em>{statusLabels.get(node.status) || node.status}</em>}
                   <small>{linkCount}</small>
                 </button>
                 <button

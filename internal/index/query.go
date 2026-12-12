@@ -43,14 +43,21 @@ type QueryRequest struct {
 	} `json:"enrich,omitempty"`
 }
 type QueryResult struct {
-	Mode           string         `json:"mode"`
-	Items          []QueryItem    `json:"items"`
-	EntityCounts   map[string]int `json:"entity_counts,omitempty"`
-	PropertyCounts map[string]int `json:"property_counts,omitempty"`
+	Mode           string                 `json:"mode"`
+	Items          []QueryItem            `json:"items"`
+	EntityCounts   map[string]int         `json:"entity_counts,omitempty"`
+	PropertyCounts map[string]int         `json:"property_counts,omitempty"`
+	ParentGroups   map[string]ParentGroup `json:"parent_groups,omitempty"`
+}
+type ParentGroup struct {
+	Title        string         `json:"title"`
+	Count        int            `json:"count"`
+	StatusCounts map[string]int `json:"status_counts,omitempty"`
 }
 type QueryItem struct {
 	Hit
 	Depth     int           `json:"depth"`
+	Status    string        `json:"status,omitempty"`
 	Ancestors []Ancestor    `json:"ancestors,omitempty"`
 	Related   []RelatedNote `json:"related,omitempty"`
 }
@@ -109,12 +116,12 @@ type candidates struct {
 	items             []QueryItem
 	entityCounts      map[string]int
 	propertyCounts    map[string]int
+	parentGroups      map[string]ParentGroup
 }
 
 func (s *Store) candidates(ctx context.Context, req QueryRequest) (c candidates, err error) {
-	// Tags and typed properties must see the committed schema, including
-	// commits by other processes sharing this vault.
-	if len(req.Where)+len(req.Tags) > 0 {
+	// 共享视图即使没有属性筛选也会返回状态，需要看到其他进程已提交的修改。
+	if req.View != "" || len(req.Where)+len(req.Tags) > 0 {
 		tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return c, err
@@ -173,6 +180,14 @@ func (c *candidates) selectNotes(ctx context.Context, g *adjacency, req QueryReq
 	if c.depth != nil || len(req.IncludeEntities) > 0 {
 		c.propertyCounts = make(map[string]int)
 	}
+	// 共享视图按指定树的直接上级汇总。路径区分不同项目中的同名分组。
+	var parents edgeMatch
+	if req.Mode == "graph_only" && req.Enrich.Ancestors {
+		parents = req.Scope.EdgeFilter.matcher().inTree(req.Scope.TreeScope)
+		if req.View != "" && req.Scope.TreeScope != "" {
+			c.parentGroups = make(map[string]ParentGroup)
+		}
+	}
 notes:
 	for _, p := range paths {
 		if ctx.Err() != nil {
@@ -213,9 +228,36 @@ notes:
 			c.allowed[p] = true
 			continue
 		}
+		// 在全部筛选条件之后、明细条数限制之前统计，多个上级关系指向同一页时只记一次。
+		if c.parentGroups != nil {
+			seen := make(map[string]bool)
+			for parent := range g.step(p, enum.ScopeAncestors, parents) {
+				if seen[parent] {
+					continue
+				}
+				seen[parent] = true
+				group := c.parentGroups[parent]
+				group.Title = g.nodes[parent].Title
+				group.Count++
+				if n.Status != "" {
+					if group.StatusCounts == nil {
+						group.StatusCounts = make(map[string]int)
+					}
+					group.StatusCounts[n.Status]++
+				}
+				c.parentGroups[parent] = group
+			}
+		}
 		if len(c.items) < req.Limit {
 			// Paths are already ranked. Only materialize up to the requested limit.
-			c.items = append(c.items, c.item(Hit{Path: p, Title: n.Title, Score: 1}))
+			item := c.item(Hit{Path: p, Title: n.Title, Score: 1})
+			if req.View != "" {
+				item.Status = n.Status
+			}
+			if req.Enrich.Ancestors {
+				item.Ancestors = g.ancestors(ctx, p, parents)
+			}
+			c.items = append(c.items, item)
 		}
 		if c.entityCounts == nil && c.propertyCounts == nil && len(c.items) == req.Limit {
 			break
@@ -253,6 +295,7 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 	}
 	result.EntityCounts = c.entityCounts
 	result.PropertyCounts = c.propertyCounts
+	result.ParentGroups = c.parentGroups
 	if req.Mode == "graph_only" {
 		result.Items = c.items
 	} else {
@@ -269,7 +312,7 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 		})
 		result.Items = result.Items[:min(req.Limit, len(result.Items))]
 	}
-	if req.Enrich.Ancestors {
+	if req.Enrich.Ancestors && req.Mode != "graph_only" {
 		for i := range result.Items {
 			item := &result.Items[i]
 			item.Ancestors, err = s.Ancestors(ctx, item.Path, req.Scope.TreeScope, req.Scope.EdgeFilter)

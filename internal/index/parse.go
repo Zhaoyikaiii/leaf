@@ -29,6 +29,7 @@ type Node struct {
 	Path   string `json:"path"`
 	Title  string `json:"title"`
 	Entity string `json:"entity,omitempty"`
+	Status string `json:"status,omitempty"`
 }
 type Edge struct {
 	IsHierarchy bool   `json:"is_hierarchy"`

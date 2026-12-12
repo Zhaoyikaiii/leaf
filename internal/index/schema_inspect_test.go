@@ -42,6 +42,7 @@ relations:
   - name: belongs_to
     description: 归属层级
     is_hierarchy: true
+    tree_scope: membership
   - name: depends_on
     acyclic: true
   - name: supersedes
@@ -211,6 +212,47 @@ belongs_to: "[[/projects/App.md]]"
 	}
 	if fallbackExp.Entity != "note" || !fallbackExp.Fallback {
 		t.Fatalf("expected fallback note explanation: %+v", fallbackExp)
+	}
+
+	// 迭代由任务的归属和状态决定。限制返回一条明细时，汇总仍覆盖所有匹配项。
+	write(t, vault, ViewsFilename, views+`
+  - {name: 迭代任务, entity: task, anchor: README.md, tree_scope: membership, ancestors: true}
+  - {name: 进行中的迭代, entity: task, anchor: README.md, tree_scope: membership, ancestors: true, where: {status: in_progress}}
+`)
+	for _, tc := range []struct {
+		name, view, folder string
+		total, progress    int
+	}{
+		{"按上级汇总", "迭代任务", "", 2, 1},
+		{"按状态筛选", "进行中的迭代", "projects", 1, 1},
+		{"不同目录", "迭代任务", "notes", 0, 0},
+		{"无指定树", "高优任务", "", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := QueryRequest{View: tc.view, Limit: 1, Scope: ScopeSpec{Folder: tc.folder}}
+			result, err := store.Query(t.Context(), vault, req, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.total == 0 {
+				if len(result.ParentGroups) != 0 {
+					t.Fatal(result.ParentGroups)
+				}
+				return
+			}
+			group := result.ParentGroups["projects/App.md"]
+			if len(result.ParentGroups) != 1 || group.Title != "App" || group.Count != tc.total ||
+				group.StatusCounts["in_progress"] != tc.progress || group.StatusCounts["todo"] != tc.total-tc.progress ||
+				len(result.Items) != 1 || result.Items[0].Status != "in_progress" {
+				t.Fatalf("unexpected groups or items: %+v", result)
+			}
+		})
+	}
+	write(t, vault, "projects/Task1.md", "---\nkind: task\nstatus: done\nbelongs_to: \"[[/projects/App.md]]\"\n---\n# Task 1\n")
+	syncNow(t, store, vault)
+	result, err := store.Query(t.Context(), vault, QueryRequest{View: "进行中的迭代"}, nil)
+	if err != nil || len(result.Items)+len(result.ParentGroups) != 0 {
+		t.Fatalf("finished task still visible: %+v, %v", result, err)
 	}
 }
 

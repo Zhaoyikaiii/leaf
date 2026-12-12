@@ -26,10 +26,12 @@ function sameGraph(a: GlobalData, b: GlobalData) {
     a.nodes.length === b.nodes.length &&
     a.edges.length === b.edges.length &&
     a.nodes.every(
-      (n, i) => n.path === b.nodes[i].path && n.title === b.nodes[i].title && n.node_type === b.nodes[i].node_type
+      (n, i) => n.path === b.nodes[i].path && n.title === b.nodes[i].title &&
+        n.node_type === b.nodes[i].node_type && n.status === b.nodes[i].status
     ) &&
     a.edges.every(
-      (e, i) => e.source === b.edges[i].source && e.target === b.edges[i].target && e.relation === b.edges[i].relation
+      (e, i) => e.source === b.edges[i].source && e.target === b.edges[i].target && e.relation === b.edges[i].relation &&
+        e.tree_scope === b.edges[i].tree_scope && e.is_hierarchy === b.edges[i].is_hierarchy
     )
   )
 }
