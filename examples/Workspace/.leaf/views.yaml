@@ -1,0 +1,24 @@
+views:
+  - name: 进行中的任务
+    description: 查看所有正在推进中的任务及其所属项目路径
+    entity: task
+    where:
+      status: in_progress
+    ancestors: true
+  - name: 已阻塞的任务
+    description: 需要优先解除依赖或排查阻碍的任务
+    entity: task
+    where:
+      status: blocked
+    ancestors: true
+  - name: 活跃项目
+    description: 当前处于 active 状态的所有项目
+    entity: project
+    where:
+      status: active
+    ancestors: true
+  - name: 有效设计决策
+    description: 所有当前生效的关键结论（自动隐藏已被替代的历史版本）
+    entity: decision
+    where:
+      status: active

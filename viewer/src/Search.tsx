@@ -19,6 +19,7 @@ import {
   scopedEntityOptions,
   scopedPropertyOptions,
   stateFromSchemaView,
+  sharedView,
   type QueryBuilderState,
   type QueryKind,
   type TextMode,
@@ -26,6 +27,8 @@ import {
   type WhereOperator,
 } from './queryBuilder'
 import type {SchemaView} from './vault'
+import {stringify} from 'yaml'
+import {Desktop} from './mygo'
 
 export function Modal({
   title,
@@ -151,6 +154,7 @@ export function Search({
     () => !!initialTag || (!!initialView && stateFromSchemaView(initialView, activeNote).kind === 'entity')
   )
   const [name, setName] = useState('')
+  const [shareMessage, setShareMessage] = useState('')
   const [saved, setSaved] = useState<SavedView[]>(() => {
     try {
       const data = JSON.parse(localStorage.getItem(storageKey) || '[]')
@@ -185,7 +189,7 @@ export function Search({
     q,
     textMode,
     regex,
-    nodeType,
+    nodeType: filter,
     tags,
     folder,
     anchor,
@@ -203,18 +207,14 @@ export function Search({
   const anchorNode = nodeByPath.get(effectiveAnchor)
   const anchorEntity = anchorNode?.node_type && anchorNode.node_type !== 'note' ? anchorNode.node_type : ''
   const presets = useMemo(
-    () => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, effectiveAnchor),
-    [desk.schema, desk.info.relations, anchorEntity, effectiveAnchor]
+    () => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, effectiveAnchor, preset),
+    [desk.schema, desk.info.relations, anchorEntity, effectiveAnchor, preset]
   )
   const activePreset = presets.some((p) => p.id === preset) ? preset : presets[0].id
 
   const term = textMode === 'grep' ? q : q.trim()
   const useRegex = textMode === 'grep' && regex
-  const filter = nodeTypes.includes(nodeType) ? nodeType : ''
-  const effectiveState = useMemo(
-    () => ({...state, nodeType: filter, preset: activePreset}),
-    [state, filter, activePreset]
-  )
+  const effectiveState = useMemo(() => ({...state, preset: activePreset}), [state, activePreset])
   const propertyKeys = useMemo(() => allPropertyKeys(desk.schema), [desk.schema])
   const available = !!(vectors?.enabled && vectors.indexed > 0)
   const partial = available && vectors && vectors.indexed < vectors.total && (textMode === 'hybrid' || textMode === 'semantic')
@@ -462,6 +462,17 @@ export function Search({
     </div>
   )
 
+  async function copySharedView() {
+    const yaml = stringify({views: [sharedView(name, requestBody)]})
+    try {
+      if (native) await Desktop.copyPath(yaml)
+      else await navigator.clipboard.writeText(yaml)
+      setShareMessage('已复制。请保存到 .leaf/views.yaml。已有文件时，仅追加 views 下的列表项。')
+    } catch (err) {
+      setShareMessage(errorText(err))
+    }
+  }
+
   const savedViewsUI = (
     <>
       <div className="flex-row">
@@ -476,15 +487,28 @@ export function Search({
           disabled={!name.trim() || !ready}
           onClick={() => persist([...saved.filter((v) => v.name !== name.trim()), {name: name.trim(), state: effectiveState}])}
         >
-          保存视图
+          保存到本机
         </button>
+        {(!term || textMode === 'keyword') && (
+          <button
+            type="button"
+            className="plain-button"
+            disabled={!name.trim() || !ready}
+            title="复制 YAML，保存到知识库的 .leaf/views.yaml 即可共享"
+            onClick={() => void copySharedView()}
+          >
+            复制共享视图
+          </button>
+        )}
       </div>
+      {shareMessage && <p role="status" className="query-muted">{shareMessage}</p>}
       <div className="saved-filters">
         {saved.map((v) => (
           <span key={v.name}>
             <button
               onClick={() => {
                 const hydrated = hydrateView(v)
+                setActiveSchemaView('')
                 setName(v.name)
                 setState(hydrated)
                 if (hydrated.kind === 'entity') setExpanded(true)
@@ -591,9 +615,9 @@ export function Search({
           </button>
         )}
       </div>
-      {!!desk.schema.views?.length && (
+      {!!desk.info.views.length && (
         <div className="quick-views-bar search-quick-views" role="group" aria-label="库快捷视图">
-          {desk.schema.views.map((v) => (
+          {desk.info.views.map((v) => (
             <button
               type="button"
               key={v.name}
@@ -603,6 +627,7 @@ export function Search({
               onClick={() => {
                 const hydrated = stateFromSchemaView(v, activeNote)
                 setActiveSchemaView(v.name)
+                setName(v.name)
                 setState(hydrated)
                 if (hydrated.kind === 'entity') setExpanded(true)
               }}
@@ -673,7 +698,7 @@ export function Search({
             ) : (
               <span className="query-muted">全部匹配笔记</span>
             )}
-            <button type="button" className="text-button" onClick={() => setState(emptyQueryState('', 'relation', ''))}>
+            <button type="button" className="text-button" onClick={() => patch(emptyQueryState('', 'relation', ''))}>
               重置
             </button>
           </div>
@@ -780,7 +805,7 @@ export function Search({
                 <option key={t}>{t}</option>
               ))}
             </datalist>
-            <button type="button" className="text-button" onClick={() => setState(emptyQueryState('', 'entity'))}>
+            <button type="button" className="text-button" onClick={() => patch(emptyQueryState('', 'entity'))}>
               重置
             </button>
           </div>

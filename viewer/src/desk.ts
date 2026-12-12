@@ -17,7 +17,7 @@ import {ext, readSchema, wikiPath} from './vault'
 
 const defaults = {folder: 'Attachments', font: 16, width: 760, delay: 900}
 type Preferences = typeof defaults
-const empty: Workspace = {schema: '', folders: [], tags: [], relations: [], aliases: {}}
+const empty: Workspace = {schema: '', views: [], folders: [], tags: [], relations: [], aliases: {}}
 export type FileAction = 'create' | 'mkdir' | 'move' | 'folder' | 'archive' | 'trash' | 'settings' | 'replace' | 'save_ai'
 export interface AISavePayload {
   body: string
@@ -26,6 +26,7 @@ export interface AISavePayload {
   onSaved?: (path: string) => void
 }
 export interface JobPreset {
+  taskFolder?: string
   relation?: string
   reverse?: boolean
   entity?: string

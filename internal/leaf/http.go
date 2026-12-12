@@ -72,6 +72,12 @@ func (a *application) scheduleIndex(paths []string) {
 	if a.ctx.Err() != nil {
 		return
 	}
+	// 共享视图变化只需通知客户端重新读取工作区，不触发索引或覆盖已有的校验错误。
+	if len(paths) > 0 && !slices.ContainsFunc(paths, func(p string) bool { return p != index.ViewsFilename }) {
+		a.revision++
+		a.publishIndex("index", index.SyncResult{}, a.indexing)
+		return
+	}
 	if paths == nil {
 		a.pending = map[string]struct{}{}
 	} else if len(paths) > 0 && (a.pending == nil || len(a.pending) > 0) {

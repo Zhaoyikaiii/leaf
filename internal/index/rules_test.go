@@ -121,7 +121,7 @@ func TestSchemaRejectsInvalidRelationDeclarations(t *testing.T) {
 		{"relations: [{name: uses, to: [false]}]", "expected an entity name"},
 		{"relations: [{name: uses, to: {entity: note}}]", "expected an entity name"},
 		{"relations: [{keys: [uses], relation: uses}]", "field keys not found"},
-		{"entities: [{entity: task}]", "requires an entity and a match condition"},
+		{"entities: [{entity: ''}]", "requires an entity"},
 	} {
 		if _, err := compileSchema([]byte(tc.config)); err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Errorf("schema %q: got %v, expected %q", tc.config, err, tc.message)

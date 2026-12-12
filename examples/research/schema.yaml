@@ -1,5 +1,4 @@
 # Run leaf lint --root examples/research from the repository root.
-lint: {enforce: true}
 properties:
   status: {type: enum, values: [draft, active, completed], default: draft}
   priority: {type: integer, min: 1, max: 5}
@@ -29,16 +28,3 @@ relations:
     to: topic
     is_hierarchy: true
     tree_scope: subjects
-
-views:
-  - name: 进行中的实验
-    description: 筛选状态为 active 且高优先级的实验记录
-    entity: experiment
-    where:
-      status: active
-    ancestors: true
-  - name: 高置信度实验
-    description: 置信度达到 0.8 以上的实验结论
-    entity: experiment
-    where:
-      confidence: {gte: 0.8}

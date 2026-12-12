@@ -147,6 +147,13 @@
   background: var(--paper);
 }
 
+.schema-rule {
+  display: grid;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
 .schema-entity-head {
   display: flex;
   align-items: center;
@@ -386,6 +393,7 @@
 
 .card-links-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }

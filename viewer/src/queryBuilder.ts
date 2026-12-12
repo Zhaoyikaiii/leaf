@@ -24,12 +24,20 @@ export function allPropertyKeys(schema: Schema): string[] {
   return [...keys].sort()
 }
 
+// 与新建表单使用相同的目录前缀。简单目录规则只在目标路径属于该目录时提供默认值。
+export function templateFolder(path = '') {
+  return path.match(/^([^*?{}[\]]+\/)\*\*$/)?.[1] || ''
+}
+
 export function propertyRuleFor(schema: Schema, rawKey: string, entity = '', notePath = ''): Property | undefined {
   const key = rawKey.trim().toLowerCase()
   if (!key) return undefined
   if (entity) {
     const matchingEntities = (schema.entities || [])
-      .filter((e) => e.entity === entity && e.properties && pathInDir(notePath, e.scope_dir))
+      .filter((e) =>
+        e.entity === entity && e.properties && pathInDir(notePath, e.scope_dir) &&
+        (!notePath || notePath.startsWith(templateFolder(e.match?.path)))
+      )
       .sort((a, b) => (b.scope_dir?.length || 0) - (a.scope_dir?.length || 0))
     for (const e of matchingEntities) {
       const hit = e.properties?.[key] ?? e.properties?.[rawKey]
@@ -170,11 +178,27 @@ function allowsEntity(allowed: string | string[] | undefined, entity: string) {
   return Array.isArray(allowed) ? allowed.includes(entity) : allowed === entity
 }
 
+export function projectTaskFolder(schema: Schema, path: string, entity?: string) {
+  if (entity !== 'project') return ''
+  const parent = schema.relations?.find((r) => r.name === 'belongs_to' && r.is_hierarchy)
+  if (!parent || !allowsEntity(parent.from, 'task') || !allowsEntity(parent.to, 'project')) return ''
+  const stem = path.replace(/\.(md|markdown|mdown|mkd)$/i, '')
+  const folder = /^(readme|index)$/i.test(stem.split('/').at(-1)!)
+    ? path.slice(0, path.lastIndexOf('/') + 1) + 'tasks/'
+    : stem + '/tasks/'
+  const task = schema.entities?.some((e) =>
+    e.entity === 'task' && !e.match?.filename_regex && !e.match?.path && !e.match?.tag_prefix &&
+    (!e.match?.frontmatter || e.match.frontmatter.equals === 'task')
+  )
+  return task ? folder : ''
+}
+
 export function relationPresetsFor(
   schema: Schema,
   observedRelations: string[],
   anchorEntity = '',
-  anchorPath = ''
+  anchorPath = '',
+  selected = ''
 ): RelationPreset[] {
   const presets: RelationPreset[] = [
     {id: 'descendants', label: '所有下级（层级子孙）', direction: 'descendants'},
@@ -183,6 +207,7 @@ export function relationPresetsFor(
     presets.push({id: 'folder_descendants', label: '当前目录下所有笔记（目录树）', direction: 'descendants'})
   }
   presets.push(
+    {id: 'self', label: '当前笔记', direction: 'self'},
     {id: 'ancestors', label: '所属上级（层级祖先）', direction: 'ancestors'},
     {id: 'siblings', label: '同级笔记（兄弟）', direction: 'siblings'}
   )
@@ -213,12 +238,23 @@ export function relationPresetsFor(
     {id: 'incoming', label: '所有指向它的笔记（入向）', direction: 'incoming'},
     {id: 'neighbors', label: '所有关联笔记（双向）', direction: 'neighbors'}
   )
+  // 保存的查询可能同时限制层级方向和关系，保留组合条件供用户查看或切换。
+  if (selected.includes(':') && !presets.some((p) => p.id === selected)) {
+    const {direction, relation} = resolvePreset(selected)
+    const label = presets.find((p) => p.id === direction)?.label || direction
+    presets.push({id: selected, direction, relation, label: label + ' · ' + relation})
+  }
   return presets
 }
 
 function resolvePreset(presetId: string): {direction: ScopeDirection; relation?: string} {
   if (presetId.startsWith('out:')) return {direction: 'outgoing', relation: presetId.slice(4)}
   if (presetId.startsWith('in:')) return {direction: 'incoming', relation: presetId.slice(3)}
+  const colon = presetId.indexOf(':')
+  if (colon > 0) {
+    const {direction} = resolvePreset(presetId.slice(0, colon))
+    return {direction, relation: presetId.slice(colon + 1)}
+  }
   switch (presetId) {
     case 'ancestors':
     case 'descendants':
@@ -269,7 +305,9 @@ export function scopedEntityOptions(
   sortLabel: (entity: string) => string = (e) => e
 ): EntityOption[] {
   if (!entityCounts) {
-    return allTypes.map((entity) => ({entity}))
+    const options: EntityOption[] = allTypes.map((entity) => ({entity}))
+    if (selected && !allTypes.includes(selected)) options.push({entity: selected, count: 0})
+    return options
   }
   const present = Object.entries(entityCounts)
     .filter(([, count]) => count > 0)
@@ -340,7 +378,7 @@ export function isQueryReady(state: QueryBuilderState, defaultAnchor = '') {
 const whereOps = new Set<WhereOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte'])
 
 export function stateFromSchemaView(view: SchemaView, fallbackAnchor = ''): QueryBuilderState {
-  const isRelation = !!(view.anchor || view.direction || view.relation || view.tree_scope || view.max_depth)
+  const isRelation = !!(view.anchor || view.direction || view.relation || view.tree_scope || (view.max_depth && !view.folder))
   const where: WhereCondition[] = []
   for (const [key, cond] of Object.entries(view.where || {})) {
     if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
@@ -355,7 +393,8 @@ export function stateFromSchemaView(view: SchemaView, fallbackAnchor = ''): Quer
   }
   let preset = 'descendants'
   if (view.relation) {
-    preset = (view.direction === 'incoming' ? 'in:' : 'out:') + view.relation
+    const dir = view.direction || 'outgoing'
+    preset = (dir === 'incoming' ? 'in' : dir === 'outgoing' ? 'out' : dir) + ':' + view.relation
   } else if (view.direction) {
     preset = view.direction
   }
@@ -424,11 +463,11 @@ export function buildQueryRequest(state: QueryBuilderState, schema: Schema, defa
       if (relation) scope.include_relations = [relation]
       if (state.treeScope.trim()) scope.tree_scope = state.treeScope.trim()
     }
-    const depth = Number(state.maxDepth)
-    if (state.maxDepth.trim() !== '' && Number.isInteger(depth) && depth > 0) scope.max_depth = depth
   }
   const folder = state.folder.trim().replace(/\/+$/, '')
   if (folder) scope.folder = folder
+  const depth = Number(state.maxDepth)
+  if ((scope.anchors || folder) && Number.isInteger(depth) && depth > 0) scope.max_depth = depth
 
   const req: QueryRequest = {
     mode,
@@ -443,4 +482,23 @@ export function buildQueryRequest(state: QueryBuilderState, schema: Schema, defa
   if (state.includeSuperseded) req.include_superseded = true
   if (state.enrichAncestors) req.enrich = {ancestors: true}
   return req
+}
+
+export function sharedView(name: string, req: QueryRequest): SchemaView {
+  const scope = req.scope
+  return {
+    name: name.trim(),
+    q: req.q,
+    entity: req.include_entities?.[0],
+    anchor: scope?.anchors?.[0],
+    direction: scope?.direction,
+    relation: scope?.include_relations?.[0],
+    tree_scope: scope?.tree_scope,
+    folder: scope?.folder,
+    max_depth: scope?.max_depth,
+    tags: req.tags,
+    where: req.where,
+    include_superseded: req.include_superseded,
+    ancestors: req.enrich?.ancestors,
+  }
 }

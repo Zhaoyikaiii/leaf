@@ -7,7 +7,7 @@ import {POLICY_LABELS} from './AgentCard'
 import {errorText} from './api'
 import {markdownPath} from './vault'
 import {Field} from './Properties'
-import {defaultAIProperties, propertyRuleFor} from './queryBuilder'
+import {defaultAIProperties, propertyRuleFor, templateFolder} from './queryBuilder'
 
 function Dialog({
   title,
@@ -107,6 +107,7 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
   const desk = useDesk()
   const {info, schema, root} = desk
   const {path, action} = job
+  const taskFolder = job.preset?.taskFolder
   const entities = schema.entities || []
   const initialRule = job.preset?.entity ? entities.findIndex((e) => e.entity === job.preset?.entity) : -1
   const [target, setTarget] = useState(job.destination ?? (action === 'archive' ? 'Archive/' + path : path))
@@ -146,7 +147,8 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
   const wiki = '[[/' + linkPath + ']]'
   const title = job.preset?.title || (source ? '关联新笔记' : titles[action])
   async function submit() {
-    const dest = target.trim()
+    const dest = (taskFolder || '') + target.trim()
+    if (taskFolder && /[/\\]/.test(target)) throw Error('任务名称不能包含路径分隔符')
     if (action !== 'trash' && (!dest || dest.endsWith('/'))) throw Error('请输入名称')
     if (action === 'create') {
       const properties: Record<string, string> = {}
@@ -197,15 +199,15 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
       submit={submit}
       disabled={needsHash && !hash}
     >
-      {action === 'create' && entities.length > 0 && (
+      {action === 'create' && !taskFolder && entities.length > 0 && (
         <label>
           实体类型
           <select
             value={rule}
             onChange={(e) => {
               const next = Number(e.target.value)
-              const folder = entities[next]?.match.path?.match(/^([^*?{}[\]]+\/)\*\*$/)?.[1]
-              if (folder && !job.missing) setTarget(folder + target.split('/').pop())
+              const folder = templateFolder(entities[next]?.match.path)
+              if (folder && !job.missing && !target.startsWith(folder)) setTarget(folder + target.split('/').pop())
               setRule(next)
               setValues({})
             }}
@@ -223,18 +225,21 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
       {needsHash || action === 'folder' ? <p className="index-root">{path}</p> : null}
       {action !== 'trash' && (
         <label>
-          {action === 'create' ? '标题或库内路径' : '库内路径'}
+          {taskFolder ? '任务名称' : action === 'create' ? '标题或库内路径' : '库内路径'}
           <input
             readOnly={job.missing}
             autoFocus
             required
             value={target}
-            placeholder="文件夹/名称"
+            placeholder={taskFolder ? '输入任务名称' : '文件夹/名称'}
             onChange={(e) => setTarget(e.target.value)}
           />
         </label>
       )}
-      {source && (
+      {taskFolder && (
+        <p className="index-root">所属项目 · {source}<br />保存到 · {taskFolder}</p>
+      )}
+      {source && !taskFolder && (
         <>
           <p className="index-root">源笔记 · {source}</p>
           <label>
@@ -293,17 +298,17 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
       {action === 'trash' && <p>文件将移入库内的 .trash/，可从该目录手动恢复。其他笔记的链接将保留。</p>}
       {action === 'archive' && <p>归档会保留笔记原文，不重写其他笔记的链接。</p>}
       {(action === 'move' || action === 'folder') && <p>同时更新指向此位置的双链、关系属性和相对链接。</p>}
-      {entity?.description && <p>{entity.description}</p>}
+      {!taskFolder && entity?.description && <p>{entity.description}</p>}
       {entity?.protected_blocks && <p>自动插入受保护区块 · {Object.keys(entity.protected_blocks).join('、')}</p>}
       {keys.map((k) => (
         <div key={rule + ':' + k} className="required-field">
-          {k} *
+          {taskFolder && k === 'status' ? '任务状态' : k} *
           <Field
             name={k}
             entity={entity?.entity}
-            notePath={target}
+            notePath={(taskFolder || '') + target}
             required
-            value={values[k] ?? propertyRuleFor(schema, k, entity?.entity, target)?.default}
+            value={values[k] ?? propertyRuleFor(schema, k, entity?.entity, (taskFolder || '') + target)?.default}
             change={(v) => setValues({...values, [k]: v})}
           />
         </div>
@@ -427,8 +432,8 @@ function SaveAINoteDialog({payload}: {payload: NonNullable<Job['aiSave']>}) {
             value={rule}
             onChange={(e) => {
               const next = Number(e.target.value)
-              const folder = entities[next]?.match.path?.match(/^([^*?{}[\]]+\/)\*\*$/)?.[1]
-              if (folder) setTarget(folder + target.split('/').pop())
+              const folder = templateFolder(entities[next]?.match.path)
+              if (folder && !target.startsWith(folder)) setTarget(folder + target.split('/').pop())
               setRule(next)
               setValues({})
             }}
@@ -898,7 +903,7 @@ const vaultPresets = [
   {
     id: 'workspace',
     name: '项目与任务工作区（推荐）',
-    desc: '单文件极简强类型：项目 / 任务 / 决策 + 状态枚举 + 「进行中的任务」等 4 个快捷视图',
+    desc: '在项目卡片上创建任务，按状态查看进度。也可以直接写普通笔记。',
   },
   {
     id: 'research',
@@ -913,7 +918,7 @@ const vaultPresets = [
   {
     id: 'blank',
     name: '极简空白库',
-    desc: '最轻的初始配置（宽松模式），零约束自由写作',
+    desc: '创建空文件夹，直接写 Markdown，随时添加自己的规则。',
   },
 ] as const
 
@@ -966,8 +971,8 @@ export function VaultPicker({
           </>
         )}
         <hr />
-        <h3>新建知识库（选择开箱套件）</h3>
-        <div className="preset-grid" role="radiogroup" aria-label="选择知识库套件">
+        <h3>新建知识库</h3>
+        <div className="preset-grid" role="group" aria-label="选择知识库套件">
           {vaultPresets.map((p) => (
             <button
               type="button"

@@ -17,7 +17,9 @@ Open `Leaf.app`, use `⌘ O` to choose a Markdown folder and press `⌘ K` to se
 
 Click a paragraph to edit it in place or use **源码** to edit the entire note. The **属性** tab edits frontmatter. Both editors and the property form share autosave, local draft recovery, and disk conflict handling. Double-click the card header to expand it for longer writing sessions. Reading cards also render KaTeX formulas, syntax-highlighted code blocks, Mermaid diagrams, callouts, interactive task checkboxes, clickable `#tags`, note/heading embeds, and local image or PDF assets.
 
-Press `⌘ N` or double-click blank canvas space to create a note. Choose **关联笔记 → ＋ 关联新笔记** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
+A blank vault needs no configuration. Press `⌘ N` or double-click blank canvas space to start writing Markdown. In the [Workspace preset](examples/Workspace/README.md), open the example project and choose **关联笔记 → ＋ 新建任务**. Enter a name and Leaf fills in the project link and the initial `todo` status.
+
+ Choose **关联笔记 → ＋ 关联新笔记** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
 
 To build from source, install the Go version specified in [go.mod](go.mod) and Node.js 24. Run these commands from the repository root.
 
@@ -128,11 +130,24 @@ Both `parent` edges point from the child to its parent. The outline declaration 
 
 ## schema.yaml reference
 
-Place `schema.yaml` at the vault root to define how Leaf and its MCP clients classify, link, and edit notes. Subdirectories can also contain local `schema.yaml` files that add or override `entities`, `properties`, `relations`, `hierarchies`, `keys`, and `guidelines` for notes under that directory (deeper directories take precedence, and `match.path` is relative to the local directory, defaulting to `<dir>/**`). Leaf's [defaults](internal/index/default.yaml) cover ignored directories (including `.leaf/**`), metadata keys, and the folder hierarchy.
+The built-in rules support plain Markdown, wiki links and search. To filter tasks by status, create `schema.yaml` at the vault root with just these rules.
+
+```yaml
+entities:
+  - entity: task
+    properties:
+      status: {type: enum, values: [todo, done], default: todo}
+```
+
+Leaf classifies notes with `kind: task` in frontmatter as tasks and fills in `status: todo` when creating a task. Plugin fields can stay in your notes. Only `lint.enforce: true` checks for unknown keys.
+
+Press `⌘ K`, set filters, name the view and choose **保存到本机** to reuse it locally. To share a full-text or filter query, choose **复制共享视图** and save the result in [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml). Append just the list item if the file already has a `views:` key. For an earlier preset, move the entire `views:` section from `schema.yaml` to that file. Editing views does not reindex notes. The sidebar reports view errors separately.
+
+Subdirectories can also contain local `schema.yaml` files that add or override `entities`, `properties`, `relations`, `hierarchies`, `keys`, and `guidelines` for notes under that directory (deeper directories take precedence, and `match.path` is relative to the local directory, defaulting to `<dir>/**`). Leaf's [defaults](internal/index/default.yaml) cover ignored directories (including `.leaf/**`), metadata keys, and the folder hierarchy.
 
 | Field | Behavior |
 | --- | --- |
-| `entities` | Ordered rules with `entity`, optional `description`, and one or more `match` conditions. The first complete match wins. Unmatched notes use `note`. |
+| `entities` | Ordered rules with `entity`, optional `description`, and optional `match` conditions. A root rule without `match` matches frontmatter `kind` equal to the entity name. The first complete match wins. Unmatched notes use `note`. |
 | `relations` | Each `name` is also the frontmatter or inline property key. The declaring note points to the linked note. |
 | `guidelines` | Optional text for conventions such as updating a state edge or including an entity filter in queries. Use `description` on an entity or relation to explain when to use it. |
 | `properties` | Declares typed, queryable scalar frontmatter fields and automatically allows their names. |
@@ -223,7 +238,7 @@ flowchart TD
 | Inline property | A `key::` at the start of a paragraph line or list-item text gives Wiki links on that line a typed edge, for example `depends_on:: [[Cache]]` or `[depends_on:: [[Cache]]]`. A Wiki link in mid-line prose such as `Wait on depends_on:: [[Cache]]` remains a `links_to` edge. |
 | Indented outline | In a note selected by an outline rule, the first internal body link in each list item represents that item. A linked item points to the nearest linked ancestor item with a `parent` edge. Text-only grouping items pass through to the nearest linked ancestor. Each edge carries the rule name in `hierarchy` and `moc:<declaring-path>` in `tree_scope`. The top-level link still produces its regular body link. |
 
-Frontmatter and inline relations inherit the note's top-level `tree_scope` by default. Set `tree_scope` on a relation in `relations` to override it for that relation. Outline edges retain a scope per declaring file. With the default `lint.enforce: false`, the index accepts a property key without a declared relation as a lowercased, non-hierarchical relation. `leaf lint` reports a key outside the schema's allowed keys as unknown. With `lint.enforce: true`, that error blocks publication of the index revision.
+Frontmatter and inline relations inherit the note's top-level `tree_scope` by default. Set `tree_scope` on a relation in `relations` to override it for that relation. Outline edges retain a scope per declaring file. With the default `lint.enforce: false`, the index accepts a property key without a declared relation as a lowercased, non-hierarchical relation. With `lint.enforce: true`, `leaf lint` reports unknown keys and those errors block publication of the index revision.
 
 For Wiki links, a bare name resolves by filename stem, then title, then frontmatter `aliases`. A partial path such as `[[sub/Note]]` resolves by vault-relative path first, then by unique path suffix. For a specific target, use a vault-root path such as `[[/projects/Index.md]]`. Missing or ambiguous targets remain visible in note details and diagnostics. Graph responses contain resolved edges between distinct notes. Repeated declarations of the same edge share one graph edge, while note details retain declarations by `origin`. For an outline edge, `origin` can be a different file from both endpoints.
 

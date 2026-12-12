@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -82,6 +83,7 @@ type SchemaOverview struct {
 	Relations            []SchemaRelationInfo  `json:"relations"`
 	Hierarchies          []SchemaHierarchyInfo `json:"hierarchies"`
 	Views                []ViewRule            `json:"views"`
+	ViewsError           string                `json:"views_error,omitempty"`
 	Guidelines           []SchemaGuidelineInfo `json:"guidelines"`
 	IgnorePaths          []string              `json:"ignore_paths"`
 	RawRootYAML          string                `json:"raw_root_yaml"`
@@ -148,7 +150,6 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 		Properties:   []SchemaPropertyInfo{},
 		Relations:    []SchemaRelationInfo{},
 		Hierarchies:  []SchemaHierarchyInfo{},
-		Views:        []ViewRule{},
 		Guidelines:   []SchemaGuidelineInfo{},
 		IgnorePaths:  []string{},
 	}
@@ -175,28 +176,60 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 		out.IgnorePaths = []string{}
 	}
 
-	// Count notes per entity from indexed SQLite store.
-	rows, err := s.readDB.QueryContext(ctx, "SELECT entity, COUNT(*) FROM notes GROUP BY entity")
+	// 每篇笔记只计入首条命中的规则。同名规则才需要读取索引中的元数据来区分。
+	byEntity := make(map[string][]*EntityRule)
+	for i := range rules.Entities {
+		r := &rules.Entities[i]
+		byEntity[r.Entity] = append(byEntity[r.Entity], r)
+	}
+	var ambiguous []string
+	for entity, group := range byEntity {
+		if len(group) > 1 || entity == "note" {
+			ambiguous = append(ambiguous, entity)
+		}
+	}
+	names, err := json.Marshal(ambiguous)
+	if err != nil {
+		return out, err
+	}
+	rows, err := s.readDB.QueryContext(ctx, `SELECT path, entity, tags,
+		CASE WHEN entity IN (SELECT value FROM json_each(?)) THEN content ELSE '' END FROM notes`, string(names))
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
+	hits := make(map[*EntityRule]int)
 	for rows.Next() {
-		var entity string
-		var count int
-		if err := rows.Scan(&entity, &count); err != nil {
+		var name, entity, tags, content string
+		if err := rows.Scan(&name, &entity, &tags, &content); err != nil {
 			return out, err
 		}
-		if entity == "" {
-			entity = "note"
+		out.EntityCounts[entity]++
+		out.TotalNotes++
+		group := byEntity[entity]
+		switch {
+		case len(group) == 0:
+			if entity == "note" {
+				out.FallbackNoteCount++
+			}
+		case len(group) == 1 && entity != "note":
+			hits[group[0]]++
+		default:
+			var indexedTags []string
+			if err := json.Unmarshal([]byte(tags), &indexedTags); err != nil {
+				return out, err
+			}
+			note, _ := rules.metadataWithTags(name, content, indexedTags)
+			if note.entityRule == nil {
+				out.FallbackNoteCount++
+			} else {
+				hits[note.entityRule]++
+			}
 		}
-		out.EntityCounts[entity] = count
-		out.TotalNotes += count
 	}
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
-	out.FallbackNoteCount = out.EntityCounts["note"]
 
 	// Collect schema file metadata (root + local files).
 	if len(rawRoot) > 0 {
@@ -229,7 +262,8 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 	}
 
 	// Entities in effective evaluation order.
-	for _, e := range rules.Entities {
+	for i := range rules.Entities {
+		e := rules.Entities[i]
 		src := sourceFileForDir(e.ScopeDir)
 		props := make([]SchemaPropertyInfo, 0, len(e.Properties))
 		for _, k := range slices.Sorted(maps.Keys(e.Properties)) {
@@ -245,7 +279,7 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 			RequiredHeadings: slices.Clone(e.RequiredHeadings),
 			Properties:       props,
 			ProtectedBlocks:  slices.Sorted(maps.Keys(e.ProtectedBlocks)),
-			NoteCount:        out.EntityCounts[e.Entity],
+			NoteCount:        hits[&rules.Entities[i]],
 		})
 	}
 
@@ -287,7 +321,7 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 	}
 
 	// Views.
-	out.Views = append(out.Views, rules.Views...)
+	out.Views, out.ViewsError = rules.workspaceViews(dir)
 
 	// Guidelines (root first, then local directories).
 	if g := strings.TrimSpace(rules.Guidelines); g != "" {

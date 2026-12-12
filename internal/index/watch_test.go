@@ -74,6 +74,11 @@ func TestWatchDirectorySchemaAndReplacement(t *testing.T) {
 		t.Fatalf("directory creation restarted existing watches: %v", err)
 	default:
 	}
+	// 元数据目录仅监听共享查询，新增与修改都应通知工作区。
+	write(t, root, ViewsFilename, "views: []")
+	w.wait(t, ViewsFilename)
+	write(t, root, ViewsFilename, "views: [{name: test, entity: note}]")
+	w.wait(t, ViewsFilename)
 	write(t, root, "schema.yaml", "version: 1")
 	w.wait(t, "")
 	if err := os.Remove(filepath.Join(root, "schema.yaml")); err != nil {

@@ -136,7 +136,7 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 				return nil
 			}
 			rel, _ := filepath.Rel(root, p)
-			if p != root && rules.IsIgnored(filepath.ToSlash(rel)) {
+			if p != root && watchKey(rel) != ".leaf" && rules.IsIgnored(filepath.ToSlash(rel)) {
 				return fs.SkipDir
 			}
 			key := watchKey(p)
@@ -197,11 +197,17 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 					if err := register(p); err != nil {
 						return err
 					}
-					full = true // A moved-in subtree may already contain Markdown.
+					if watchKey(rel) == ".leaf" {
+						paths = append(paths, ViewsFilename)
+					} else {
+						full = true // A moved-in subtree may already contain Markdown.
+					}
 					continue
 				}
 			}
-			if isSchemaFile(rel) {
+			if watchKey(filepath.ToSlash(rel)) == ViewsFilename {
+				paths = append(paths, ViewsFilename)
+			} else if isSchemaFile(rel) {
 				return errWatchMoved
 			} else if markdownPath(rel) {
 				if !full && op&(fsnotify.Remove|fsnotify.Rename) != 0 {
@@ -260,6 +266,10 @@ func inWatchRoot(root, path string, rules *Schema) bool {
 	rel, err := filepath.Rel(root, path)
 	if err != nil || !filepath.IsLocal(rel) {
 		return false
+	}
+	name := watchKey(filepath.ToSlash(rel))
+	if name == ".leaf" || name == ViewsFilename {
+		return true
 	}
 	return isSchemaFile(rel) || !rules.IsIgnored(filepath.ToSlash(rel))
 }

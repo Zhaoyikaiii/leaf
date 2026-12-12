@@ -11,7 +11,8 @@ import (
 
 func TestLintSourceLocationsAndGraph(t *testing.T) {
 	_, root := fixture(t)
-	write(t, root, schemaFilename, `entities:
+	write(t, root, schemaFilename, `lint: {enforce: true}
+entities:
   - entity: Task
     match: {frontmatter: {key: entity, equals: task}}
 relations:
@@ -243,10 +244,10 @@ supersession_relation: supersedes
 		t.Fatal(err)
 	}
 	want := map[string]bool{
-		"Broken.md:fragment:false":                false,
-		"Broken.md:link:false":                    false,
-		"Broken.md:stale_link:true":               false,
-		"SelfSup.md:self_relation:false":          false,
+		"Broken.md:fragment:false":                  false,
+		"Broken.md:link:false":                      false,
+		"Broken.md:stale_link:true":                 false,
+		"SelfSup.md:self_relation:false":            false,
 		"experiments/Bad.md:required_heading:false": false,
 	}
 	for _, issue := range issues {

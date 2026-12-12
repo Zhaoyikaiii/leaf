@@ -333,6 +333,7 @@ export interface SchemaOverview {
   relations: SchemaRelationInfo[];
   hierarchies: SchemaHierarchyInfo[];
   views: ViewRule[];
+  views_error?: string;
   guidelines: SchemaGuidelineInfo[];
   ignore_paths: string[];
   raw_root_yaml: string;
@@ -420,7 +421,7 @@ export interface ToolEvent {
   locations?: string[];
 }
 
-/** ViewRule defines a reusable vault-level saved query shipped inside schema.yaml. */
+/** ViewRule defines a reusable vault-level saved query shared in .leaf/views.yaml. */
 export interface ViewRule {
   name: string;
   description?: string;
@@ -439,6 +440,8 @@ export interface ViewRule {
 }
 
 export interface Workspace {
+  views: ViewRule[];
+  views_error?: string;
   schema: string;
   folders: string[];
   tags: string[];

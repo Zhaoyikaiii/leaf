@@ -17,6 +17,7 @@ import {format, nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {Icon} from './Icon'
 import {CardEditor} from './CardEditor'
 import {CardRelationQuery} from './CardRelationQuery'
+import {projectTaskFolder} from './queryBuilder'
 import {Properties} from './Properties'
 import type {CanvasDraft} from './canvasDraft'
 import {CanvasReading} from './CanvasReading'
@@ -340,6 +341,7 @@ function NotePanels({note, cards, links, revision, open, active}: NoteContentPro
     setLintPanel((v) => v + 1)
   }
 
+  const taskFolder = projectTaskFolder(desk.schema, note.path, note.node_type)
   return (
     <>
       <div className="card-tabs">
@@ -473,6 +475,17 @@ function NotePanels({note, cards, links, revision, open, active}: NoteContentPro
             </button>
           </div>
           <div className="card-links-actions">
+            {taskFolder && (
+              <button
+                className="text-button related-new"
+                disabled={!doc || !!recover || !!conflict}
+                onClick={() => desk.newNote('', {from: note.path}, {
+                  title: '新建任务', entity: 'task', relation: 'belongs_to', reverse: true, taskFolder,
+                })}
+              >
+                ＋ 新建任务
+              </button>
+            )}
             {desk.schema.supersession_relation && (
               <button
                 className="text-button"

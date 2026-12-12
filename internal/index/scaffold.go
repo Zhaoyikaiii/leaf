@@ -126,9 +126,15 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 			out.WriteString(".\n")
 		}
 	}
-	if len(s.Views) > 0 && targetEntity == "" && len(selected) == 0 {
-		out.WriteString("\n## Saved Views\n")
-		for _, v := range s.Views {
+	if targetEntity == "" && len(selected) == 0 {
+		views, issue := s.workspaceViews(dir)
+		if issue != "" {
+			fmt.Fprintf(&out, "\nShared views unavailable: %s\n", issue)
+		}
+		if len(views) > 0 {
+			out.WriteString("\n## Saved Views\n")
+		}
+		for _, v := range views {
 			fmt.Fprintf(&out, "- %s", v.Name)
 			if v.Description != "" {
 				fmt.Fprintf(&out, " | %s", v.Description)

@@ -11,6 +11,6 @@ belongs_to: "[[/projects/leaf-onboarding/README.md]]"
 
 ## 结论
 
-对外推荐的工作区套件统一采用根目录单份 `schema.yaml`，所有实体通过显式 `kind` 字段声明，既保留强类型硬约束，又与目录搬家完全解耦。
+工作区用一份 `schema.yaml` 定义项目、任务与决策。文件移动后，`kind` 仍然标明笔记类型。快捷视图独立保存在 `.leaf/views.yaml`。
 
 需要推翻此结论时，在卡片「关联笔记」中点「写新版替代」即可自动挂接 `supersedes`。

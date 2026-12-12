@@ -67,8 +67,8 @@ func TestDesktopRecentAndAtlas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(blank, "schema.yaml")); err != nil {
-		t.Fatal(err)
+	if files, err := os.ReadDir(blank); err != nil || len(files) != 0 {
+		t.Fatalf("空白库应为空目录，得到 %v, %v", files, err)
 	}
 	workspace, err := initVault(base, "MyWorkspace", "workspace")
 	if err != nil {
@@ -81,8 +81,11 @@ func TestDesktopRecentAndAtlas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(research, "schema.yaml")); err != nil {
-		t.Fatal(err)
+	for _, vault := range []string{root, workspace, research} {
+		// go:embed 默认忽略点目录，确保桌面版也能读取预置视图。
+		if _, err := os.Stat(filepath.Join(vault, ".leaf", "views.yaml")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := initVault(base, "Blank", "atlas"); !os.IsExist(err) {
 		t.Fatal(err)

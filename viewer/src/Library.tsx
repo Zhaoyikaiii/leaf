@@ -221,7 +221,8 @@ export const Library = memo(function Library({
           <span>全部笔记</span>
           <small>{format(nodes.length)}</small>
         </button>
-        {!!desk.schema.views?.length && (
+        {desk.info.views_error && <p className="inline-error" role="alert">{desk.info.views_error}</p>}
+        {!!desk.info.views.length && (
           <section className="quick-views">
             <h2>
               <button
@@ -235,7 +236,7 @@ export const Library = memo(function Library({
             </h2>
             {showViews && (
               <ul>
-                {desk.schema.views.map((v) => (
+                {desk.info.views.map((v) => (
                   <li key={v.name}>
                     <button
                       className="view-choice"

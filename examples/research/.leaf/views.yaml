@@ -1,0 +1,12 @@
+views:
+  - name: 进行中的实验
+    description: 筛选状态为 active 的实验记录
+    entity: experiment
+    where:
+      status: active
+    ancestors: true
+  - name: 高置信度实验
+    description: 置信度达到 0.8 以上的实验结论
+    entity: experiment
+    where:
+      confidence: {gte: 0.8}

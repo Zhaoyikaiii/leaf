@@ -169,6 +169,12 @@ func TestIndexEventsAfterCommit(t *testing.T) {
 	if failed.Error == "" || failed.GraphRevision != changed.GraphRevision {
 		t.Fatal(failed)
 	}
+	// 修改共享视图只刷新工作区，并保留上次索引失败的原因。
+	a.scheduleIndex([]string{index.ViewsFilename})
+	views := assertEvent("index", 4, nil, false)
+	if views.Error != failed.Error || views.GraphRevision != failed.GraphRevision {
+		t.Fatal(views)
+	}
 	// A stream for the old library ends on switch, letting EventSource reconnect.
 	if _, err := h.open(t.TempDir()); err != nil {
 		t.Fatal(err)

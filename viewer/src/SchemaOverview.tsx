@@ -78,6 +78,13 @@ export function SchemaOverview({
     return () => ctl.abort()
   }, [root, revision, explainPath])
 
+  const groups = new Map<string, number[]>()
+  overview?.entities.forEach((rule, index) => {
+    const group = groups.get(rule.entity)
+    if (group) group.push(index)
+    else groups.set(rule.entity, [index])
+  })
+
   const localCount = overview ? Math.max(0, overview.files.length - (overview.has_root_schema ? 1 : 0)) : 0
 
   return (
@@ -176,7 +183,7 @@ export function SchemaOverview({
                   </span>
                 </div>
                 <div className="schema-stat">
-                  <strong>{format(Object.keys(overview.entity_counts || {}).filter((k) => k !== 'note').length)}</strong>
+                  <strong>{format(groups.size)}</strong>
                   <span>实体类型（{format(overview.entities.length)} 条规则）</span>
                 </div>
                 <div className="schema-stat">
@@ -217,50 +224,61 @@ export function SchemaOverview({
                   ) : (
                     <>
                       <p className="schema-hint">
-                        按以下顺序自上而下匹配，首条全部命中的规则生效（未命中归为通用笔记 · 当前 {format(overview.fallback_note_count)} 篇）。点实体名称可直接筛选画布。
+                        规则按编号匹配，首条命中即生效。{format(overview.fallback_note_count)} 篇未命中规则，归为普通笔记。点击类型筛选画布，展开查看每条规则。
                       </p>
                       <div className="schema-card-list">
-                        {overview.entities.map((e, idx) => (
-                          <div className="schema-entity-card" key={`${e.source_file}:${e.entity}:${idx}`}>
-                            <div className="schema-entity-head">
-                              <button
-                                type="button"
-                                className="schema-entity-link"
-                                onClick={() => {
-                                  filterEntity(e.entity)
-                                  close()
-                                }}
-                                title={'在画布与侧栏中筛选 ' + e.entity}
-                              >
-                                <i className="note-dot" style={{background: typeColor(e.entity)}} />
-                                <strong>{nodeTypeLabel(e.entity)}</strong>
-                                <small>{format(e.note_count)} 篇</small>
-                              </button>
-                              <span className="schema-source">{e.source_file}</span>
-                            </div>
-                            {e.description && <p className="schema-entity-desc">{e.description}</p>}
-                            <div className="schema-cond-list">
-                              {e.conditions.map((c, ci) => (
-                                <span className="schema-chip" key={ci}>
-                                  {c}
-                                </span>
-                              ))}
-                            </div>
-                            {!!e.required_keys?.length && (
-                              <p className="schema-meta-line">
-                                <span>必填字段：</span>
-                                {e.required_keys.map((k) => (
-                                  <code key={k}>{k}</code>
-                                ))}
-                              </p>
-                            )}
-                            {!!e.properties?.length && (
-                              <div className="schema-sub-props">
-                                {e.properties.map((p) => (
-                                  <PropertySpec key={p.name} prop={{...p, source: ''}} />
-                                ))}
-                              </div>
-                            )}
+                        {Array.from(groups, ([entity, indices]) => (
+                          <div className="schema-entity-card" key={entity}>
+                            <button
+                              type="button"
+                              className="schema-entity-link"
+                              onClick={() => {
+                                filterEntity(entity)
+                                close()
+                              }}
+                              title={'在画布与侧栏中筛选 ' + entity}
+                            >
+                              <i className="note-dot" style={{background: typeColor(entity)}} />
+                              <strong>{nodeTypeLabel(entity)}</strong>
+                              <small>{format(overview.entity_counts[entity] || 0)} 篇</small>
+                            </button>
+                            <details className="schema-explain-details" open={entity === explain?.entity}>
+                              <summary>{indices.length} 条分类规则</summary>
+                              {indices.map((idx) => {
+                                const e = overview.entities[idx]
+                                return (
+                                  <div key={idx} className="schema-rule">
+                                    <div className="schema-entity-head">
+                                      <strong>第 {idx + 1} 条 · 命中 {format(e.note_count)} 篇</strong>
+                                      <span className="schema-source">{e.source_file}</span>
+                                    </div>
+                                    {e.description && <p className="schema-entity-desc">{e.description}</p>}
+                                    <div className="schema-cond-list">
+                                      {e.conditions.map((c, ci) => (
+                                        <span className="schema-chip" key={ci}>
+                                          {c}
+                                        </span>
+                                      ))}
+                                    </div>
+                                    {!!e.required_keys?.length && (
+                                      <p className="schema-meta-line">
+                                        <span>必填字段：</span>
+                                        {e.required_keys.map((k) => (
+                                          <code key={k}>{k}</code>
+                                        ))}
+                                      </p>
+                                    )}
+                                    {!!e.properties?.length && (
+                                      <div className="schema-sub-props">
+                                        {e.properties.map((p) => (
+                                          <PropertySpec key={p.name} prop={{...p, source: ''}} />
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </details>
                           </div>
                         ))}
                       </div>
@@ -316,7 +334,7 @@ export function SchemaOverview({
                       <div className="schema-cond-list">
                         {overview.hierarchies.map((h) => (
                           <span className="schema-chip" key={h.name}>
-                            {h.name} · {h.source === 'filesystem_path' ? '目录路径' : '缩进大纲'}
+                            {h.name} · {h.source === 'filesystem_path' ? '目录路径' : '缩进大纲'}{!h.enabled && '（已停用）'}
                             {h.only_in_entities?.length ? ` (${h.only_in_entities.join(', ')})` : ''}
                           </span>
                         ))}
@@ -328,9 +346,11 @@ export function SchemaOverview({
 
               {tab === 'views' && (
                 <div className="schema-section">
-                  {overview.views.length === 0 ? (
+                  {overview.views_error ? (
+                    <p className="inline-error" role="alert">{overview.views_error}</p>
+                  ) : overview.views.length === 0 ? (
                     <p className="schema-empty">
-                      当前库未配置快捷视图。可在根目录 <code>schema.yaml</code> 的 <code>views:</code> 下定义可随 Git 共享的常用查询。
+                      在搜索中设置条件，点「复制共享视图」，将内容保存到 <code>.leaf/views.yaml</code> 即可共享。
                     </p>
                   ) : (
                     <div className="schema-card-list">

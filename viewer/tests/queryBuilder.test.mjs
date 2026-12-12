@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {parse, stringify} from 'yaml'
 import {readSchema} from '../src/vault.ts'
 import {
   allPropertyKeys,
@@ -9,6 +10,8 @@ import {
   isQueryReady,
   operatorsForProperty,
   propertyRuleFor,
+  projectTaskFolder,
+  sharedView,
   relationPresetsFor,
   scopedEntityOptions,
   scopedPropertyOptions,
@@ -272,11 +275,13 @@ test('folder_descendants preset queries the anchor directory via folder_tree', (
   })
 })
 
-test('schema views hydrate into relation and entity query states', () => {
+test('shared views hydrate into relation and entity query states', () => {
   const schemaWithViews = readSchema(`
 properties:
   status: {type: enum, values: [todo, in_progress, done]}
   priority: {type: integer, min: 1, max: 5}
+`)
+  const {views} = parse(`
 views:
   - name: 进行中的任务
     anchor: README.md
@@ -290,8 +295,8 @@ views:
     where:
       priority: {gte: 4}
 `)
-  assert.equal(schemaWithViews.views?.length, 2)
-  const relState = stateFromSchemaView(schemaWithViews.views[0])
+  assert.equal(views?.length, 2)
+  const relState = stateFromSchemaView(views[0])
   assert.equal(relState.kind, 'relation')
   assert.equal(relState.anchor, 'README.md')
   assert.equal(relState.preset, 'descendants')
@@ -309,16 +314,57 @@ views:
     enrich: {ancestors: true},
   })
 
-  const entityState = stateFromSchemaView(schemaWithViews.views[1])
+  const entityState = stateFromSchemaView(views[1])
   assert.equal(entityState.kind, 'entity')
   assert.deepEqual(entityState.where, [{key: 'priority', op: 'gte', value: '4'}])
 
   assert.deepEqual(
-    viewsForCard(schemaWithViews.views, 'README.md').map((v) => v.name),
+    viewsForCard(views, 'README.md').map((v) => v.name),
     ['进行中的任务', '高优任务']
   )
   assert.deepEqual(
-    viewsForCard(schemaWithViews.views, 'projects/Other.md').map((v) => v.name),
+    viewsForCard(views, 'projects/Other.md').map((v) => v.name),
     ['高优任务']
   )
+})
+
+test('共享视图保留方向、关系过滤及目录深度', () => {
+  for (const direction of ['self', 'incoming', 'outgoing', 'neighbors', 'descendants', 'ancestors', 'siblings']) {
+    const view = {name: '查询', anchor: 'A.md', direction, relation: 'parent', max_depth: 2}
+    const state = stateFromSchemaView(view)
+    const presets = relationPresetsFor(projectSchema, [], 'project', view.anchor, state.preset)
+    assert.ok(presets.some(p => p.id === state.preset))
+    const req = buildQueryRequest(state, projectSchema)
+    assert.deepEqual(req.scope, {anchors: ['A.md'], direction, include_relations: ['parent'], max_depth: 2})
+    assert.deepEqual(parse(stringify(sharedView('查询', req))), view)
+  }
+  const state = stateFromSchemaView({name: '目录', folder: 'docs', max_depth: 1}, 'README.md')
+  assert.deepEqual(buildQueryRequest(state, projectSchema, 'README.md').scope, {folder: 'docs', max_depth: 1})
+  assert.deepEqual(scopedEntityOptions(['note'], undefined, 'task'), [{entity: 'note'}, {entity: 'task', count: 0}])
+})
+
+test('项目任务目录和类别默认值取决于目标路径', () => {
+  const schema = readSchema(`
+entities:
+  - entity: project
+    match: {path: 'personal/**'}
+    properties: {category: {type: string, default: personal}}
+  - entity: project
+    match: {path: 'company/**'}
+    properties: {category: {type: string, default: company}}
+  - entity: task
+    match: {frontmatter: {key: kind, equals: task}}
+relations:
+  - {name: belongs_to, is_hierarchy: true, from: task, to: project}
+`)
+  for (const [path, category, dir] of [
+    ['personal/demo/README.md', 'personal', 'personal/demo/tasks/'],
+    ['company/demo.md', 'company', 'company/demo/tasks/'],
+    ['README.md', undefined, 'tasks/'],
+  ]) {
+    assert.equal(projectTaskFolder(schema, path, 'project'), dir)
+    assert.equal(propertyRuleFor(schema, 'category', 'project', path)?.default, category)
+  }
+  assert.equal(projectTaskFolder(schema, 'A.md', 'note'), '')
+  assert.equal(projectTaskFolder(projectSchema, 'A.md', 'project'), '')
 })

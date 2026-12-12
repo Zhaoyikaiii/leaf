@@ -10,7 +10,7 @@ belongs_to: "[[/projects/README.md]]"
 
 ## 目标
 
-- 用单份极简 `schema.yaml` 提供强类型约束与快捷视图
+- 用 `schema.yaml` 定义项目属性，用 `.leaf/views.yaml` 共享常用查询
 - 保持 100% 标准 Markdown 与目录层级，随时可无损在 Obsidian 中打开
 
 ## 相关记录

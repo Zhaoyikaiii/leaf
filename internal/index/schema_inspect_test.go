@@ -35,7 +35,8 @@ entities:
         type: enum
         values: [todo, in_progress, blocked, done]
         default: todo
-    match: {frontmatter: {key: kind, equals: task}}
+  - entity: task
+    match: {path: "projects/*.md"}
 relations:
   - name: belongs_to
     description: 归属层级
@@ -50,7 +51,8 @@ hierarchies:
   - name: moc_outline
     source: indented_list
     only_in_entities: [moc]
-views:
+`
+	views := `views:
   - name: 进行中的任务
     description: 当前正在推进的任务
     anchor: README.md
@@ -66,6 +68,7 @@ views:
 `
 	writeTestFiles(t, vault, map[string]string{
 		"schema.yaml": schema,
+		ViewsFilename: views,
 		"README.md":   "# 首页\n\n- [[projects/App.md]]\n",
 		"projects/App.md": `---
 kind: project
@@ -103,13 +106,13 @@ belongs_to: "[[/projects/App.md]]"
 		t.Fatalf("reconcile failed: %v", err)
 	}
 
-	// Verify Workspace merged YAML includes views.
+	// 视图通过工作区单独读取，不进入索引配置。
 	ws, err := store.Workspace(context.Background(), vault)
 	if err != nil {
 		t.Fatalf("workspace failed: %v", err)
 	}
-	if !strings.Contains(ws.Schema, "进行中的任务") || !strings.Contains(ws.Schema, "in_progress") {
-		t.Fatalf("merged schema missing views:\n%s", ws.Schema)
+	if strings.Contains(ws.Schema, "进行中的任务") || len(ws.Views) != 2 || ws.Views[0].Where["status"] != "in_progress" {
+		t.Fatalf("views=%+v error=%s", ws.Views, ws.ViewsError)
 	}
 
 	// Verify InspectSchema returns counts, entities, views, relations, guidelines.
@@ -125,6 +128,9 @@ belongs_to: "[[/projects/App.md]]"
 	}
 	if overview.EntityCounts["task"] != 2 || overview.EntityCounts["project"] != 1 || overview.EntityCounts["moc"] != 1 {
 		t.Fatalf("unexpected entity counts: %v", overview.EntityCounts)
+	}
+	if overview.Entities[2].NoteCount != 2 || overview.Entities[3].NoteCount != 0 {
+		t.Fatalf("同名规则重复统计: %+v", overview.Entities)
 	}
 	if len(overview.Views) != 2 || overview.Views[0].Name != "进行中的任务" {
 		t.Fatalf("unexpected views: %+v", overview.Views)
@@ -161,6 +167,19 @@ belongs_to: "[[/projects/App.md]]"
 	}
 }
 
+func TestEmptySharedViews(t *testing.T) {
+	s, root := fixture(t)
+	syncNow(t, s, root)
+	// 未创建或清空视图文件时，前端都应收到空列表。
+	for _, content := range []string{"", "views:", "views: []"} {
+		write(t, root, ViewsFilename, content)
+		w, err := s.Workspace(t.Context(), root)
+		if err != nil || w.ViewsError != "" || w.Views == nil || len(w.Views) != 0 {
+			t.Fatalf("%q: %+v %v", content, w, err)
+		}
+	}
+}
+
 func TestSchemaViewValidationRejectsInvalidFields(t *testing.T) {
 	cases := []struct {
 		name string
@@ -187,12 +206,34 @@ func TestSchemaViewValidationRejectsInvalidFields(t *testing.T) {
 			yaml: "views:\n  - name: A\n    where:\n      mystery: 1\n",
 			want: "undeclared property",
 		},
+		{"invalid operator for type", "views: [{name: A, where: {active: {gt: true}}}]", "not ordered"},
+		{"invalid operand", "views: [{name: A, where: {active: typo}}]", "expected boolean"},
+		{"bad syntax", "views: [", "yaml"},
+		{"unknown field", "views: [{name: A, typo: true}]", "field typo"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := compileSchema([]byte(tc.yaml))
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			s, root := fixture(t)
+			write(t, root, "Idea.md", "# Idea")
+			write(t, root, schemaFilename, "properties: {active: {type: boolean}}")
+			syncNow(t, s, root)
+			revision := s.GraphRevision()
+			// 视图错误可以在工作区查看，已有索引和新笔记仍然可用。
+			write(t, root, ViewsFilename, tc.yaml)
+			result, err := s.Reconcile(t.Context(), root, []string{ViewsFilename})
+			if err != nil || len(result.Paths) != 0 || result.GraphRevision != revision {
+				t.Fatal(result, err)
+			}
+			w, err := s.Workspace(t.Context(), root)
+			if err != nil || !strings.Contains(w.ViewsError, tc.want) || len(w.Views) != 0 {
+				t.Fatal(w, err)
+			}
+			write(t, root, "Other.md", "# 新笔记")
+			syncNow(t, s, root)
+			write(t, root, ViewsFilename, "views: [{name: MyView, entity: note}]")
+			w, err = s.Workspace(t.Context(), root)
+			if err != nil || w.ViewsError != "" || len(w.Views) != 1 {
+				t.Fatal(w, err)
 			}
 		})
 	}

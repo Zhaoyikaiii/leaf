@@ -3,11 +3,11 @@ package examples
 
 import "embed"
 
-//go:embed Atlas
+//go:embed Atlas Atlas/.leaf/views.yaml
 var Atlas embed.FS
 
-//go:embed Workspace
+//go:embed Workspace Workspace/.leaf/views.yaml
 var Workspace embed.FS
 
-//go:embed research
+//go:embed research research/.leaf/views.yaml
 var Research embed.FS

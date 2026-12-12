@@ -19,11 +19,13 @@ import (
 )
 
 type Workspace struct {
-	Schema    string              `json:"schema"`
-	Folders   []string            `json:"folders"`
-	Tags      []string            `json:"tags"`
-	Relations []string            `json:"relations"`
-	Aliases   map[string][]string `json:"aliases"`
+	Views      []ViewRule          `json:"views"`
+	ViewsError string              `json:"views_error,omitempty"`
+	Schema     string              `json:"schema"`
+	Folders    []string            `json:"folders"`
+	Tags       []string            `json:"tags"`
+	Relations  []string            `json:"relations"`
+	Aliases    map[string][]string `json:"aliases"`
 }
 
 func (s *Store) Workspace(ctx context.Context, root string) (Workspace, error) {
@@ -46,6 +48,7 @@ func (s *Store) Workspace(ctx context.Context, root string) (Workspace, error) {
 		return w, err
 	}
 	w.Schema = merged
+	w.Views, w.ViewsError = rules.workspaceViews(dir)
 	err = fs.WalkDir(dir.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

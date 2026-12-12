@@ -17,7 +17,9 @@
 
 单击段落可直接编辑，点「源码」可编辑全文，点「属性」可修改 Frontmatter。三种操作共用自动保存、草稿恢复和磁盘冲突处理。双击卡片标题栏可以居中展开，再次双击还原。阅读卡片支持 KaTeX 数学公式、代码高亮、Mermaid 图表、Callout 提示框、任务复选框、可点击的 `#标签`、笔记/章节嵌入以及本地图片与 PDF 附件。
 
-按 `⌘ N` 或双击画布空白处新建笔记。在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Leaf/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](viewer/README.md#在画布中写作)。
+空白库无需配置，按 `⌘ N` 或双击画布空白处就能写 Markdown。选择[项目与任务工作区](examples/Workspace/README.md)时，打开示例项目，在「关联笔记」里点「＋ 新建任务」，输入名称即可。Leaf 会填入所属项目和初始状态 `todo`。
+
+在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Leaf/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](viewer/README.md#在画布中写作)。
 
 从源码构建时，安装 [go.mod](go.mod) 指定的 Go 版本和 Node.js 24，再从仓库根目录运行以下命令。
 
@@ -128,11 +130,24 @@ flowchart LR
 
 ## schema.yaml 配置参考
 
-将 `schema.yaml` 放在库根目录，用它约定 Leaf 和 MCP 客户端如何分类、连接和编辑笔记。子目录中也可以放置局部 `schema.yaml`，为该目录新增或覆盖 `entities`、`properties`、`relations`、`hierarchies`、`keys` 和 `guidelines`（更深层目录优先，局部 `match.path` 相对该目录解析，省略时默认为 `<dir>/**`）。[默认配置](internal/index/default.yaml) 提供物理路径忽略规则（含 `.leaf/**`）、通用元数据键和目录层级。
+普通 Markdown 写作、双链和搜索都可以用内置规则。需要按任务状态筛选时，在库根目录新建 `schema.yaml`，写入下面的规则即可。
+
+```yaml
+entities:
+  - entity: task
+    properties:
+      status: {type: enum, values: [todo, done], default: todo}
+```
+
+Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Leaf 会填入 `status: todo`。插件添加的其他字段可以保留，只有开启 `lint.enforce` 才会检查未知字段。
+
+按 `⌘ K` 设置筛选条件，输入视图名称，选择「保存到本机」即可复用。要与库一起分享全文或条件查询，选「复制共享视图」，把结果保存到 [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml)。文件已有 `views:` 时，只追加列表项。旧版示例库可以把 `schema.yaml` 里的整个 `views:` 段移到这个文件。修改视图无需重新索引笔记，视图配置错误会在侧栏单独提示。
+
+子目录中也可以放置局部 `schema.yaml`，为该目录新增或覆盖 `entities`、`properties`、`relations`、`hierarchies`、`keys` 和 `guidelines`（更深层目录优先，局部 `match.path` 相对该目录解析，省略时默认为 `<dir>/**`）。[默认配置](internal/index/default.yaml) 提供物理路径忽略规则（含 `.leaf/**`）、通用元数据键和目录层级。
 
 | 字段 | 行为 |
 | --- | --- |
-| `entities` | 每条规则声明 `entity`、可选的 `description` 和至少一个 `match` 条件。首条全部匹配的规则生效，未命中的笔记归为 `note`。 |
+| `entities` | 每条规则声明 `entity`，可选 `description` 和 `match`。根目录的规则省略 `match` 时，按 `kind` 等于实体名匹配。首条全部匹配的规则生效，未命中的笔记归为 `note`。 |
 | `relations` | `name` 直接用作 Frontmatter 或行内属性键。边从声明笔记指向被链接的笔记。 |
 | `guidelines` | 可选纯文本，用于记录如何更新状态边、查询时如何过滤实体等约定。用实体和关系的 `description` 说明各自的使用边界。 |
 | `properties` | 定义可校验、可查询的 Frontmatter 标量属性，属性名自动加入允许列表。 |
@@ -223,7 +238,7 @@ flowchart TD
 | 行内属性 | 段落或列表项文本的行首出现 `key::` 时，同一行的 Wiki 链接生成带类型的边，例如 `depends_on:: [[Cache]]` 或 `[depends_on:: [[Cache]]]`。正文行中间的 Wiki 链接仍生成 `links_to` 边，例如 `等待 depends_on:: [[Cache]]`。 |
 | 缩进大纲 | 对命中大纲规则的笔记，每个列表项的第一个库内正文链接代表该项。带链接的子项向最近带链接的上级项生成 `parent` 边。纯文本分组会沿用最近带链接的上级。边的 `hierarchy` 记录规则名，`tree_scope` 为 `moc:<声明文件路径>`。顶层列表项里的链接仍生成普通正文边。 |
 
-Frontmatter 和行内关系默认继承笔记顶层的 `tree_scope`。在 `relations` 的某项中设置 `tree_scope` 可以覆盖该关系的作用域。大纲边仍按声明文件独立分组。默认 `lint.enforce: false` 时，未声明关系的属性键按自身的小写名称生成非层级关系。若某个键未被 Schema 允许，`leaf lint` 会报告未知属性键。启用 `lint.enforce: true` 后，这类错误会阻止新索引版本发布。
+Frontmatter 和行内关系默认继承笔记顶层的 `tree_scope`。在 `relations` 的某项中设置 `tree_scope` 可以覆盖该关系的作用域。大纲边仍按声明文件独立分组。默认 `lint.enforce: false` 时，未声明关系的属性键按自身的小写名称生成非层级关系。启用 `lint.enforce: true` 后，`leaf lint` 会报告未知属性键，这类错误会阻止新索引版本发布。
 
 Wiki 链接中的裸名称依次匹配文件名（去掉扩展名）、标题和 Frontmatter 的 `aliases`。带目录的 `[[sub/Note]]` 优先匹配库内路径，再匹配唯一的路径后缀。要指向特定文件，可以使用库根路径，例如 `[[/projects/Index.md]]`。缺失或歧义的引用保留在笔记详情和巡检报告中。图谱接口返回不同笔记之间解析成功的边。同一条边的多处声明在图中合并，笔记详情仍按 `origin` 保留声明记录。大纲边的 `origin` 可以与两个端点都不同。
 

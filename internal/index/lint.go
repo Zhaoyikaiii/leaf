@@ -412,7 +412,7 @@ func (s *Schema) lintFields(p parsed) []LintIssue {
 		if _, typed := s.propertyRule(p.entityRule, name, key); typed && field.value == nil {
 			add(field.line, "property_value", fmt.Sprintf("property %q must be set in YAML frontmatter", field.key))
 		}
-		if !s.allowedKeys[key] {
+		if s.Lint.Enforce && !s.allowedKeys[key] {
 			add(field.line, "unknown_key", fmt.Sprintf("unknown property key %q. %s", field.key, s.suggestKey(key)))
 		}
 		if _, relation := s.relations[key]; relation {

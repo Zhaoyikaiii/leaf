@@ -195,12 +195,8 @@ func (s *Store) CreateCanvasNote(ctx context.Context, root string, req CanvasNot
 			return EditResult{}, err
 		}
 		if !rules.Lint.Enforce {
-			// Like Scaffold, validate the new template. Only the generated
-			// custom relation may be undeclared, and it remains visible in lint.
-			line := notes[from].note.Links[linkIndex].line
-			issues = slices.DeleteFunc(issues, func(i LintIssue) bool {
-				return i.Path != req.Path || (req.Reverse && i.Code == "unknown_key" && !rules.allowedKeys[rel] && i.Line == line)
-			})
+			// 宽松模式仅校验新建笔记，已有笔记的问题不阻止创建。
+			issues = slices.DeleteFunc(issues, func(i LintIssue) bool { return i.Path != req.Path })
 		}
 		if err := lintErrors(issues); err != nil {
 			return EditResult{}, err

@@ -158,8 +158,12 @@ func frontmatter(raw string) (header string, body int) {
 // Property links are explicit wikilinks in a scalar or list of scalar values.
 // Free text, nested mappings and malformed YAML remain valid note content.
 func (s *Schema) metadata(name, content string) (parsed, int) {
+	return s.metadataWithTags(name, content, []string{})
+}
+
+func (s *Schema) metadataWithTags(name, content string, tags []string) (parsed, int) {
 	header, base := frontmatter(content)
-	p := parsed{note: Note{Path: name, Content: content, Aliases: []string{}, Tags: []string{}, Headings: []Heading{}, Links: []Link{}}}
+	p := parsed{note: Note{Path: name, Content: content, Aliases: []string{}, Tags: tags, Headings: []Heading{}, Links: []Link{}}}
 	n := &p.note
 	props := map[string]string{}
 	var doc yaml.Node

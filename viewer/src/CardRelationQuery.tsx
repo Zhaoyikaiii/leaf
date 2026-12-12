@@ -47,11 +47,11 @@ export function CardRelationQuery({note, cards, revision, open}: Props) {
     setState((prev) => ({...prev, ...next}))
   }
   const anchorEntity = note.node_type && note.node_type !== 'note' ? note.node_type : ''
-  const quickViews = useMemo(() => viewsForCard(desk.schema.views, note.path), [desk.schema.views, note.path])
+  const quickViews = useMemo(() => viewsForCard(desk.info.views, note.path), [desk.info.views, note.path])
 
   const presets = useMemo(
-    () => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, note.path),
-    [desk.schema, desk.info.relations, anchorEntity, note.path]
+    () => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, note.path, state.preset),
+    [desk.schema, desk.info.relations, anchorEntity, note.path, state.preset]
   )
   const activePreset = presets.some((p) => p.id === state.preset) ? state.preset : presets[0].id
 
@@ -202,7 +202,7 @@ export function CardRelationQuery({note, cards, revision, open}: Props) {
             <button
               type="button"
               className="text-button"
-              onClick={() => setState({...emptyQueryState('', 'relation', note.path), enrichAncestors: true})}
+              onClick={() => patch({...emptyQueryState('', 'relation', note.path), enrichAncestors: true})}
             >
               重置
             </button>

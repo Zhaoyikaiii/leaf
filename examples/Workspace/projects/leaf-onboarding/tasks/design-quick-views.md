@@ -10,5 +10,5 @@ belongs_to: "[[/projects/leaf-onboarding/README.md]]"
 
 ## 验收标准
 
-- [x] `schema.yaml` 支持声明可随 Git 共享的 `views`
-- [ ] 在侧栏和卡片「关联查询」中一键触发快捷视图
+- [x] 通过 `.leaf/views.yaml` 共享视图
+- [x] 在侧栏和卡片「关联查询」中一键触发快捷视图

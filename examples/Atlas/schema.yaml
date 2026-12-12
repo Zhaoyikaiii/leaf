@@ -1,5 +1,3 @@
-lint: {enforce: true}
-
 guidelines: |
   Organize notes by semantic folder: 导航/ (moc), 基础概念/ (knowledge), 设计实践/ (project_note), 实验记录/ (evidence).
   Use parent for hierarchy, depends_on for prerequisites, and supersedes when a newer note replaces an older conclusion.
@@ -36,14 +34,3 @@ hierarchies:
   - name: moc_outline
     source: indented_list
     only_in_entities: [moc]
-
-views:
-  - name: 主题导航
-    description: 浏览 Atlas 的所有结构化导航入口
-    entity: moc
-  - name: 设计实践
-    description: 查看工程方案与架构设计实践
-    entity: project_note
-  - name: 实验证据
-    description: 查看带数据支撑的实验记录与基准证据
-    entity: evidence

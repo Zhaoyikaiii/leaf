@@ -173,48 +173,6 @@ func (d *Desktop) CreateVault(ctx context.Context, name, template string) (strin
 	return d.open(root)
 }
 
-const starterSchema = `# Leaf AI-Native Knowledge Base Schema
-# Both the infinite canvas and MCP agents read this contract directly.
-lint:
-  enforce: false
-
-guidelines: |
-  Organize notes into semantic folders. Use [[/path/to/Note.md]] for links,
-  parent for logical hierarchies, depends_on for prerequisites, and
-  supersedes when a newer note replaces an older conclusion.
-
-entities:
-  - entity: moc
-    description: 导航与结构大纲（嵌套列表自动提取层级关系）
-    match:
-      frontmatter: {key: entity, equals: moc}
-
-properties:
-  status:
-    type: enum
-    values: [draft, active, archived]
-    default: draft
-
-relations:
-  - name: parent
-    description: 逻辑上下级层级关系
-    is_hierarchy: true
-  - name: depends_on
-    description: 前置依赖或设计前提
-    acyclic: true
-  - name: supersedes
-    description: 标记新笔记替代旧结论
-
-supersession_relation: supersedes
-
-hierarchies:
-  - name: folder_tree
-    source: filesystem_path
-  - name: moc_outline
-    source: indented_list
-    only_in_entities: [moc]
-`
-
 func initVault(parent, name, template string) (string, error) {
 	root := filepath.Join(parent, name)
 	var embedded fs.FS
@@ -239,10 +197,6 @@ func initVault(parent, name, template string) (string, error) {
 			return "", err
 		}
 		if err := os.CopyFS(root, sample); err != nil {
-			return "", err
-		}
-	} else {
-		if err := os.WriteFile(filepath.Join(root, "schema.yaml"), []byte(starterSchema), 0600); err != nil {
 			return "", err
 		}
 	}

@@ -2,11 +2,64 @@ package index
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"leaf.local/app/examples"
 )
+
+func TestWorkspacePreset(t *testing.T) {
+	// 新用户可以直接保存含有插件字段和未来链接的草稿，模板创建仍会检查必要的归属关系。
+	for _, tc := range []struct{ path, status string }{
+		{"projects/leaf-onboarding/tasks/draft.md", "todo"},
+		{"projects/leaf-onboarding/tasks/current.md", "in_progress"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			s, root := fixture(t)
+			ctx := t.Context()
+			sample, err := fs.Sub(examples.Workspace, "Workspace")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.CopyFS(root, sample); err != nil {
+				t.Fatal(err)
+			}
+			syncNow(t, s, root)
+			content := "---\nauthor: Lee\n---\n# 想法\n\n[[以后补写]]"
+			if _, err := s.CreateNote(ctx, root, CreateRequest{Path: "notes/Idea.md", Content: &content}); err != nil {
+				t.Fatal(err)
+			}
+			issues, err := Lint(ctx, root)
+			if err != nil || len(issues) != 1 || issues[0].Code != "link" {
+				t.Fatal(issues, err)
+			}
+			parent, err := s.Note(ctx, "projects/leaf-onboarding/README.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := CanvasNoteRequest{Path: tc.path, Entity: "task", Source: parent.Path, ExpectedHash: parent.ContentHash, Relation: "belongs_to", Reverse: true}
+			if tc.status != "todo" {
+				req.Properties = map[string]string{"status": tc.status}
+			}
+			if _, err := s.CreateCanvasNote(ctx, root, req); err != nil {
+				t.Fatal(err)
+			}
+			syncNow(t, s, root)
+			n, err := s.Note(ctx, tc.path)
+			if err != nil || n.Entity != "task" || n.Properties["status"] != tc.status || len(n.Links) != 1 || n.Links[0].Target != parent.Path || !n.Links[0].IsHierarchy {
+				t.Fatal(n, err)
+			}
+			results, err := s.Query(ctx, root, QueryRequest{Mode: "graph_only", Scope: ScopeSpec{Anchors: []string{parent.Path}, Direction: "descendants"}, IncludeEntities: []string{"task"}, Where: map[string]any{"status": tc.status}}, nil)
+			if err != nil || !slices.ContainsFunc(results.Items, func(i QueryItem) bool { return i.Path == tc.path }) {
+				t.Fatal(results, err)
+			}
+		})
+	}
+}
 
 func TestCanvasRelatedNotes(t *testing.T) {
 	for _, tc := range []struct {
