@@ -406,6 +406,15 @@ function NotePanels({note, cards, links, revision, open, active}: NoteContentPro
           >
             {issues ? 'Lint · ' + issues.length : '校验'}
           </button>
+          <button
+            type="button"
+            className="card-entity-badge"
+            title="查看此笔记的分类规则与生效属性"
+            onClick={() => desk.openSchema(note.path)}
+          >
+            <i className="note-dot" aria-hidden="true" style={{background: nodeColor(note)}} />
+            <span>{nodeTypeLabel(note.node_type || 'note')}</span>
+          </button>
           <span>{doc.content.replace(/\s/g, '').length} 字</span>
         </div>
       )}
@@ -463,13 +472,25 @@ function NotePanels({note, cards, links, revision, open, active}: NoteContentPro
               关联查询
             </button>
           </div>
-          <button
-            className="text-button related-new"
-            disabled={!doc || !!recover || !!conflict}
-            onClick={() => desk.newNote(note.path.slice(0, note.path.lastIndexOf('/') + 1), {from: note.path})}
-          >
-            ＋ 关联新笔记
-          </button>
+          <div className="card-links-actions">
+            {desk.schema.supersession_relation && (
+              <button
+                className="text-button"
+                disabled={!doc || !!recover || !!conflict}
+                title={`新建替代版本并自动写入 ${desk.schema.supersession_relation}`}
+                onClick={() => desk.supersedeNote(note.path, note.node_type)}
+              >
+                写新版替代
+              </button>
+            )}
+            <button
+              className="text-button related-new"
+              disabled={!doc || !!recover || !!conflict}
+              onClick={() => desk.newNote(note.path.slice(0, note.path.lastIndexOf('/') + 1), {from: note.path})}
+            >
+              ＋ 关联新笔记
+            </button>
+          </div>
         </div>
         {linkMode === 'direct' ? (
           <RelatedNotes paths={paths} cards={cards} open={open} />

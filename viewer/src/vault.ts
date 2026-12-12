@@ -30,9 +30,26 @@ export interface Relation {
   acyclic?: boolean
   description?: string
 }
+export interface SchemaView {
+  name: string
+  description?: string
+  anchor?: string
+  direction?: string
+  relation?: string
+  tree_scope?: string
+  max_depth?: number
+  entity?: string
+  folder?: string
+  tags?: string[]
+  where?: Record<string, unknown>
+  q?: string
+  include_superseded?: boolean
+  ancestors?: boolean
+}
 export interface Schema {
   entities?: Entity[]
   relations?: Relation[]
+  views?: SchemaView[]
   keys?: string[]
   properties?: Record<string, Property>
   scoped_properties?: ScopedProperties[]
@@ -54,6 +71,7 @@ export function readSchema(raw: string): Schema {
       ...schema,
       entities: schema.entities ?? [],
       relations: schema.relations ?? [],
+      views: schema.views ?? [],
       properties: schema.properties ?? {},
     }
   } catch {

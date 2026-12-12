@@ -112,6 +112,18 @@ export function workspaceInfo(root: string, signal: AbortSignal) {
     : webPost<import('./mygo').Workspace>('canvas/workspace', {root, note: {}}, signal)
 }
 
+export function inspectSchema(root: string, signal: AbortSignal) {
+  return native
+    ? Library.inspectSchema.with({signal})(root)
+    : webPost<import('./mygo').SchemaOverview>('canvas/schema', {root, note: {}}, signal)
+}
+
+export function explainNoteSchema(root: string, path: string, signal: AbortSignal) {
+  return native
+    ? Library.explainNote.with({signal})(root, path)
+    : webPost<import('./mygo').NoteSchemaExplanation>('canvas/explain', {root, note: {path}}, signal)
+}
+
 export function createCanvasNote(root: string, note: import('./mygo').CanvasNoteRequest) {
   return native
     ? Library.createCanvasNote(root, note)

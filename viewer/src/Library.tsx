@@ -5,6 +5,7 @@ import {NoteList} from './NoteList'
 import './sidebar.css'
 import {useDesk} from './desk'
 import {native} from './api'
+import type {SchemaView} from './vault'
 
 interface Folder {
   name: string
@@ -42,6 +43,7 @@ interface Props {
   openNote: (path: string) => void
   focus: (path: string) => void
   filtered: boolean
+  openView: (view: SchemaView) => void
 }
 
 const names = new Intl.Collator('zh-CN', {numeric: true})
@@ -80,7 +82,9 @@ export const Library = memo(function Library({
   openNote,
   focus,
   filtered,
+  openView,
 }: Props) {
+  const [showViews, setShowViews] = useState(true)
   const [showFolders, setShowFolders] = useState(true)
   const [showTypes, setShowTypes] = useState(false)
   const types = useMemo(() => {
@@ -217,6 +221,36 @@ export const Library = memo(function Library({
           <span>全部笔记</span>
           <small>{format(nodes.length)}</small>
         </button>
+        {!!desk.schema.views?.length && (
+          <section className="quick-views">
+            <h2>
+              <button
+                className="sidebar-disclosure"
+                aria-expanded={showViews}
+                onClick={() => setShowViews(!showViews)}
+              >
+                <Icon name={showViews ? 'down' : 'right'} />
+                快捷视图
+              </button>
+            </h2>
+            {showViews && (
+              <ul>
+                {desk.schema.views.map((v) => (
+                  <li key={v.name}>
+                    <button
+                      className="view-choice"
+                      title={v.description || v.name}
+                      onClick={() => openView(v)}
+                    >
+                      <Icon name="funnel" />
+                      <span>{v.name}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
         {root.children.size > 0 && (
           <section>
             <h2>

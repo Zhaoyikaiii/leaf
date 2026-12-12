@@ -18,12 +18,14 @@ import {
   relationPresetsFor,
   scopedEntityOptions,
   scopedPropertyOptions,
+  stateFromSchemaView,
   type QueryBuilderState,
   type QueryKind,
   type TextMode,
   type WhereCondition,
   type WhereOperator,
 } from './queryBuilder'
+import type {SchemaView} from './vault'
 
 export function Modal({
   title,
@@ -115,6 +117,7 @@ function hydrateView(v: SavedView): QueryBuilderState {
 
 export function Search({
   initialTag,
+  initialView = null,
   activeNote = '',
   vectors,
   nodes,
@@ -125,6 +128,7 @@ export function Search({
   revision,
 }: {
   initialTag: string
+  initialView?: SchemaView | null
   activeNote?: string
   vectors?: Status['vectors']
   nodes: GlobalNode[]
@@ -139,8 +143,13 @@ export function Search({
   const listId = useId()
   const desk = useDesk()
   const storageKey = 'leaf.filters.' + desk.root
-  const [expanded, setExpanded] = useState(!!initialTag)
-  const [state, setState] = useState<QueryBuilderState>(() => emptyQueryState(initialTag, 'entity', activeNote))
+  const [activeSchemaView, setActiveSchemaView] = useState(initialView?.name || '')
+  const [state, setState] = useState<QueryBuilderState>(() =>
+    initialView ? stateFromSchemaView(initialView, activeNote) : emptyQueryState(initialTag, 'entity', activeNote)
+  )
+  const [expanded, setExpanded] = useState(
+    () => !!initialTag || (!!initialView && stateFromSchemaView(initialView, activeNote).kind === 'entity')
+  )
   const [name, setName] = useState('')
   const [saved, setSaved] = useState<SavedView[]>(() => {
     try {
@@ -167,7 +176,10 @@ export function Search({
     error?: string
   } | null>(null)
 
-  const patch = (next: Partial<QueryBuilderState>) => setState((prev) => ({...prev, ...next}))
+  const patch = (next: Partial<QueryBuilderState>) => {
+    setActiveSchemaView('')
+    setState((prev) => ({...prev, ...next}))
+  }
   const {
     kind,
     q,
@@ -579,6 +591,28 @@ export function Search({
           </button>
         )}
       </div>
+      {!!desk.schema.views?.length && (
+        <div className="quick-views-bar search-quick-views" role="group" aria-label="库快捷视图">
+          {desk.schema.views.map((v) => (
+            <button
+              type="button"
+              key={v.name}
+              className="quick-view-chip"
+              aria-pressed={activeSchemaView === v.name}
+              title={v.description || v.name}
+              onClick={() => {
+                const hydrated = stateFromSchemaView(v, activeNote)
+                setActiveSchemaView(v.name)
+                setState(hydrated)
+                if (hydrated.kind === 'entity') setExpanded(true)
+              }}
+            >
+              <Icon name="funnel" />
+              <span>{v.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {kind === 'relation' && (
         <div className="search-filters">

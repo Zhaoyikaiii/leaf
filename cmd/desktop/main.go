@@ -217,14 +217,24 @@ hierarchies:
 
 func initVault(parent, name, template string) (string, error) {
 	root := filepath.Join(parent, name)
-	if template != "atlas" && template != "blank" {
+	var embedded fs.FS
+	var subdir string
+	switch template {
+	case "workspace":
+		embedded, subdir = examples.Workspace, "Workspace"
+	case "research":
+		embedded, subdir = examples.Research, "research"
+	case "atlas":
+		embedded, subdir = examples.Atlas, "Atlas"
+	case "blank":
+	default:
 		return "", errors.New("未知模板")
 	}
 	if err := os.Mkdir(root, 0700); err != nil {
 		return "", err
 	}
-	if template == "atlas" {
-		sample, err := fs.Sub(examples.Atlas, "Atlas")
+	if embedded != nil {
+		sample, err := fs.Sub(embedded, subdir)
 		if err != nil {
 			return "", err
 		}

@@ -1,5 +1,5 @@
 import type {QueryRequest, ScopeDirection, ScopeSpec} from './mygo'
-import type {Property, Schema} from './vault'
+import type {Property, Schema, SchemaView} from './vault'
 
 function pathInDir(notePath: string, dir = '') {
   if (!dir) return true
@@ -335,6 +335,50 @@ export function isQueryReady(state: QueryBuilderState, defaultAnchor = '') {
   const term = state.textMode === 'grep' ? state.q : state.q.trim()
   if (state.kind === 'relation') return !!(state.anchor.trim() || defaultAnchor.trim())
   return !!term || hasEntityFilters(state)
+}
+
+const whereOps = new Set<WhereOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte'])
+
+export function stateFromSchemaView(view: SchemaView, fallbackAnchor = ''): QueryBuilderState {
+  const isRelation = !!(view.anchor || view.direction || view.relation || view.tree_scope || view.max_depth)
+  const where: WhereCondition[] = []
+  for (const [key, cond] of Object.entries(view.where || {})) {
+    if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
+      for (const [op, val] of Object.entries(cond as Record<string, unknown>)) {
+        if (whereOps.has(op as WhereOperator) && val != null) {
+          where.push({key, op: op as WhereOperator, value: String(val)})
+        }
+      }
+    } else if (cond != null) {
+      where.push({key, op: 'eq', value: String(cond)})
+    }
+  }
+  let preset = 'descendants'
+  if (view.relation) {
+    preset = (view.direction === 'incoming' ? 'in:' : 'out:') + view.relation
+  } else if (view.direction) {
+    preset = view.direction
+  }
+  return {
+    ...emptyQueryState((view.tags || []).join(' '), isRelation ? 'relation' : 'entity', view.anchor || (isRelation ? fallbackAnchor : '')),
+    q: view.q || '',
+    nodeType: view.entity || '',
+    folder: view.folder || '',
+    preset,
+    treeScope: view.tree_scope || '',
+    maxDepth: view.max_depth ? String(view.max_depth) : '',
+    includeSuperseded: !!view.include_superseded,
+    enrichAncestors: !!view.ancestors,
+    where,
+  }
+}
+
+export function viewsForCard(views: SchemaView[] | undefined, notePath: string): SchemaView[] {
+  if (!views?.length) return []
+  return views.filter((v) => {
+    if (v.anchor) return v.anchor === notePath
+    return !!(v.direction || v.relation || v.entity || (v.where && Object.keys(v.where).length))
+  })
 }
 
 export function buildQueryRequest(state: QueryBuilderState, schema: Schema, defaultAnchor = ''): QueryRequest {

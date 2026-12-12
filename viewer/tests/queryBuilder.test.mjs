@@ -12,6 +12,8 @@ import {
   relationPresetsFor,
   scopedEntityOptions,
   scopedPropertyOptions,
+  stateFromSchemaView,
+  viewsForCard,
 } from '../src/queryBuilder.ts'
 
 const projectSchema = readSchema(`
@@ -268,4 +270,55 @@ test('folder_descendants preset queries the anchor directory via folder_tree', (
       tree_scope: 'folder_tree',
     },
   })
+})
+
+test('schema views hydrate into relation and entity query states', () => {
+  const schemaWithViews = readSchema(`
+properties:
+  status: {type: enum, values: [todo, in_progress, done]}
+  priority: {type: integer, min: 1, max: 5}
+views:
+  - name: 进行中的任务
+    anchor: README.md
+    direction: descendants
+    entity: task
+    where:
+      status: in_progress
+    ancestors: true
+  - name: 高优任务
+    entity: task
+    where:
+      priority: {gte: 4}
+`)
+  assert.equal(schemaWithViews.views?.length, 2)
+  const relState = stateFromSchemaView(schemaWithViews.views[0])
+  assert.equal(relState.kind, 'relation')
+  assert.equal(relState.anchor, 'README.md')
+  assert.equal(relState.preset, 'descendants')
+  assert.equal(relState.nodeType, 'task')
+  assert.equal(relState.enrichAncestors, true)
+  assert.deepEqual(relState.where, [{key: 'status', op: 'eq', value: 'in_progress'}])
+
+  const req = buildQueryRequest(relState, schemaWithViews)
+  assert.deepEqual(req, {
+    mode: 'graph_only',
+    limit: 100,
+    include_entities: ['task'],
+    where: {status: 'in_progress'},
+    scope: {anchors: ['README.md'], direction: 'descendants'},
+    enrich: {ancestors: true},
+  })
+
+  const entityState = stateFromSchemaView(schemaWithViews.views[1])
+  assert.equal(entityState.kind, 'entity')
+  assert.deepEqual(entityState.where, [{key: 'priority', op: 'gte', value: '4'}])
+
+  assert.deepEqual(
+    viewsForCard(schemaWithViews.views, 'README.md').map((v) => v.name),
+    ['进行中的任务', '高优任务']
+  )
+  assert.deepEqual(
+    viewsForCard(schemaWithViews.views, 'projects/Other.md').map((v) => v.name),
+    ['高优任务']
+  )
 })

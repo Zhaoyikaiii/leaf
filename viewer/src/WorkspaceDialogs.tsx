@@ -107,12 +107,14 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
   const desk = useDesk()
   const {info, schema, root} = desk
   const {path, action} = job
+  const entities = schema.entities || []
+  const initialRule = job.preset?.entity ? entities.findIndex((e) => e.entity === job.preset?.entity) : -1
   const [target, setTarget] = useState(job.destination ?? (action === 'archive' ? 'Archive/' + path : path))
-  const [rule, setRule] = useState(-1)
+  const [rule, setRule] = useState(initialRule)
   const source = job.missing ? undefined : job.placement?.from
-  const [relation, setRelation] = useState('links_to')
+  const [relation, setRelation] = useState(job.preset?.relation || 'links_to')
   const [custom, setCustom] = useState('')
-  const [reverse, setReverse] = useState(false)
+  const [reverse, setReverse] = useState(!!job.preset?.reverse)
   const name = (relation || custom).trim().toLowerCase()
   const declared = new Map((schema.relations ?? []).map((r) => [r.name, r]))
   const relations = [...new Set([...declared.keys(), ...(info.relations || [])])].filter((r) => r && r !== 'links_to')
@@ -132,7 +134,6 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
       })
     return () => ctl.abort()
   }, [path, needsHash])
-  const entities = schema.entities || []
   const entity = entities[rule]
   const keys =
     entity?.required_keys?.filter(
@@ -143,7 +144,7 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
     ) || []
   const linkPath = reverse ? source : !target.trim() || target.endsWith('/') ? '新笔记.md' : markdownPath(target.trim())
   const wiki = '[[/' + linkPath + ']]'
-  const title = source ? '关联新笔记' : titles[action]
+  const title = job.preset?.title || (source ? '关联新笔记' : titles[action])
   async function submit() {
     const dest = target.trim()
     if (action !== 'trash' && (!dest || dest.endsWith('/'))) throw Error('请输入名称')
@@ -212,7 +213,8 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
             <option value={-1}>普通笔记</option>
             {entities.map((e, i) => (
               <option key={i} value={i}>
-                {e.entity} {e.match.path || ''}
+                {e.entity}
+                {e.description ? ' · ' + e.description : e.match.path ? ' · ' + e.match.path : ''}
               </option>
             ))}
           </select>
@@ -434,7 +436,8 @@ function SaveAINoteDialog({payload}: {payload: NonNullable<Job['aiSave']>}) {
             <option value={-1}>普通笔记</option>
             {entities.map((e, i) => (
               <option key={i} value={i}>
-                {e.entity} {e.match.path || ''}
+                {e.entity}
+                {e.description ? ' · ' + e.description : e.match.path ? ' · ' + e.match.path : ''}
               </option>
             ))}
           </select>
@@ -891,6 +894,29 @@ function SettingsPanel({onAgentConfigSaved}: {onAgentConfigSaved?: () => void}) 
   )
 }
 
+const vaultPresets = [
+  {
+    id: 'workspace',
+    name: '项目与任务工作区（推荐）',
+    desc: '单文件极简强类型：项目 / 任务 / 决策 + 状态枚举 + 「进行中的任务」等 4 个快捷视图',
+  },
+  {
+    id: 'research',
+    name: '科研与实验记录',
+    desc: '主题 / 项目 / 实验记录 + 优先级与置信度数值筛选 + 实验视图',
+  },
+  {
+    id: 'atlas',
+    name: 'Atlas 架构阅读示例',
+    desc: '16 篇互相链接的缓存架构笔记，适合体验无限画布沿链阅读',
+  },
+  {
+    id: 'blank',
+    name: '极简空白库',
+    desc: '最轻的初始配置（宽松模式），零约束自由写作',
+  },
+] as const
+
 export function VaultPicker({
   choose,
   busy,
@@ -904,7 +930,7 @@ export function VaultPicker({
 }) {
   const [settings, setSettings] = useState<Settings>()
   const [name, setName] = useState('')
-  const [template, setTemplate] = useState('blank')
+  const [template, setTemplate] = useState('workspace')
   const [problem, setProblem] = useState('')
   useEffect(() => {
     Desktop.preferences()
@@ -940,24 +966,34 @@ export function VaultPicker({
           </>
         )}
         <hr />
-        <h3>新建知识库</h3>
+        <h3>新建知识库（选择开箱套件）</h3>
+        <div className="preset-grid" role="radiogroup" aria-label="选择知识库套件">
+          {vaultPresets.map((p) => (
+            <button
+              type="button"
+              key={p.id}
+              className="preset-card"
+              aria-pressed={template === p.id}
+              onClick={() => setTemplate(p.id)}
+            >
+              <strong>{p.name}</strong>
+              <small>{p.desc}</small>
+            </button>
+          ))}
+        </div>
         <div className="flex-row">
           <input
             aria-label="知识库名称"
-            placeholder="知识库名称"
+            placeholder="输入新知识库名称"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <select aria-label="库模板" value={template} onChange={(e) => setTemplate(e.target.value)}>
-            <option value="blank">空白</option>
-            <option value="atlas">Atlas</option>
-          </select>
           <button
-            className="plain-button"
+            className="primary-button"
             disabled={!name.trim()}
             onClick={() => choose(() => Desktop.createVault(name.trim(), template))}
           >
-            选择位置…
+            选择位置并创建…
           </button>
         </div>
       </fieldset>

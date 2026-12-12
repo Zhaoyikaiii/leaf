@@ -141,6 +141,20 @@ export interface LintRequest {
   content?: string;
 }
 
+export interface NoteSchemaExplanation {
+  path: string;
+  entity: string;
+  fallback: boolean;
+  source_file?: string;
+  rule_index?: number;
+  description?: string;
+  matched_conditions: string[];
+  required_keys?: string[];
+  required_headings?: string[];
+  effective_properties: SchemaPropertyInfo[];
+  guidelines: SchemaGuidelineInfo[];
+}
+
 /** PermissionOption is one choice offered by an agent in session/request_permission. */
 export interface PermissionOption {
   optionId: string;
@@ -271,6 +285,81 @@ export interface SaveResult {
   conflict?: EditConflict;
 }
 
+export interface SchemaEntityInfo {
+  entity: string;
+  description?: string;
+  scope_dir?: string;
+  source_file: string;
+  conditions: string[];
+  required_keys?: string[];
+  required_headings?: string[];
+  properties?: SchemaPropertyInfo[];
+  protected_blocks?: string[];
+  note_count: number;
+}
+
+export interface SchemaFileInfo {
+  path: string;
+  scope_dir?: string;
+  entity_count: number;
+  prop_count: number;
+  key_count: number;
+  has_guidelines: boolean;
+}
+
+export interface SchemaGuidelineInfo {
+  scope_dir?: string;
+  source_file: string;
+  text: string;
+}
+
+export interface SchemaHierarchyInfo {
+  name: string;
+  source: string;
+  only_in_entities?: string[];
+  enabled: boolean;
+}
+
+export interface SchemaOverview {
+  has_root_schema: boolean;
+  enforce_lint: boolean;
+  supersession_relation?: string;
+  total_notes: number;
+  fallback_note_count: number;
+  entity_counts: Record<string, number>;
+  files: SchemaFileInfo[];
+  entities: SchemaEntityInfo[];
+  properties: SchemaPropertyInfo[];
+  relations: SchemaRelationInfo[];
+  hierarchies: SchemaHierarchyInfo[];
+  views: ViewRule[];
+  guidelines: SchemaGuidelineInfo[];
+  ignore_paths: string[];
+  raw_root_yaml: string;
+}
+
+export interface SchemaPropertyInfo {
+  name: string;
+  type: string;
+  values?: string[];
+  min?: number;
+  max?: number;
+  default?: string;
+  source?: string;
+}
+
+export interface SchemaRelationInfo {
+  name: string;
+  description?: string;
+  from?: string[];
+  to?: string[];
+  is_hierarchy?: boolean;
+  tree_scope?: string;
+  acyclic?: boolean;
+  exclusive_group?: string;
+  is_supersession?: boolean;
+}
+
 export type ScopeCombination = "union" | "intersect";
 
 export type ScopeDirection = "self" | "ancestors" | "descendants" | "siblings" | "neighbors" | "outgoing" | "incoming";
@@ -331,6 +420,24 @@ export interface ToolEvent {
   locations?: string[];
 }
 
+/** ViewRule defines a reusable vault-level saved query shipped inside schema.yaml. */
+export interface ViewRule {
+  name: string;
+  description?: string;
+  anchor?: string;
+  direction?: string;
+  relation?: string;
+  tree_scope?: string;
+  max_depth?: number;
+  entity?: string;
+  folder?: string;
+  tags?: string[];
+  where?: Record<string, unknown>;
+  q?: string;
+  include_superseded?: boolean;
+  ancestors?: boolean;
+}
+
 export interface Workspace {
   schema: string;
   folders: string[];
@@ -351,7 +458,9 @@ export const Library = {
   createFolder: bind<[string, string], void>("Library.CreateFolder", (root: string, path: string) => [root, path]),
   createNote: bind<[string, CreateRequest], EditResult>("Library.CreateNote", (root: string, req: CreateRequest) => [root, req]),
   editNote: bind<[string, EditRequest], SaveResult>("Library.EditNote", (root: string, req: EditRequest) => [root, req]),
+  explainNote: bind<[string, string], NoteSchemaExplanation>("Library.ExplainNote", (root: string, path: string) => [root, path]),
   graph: bind<[], unknown>("Library.Graph", () => []),
+  inspectSchema: bind<[string], SchemaOverview>("Library.InspectSchema", (root: string) => [root]),
   lintVault: bind<[string, LintRequest], LintIssue[]>("Library.LintVault", (root: string, req: LintRequest) => [root, req]),
   moveNote: bind<[string, ArchiveRequest], ArchiveResult>("Library.MoveNote", (root: string, req: ArchiveRequest) => [root, req]),
   note: bind<[string], unknown>("Library.Note", (path: string) => [path]),

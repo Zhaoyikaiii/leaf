@@ -126,6 +126,16 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 			out.WriteString(".\n")
 		}
 	}
+	if len(s.Views) > 0 && targetEntity == "" && len(selected) == 0 {
+		out.WriteString("\n## Saved Views\n")
+		for _, v := range s.Views {
+			fmt.Fprintf(&out, "- %s", v.Name)
+			if v.Description != "" {
+				fmt.Fprintf(&out, " | %s", v.Description)
+			}
+			out.WriteByte('\n')
+		}
+	}
 	s.writeSchemaExamples(&out, targetEntity, selected)
 	if targetEntity == "" && len(selected) == 0 {
 		writeVaultStructure(&out, dir, s)

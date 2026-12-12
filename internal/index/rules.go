@@ -34,6 +34,7 @@ type Schema struct {
 	Entities             []EntityRule            `yaml:"entities"`
 	Relations            []RelationRule          `yaml:"relations"`
 	Hierarchies          []HierarchyRule         `yaml:"hierarchies"`
+	Views                []ViewRule              `yaml:"views"`
 	Keys                 []string                `yaml:"keys"`
 	Guidelines           string                  `yaml:"guidelines"`
 	SupersessionRelation string                  `yaml:"supersession_relation"`
@@ -74,8 +75,27 @@ type localSchemaYAML struct {
 	Entities    []EntityRule            `yaml:"entities"`
 	Relations   []RelationRule          `yaml:"relations"`
 	Hierarchies []HierarchyRule         `yaml:"hierarchies"`
+	Views       []ViewRule              `yaml:"views"`
 	Keys        []string                `yaml:"keys"`
 	Guidelines  string                  `yaml:"guidelines"`
+}
+
+// ViewRule defines a reusable vault-level saved query shipped inside schema.yaml.
+type ViewRule struct {
+	Name              string         `yaml:"name" json:"name"`
+	Description       string         `yaml:"description,omitempty" json:"description,omitempty"`
+	Anchor            string         `yaml:"anchor,omitempty" json:"anchor,omitempty"`
+	Direction         string         `yaml:"direction,omitempty" json:"direction,omitempty"`
+	Relation          string         `yaml:"relation,omitempty" json:"relation,omitempty"`
+	TreeScope         string         `yaml:"tree_scope,omitempty" json:"tree_scope,omitempty"`
+	MaxDepth          int            `yaml:"max_depth,omitempty" json:"max_depth,omitempty"`
+	Entity            string         `yaml:"entity,omitempty" json:"entity,omitempty"`
+	Folder            string         `yaml:"folder,omitempty" json:"folder,omitempty"`
+	Tags              []string       `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Where             map[string]any `yaml:"where,omitempty" json:"where,omitempty"`
+	Query             string         `yaml:"q,omitempty" json:"q,omitempty"`
+	IncludeSuperseded bool           `yaml:"include_superseded,omitempty" json:"include_superseded,omitempty"`
+	Ancestors         bool           `yaml:"ancestors,omitempty" json:"ancestors,omitempty"`
 }
 
 type EntityRule struct {
@@ -378,6 +398,18 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 		}
 		s.Relations = append(s.Relations, sub.Relations...)
 		s.Hierarchies = append(s.Hierarchies, sub.Hierarchies...)
+		for _, v := range sub.Views {
+			if v.Anchor != "" {
+				if strings.HasPrefix(v.Anchor, "/") {
+					v.Anchor = strings.TrimPrefix(v.Anchor, "/")
+				} else if !pathInDir(v.Anchor, local.dir) {
+					v.Anchor = path.Join(local.dir, v.Anchor)
+				}
+			} else if v.Folder == "" {
+				v.Folder = local.dir
+			}
+			s.Views = append(s.Views, v)
+		}
 		s.Keys = append(s.Keys, sub.Keys...)
 		if g := strings.TrimSpace(sub.Guidelines); g != "" {
 			s.localGuidelines = append(s.localGuidelines, scopedGuideline{dir: local.dir, text: g})
@@ -513,7 +545,72 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 		}
 	}
 	slices.Sort(s.folders)
+	if err := s.compileViews(entities); err != nil {
+		return nil, err
+	}
 	return s, nil
+}
+
+func (s *Schema) compileViews(entities map[string]bool) error {
+	seen := make(map[string]bool, len(s.Views))
+	for i := range s.Views {
+		v := &s.Views[i]
+		v.Name = strings.TrimSpace(v.Name)
+		v.Description = strings.TrimSpace(v.Description)
+		v.Anchor = strings.TrimPrefix(strings.TrimSpace(v.Anchor), "/")
+		v.Direction = normalizeKey(v.Direction)
+		v.Relation = normalizeKey(v.Relation)
+		v.TreeScope = strings.TrimSpace(v.TreeScope)
+		v.Entity = normalizeKey(v.Entity)
+		v.Folder = strings.Trim(strings.TrimSpace(v.Folder), "/")
+		v.Query = strings.TrimSpace(v.Query)
+		if v.Name == "" || seen[v.Name] {
+			return fmt.Errorf("empty or duplicate view name %q", v.Name)
+		}
+		seen[v.Name] = true
+		if v.Direction != "" {
+			switch v.Direction {
+			case "self", "ancestors", "descendants", "siblings", "outgoing", "incoming", "neighbors":
+			default:
+				return fmt.Errorf("view %q: unknown direction %q", v.Name, v.Direction)
+			}
+		}
+		if v.MaxDepth < 0 {
+			return fmt.Errorf("view %q: max_depth must be non-negative", v.Name)
+		}
+		if v.Entity != "" && !entities[v.Entity] {
+			return fmt.Errorf("view %q: unknown entity %q", v.Name, v.Entity)
+		}
+		for ti, tag := range v.Tags {
+			v.Tags[ti] = strings.TrimPrefix(strings.TrimSpace(tag), "#")
+		}
+		if len(v.Where) > 0 {
+			normalized := make(map[string]any, len(v.Where))
+			for rawKey, cond := range v.Where {
+				key := normalizeKey(rawKey)
+				if !s.hasTypedProperty(key) {
+					return fmt.Errorf("view %q: where references undeclared property %q", v.Name, rawKey)
+				}
+				if opMap, ok := cond.(map[string]any); ok {
+					cleanOps := make(map[string]any, len(opMap))
+					for op, val := range opMap {
+						op = normalizeKey(op)
+						switch op {
+						case "eq", "ne", "gt", "gte", "lt", "lte":
+							cleanOps[op] = val
+						default:
+							return fmt.Errorf("view %q: where property %q has unknown operator %q", v.Name, key, op)
+						}
+					}
+					normalized[key] = cleanOps
+				} else {
+					normalized[key] = cond
+				}
+			}
+			v.Where = normalized
+		}
+	}
+	return nil
 }
 
 func (s *Schema) outlineNames(entity string) []string {
@@ -638,6 +735,7 @@ func (s *Schema) MergedYAML() (string, error) {
 		ScopedProperties     []exportScopedProps       `yaml:"scoped_properties,omitempty"`
 		Entities             []exportEntity            `yaml:"entities,omitempty"`
 		Relations            []RelationRule            `yaml:"relations,omitempty"`
+		Views                []ViewRule                `yaml:"views,omitempty"`
 		Keys                 []string                  `yaml:"keys,omitempty"`
 		SupersessionRelation string                    `yaml:"supersession_relation,omitempty"`
 		Lint                 struct {
@@ -647,6 +745,7 @@ func (s *Schema) MergedYAML() (string, error) {
 	doc := exportDoc{
 		Properties:           exportProps(s.Properties),
 		Relations:            s.Relations,
+		Views:                s.Views,
 		Keys:                 s.Keys,
 		SupersessionRelation: s.SupersessionRelation,
 	}

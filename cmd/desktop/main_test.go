@@ -70,6 +70,20 @@ func TestDesktopRecentAndAtlas(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(blank, "schema.yaml")); err != nil {
 		t.Fatal(err)
 	}
+	workspace, err := initVault(base, "MyWorkspace", "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "projects", "leaf-onboarding", "tasks", "design-quick-views.md")); err != nil {
+		t.Fatal(err)
+	}
+	research, err := initVault(base, "MyResearch", "research")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(research, "schema.yaml")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := initVault(base, "Blank", "atlas"); !os.IsExist(err) {
 		t.Fatal(err)
 	}

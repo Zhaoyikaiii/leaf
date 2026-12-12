@@ -118,6 +118,18 @@ func canvasWorkspace(a *application, ctx context.Context, _ struct{}) (index.Wor
 	return a.store.Workspace(ctx, a.root)
 }
 
+func canvasInspectSchema(a *application, ctx context.Context, _ struct{}) (index.SchemaOverview, error) {
+	return a.store.InspectSchema(ctx, a.root)
+}
+
+type explainRequest struct {
+	Path string `json:"path"`
+}
+
+func canvasExplainNote(a *application, ctx context.Context, req explainRequest) (index.NoteSchemaExplanation, error) {
+	return a.store.ExplainNote(ctx, a.root, req.Path)
+}
+
 func canvasLint(a *application, ctx context.Context, req index.LintRequest) ([]index.LintIssue, error) {
 	issues, err := index.LintVault(ctx, a.root, req)
 	if issues == nil {

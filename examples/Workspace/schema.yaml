@@ -1,0 +1,100 @@
+# 项目与任务工作区（单文件极简强类型套件）
+# 所有数据均为标准 Markdown + Frontmatter + 目录层级，随时可用 Obsidian 无损打开。
+lint:
+  enforce: true
+
+guidelines: |
+  每个目录用 README.md 串联入口。项目（kind: project）、任务（kind: task）、决策（kind: decision）
+  使用标准 Frontmatter 声明类型与状态，通过 belongs_to 挂到所属项目，通过 depends_on 声明前置依赖，
+  新决策替代旧结论时使用 supersedes。日常草稿放在 notes/ 下，无需填写任何必填字段。
+
+properties:
+  kind: {type: string}
+  status:
+    type: enum
+    values: [draft, active, archived]
+    default: active
+  priority: {type: integer, min: 1, max: 5}
+  updated: {type: date}
+
+entities:
+  - entity: project
+    description: 活跃项目入口（需填写 status 与 belongs_to）
+    required_keys: [status, belongs_to]
+    properties:
+      status:
+        type: enum
+        values: [active, paused, archived]
+        default: active
+    match: {frontmatter: {key: kind, equals: project}}
+  - entity: task
+    description: 可追踪状态的具体任务
+    required_keys: [status, belongs_to]
+    properties:
+      status:
+        type: enum
+        values: [todo, in_progress, blocked, done]
+        default: todo
+    match: {frontmatter: {key: kind, equals: task}}
+  - entity: decision
+    description: 架构或方案决策（新决策可用 supersedes 替代旧版）
+    required_keys: [status, belongs_to]
+    properties:
+      status:
+        type: enum
+        values: [draft, active, superseded]
+        default: active
+    match: {frontmatter: {key: kind, equals: decision}}
+  - entity: moc
+    description: 目录导航与大纲入口（README.md）
+    match: {filename_regex: '(?i)^readme\.md$'}
+
+relations:
+  - name: belongs_to
+    description: 归属关系（任务/决策 → 项目 → 目录入口）
+    is_hierarchy: true
+  - name: depends_on
+    description: 前置依赖或阻塞项
+    acyclic: true
+  - name: supersedes
+    description: 标记新结论替代旧文档
+
+supersession_relation: supersedes
+
+hierarchies:
+  - name: folder_tree
+    source: filesystem_path
+  - name: moc_outline
+    source: indented_list
+    only_in_entities: [moc]
+
+views:
+  - name: 进行中的任务
+    description: 查看所有正在推进中的任务及其所属项目路径
+    anchor: README.md
+    direction: descendants
+    entity: task
+    where:
+      status: in_progress
+    ancestors: true
+  - name: 已阻塞的任务
+    description: 需要优先解除依赖或排查阻碍的任务
+    anchor: README.md
+    direction: descendants
+    entity: task
+    where:
+      status: blocked
+    ancestors: true
+  - name: 活跃项目
+    description: 当前处于 active 状态的所有项目
+    anchor: README.md
+    direction: descendants
+    entity: project
+    where:
+      status: active
+    ancestors: true
+  - name: 有效设计决策
+    description: 所有当前生效的关键结论（自动隐藏已被替代的历史版本）
+    entity: decision
+    where:
+      status: active

@@ -206,6 +206,16 @@ func (l *Library) Workspace(ctx context.Context, root string) (index.Workspace, 
 		return a.store.Workspace(ctx, a.root)
 	})
 }
+func (l *Library) InspectSchema(ctx context.Context, root string) (index.SchemaOverview, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (index.SchemaOverview, error) {
+		return a.store.InspectSchema(ctx, a.root)
+	})
+}
+func (l *Library) ExplainNote(ctx context.Context, root, path string) (index.NoteSchemaExplanation, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (index.NoteSchemaExplanation, error) {
+		return a.store.ExplainNote(ctx, a.root, path)
+	})
+}
 func (l *Library) SaveAsset(ctx context.Context, root, folder, name, data string) (string, error) {
 	return workspaceCall(l, ctx, root, func(a *application, _ context.Context) (string, error) {
 		return index.SaveAsset(a.root, folder, name, data)

@@ -8,10 +8,12 @@ import {api, errorText, native, onMenuCommand, openFolder, post, type Status} fr
 import {Library} from './Library'
 import {Icon} from './Icon'
 import {Search, Modal} from './Search'
+import {SchemaOverview} from './SchemaOverview'
 import {Desk, useWorkspace} from './desk'
 import {WorkspaceDialogs, VaultPicker} from './WorkspaceDialogs'
 import {useAgentCards} from './useAgentCards'
 import {Desktop} from './mygo'
+import type {SchemaView} from './vault'
 
 const empty: GlobalData = {nodes: [], edges: []}
 const themeNames = {system: '跟随系统', light: '浅色', dark: '深色'}
@@ -236,7 +238,13 @@ export default function App() {
     return {nodes, edges}
   }, [data, cards, links, center, folder, text, kind, connected, relation])
   const [searchTag, setSearchTag] = useState('')
+  const [searchView, setSearchView] = useState<SchemaView | null>(null)
+  const [schemaModal, setSchemaModal] = useState<{explainPath?: string} | null>(null)
   const agents = useAgentCards(walk.root, checkStatus)
+  const openSchema = useCallback((explainPath?: string) => {
+    setMenu(null)
+    setSchemaModal({explainPath})
+  }, [])
   const desk = useWorkspace(
     walk.root,
     revision,
@@ -248,12 +256,21 @@ export default function App() {
       setMenu(null)
       if (window.innerWidth < 800) setLibraryOpen(false)
       walk.created(path, placement)
-    }
+    },
+    openSchema
   )
   function search(tag = '') {
     setSearchTag(tag)
+    setSearchView(null)
     setMenu(null)
     setDialog('search')
+  }
+  function openView(view: SchemaView) {
+    setSearchTag('')
+    setSearchView(view)
+    setMenu(null)
+    setDialog('search')
+    if (window.innerWidth < 800) setLibraryOpen(false)
   }
   // Keep the sidebar independent of card drags and resizes.
   const {open, minimizeAll} = walk
@@ -456,6 +473,7 @@ export default function App() {
                   openNote={addCard}
                   focus={local}
                   filtered={hasFilter}
+                  openView={openView}
                 />
                 <footer className="sidebar-footer">
                   <button
@@ -472,6 +490,16 @@ export default function App() {
                       {indexIssue ? '索引异常' : indexBusy ? '更新索引中' : !status?.root ? '未打开文件夹' : '索引就绪'}
                     </span>
                   </button>
+                  {!!status?.root && (
+                    <button
+                      className="icon-button"
+                      title="知识库结构（Schema 与快捷视图）"
+                      aria-label="知识库结构"
+                      onClick={() => openSchema()}
+                    >
+                      <Icon name="layers" />
+                    </button>
+                  )}
                   {native && (
                     <button
                       className="icon-button"
@@ -681,6 +709,12 @@ export default function App() {
                       <Icon name="database" />
                       索引管理
                     </button>
+                    {!!status?.root && (
+                      <button onClick={() => openSchema()}>
+                        <Icon name="layers" />
+                        知识库结构
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         setMenu(null)
@@ -830,11 +864,17 @@ export default function App() {
         )}
         {dialog === 'search' && (
           <Search
+            key={searchView ? 'view:' + searchView.name : 'tag:' + searchTag}
             initialTag={searchTag}
+            initialView={searchView}
             activeNote={walk.active || center || ''}
-            close={() => setDialog(null)}
+            close={() => {
+              setDialog(null)
+              setSearchView(null)
+            }}
             choose={(p) => {
               setDialog(null)
+              setSearchView(null)
               addCard(p)
             }}
             vectors={vectors}
@@ -842,6 +882,14 @@ export default function App() {
             nodeTypes={nodeTypes}
             revision={revision}
             openIndex={() => setDialog('index')}
+          />
+        )}
+        {schemaModal && !!status?.root && (
+          <SchemaOverview
+            explainPath={schemaModal.explainPath}
+            close={() => setSchemaModal(null)}
+            filterEntity={setKind}
+            runView={openView}
           />
         )}
         {dialog === 'library' && native && (

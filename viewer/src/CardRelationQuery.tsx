@@ -13,6 +13,8 @@ import {
   relationPresetsFor,
   scopedEntityOptions,
   scopedPropertyOptions,
+  stateFromSchemaView,
+  viewsForCard,
   type QueryBuilderState,
   type WhereCondition,
   type WhereOperator,
@@ -38,9 +40,14 @@ export function CardRelationQuery({note, cards, revision, open}: Props) {
     error?: string
   } | null>(null)
   const [loading, setLoading] = useState(false)
+  const [activeView, setActiveView] = useState('')
 
-  const patch = (next: Partial<QueryBuilderState>) => setState((prev) => ({...prev, ...next}))
+  const patch = (next: Partial<QueryBuilderState>) => {
+    setActiveView('')
+    setState((prev) => ({...prev, ...next}))
+  }
   const anchorEntity = note.node_type && note.node_type !== 'note' ? note.node_type : ''
+  const quickViews = useMemo(() => viewsForCard(desk.schema.views, note.path), [desk.schema.views, note.path])
 
   const presets = useMemo(
     () => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, note.path),
@@ -133,6 +140,27 @@ export function CardRelationQuery({note, cards, revision, open}: Props) {
   return (
     <div className="card-rel-query">
       <div className="card-rel-controls">
+        {quickViews.length > 0 && (
+          <div className="quick-views-bar" role="group" aria-label="快捷视图">
+            {quickViews.map((v) => (
+              <button
+                type="button"
+                key={v.name}
+                className="quick-view-chip"
+                aria-pressed={activeView === v.name}
+                title={v.description || v.name}
+                onClick={() => {
+                  const hydrated = stateFromSchemaView(v, note.path)
+                  setActiveView(v.name)
+                  setState({...hydrated, kind: 'relation', anchor: note.path, enrichAncestors: true})
+                }}
+              >
+                <Icon name="funnel" />
+                <span>{v.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="query-clause">
           <span className="query-label">沿着</span>
           <select

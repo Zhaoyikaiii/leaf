@@ -25,6 +25,12 @@ export interface AISavePayload {
   provider?: string
   onSaved?: (path: string) => void
 }
+export interface JobPreset {
+  relation?: string
+  reverse?: boolean
+  entity?: string
+  title?: string
+}
 export interface Job {
   action: FileAction
   path: string
@@ -32,6 +38,7 @@ export interface Job {
   placement?: Placement
   missing?: boolean
   aiSave?: AISavePayload
+  preset?: JobPreset
 }
 export function readNote(path: string, signal?: AbortSignal) {
   return api<Document>('/api/note?' + new URLSearchParams({path}), signal)
@@ -43,7 +50,8 @@ export function useWorkspace(
   refresh: () => void,
   searchTag: (tag: string) => void,
   canvasOpen: (path: string) => void,
-  openCreated: (path: string, placement: Placement) => void
+  openCreated: (path: string, placement: Placement) => void,
+  openSchema: (explainPath?: string) => void = () => {}
 ) {
   const [info, setInfo] = useState(empty)
   const [created, setCreated] = useState('')
@@ -108,8 +116,26 @@ export function useWorkspace(
     if (['move', 'folder', 'trash', 'archive', 'replace'].includes(action) && !clean()) return
     setJob({action, path, destination})
   }
-  function newNote(path: string, placement: Placement = {}) {
-    setJob({action: 'create', path, placement})
+  function newNote(path: string, placement: Placement = {}, preset?: JobPreset) {
+    setJob({action: 'create', path, placement, preset})
+  }
+  function supersedeNote(sourcePath: string, entity?: string) {
+    const rel = schema.supersession_relation
+    if (!rel) return
+    const stem = sourcePath.replace(ext, '')
+    const match = stem.match(/^(.*)-v(\d+)$/)
+    const nextPath = match ? `${match[1]}-v${Number(match[2]) + 1}.md` : `${stem}-v2.md`
+    setJob({
+      action: 'create',
+      path: nextPath,
+      placement: {from: sourcePath},
+      preset: {
+        relation: rel,
+        reverse: true,
+        entity: entity && entity !== 'note' ? entity : undefined,
+        title: '写新版替代旧笔记',
+      },
+    })
   }
   function saveAINote(aiSave: AISavePayload) {
     setJob({action: 'save_ai', path: aiSave.sourcePath || '', aiSave})
@@ -163,7 +189,9 @@ export function useWorkspace(
     job,
     dismiss: () => setJob(null),
     newNote,
+    supersedeNote,
     saveAINote,
+    openSchema,
     create,
     missing,
     issue,
