@@ -1,46 +1,69 @@
-// Package acp implements a zero-dependency Agent Client Protocol (ACP) client
-// over stdio JSON-RPC 2.0 so Leaf can host ACP agents (such as Gemini CLI and
-// Codex ACP) and inject Leaf's own MCP server into every session.
 package acp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
-// PermissionPolicy controls how session/request_permission callbacks from an
-// ACP agent are handled for a session.
 type PermissionPolicy string
 
 const (
-	// PolicyMCPAuto allows Leaf MCP tools automatically and asks the user for
-	// non-MCP tools (such as raw filesystem edits or shell commands).
 	PolicyMCPAuto PermissionPolicy = "mcp"
-	// PolicyYOLO allows every permission request automatically.
-	PolicyYOLO PermissionPolicy = "yolo"
-	// PolicyMCPRead allows read-only Leaf MCP tools automatically and asks for
-	// writes or non-MCP tools.
+	PolicyYOLO    PermissionPolicy = "yolo"
 	PolicyMCPRead PermissionPolicy = "mcp_read"
-	// PolicyAsk prompts the user for every permission request.
-	PolicyAsk PermissionPolicy = "ask"
+	PolicyAsk     PermissionPolicy = "ask"
+
+	ProviderGemini = "gemini"
+	ProviderCodex  = "codex"
 )
 
-// NormalizePolicy validates a policy string, using the default only for unset values.
-func NormalizePolicy(value string) PermissionPolicy {
-	switch PermissionPolicy(value) {
+func NormalizePolicy(v string) PermissionPolicy {
+	switch PermissionPolicy(v) {
 	case "":
 		return PolicyMCPAuto
 	case PolicyMCPAuto, PolicyYOLO, PolicyMCPRead, PolicyAsk:
-		return PermissionPolicy(value)
+		return PermissionPolicy(v)
 	default:
 		return PolicyAsk
 	}
 }
 
-// ProviderConfig customizes how a built-in ACP provider is launched.
+func IsValidProvider(id string) bool {
+	return id == ProviderGemini || id == ProviderCodex || strings.HasPrefix(id, "herdr:")
+}
+
+func CleanConfig(cfg Config) Config {
+	clean := Config{
+		DefaultProvider: strings.TrimSpace(cfg.DefaultProvider),
+		DefaultPolicy:   NormalizePolicy(string(cfg.DefaultPolicy)),
+		Proxy:           strings.TrimSpace(cfg.Proxy),
+	}
+	if !IsValidProvider(clean.DefaultProvider) {
+		clean.DefaultProvider = ProviderGemini
+	}
+	for id, p := range cfg.Providers {
+		cmd := strings.TrimSpace(p.Command)
+		var args []string
+		for _, a := range p.Args {
+			if a = strings.TrimSpace(a); a != "" {
+				args = append(args, a)
+			}
+		}
+		if cmd != "" || len(args) > 0 {
+			if clean.Providers == nil {
+				clean.Providers = make(map[string]ProviderConfig)
+			}
+			clean.Providers[id] = ProviderConfig{Command: cmd, Args: args}
+		}
+	}
+	return clean
+}
+
 type ProviderConfig struct {
 	Command string   `json:"command,omitempty"`
 	Args    []string `json:"args,omitempty"`
 }
 
-// Config holds persisted ACP defaults shared by the desktop host and UI.
 type Config struct {
 	DefaultProvider string                    `json:"default_provider,omitempty"`
 	DefaultPolicy   PermissionPolicy          `json:"default_policy,omitempty"`
@@ -48,10 +71,9 @@ type Config struct {
 	Providers       map[string]ProviderConfig `json:"providers,omitempty"`
 }
 
-// ProxyInfo reports the effective proxy detected or configured for ACP subprocesses.
 type ProxyInfo struct {
 	Active  bool   `json:"active"`
-	Source  string `json:"source"` // custom, env, system, none
+	Source  string `json:"source"`
 	HTTP    string `json:"http,omitempty"`
 	HTTPS   string `json:"https,omitempty"`
 	SOCKS   string `json:"socks,omitempty"`
@@ -59,10 +81,10 @@ type ProxyInfo struct {
 	Summary string `json:"summary"`
 }
 
-// ProviderInfo describes an available ACP provider for the frontend selector.
 type ProviderInfo struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
+	Runtime        string   `json:"runtime,omitempty"`
 	Available      bool     `json:"available"`
 	Command        string   `json:"command"`
 	Args           []string `json:"args"`
@@ -73,15 +95,14 @@ type ProviderInfo struct {
 	ResolvedViaNPX bool     `json:"resolved_via_npx,omitempty"`
 }
 
-// StartRequest starts or restarts an ACP session bound to a floating AI card.
 type StartRequest struct {
 	VaultRoot string `json:"vault_root,omitempty"`
 	CardID    string `json:"card_id"`
 	Provider  string `json:"provider"`
 	Policy    string `json:"policy,omitempty"`
+	Terminal  string `json:"terminal,omitempty"`
 }
 
-// Capabilities are advertised by the agent during the ACP handshake.
 type Capabilities struct {
 	LoadSession     bool     `json:"load_session"`
 	Image           bool     `json:"image"`
@@ -90,47 +111,48 @@ type Capabilities struct {
 	AuthMethods     []string `json:"auth_methods,omitempty"`
 }
 
-// SessionInfo reports the active ACP session details back to a card.
 type SessionInfo struct {
 	Generation   uint64           `json:"generation"`
 	Capabilities Capabilities     `json:"capabilities"`
 	CardID       string           `json:"card_id"`
 	SessionID    string           `json:"session_id"`
 	Provider     string           `json:"provider"`
+	Runtime      string           `json:"runtime,omitempty"`
+	Terminal     string           `json:"terminal,omitempty"`
 	AgentName    string           `json:"agent_name,omitempty"`
 	Policy       PermissionPolicy `json:"policy"`
 	VaultRoot    string           `json:"vault_root"`
 	MCPCommand   string           `json:"mcp_command"`
 }
 
-// PromptRequest sends a user turn into a card's ACP session.
 type PromptRequest struct {
 	VaultRoot   string   `json:"vault_root,omitempty"`
 	TurnID      string   `json:"turn_id,omitempty"`
 	CardID      string   `json:"card_id"`
 	Provider    string   `json:"provider,omitempty"`
 	Policy      string   `json:"policy,omitempty"`
+	Terminal    string   `json:"terminal,omitempty"`
 	Text        string   `json:"text"`
 	ActiveNote  string   `json:"active_note,omitempty"`
 	OpenNotes   []string `json:"open_notes,omitempty"`
 	SendContext bool     `json:"send_context,omitempty"`
 }
 
-// PermissionOption is one choice offered by an agent in session/request_permission.
 type PermissionOption struct {
 	OptionID string `json:"optionId"`
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
 }
 
-// Event is pushed from the Go ACP manager to the frontend for a specific card.
 type Event struct {
 	Generation   uint64             `json:"generation"`
 	TurnID       string             `json:"turn_id,omitempty"`
 	Capabilities *Capabilities      `json:"capabilities,omitempty"`
 	CardID       string             `json:"card_id"`
 	SessionID    string             `json:"session_id,omitempty"`
-	Type         string             `json:"type"` // status, message_chunk, thought_chunk, tool_call, permission, turn_done, error
+	Runtime      string             `json:"runtime,omitempty"`
+	Terminal     string             `json:"terminal,omitempty"`
+	Type         string             `json:"type"`
 	Status       string             `json:"status,omitempty"`
 	Text         string             `json:"text,omitempty"`
 	StopReason   string             `json:"stop_reason,omitempty"`
@@ -142,7 +164,6 @@ type Event struct {
 	Permission   *PermissionRequest `json:"permission,omitempty"`
 }
 
-// ToolEvent represents a tool call created or updated by the agent.
 type ToolEvent struct {
 	ID        string   `json:"id"`
 	Name      string   `json:"name,omitempty"`
@@ -155,7 +176,6 @@ type ToolEvent struct {
 	Locations []string `json:"locations,omitempty"`
 }
 
-// PermissionRequest is surfaced inside the AI card when user approval is required.
 type PermissionRequest struct {
 	RequestID  string             `json:"request_id"`
 	ToolCallID string             `json:"tool_call_id,omitempty"`
@@ -167,7 +187,26 @@ type PermissionRequest struct {
 	Options    []PermissionOption `json:"options"`
 }
 
-// --- JSON-RPC 2.0 & ACP Wire Types ---
+type HerdrTerminal struct {
+	Address string `json:"address"`
+	Agent   string `json:"agent,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Cwd     string `json:"cwd,omitempty"`
+	Where   string `json:"where,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Turn    int    `json:"turn,omitempty"`
+	Cols    int    `json:"cols,omitempty"`
+	Rows    int    `json:"rows,omitempty"`
+	InVault bool   `json:"in_vault,omitempty"`
+}
+
+type HerdrStatus struct {
+	Available    bool            `json:"available"`
+	AppAvailable bool            `json:"app_available"`
+	CoreName     string          `json:"core_name,omitempty"`
+	Summary      string          `json:"summary,omitempty"`
+	Terminals    []HerdrTerminal `json:"terminals,omitempty"`
+}
 
 type rpcMessage struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -191,26 +230,24 @@ func (e *rpcError) Error() string {
 	return e.Message
 }
 
-type initializeParams struct {
-	ProtocolVersion    int                `json:"protocolVersion"`
-	ClientCapabilities clientCapabilities `json:"clientCapabilities"`
-	ClientInfo         clientInfo         `json:"clientInfo"`
-}
-
 type clientCapabilities struct {
-	FS       fsCapabilities `json:"fs"`
-	Terminal bool           `json:"terminal"`
-}
-
-type fsCapabilities struct {
-	ReadTextFile  bool `json:"readTextFile"`
-	WriteTextFile bool `json:"writeTextFile"`
+	FS struct {
+		ReadTextFile  bool `json:"readTextFile"`
+		WriteTextFile bool `json:"writeTextFile"`
+	} `json:"fs"`
+	Terminal bool `json:"terminal"`
 }
 
 type clientInfo struct {
 	Name    string `json:"name"`
 	Title   string `json:"title,omitempty"`
 	Version string `json:"version"`
+}
+
+type initializeParams struct {
+	ProtocolVersion    int                `json:"protocolVersion"`
+	ClientCapabilities clientCapabilities `json:"clientCapabilities"`
+	ClientInfo         clientInfo         `json:"clientInfo"`
 }
 
 type initializeResult struct {
@@ -222,37 +259,21 @@ type initializeResult struct {
 			EmbeddedContext bool `json:"embeddedContext"`
 		} `json:"promptCapabilities"`
 	} `json:"agentCapabilities"`
-	AuthMethods []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	} `json:"authMethods"`
-	ProtocolVersion int `json:"protocolVersion"`
-	AgentInfo       *struct {
-		Name    string `json:"name"`
-		Title   string `json:"title,omitempty"`
-		Version string `json:"version,omitempty"`
-	} `json:"agentInfo,omitempty"`
-}
-
-type envVar struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	AuthMethods     []struct{ ID, Name string }            `json:"authMethods"`
+	ProtocolVersion int                                    `json:"protocolVersion"`
+	AgentInfo       *struct{ Name, Title, Version string } `json:"agentInfo,omitempty"`
 }
 
 type mcpServerStdio struct {
-	Name    string   `json:"name"`
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
-	Env     []envVar `json:"env"`
+	Name    string     `json:"name"`
+	Command string     `json:"command"`
+	Args    []string   `json:"args"`
+	Env     []struct{} `json:"env"`
 }
 
 type newSessionParams struct {
 	Cwd        string           `json:"cwd"`
 	MCPServers []mcpServerStdio `json:"mcpServers"`
-}
-
-type newSessionResult struct {
-	SessionID string `json:"sessionId"`
 }
 
 type contentBlock struct {
@@ -265,21 +286,13 @@ type promptParams struct {
 	Prompt    []contentBlock `json:"prompt"`
 }
 
-type promptResult struct {
-	StopReason string `json:"stopReason,omitempty"`
-}
-
 type cancelParams struct {
 	SessionID string `json:"sessionId"`
 }
 
-type sessionUpdateParams struct {
-	SessionID string          `json:"sessionId"`
-	Update    json.RawMessage `json:"update"`
-}
-
 type toolMetadata struct {
-	Gemini struct {
+	IsMCPToolCall bool `json:"is_mcp_tool_call"`
+	Gemini        struct {
 		MCP *struct {
 			Server string `json:"server_name"`
 			Tool   string `json:"tool_name"`
@@ -288,19 +301,17 @@ type toolMetadata struct {
 }
 
 type sessionUpdateEnvelope struct {
-	Meta          toolMetadata    `json:"_meta"`
-	SessionUpdate string          `json:"sessionUpdate"`
-	Content       json.RawMessage `json:"content,omitempty"`
-	ToolCallID    string          `json:"toolCallId,omitempty"`
-	Title         string          `json:"title,omitempty"`
-	Name          string          `json:"name,omitempty"`
-	Kind          string          `json:"kind,omitempty"`
-	Status        string          `json:"status,omitempty"`
-	RawInput      json.RawMessage `json:"rawInput,omitempty"`
-	RawOutput     json.RawMessage `json:"rawOutput,omitempty"`
-	Locations     []struct {
-		Path string `json:"path"`
-	} `json:"locations,omitempty"`
+	Meta          toolMetadata            `json:"_meta"`
+	SessionUpdate string                  `json:"sessionUpdate"`
+	Content       json.RawMessage         `json:"content,omitempty"`
+	ToolCallID    string                  `json:"toolCallId,omitempty"`
+	Title         string                  `json:"title,omitempty"`
+	Name          string                  `json:"name,omitempty"`
+	Kind          string                  `json:"kind,omitempty"`
+	Status        string                  `json:"status,omitempty"`
+	RawInput      json.RawMessage         `json:"rawInput,omitempty"`
+	RawOutput     json.RawMessage         `json:"rawOutput,omitempty"`
+	Locations     []struct{ Path string } `json:"locations,omitempty"`
 }
 
 type requestPermissionParams struct {

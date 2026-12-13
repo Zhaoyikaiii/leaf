@@ -5,17 +5,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/fsnotify/fsnotify"
+	"golang.org/x/sys/windows"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"unicode/utf16"
-
-	"github.com/fsnotify/fsnotify"
-	"golang.org/x/sys/windows"
 )
 
-// ReadDirectoryChangesW can monitor a whole subtree with a single handle.
-// With a separate handle for each child Windows can deny renaming its parent.
 func watchSubtree(ctx context.Context, root string, events chan<- treeEvent) (<-chan struct{}, error) {
 	name, err := windows.UTF16PtrFromString(root)
 	if err != nil {
@@ -30,14 +27,11 @@ func watchSubtree(ctx context.Context, root string, events chan<- treeEvent) (<-
 	const mask = windows.FILE_NOTIFY_CHANGE_FILE_NAME | windows.FILE_NOTIFY_CHANGE_DIR_NAME | windows.FILE_NOTIFY_CHANGE_LAST_WRITE
 	buffer := make([]byte, 64<<10)
 	var op windows.Overlapped
-	// The kernel owns these addresses past ReadDirectoryChanges's return,
-	// until GetOverlappedResult reports completion (including cancellation).
 	var pinned runtime.Pinner
 	pinned.Pin(&buffer[0])
 	pinned.Pin(&op)
 	var ioMu sync.Mutex
 	arm := func() error {
-		// Serialize submitting a new read with cancellation of the pending one.
 		ioMu.Lock()
 		defer ioMu.Unlock()
 		if err := ctx.Err(); err != nil {
@@ -101,9 +95,6 @@ func watchSubtree(ctx context.Context, root string, events chan<- treeEvent) (<-
 	}()
 	return done, nil
 }
-
-// Each FILE_NOTIFY_INFORMATION entry has a 12-byte header followed by a
-// UTF-16 file name. NextEntryOffset includes padding, and zero ends the list.
 func sendChanges(data []byte, root string, send func(treeEvent) bool) bool {
 	for len(data) >= 12 {
 		next := binary.LittleEndian.Uint32(data)

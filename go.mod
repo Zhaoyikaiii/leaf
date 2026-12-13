@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.9.1
+	github.com/creack/pty v1.1.24
 	github.com/egoist/mygo v0.11.1
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gomlx/go-huggingface v0.4.17

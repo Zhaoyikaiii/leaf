@@ -1,11 +1,18 @@
 package leaf
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"io"
+	"leaf.local/app/internal/dbsql"
+	"leaf.local/app/internal/index"
+	"leaf.local/app/internal/mcptools"
 	"log"
 	"net"
 	"net/http"
@@ -18,10 +25,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"leaf.local/app/internal/dbsql"
 )
 
+type CLIFailure int
+
+func (e CLIFailure) Error() string { return "schema checks failed" }
 func Run(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -31,9 +39,9 @@ func Run(args []string) error {
 				return errors.New("build information unavailable")
 			}
 			fmt.Printf("leaf %s %s\n", info.Main.Version, info.GoVersion)
-			for _, setting := range info.Settings {
-				if strings.HasPrefix(setting.Key, "vcs.") {
-					fmt.Printf("%s=%s\n", setting.Key, setting.Value)
+			for _, s := range info.Settings {
+				if strings.HasPrefix(s.Key, "vcs.") {
+					fmt.Printf("%s=%s\n", s.Key, s.Value)
 				}
 			}
 			return nil
@@ -78,8 +86,7 @@ func Run(args []string) error {
 	}
 	if root != "" {
 		var err error
-		root, err = filepath.Abs(root)
-		if err != nil {
+		if root, err = filepath.Abs(root); err != nil {
 			return err
 		}
 	}
@@ -98,7 +105,11 @@ func Run(args []string) error {
 		if _, err := libraries.open(root); err != nil {
 			return err
 		}
-		return serveMCP(ctx, libraries.current)
+		err := newMCPServer(libraries.current).Run(ctx, &mcp.StdioTransport{})
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
 	}
 	trustedOrigin, err := viewerOrigin(viewer)
 	if err != nil {
@@ -117,17 +128,14 @@ func Run(args []string) error {
 			return err
 		}
 	}
-	server := &http.Server{
-		Handler: libraries.handler(strconv.Itoa(port), trustedOrigin), ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout: 90 * time.Second,
-	}
+	server := &http.Server{Handler: libraries.handler(strconv.Itoa(port), trustedOrigin), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
 	log.Printf("Leaf  http://%s", listener.Addr())
 	stopped := make(chan struct{})
 	go func() {
 		<-ctx.Done()
-		shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
+		sh, done := context.WithTimeout(context.Background(), 10*time.Second)
 		defer done()
-		_ = server.Shutdown(shutdown)
+		_ = server.Shutdown(sh)
 		close(stopped)
 	}()
 	err = server.Serve(listener)
@@ -138,7 +146,6 @@ func Run(args []string) error {
 	}
 	return err
 }
-
 func commandContext() (context.Context, context.CancelFunc) {
 	signals := []os.Signal{os.Interrupt}
 	if runtime.GOOS != "windows" {
@@ -146,7 +153,6 @@ func commandContext() (context.Context, context.CancelFunc) {
 	}
 	return signal.NotifyContext(context.Background(), signals...)
 }
-
 func indexLocation(root, directory string) (string, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -156,12 +162,9 @@ func indexLocation(root, directory string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Resolve the existing part before creating directories. A configured
-	// cache (or one of its parents) can itself be a symlink into the vault.
 	ancestor := dir
 	for {
-		_, err = os.Lstat(ancestor)
-		if err == nil {
+		if _, err = os.Lstat(ancestor); err == nil {
 			break
 		}
 		if !os.IsNotExist(err) || filepath.Dir(ancestor) == ancestor {
@@ -186,9 +189,273 @@ func indexLocation(root, directory string) (string, error) {
 		identity = strings.ToLower(identity)
 	}
 	key := sha256.Sum256([]byte(identity))
-	path := filepath.Join(dir, fmt.Sprintf("%x-v%d.sqlite", key[:16], dbsql.CacheVersion))
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	return path, nil
+	return filepath.Join(dir, fmt.Sprintf("%x-v%d.sqlite", key[:16], dbsql.CacheVersion)), nil
+}
+func runWorkflow(args []string, out io.Writer) error {
+	command, args := args[0], args[1:]
+	if command == "schema" {
+		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+			fmt.Fprintln(out, "Usage: leaf schema prompt [--entity ENTITY] [--relations RELATION,...] [--root DIR]")
+			return nil
+		}
+		if len(args) == 0 || args[0] != "prompt" {
+			return errors.New("usage: leaf schema prompt")
+		}
+		args = args[1:]
+	}
+	flags := flag.NewFlagSet("leaf "+command, flag.ContinueOnError)
+	root := flags.String("root", ".", "Vault directory")
+	var entity, parent, title, relations, since string
+	var strict, views bool
+	properties := make(map[string]string)
+	switch command {
+	case "schema":
+		flags.StringVar(&entity, "entity", "", "Show rules for one entity")
+		flags.StringVar(&relations, "relations", "", "Comma-separated relation names")
+	case "new":
+		flags.StringVar(&entity, "entity", "note", "Entity of note to scaffold")
+		flags.StringVar(&parent, "parent", "", "Parent wikilink or vault-relative path")
+		flags.StringVar(&title, "title", "", "Heading (defaults to the filename stem)")
+		flags.Func("set", "Set a frontmatter property as KEY=VALUE (repeatable)", func(arg string) error {
+			k, v, ok := strings.Cut(arg, "=")
+			k = strings.ToLower(strings.TrimSpace(k))
+			if !ok || k == "" {
+				return errors.New("expected KEY=VALUE")
+			}
+			if _, exists := properties[k]; exists {
+				return fmt.Errorf("duplicate property %q", k)
+			}
+			properties[k] = v
+			return nil
+		})
+	case "lint", "doctor":
+		flags.BoolVar(&strict, "strict", false, "Fail on warnings as well as errors")
+	}
+	if command == "lint" {
+		flags.StringVar(&since, "since", "", "Report only new findings compared with a Git revision")
+		flags.BoolVar(&views, "views", false, "Also validate current .leaf/views.yaml")
+	}
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if (command == "new" && flags.NArg() != 1) || (command != "new" && flags.NArg() != 0) {
+		if command == "new" {
+			return errors.New("usage: leaf new [flags] PATH.md")
+		}
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	ctx, stop := commandContext()
+	defer stop()
+	switch command {
+	case "schema":
+		var selected []string
+		if relations != "" {
+			selected = strings.Split(relations, ",")
+		}
+		prompt, err := index.SchemaPrompt(*root, entity, selected)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprint(out, prompt)
+		return err
+	case "lint", "doctor":
+		check := index.Lint
+		if command == "doctor" {
+			check = index.Doctor
+		}
+		issues, err := check(ctx, *root)
+		if err == nil && since != "" {
+			issues, err = index.NewFindings(ctx, *root, since, issues)
+		}
+		if err != nil {
+			return err
+		}
+		if views {
+			if err := index.ValidateViews(*root); err != nil {
+				return err
+			}
+		}
+		failed := false
+		for _, issue := range issues {
+			if _, err := fmt.Fprintln(out, issue); err != nil {
+				return err
+			}
+			failed = failed || strict || !issue.Warning
+		}
+		if failed {
+			return CLIFailure(1)
+		}
+		if len(issues) == 0 {
+			fmt.Fprintln(out, "No findings.")
+		}
+		return nil
+	case "new":
+		store, err := index.Open(":memory:")
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		res, err := store.Scaffold(ctx, *root, index.ScaffoldRequest{Path: flags.Arg(0), Entity: entity, Title: title, Parent: parent, Properties: properties})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, res.Path)
+		return err
+	}
+	return fmt.Errorf("unknown command %q", command)
+}
+
+type noteInput struct {
+	Path string `json:"path" jsonschema:"Vault-relative Markdown path"`
+}
+type indexedNote struct {
+	index.Note
+	IndexWarning string `json:"index_warning,omitempty"`
+}
+type relatedNoteInput struct {
+	Path         string            `json:"path" jsonschema:"New vault-relative Markdown path"`
+	Source       string            `json:"source" jsonschema:"Existing note path from read_note"`
+	ExpectedHash string            `json:"expected_hash" jsonschema:"Current content_hash of source from read_note"`
+	Relation     string            `json:"relation" jsonschema:"Use links_to for a body link or a declared relation name"`
+	Reverse      bool              `json:"reverse" jsonschema:"True links the new note to source without changing source. False appends a link to source."`
+	Entity       string            `json:"entity,omitempty" jsonschema:"Entity template for the new note"`
+	Properties   map[string]string `json:"properties,omitempty" jsonschema:"Frontmatter values for the new note"`
+	Body         string            `json:"body,omitempty" jsonschema:"Markdown to append after the generated heading and template"`
+}
+type graphInput struct {
+	Center string `json:"center" jsonschema:"Vault-relative path of the center note"`
+	Hops   *int   `json:"hops,omitempty" jsonschema:"Number of graph hops, 0 to 6 (default 2)"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum number of nodes, 1 to 5000 (default 500)"`
+	index.EdgeFilter
+}
+type schemaInput struct {
+	Entity    string   `json:"entity,omitempty" jsonschema:"Show match rules for this entity"`
+	Relations []string `json:"relations,omitempty" jsonschema:"Show only these relation names"`
+}
+type schemaResult struct {
+	Prompt string `json:"prompt"`
+}
+type toolSet struct {
+	app         *application
+	server      *mcp.Server
+	annotations *mcp.ToolAnnotations
+	ready       func(context.Context) error
+}
+
+func addTool[Req, Res any](set toolSet, name, desc string, run operation[Req, Res]) {
+	mcp.AddTool(set.server, &mcp.Tool{Name: name, Description: desc, Annotations: set.annotations}, func(ctx context.Context, _ *mcp.CallToolRequest, req Req) (*mcp.CallToolResult, Res, error) {
+		var zero Res
+		if set.ready != nil {
+			if err := set.ready(ctx); err != nil {
+				return nil, zero, err
+			}
+		}
+		res, err := run(set.app, ctx, req)
+		if err == nil || set.annotations.ReadOnlyHint {
+			return nil, res, err
+		}
+		if _, reply := noteProblem(err); reply != nil {
+			body, err := json.Marshal(reply)
+			if err != nil {
+				return nil, zero, err
+			}
+			return &mcp.CallToolResult{IsError: true, StructuredContent: reply, Content: []mcp.Content{&mcp.TextContent{Text: string(body)}}}, zero, nil
+		}
+		return nil, res, err
+	})
+}
+func newMCPServer(a *application) *mcp.Server {
+	inst := "Call describe_schema before your first query or write. Leaf binds schema.yaml to each note's Markdown AST (frontmatter properties, headings, nested outline lists, inline relations, wikilinks, and protected blocks). Use scaffold_note for entity notes, create_related_note for linked notes, edit_note/move_note for guarded updates, and lint_vault to validate drafts."
+	if summary, err := index.SchemaSummary(a.root); err == nil {
+		inst += "\n\n" + summary
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: mcptools.Server, Version: "0.1.0"}, &mcp.ServerOptions{Instructions: inst})
+	read := toolSet{a, srv, &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}, nil}
+	indexed := toolSet{a, srv, read.annotations, a.awaitIndex}
+	create := toolSet{a, srv, &mcp.ToolAnnotations{DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)}, nil}
+	edit := toolSet{a, srv, &mcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)}, func(ctx context.Context) error { _, err := a.awaitSnapshot(ctx); return err }}
+	addTool(indexed, "query_vault", "Search by text, vector similarity, graph scope, or a shared view. Call describe_schema with no filters to discover saved view names. Pass view with optional scope, limit and enrich to run one.", query)
+	addTool(indexed, "pack_context", "Pack ranked notes, hierarchy and link evidence within a Unicode character budget.", packContext)
+	addTool(indexed, "diagnose_vault", "Report link problems, hierarchy cycles, cycles in acyclic relations, isolated notes and references to superseded notes.",
+		func(a *application, ctx context.Context, req index.DiagnoseRequest) (index.Diagnosis, error) {
+			return a.store.DiagnoseVault(ctx, a.root, req)
+		})
+	addTool(read, "read_note", "Read an indexed note and its content_hash for guarded edits. An index_warning marks the last accepted snapshot after lint rejection.",
+		func(a *application, ctx context.Context, req noteInput) (indexedNote, error) {
+			warn, err := a.awaitSnapshot(ctx)
+			if err != nil {
+				return indexedNote{}, err
+			}
+			n, err := a.store.Note(ctx, req.Path)
+			return indexedNote{Note: n, IndexWarning: warn}, err
+		})
+	addTool(read, "inspect_graph", "Return a bounded subgraph around a note.", func(a *application, ctx context.Context, req graphInput) (index.Graph, error) {
+		hops, limit := *cmp.Or(req.Hops, new(2)), cmp.Or(req.Limit, 500)
+		if req.Center == "" || hops < 0 || hops > 6 || limit < 1 || limit > 5000 {
+			return index.Graph{}, errors.New("center is required, hops must be 0–6 and limit 1–5000")
+		}
+		if err := a.awaitIndex(ctx); err != nil {
+			return index.Graph{}, err
+		}
+		return a.store.InspectGraph(ctx, index.GraphRequest{Center: req.Center, Hops: hops, Limit: limit, EdgeFilter: req.EdgeFilter})
+	})
+	addTool(read, "describe_schema", "Read the vault's schema.yaml contract (entities, typed properties, relations, hierarchies, protected blocks, guidelines). With no filters, also list the live folder structure and saved views for query_vault.",
+		func(a *application, _ context.Context, req schemaInput) (schemaResult, error) {
+			p, err := index.SchemaPrompt(a.root, req.Entity, req.Relations)
+			return schemaResult{Prompt: p}, err
+		})
+	addTool(read, "lint_vault", "Validate Markdown AST and schema.yaml constraints on disk or preview a draft without writing it. Returns diagnostics with paths and lines.",
+		func(a *application, ctx context.Context, req index.LintRequest) (lintResult, error) {
+			issues, err := canvasLint(a, ctx, req)
+			return lintResult{Issues: issues}, err
+		})
+	addTool(create, "create_note", "Create a UTF-8 Markdown note at an unused vault path. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).CreateNote))
+	addTool(create, "scaffold_note", "Validate and create a note using schema.yaml, including entity metadata and protected blocks.", writeNote((*index.Store).Scaffold))
+	addTool(edit, "create_related_note", "Create a linked note with a guarded source hash. Set reverse=true to leave the source unchanged, or false to update both files together.",
+		func(a *application, ctx context.Context, req relatedNoteInput) (index.EditResult, error) {
+			if req.Source == "" || req.Relation == "" {
+				return index.EditResult{}, index.ErrInvalidEdit
+			}
+			return createCanvasNote(a, ctx, index.CanvasNoteRequest{Path: req.Path, Source: req.Source, ExpectedHash: req.ExpectedHash, Relation: req.Relation, Reverse: req.Reverse, Entity: req.Entity, Properties: req.Properties, Body: req.Body})
+		})
+	addTool(edit, "edit_note", "Edit an existing note with content or a unique old_text/new_text patch guarded by expected_hash. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).EditNote))
+	addTool(edit, "move_note", "Rename or move a note if expected_hash matches, automatically updating wikilinks, relation properties, and relative Markdown links across the vault.", moveNote)
+	addTool(edit, "archive_note", "Move a note if expected_hash matches without rewriting incoming links. Strict vaults reject moves that would violate lint, including broken wikilinks.", archiveNote)
+	return srv
+}
+func (a *application) awaitIndex(ctx context.Context) error {
+	warn, err := a.awaitSnapshot(ctx)
+	if warn != "" {
+		return errors.New(warn)
+	}
+	return err
+}
+func (a *application) awaitSnapshot(ctx context.Context) (string, error) {
+	a.mu.RLock()
+	if a.indexing {
+		done := a.indexDone
+		a.mu.RUnlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-a.ctx.Done():
+			return "", a.ctx.Err()
+		}
+		a.mu.RLock()
+	}
+	defer a.mu.RUnlock()
+	if a.indexErr != "" {
+		if a.lintRejected {
+			return a.indexErr, nil
+		}
+		return "", errors.New(a.indexErr)
+	}
+	return "", ctx.Err()
 }

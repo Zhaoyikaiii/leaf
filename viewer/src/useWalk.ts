@@ -4,130 +4,79 @@ import {place, type Rect} from './boardGeometry'
 import type {Point} from './graphDrawing'
 import * as groups from './groupState'
 import type {GroupState, Scope} from './groupState'
-import {
-  activate,
-  change,
-  closeCard,
-  closeUnpinned,
-  minimize,
-  openCard,
-  restoreAll,
-  splitCards,
-  step,
-  togglePin,
-  toggleSize,
-  type Placement,
-  type WalkState,
-} from './walkState'
+import {activate, change, closeCard, closeUnpinned, minimize, openCard, restoreAll, splitCards, step, togglePin, toggleSize, type Placement, type WalkState} from './walkState'
 
 export type {Card} from './walkState'
 export type {Group, Scope} from './groupState'
 
-const storage = () => (native ? localStorage : sessionStorage)
-const storageKey = (root: string) => 'leaf.walk.v2.' + root
-
-function restore(root: string) {
-  try {
-    if (root)
-      return groups.restoreGroups(root, storage().getItem(storageKey(root)), storage().getItem('leaf.walk.v1.' + root))
-  } catch {
-    /* Storage can be disabled. */
-  }
+const store = () => (native ? localStorage : sessionStorage)
+const keyOf = (root: string) => 'leaf.walk.v2.' + root
+const restore = (root: string) => {
+  try { if (root) return groups.restoreGroups(root, store().getItem(keyOf(root)), store().getItem('leaf.walk.v1.' + root)) } catch {}
   return groups.restoreGroups(root)
 }
 
 export function useWalk(root: string) {
   const [state, setState] = useState(() => restore(root))
   if (state.root !== root) setState(restore(root))
-  const group = groups.current(state)
-  const {items, history, index} = group.walk
+  const group = groups.current(state), {items, history, index} = group.walk
   const cards = useMemo(() => splitCards(items), [items])
   const active = cards.visible.length ? history[index] : null
+  const pending = useRef<GroupState | null>(null), viewportCenter = useRef<Point>({x: 0, y: 0})
 
-  // Debounce drags, but flush the previous vault on a switch or page exit.
-  const pending = useRef<GroupState | null>(null)
   const flush = useCallback(() => {
-    const value = pending.current
-    if (!value) return
+    const v = pending.current
+    if (!v) return
     pending.current = null
-    try {
-      storage().setItem(storageKey(value.root), groups.saveGroups(value))
-    } catch {
-      /* Storage can be disabled or full. */
-    }
+    try { store().setItem(keyOf(v.root), groups.saveGroups(v)) } catch {}
   }, [])
   useEffect(() => {
     if (!state.root) return
     window.addEventListener('pagehide', flush)
-    return () => {
-      window.removeEventListener('pagehide', flush)
-      flush()
-    }
+    return () => { window.removeEventListener('pagehide', flush); flush() }
   }, [state.root, flush])
   useEffect(() => {
     if (!state.root) return
     pending.current = state
-    const timer = setTimeout(flush, 120)
-    return () => clearTimeout(timer)
+    const t = setTimeout(flush, 120)
+    return () => clearTimeout(t)
   }, [state, flush])
 
-  const viewportCenter = useRef<Point>({x: 0, y: 0})
   const {selected} = state
   const commands = useMemo(() => {
-    const update = (apply: (state: GroupState) => GroupState) => setState(groups.groupUpdate(root, selected, apply))
-    const walk = (apply: (state: WalkState) => WalkState) => update((prev) => groups.updateWalk(prev, apply))
-    function reveal(path: string, from?: string, anchor?: Point, placement?: Placement) {
-      const w = Math.max(282, Math.min(390, window.innerWidth - 32))
-      const h = Math.max(270, Math.min(466, window.innerHeight - 210))
-      const point = placement && (placement.point ?? viewportCenter.current)
-      walk((prev) =>
-        openCard(
-          prev,
-          path,
-          from,
-          (cards, source) => {
-            if (point && !source) return {x: point.x - w / 2, y: point.y - h / 2, w, h}
-            if (anchor && !cards.length) return {x: anchor.x + 65, y: anchor.y - h / 2, w, h}
-            return place(cards, source, w, h)
-          },
-          placement?.reverse
-        )
-      )
+    const update = (apply: (s: GroupState) => GroupState) => setState(groups.groupUpdate(root, selected, apply))
+    const walk = (apply: (s: WalkState) => WalkState) => update((p) => groups.updateWalk(p, apply))
+    const reveal = (path: string, from?: string, anchor?: Point, placement?: Placement) => {
+      const w = Math.max(282, Math.min(396, window.innerWidth - 32)), h = Math.max(270, Math.min(470, window.innerHeight - 190))
+      const pt = placement && (placement.point ?? viewportCenter.current)
+      walk((prev) => openCard(prev, path, from, (list, src) => pt && !src ? {x: pt.x - w / 2, y: pt.y - h / 2, w, h} : anchor && !list.length ? {x: anchor.x + 65, y: anchor.y - h / 2, w, h} : place(list, src, w, h), placement?.reverse))
     }
     return {
       viewportCenter,
       open: (path: string, from?: string, anchor?: Point) => reveal(path, from, anchor),
       created: (path: string, placement: Placement) => reveal(path, placement.from, undefined, placement),
-      relocate: (from: string, to: string) => update((prev) => groups.relocate(prev, from, to)),
-      close: (path: string) => walk((prev) => closeCard(prev, path)),
+      relocate: (from: string, to: string) => update((p) => groups.relocate(p, from, to)),
+      close: (path: string) => walk((p) => closeCard(p, path)),
       closeUnpinned: () => walk(closeUnpinned),
-      togglePin: (path: string) => walk((prev) => togglePin(prev, path)),
-      change: (path: string, rect: Rect) => walk((prev) => change(prev, path, rect)),
-      toggleSize: (path: string, width: number, height: number) =>
-        walk((prev) => toggleSize(prev, path, width, height)),
-      step: (delta: number) => walk((prev) => step(prev, delta)),
-      activate: (path: string) => walk((prev) => activate(prev, path)),
-      minimize: (path: string) => walk((prev) => minimize(prev, path)),
-      minimizeAll: () => walk((prev) => minimize(prev)),
+      togglePin: (path: string) => walk((p) => togglePin(p, path)),
+      change: (path: string, rect: Rect) => walk((p) => change(p, path, rect)),
+      toggleSize: (path: string, width: number, height: number) => walk((p) => toggleSize(p, path, width, height)),
+      step: (delta: number) => walk((p) => step(p, delta)),
+      activate: (path: string) => walk((p) => activate(p, path)),
+      minimize: (path: string) => walk((p) => minimize(p, path)),
+      minimizeAll: () => walk((p) => minimize(p)),
       restoreAll: () => walk(restoreAll),
-      setScope: (patch: Partial<Scope>) => update((prev) => groups.setScope(prev, patch)),
-      setDockCollapsed: (collapsed: boolean) => update((prev) => groups.setDockCollapsed(prev, collapsed)),
-      selectGroup: (id: string) => update((prev) => groups.selectGroup(prev, id)),
-      createGroup(name: string, color: number, paths?: string[], copy?: boolean) {
-        const id = crypto.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
-        update((prev) => groups.createGroup(prev, id, name, color, paths, copy))
-      },
-      editGroup: (id: string, name: string, color: number) => update((prev) => groups.editGroup(prev, id, name, color)),
-      removeGroup: (id: string) => update((prev) => groups.removeGroup(prev, id)),
-      transfer: (paths: string[], targetId: string, copy: boolean) =>
-        update((prev) => groups.transfer(prev, paths, targetId, copy)),
+      setScope: (patch: Partial<Scope>) => update((p) => groups.setScope(p, patch)),
+      setDockCollapsed: (collapsed: boolean) => update((p) => groups.setDockCollapsed(p, collapsed)),
+      selectGroup: (id: string) => update((p) => groups.selectGroup(p, id)),
+      createGroup: (name: string, color: number, paths?: string[], copy?: boolean) =>
+        update((p) => groups.createGroup(p, crypto.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), name, color, paths, copy)),
+      editGroup: (id: string, name: string, color: number) => update((p) => groups.editGroup(p, id, name, color)),
+      removeGroup: (id: string) => update((p) => groups.removeGroup(p, id)),
+      transfer: (paths: string[], targetId: string, copy: boolean) => update((p) => groups.transfer(p, paths, targetId, copy)),
     }
   }, [root, selected])
 
-  return useMemo(
-    () => ({...group.walk, ...cards, active, group, groups: state.groups, ...commands}),
-    [group, state.groups, cards, active, commands]
-  )
+  return useMemo(() => ({...group.walk, ...cards, active, group, groups: state.groups, ...commands}), [group, state.groups, cards, active, commands])
 }
-
 export type Walk = ReturnType<typeof useWalk>

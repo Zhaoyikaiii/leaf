@@ -4,20 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/fsnotify/fsnotify"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/fsnotify/fsnotify"
 )
 
-// Watch attempts registration before returning so callers can immediately start
-// their initial index. If registration or event delivery fails, report carries
-// the error while Watch retries. After coverage is restored, changed(nil)
-// reconciles files that may have changed during the gap.
 func Watch(ctx context.Context, root string, changed func([]string), report func(error)) (<-chan struct{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -30,34 +25,32 @@ func Watch(ctx context.Context, root string, changed func([]string), report func
 	go func() {
 		defer close(done)
 		first := true
-		finishSetup := func() {
+		finish := func() {
 			if first {
 				close(ready)
 				first = false
 			}
 		}
-		defer finishSetup()
-		const initialDelay = 500 * time.Millisecond
-		delay := initialDelay
+		defer finish()
+		const initDelay = 500 * time.Millisecond
+		delay := initDelay
 		for ctx.Err() == nil {
 			err := watchTree(ctx, root, changed, func() {
-				delay = initialDelay
+				delay = initDelay
 				report(nil)
 				if !first {
 					changed(nil)
 				}
-				finishSetup()
+				finish()
 			})
 			if ctx.Err() != nil {
 				return
 			}
 			if errors.Is(err, errWatchMoved) {
-				// The Windows backend retains watches across directory renames.
-				// Reopen them against the current names before reconciling.
 				continue
 			}
 			report(err)
-			finishSetup()
+			finish()
 			select {
 			case <-ctx.Done():
 				return
@@ -72,15 +65,41 @@ func Watch(ctx context.Context, root string, changed func([]string), report func
 
 var errWatchMoved = errors.New("watched directory moved or removed")
 
+type watchBatch struct {
+	paths map[string]fsnotify.Op
+	err   error
+}
+type treeEvent struct {
+	event fsnotify.Event
+	err   error
+}
+
+func watchKey(p string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(p)
+	}
+	return p
+}
+func isSchemaFile(rel string) bool {
+	base := filepath.Base(rel)
+	return base == schemaFilename || (runtime.GOOS == "windows" && strings.EqualFold(base, schemaFilename))
+}
+func inWatchRoot(root, p string, rules *Schema) bool {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	name := watchKey(filepath.ToSlash(rel))
+	return name == ".leaf" || name == ViewsFilename || isSchemaFile(rel) || !rules.IsIgnored(filepath.ToSlash(rel))
+}
 func watchTree(ctx context.Context, root string, changed func([]string), ready func()) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
-	rules, initialHash, configErr := loadSchema(dir)
+	rules, initialHash, cfgErr := loadSchema(dir)
 	dir.Close()
-	if configErr != nil {
-		// Continue observing the root so a corrected schema can resume indexing.
+	if cfgErr != nil {
 		rules, _ = compileSchema(nil)
 	}
 	w, err := fsnotify.NewWatcher()
@@ -88,38 +107,27 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	batches := make(chan watchBatch)
-	recursiveEvents := make(chan treeEvent)
-	drained := make(chan struct{})
+	batches, recEvents, drained := make(chan watchBatch), make(chan treeEvent), make(chan struct{})
 	go func() {
 		defer close(drained)
-		collectEvents(ctx, root, rules, w, recursiveEvents, batches)
+		collectEvents(ctx, root, rules, w, recEvents, batches)
 	}()
-	defer func() {
-		cancel()
-		w.Close()
-		<-drained
-	}()
-	// Watching the parent detects a root rename/replacement on Windows, where
-	// a watch on the root itself follows the old directory handle.
+	defer func() { cancel(); _ = w.Close(); <-drained }()
 	if parent := filepath.Dir(root); parent != root {
 		if err := w.Add(parent); err != nil {
 			return fmt.Errorf("watch parent directory %s: %w", parent, err)
 		}
 	}
-	recursiveDone, err := watchSubtree(ctx, root, recursiveEvents)
+	recDone, err := watchSubtree(ctx, root, recEvents)
 	if err != nil {
 		return err
 	}
-	if recursiveDone != nil {
-		defer func() {
-			cancel()
-			<-recursiveDone
-		}()
+	if recDone != nil {
+		defer func() { cancel(); <-recDone }()
 	}
 	watched := make(map[string]bool)
-	register := func(subtree string) error {
-		return filepath.WalkDir(subtree, func(p string, d fs.DirEntry, err error) error {
+	register := func(sub string) error {
+		return filepath.WalkDir(sub, func(p string, d fs.DirEntry, err error) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -143,7 +151,7 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 			if watched[key] {
 				return fs.SkipDir
 			}
-			if recursiveDone == nil {
+			if recDone == nil {
 				if err := w.Add(p); err != nil {
 					if p != root && errors.Is(err, fs.ErrNotExist) {
 						return fs.SkipDir
@@ -158,15 +166,13 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 	if err := register(root); err != nil {
 		return err
 	}
-	// The rules may have changed between reading schema.yaml and arming the
-	// root watch. Re-register before accepting events with a stale filter.
-	current, err := os.OpenRoot(root)
+	cur, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
-	_, latestHash, latestErr := loadSchema(current)
-	current.Close()
-	if initialHash != latestHash || (configErr == nil) != (latestErr == nil) {
+	_, latestHash, latestErr := loadSchema(cur)
+	cur.Close()
+	if initialHash != latestHash || (cfgErr == nil) != (latestErr == nil) {
 		return errWatchMoved
 	}
 	ready()
@@ -179,7 +185,7 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 		}
 		full := false
 		var paths []string
-		directories := make(map[string][]os.DirEntry)
+		dirs := make(map[string][]os.DirEntry)
 		for p, op := range batch.paths {
 			if watched[watchKey(p)] && op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 				return errWatchMoved
@@ -200,7 +206,7 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 					if watchKey(rel) == ".leaf" {
 						paths = append(paths, ViewsFilename)
 					} else {
-						full = true // A moved-in subtree may already contain Markdown.
+						full = true
 					}
 					continue
 				}
@@ -211,11 +217,15 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 				return errWatchMoved
 			} else if markdownPath(rel) {
 				if !full && op&(fsnotify.Remove|fsnotify.Rename) != 0 {
-					changedSpelling, err := watchPathSpellingChanged(p, directories)
-					if err != nil {
+					if _, err := os.Lstat(p); err == nil {
+						found, err := exactName(dirs, filepath.Dir(p), filepath.Base(p), os.ReadDir)
+						if err != nil && !errors.Is(err, fs.ErrNotExist) {
+							return err
+						}
+						full = err == nil && !found
+					} else if !errors.Is(err, fs.ErrNotExist) {
 						return err
 					}
-					full = changedSpelling
 				}
 				paths = append(paths, filepath.ToSlash(rel))
 			}
@@ -228,60 +238,7 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 	}
 	return errors.New("filesystem watcher closed")
 }
-
-// A case-only rename may leave the old spelling openable. An atomic
-// replacement also leaves the path openable, with the same directory entry.
-func watchPathSpellingChanged(path string, directories map[string][]os.DirEntry) (bool, error) {
-	if _, err := os.Lstat(path); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
-		}
-		return false, err
-	}
-	found, err := exactName(directories, filepath.Dir(path), filepath.Base(path), os.ReadDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return !found, err
-}
-
-type watchBatch struct {
-	paths map[string]fsnotify.Op
-	err   error
-}
-
-type treeEvent struct {
-	event fsnotify.Event
-	err   error
-}
-
-func watchKey(path string) string {
-	if runtime.GOOS == "windows" {
-		return strings.ToLower(path)
-	}
-	return path
-}
-
-func inWatchRoot(root, path string, rules *Schema) bool {
-	rel, err := filepath.Rel(root, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return false
-	}
-	name := watchKey(filepath.ToSlash(rel))
-	if name == ".leaf" || name == ViewsFilename {
-		return true
-	}
-	return isSchemaFile(rel) || !rules.IsIgnored(filepath.ToSlash(rel))
-}
-
-func isSchemaFile(rel string) bool {
-	base := filepath.Base(rel)
-	return base == schemaFilename || runtime.GOOS == "windows" && strings.EqualFold(base, schemaFilename)
-}
-
-// Keep draining the OS channels while the worker registers directories. On
-// Windows Add and Close can wait for pending event delivery.
-func collectEvents(ctx context.Context, root string, rules *Schema, w *fsnotify.Watcher, recursiveEvents <-chan treeEvent, batches chan<- watchBatch) {
+func collectEvents(ctx context.Context, root string, rules *Schema, w *fsnotify.Watcher, recEvents <-chan treeEvent, batches chan<- watchBatch) {
 	defer func() {
 		close(batches)
 		events, errs := w.Events, w.Errors
@@ -317,7 +274,7 @@ func collectEvents(ctx context.Context, root string, rules *Schema, w *fsnotify.
 				return
 			}
 			ev = next
-		case next := <-recursiveEvents:
+		case next := <-recEvents:
 			ev = next.event
 			if next.err != nil {
 				batch = watchBatch{err: next.err}

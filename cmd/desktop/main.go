@@ -1,7 +1,7 @@
-// Command desktop packages the Leaf viewer with the same index used by the CLI.
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,14 +16,16 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
-
 	"leaf.local/app/examples"
 	"leaf.local/app/internal/acp"
 	"leaf.local/app/internal/leaf"
 )
 
-var indexEvents = mygo.NewEvent[leaf.IndexEvent]("leaf:index")
-var commands = mygo.NewEvent[string]("leaf:command")
+var (
+	indexEvents = mygo.NewEvent[leaf.IndexEvent]("leaf:index")
+	commands    = mygo.NewEvent[string]("leaf:command")
+	agentEvents = mygo.NewEvent[acp.Event]("leaf:agent")
+)
 
 type settings struct {
 	Recent []string   `json:"recent,omitempty"`
@@ -32,8 +34,73 @@ type settings struct {
 	ACP    acp.Config `json:"acp,omitempty"`
 }
 
-// Only folders previously granted by a picker or launch argument can be
-// reopened by name. New vaults require a native parent picker.
+type Agent struct {
+	desktop *Desktop
+	manager *acp.Manager
+	winMu   sync.RWMutex
+	window  *mygo.Window
+}
+
+func newAgent(d *Desktop) *Agent {
+	a := &Agent{desktop: d}
+	a.manager = acp.NewManager(acp.Options{
+		MCPTarget: func() (string, string, string, error) {
+			exe, err := os.Executable()
+			if err != nil {
+				return "", "", "", err
+			}
+			p := d.Preferences()
+			return exe, p.Root, p.Model, nil
+		},
+		Config: func() acp.Config { return d.Preferences().ACP },
+		Emit: func(ev acp.Event) {
+			a.winMu.RLock()
+			w := a.window
+			a.winMu.RUnlock()
+			if w != nil {
+				_ = agentEvents.Emit(w, ev)
+			}
+		},
+	})
+	return a
+}
+
+func (a *Agent) Providers() []acp.ProviderInfo { return a.manager.Providers() }
+func (a *Agent) Proxy() acp.ProxyInfo          { return a.manager.Proxy() }
+func (a *Agent) Config() acp.Config            { return acp.CleanConfig(a.desktop.Preferences().ACP) }
+func (a *Agent) SaveConfig(cfg acp.Config) error {
+	return a.desktop.saveACPConfig(acp.CleanConfig(cfg))
+}
+func (a *Agent) Herdr(vaultRoot string) acp.HerdrStatus {
+	return a.manager.Herdr(cmp.Or(strings.TrimSpace(vaultRoot), a.desktop.Preferences().Root))
+}
+func (a *Agent) WatchHerdr(ctx context.Context, req acp.HerdrWatchRequest) (acp.HerdrFrame, error) {
+	return a.manager.WatchHerdr(ctx, req)
+}
+func (a *Agent) FocusHerdr(terminal, mode string) error      { return a.manager.FocusHerdr(terminal, mode) }
+func (a *Agent) SendHerdrKeys(t string, keys []string) error { return a.manager.SendHerdrKeys(t, keys) }
+func (a *Agent) Cancel(cardID, turnID string) error          { return a.manager.Cancel(cardID, turnID) }
+func (a *Agent) SetPolicy(cardID, policy string) error       { return a.manager.SetPolicy(cardID, policy) }
+func (a *Agent) RespondPermission(reqID, optID string) error {
+	return a.manager.RespondPermission(reqID, optID)
+}
+func (a *Agent) Close(cardID string) error { return a.manager.Close(cardID) }
+func (a *Agent) CloseAll()                 { a.manager.CloseAll() }
+
+func (a *Agent) Start(ctx context.Context, req acp.StartRequest) (acp.SessionInfo, error) {
+	if req.VaultRoot == "" {
+		return acp.SessionInfo{}, errors.New("请重新打开知识库后再试")
+	}
+	return a.manager.Start(ctx, req)
+}
+
+func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) error {
+	if req.VaultRoot == "" {
+		return errors.New("请重新打开知识库后再试")
+	}
+	return a.manager.Prompt(ctx, req)
+}
+
 type Desktop struct {
 	library    *leaf.Library
 	agent      *Agent
@@ -41,6 +108,9 @@ type Desktop struct {
 	config     settings
 	opening    sync.Mutex
 }
+
+func (d *Desktop) CopyPath(path string) error  { return mygo.Clipboard.Write(transfer.TextData(path)) }
+func (d *Desktop) MCPCommand() (string, error) { return os.Executable() }
 
 func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	if !d.opening.TryLock() {
@@ -51,17 +121,10 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 		Parent: mygo.CallerWindow(ctx), Directory: true, DefaultPath: d.config.Root,
 		Title: "打开 Markdown 文件夹", ButtonLabel: "打开", Message: "选择要在 Leaf 中阅读、编辑和检索的笔记文件夹",
 	})
-	if err != nil || len(paths) == 0 {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
+	if err != nil || len(paths) == 0 || ctx.Err() != nil {
+		return "", cmp.Or(err, ctx.Err())
 	}
 	return d.open(paths[0])
-}
-
-func (d *Desktop) CopyPath(path string) error {
-	return mygo.Clipboard.Write(transfer.TextData(path))
 }
 
 func (d *Desktop) open(path string) (string, error) {
@@ -70,12 +133,15 @@ func (d *Desktop) open(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if d.agent != nil && prevRoot != "" && prevRoot != dir {
-		d.agent.CloseAll()
-	}
 	if d.agent != nil {
+		if prevRoot != "" && prevRoot != dir {
+			d.agent.CloseAll()
+		}
 		leaf.ObserveIndex(d.library, func(ev leaf.IndexEvent) {
-			if w := d.agent.getWindow(); w != nil {
+			d.agent.winMu.RLock()
+			w := d.agent.window
+			d.agent.winMu.RUnlock()
+			if w != nil {
 				_ = indexEvents.Emit(w, ev)
 			}
 		})
@@ -106,14 +172,12 @@ func (d *Desktop) saveACPConfig(cfg acp.Config) error {
 	return nil
 }
 
-func (d *Desktop) MCPCommand() (string, error) { return os.Executable() }
-
 func (d *Desktop) Preferences() settings {
 	d.opening.Lock()
 	defer d.opening.Unlock()
-	config := d.config
-	config.Recent = slices.Clone(config.Recent)
-	return config
+	cfg := d.config
+	cfg.Recent = slices.Clone(cfg.Recent)
+	return cfg
 }
 
 func (d *Desktop) OpenRecent(root string) (string, error) {
@@ -136,11 +200,11 @@ func (d *Desktop) ChooseModel(ctx context.Context) (string, error) {
 		return "", err
 	}
 	model := paths[0]
-	regular := func(file string) bool {
+	reg := func(file string) bool {
 		f, err := os.Stat(filepath.Join(model, file))
 		return err == nil && f.Mode().IsRegular()
 	}
-	if !regular("tokenizer.json") || (!regular("model.onnx") && !regular("onnx/model.onnx")) {
+	if !reg("tokenizer.json") || (!reg("model.onnx") && !reg("onnx/model.onnx")) {
 		return "", errors.New("需要 tokenizer.json 和 model.onnx")
 	}
 	next := d.config
@@ -160,11 +224,8 @@ func (d *Desktop) CreateVault(ctx context.Context, name, template string) (strin
 		return "", errors.New("请输入有效文件夹名")
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Directory: true, Title: "选择新知识库的上级文件夹"})
-	if err != nil || len(paths) == 0 {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
+	if err != nil || len(paths) == 0 || ctx.Err() != nil {
+		return "", cmp.Or(err, ctx.Err())
 	}
 	root, err := initVault(paths[0], name, template)
 	if err != nil {
@@ -241,29 +302,6 @@ func saveSettings(path string, config settings) error {
 	return os.Rename(f.Name(), path)
 }
 
-func menu() *mygo.Menu {
-	action := func(label, key, name string) *mygo.MenuItem {
-		return &mygo.MenuItem{Label: label, Accelerator: "CmdOrCtrl+" + key, Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-			if w != nil {
-				_ = commands.Emit(w, name)
-			}
-		}}
-	}
-	return mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
-		{Label: "文件", Submenu: []*mygo.MenuItem{
-			action("知识库…", "O", "open"),
-			action("新建笔记…", "N", "new"),
-			action("搜索笔记…", "K", "search"),
-			action("AI 助手卡片", "J", "agent"),
-			mygo.Separator(), {Role: mygo.RoleClose},
-		}},
-		{Role: mygo.RoleEditMenu},
-		{Label: "显示", Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
-		{Role: mygo.RoleWindowMenu},
-	})
-}
-
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -271,22 +309,18 @@ func main() {
 }
 
 func run() error {
-	// A configured MCP client launches a separate stdio process. Do not
-	// acquire the GUI single-instance lock or create a window in that mode.
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		cache, err := os.UserCacheDir()
 		if err != nil {
 			return err
 		}
-		args := []string{"mcp", "-data", filepath.Join(cache, "Leaf", "desktop")}
-		return leaf.Run(append(args, os.Args[2:]...))
+		return leaf.Run(append([]string{"mcp", "-data", filepath.Join(cache, "Leaf", "desktop")}, os.Args[2:]...))
 	}
 	app := mygo.App
 	app.SetName("Leaf")
 	if !app.RequestSingleInstanceLock() {
 		return nil
 	}
-
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return err
@@ -305,10 +339,7 @@ func run() error {
 	d.library = leaf.NewLibrary(context.Background(), filepath.Join(cache, "Leaf", "desktop"), d.config.Model)
 	d.agent = newAgent(d)
 	mygo.Bind(d.library, d, d.agent)
-	app.OnQuit(func() {
-		d.agent.CloseAll()
-		leaf.CloseLibrary(d.library)
-	})
+	app.OnQuit(func() { d.agent.CloseAll(); leaf.CloseLibrary(d.library) })
 	var window *mygo.Window
 	app.OnSecondInstance(func(_ []string, _ string) {
 		if window != nil {
@@ -319,9 +350,21 @@ func run() error {
 			window.Focus()
 		}
 	})
+	act := func(label, key, name string) *mygo.MenuItem {
+		return &mygo.MenuItem{Label: label, Accelerator: "CmdOrCtrl+" + key, Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+			if w != nil {
+				_ = commands.Emit(w, name)
+			}
+		}}
+	}
 	app.WhenReady(func() {
-		app.SetMenu(menu())
-		// Keep generation side effect free. Only a real launch restores the vault.
+		app.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+			{Role: mygo.RoleAppMenu},
+			{Label: "文件", Submenu: []*mygo.MenuItem{act("知识库…", "O", "open"), act("新建笔记…", "N", "new"), act("搜索笔记…", "K", "search"), act("AI 助手面板", "J", "agent"), mygo.Separator(), {Role: mygo.RoleClose}}},
+			{Role: mygo.RoleEditMenu},
+			{Label: "显示", Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
+			{Role: mygo.RoleWindowMenu},
+		}))
 		var problem error
 		if d.config.Root != "" {
 			if root, err := filepath.Abs(d.config.Root); err == nil {
@@ -331,13 +374,13 @@ func run() error {
 			}
 		}
 		window = mygo.NewWindow(mygo.WindowOptions{
-			Title: "Leaf", URL: "/", StateKey: "workspace",
-			Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
-			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 60,
-			TrafficLightPosition: &mygo.Point{X: 18, Y: 24},
-			BackgroundColor:      "light-dark(#fbfcfd, #16191e)",
+			Title: "Leaf", URL: "/", StateKey: "workspace", Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
+			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 60, TrafficLightPosition: &mygo.Point{X: 18, Y: 24},
+			BackgroundColor: "light-dark(#fbfcfd, #16191e)",
 		})
-		d.agent.setWindow(window)
+		d.agent.winMu.Lock()
+		d.agent.window = window
+		d.agent.winMu.Unlock()
 		window.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
 			if e.URL != "mygo://localhost/" {
 				e.PreventDefault()

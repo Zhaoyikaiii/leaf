@@ -231,3 +231,12 @@ test('a folder move updates cards, history, hops and scopes, and trash removes t
   assert.deepEqual(group.walk.hops, [{from: 'new/dir/A.md', to: 'new/dir/B.md'}])
   assert.deepEqual(current(relocate(moved, 'new/dir/A.md', '')).walk.history, ['new/dir/B.md'])
 })
+
+test('relocate deduplicates cards and hops when destination path is already open', () => {
+  const moved = relocate(initial(), 'B', 'C')
+  const restored = restoreGroups('vault', saveGroups(moved))
+  const walk = current(restored).walk
+  assert.deepEqual(paths(walk), ['A', 'C', 'D'])
+  assert.deepEqual(walk.hops, [{from: 'A', to: 'C'}, {from: 'C', to: 'D'}])
+  assert.ok(walk.index >= 0 && walk.index < walk.history.length)
+})

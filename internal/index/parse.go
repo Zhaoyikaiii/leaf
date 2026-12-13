@@ -5,6 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
+	"go.abhg.dev/goldmark/wikilink"
+	"gopkg.in/yaml.v3"
 	"html"
 	"net/url"
 	"path"
@@ -15,14 +22,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
-	"go.abhg.dev/goldmark/wikilink"
-	"gopkg.in/yaml.v3"
 )
 
 type Node struct {
@@ -87,45 +86,55 @@ type Hit struct {
 	Snippet string  `json:"snippet"`
 }
 type chunk struct{ heading, content string }
+type fmPropItem struct {
+	rawKey, normKey, val string
+	line                 int
+}
 type parsed struct {
 	note             Note
 	chunks           []chunk
 	fields           []noteField
+	fmProps          []fmPropItem
+	treeScope        string
 	propertyIssues   []LintIssue
 	frontmatterIssue *LintIssue
 	entityRule       *EntityRule
 	protectedMarkers map[string]int
 }
-
 type noteField struct {
-	key   string
-	line  int
-	value *yaml.Node // nil for an inline field
+	key       string
+	line      int
+	value     *yaml.Node
+	hasTarget bool // Set only for a wikilink inside this inline declaration.
+}
+type inlineSpan struct {
+	field      int
+	start, end int
 }
 
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, &wikilink.Extender{}))
-var externalURL = regexp.MustCompile("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+var (
+	markdown       = goldmark.New(goldmark.WithExtensions(extension.GFM, &wikilink.Extender{}))
+	externalURL    = regexp.MustCompile("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+	metadataKey    = regexp.MustCompile(`^(?:[^][{}#:/'"\s][^][{}#:/]*|'(?:''|[^'\r\n])+'|"(?:\\.|[^"\\\r\n])+")\s*:(?:\s|$)`)
+	yamlErrorLine  = regexp.MustCompile(`line (\d+)`)
+	bodyTag        = regexp.MustCompile(`(?:^|[\s(（])#([\pL\pN_/-]+)`)
+	fieldName      = regexp.MustCompile(`^[\pL\pN_][\pL\pN_-]*$`)
+	inlineProperty = regexp.MustCompile(`^(\[?)([\pL\pN_][\pL\pN_-]*)[ \t]*::(?:[ \t]|$)`)
+)
 
 func digest(src []byte) string {
 	h := sha256.Sum256(src)
 	return hex.EncodeToString(h[:])
 }
-
-// An optional delimited header does not participate in Markdown prose. Its
-// syntax and fields impose no constraints on indexing or the note's identity.
-var metadataKey = regexp.MustCompile("^[^][{}#:/]+:(?:\\s|$)")
-var yamlErrorLine = regexp.MustCompile(`line (\d+)`)
-
 func frontmatter(raw string) (header string, body int) {
 	start := len(raw) - len(strings.TrimPrefix(raw, "\uFEFF"))
-	lines := raw[start:]
-	first, rest, found := strings.Cut(lines, "\n")
+	first, rest, found := strings.Cut(raw[start:], "\n")
 	if !found || strings.TrimRight(first, " \t\r") != "---" {
 		return "", start
 	}
 	headerStart := start + len(first) + 1
 	offset := headerStart
-	metadata, prose := false, false
+	metadata, prose, commentOrHeading := false, false, false
 	for len(rest) > 0 {
 		lineStart := offset
 		line, next, hasNL := strings.Cut(rest, "\n")
@@ -133,50 +142,58 @@ func frontmatter(raw string) (header string, body int) {
 		if hasNL {
 			offset++
 		}
-		if delimiter := strings.TrimRight(line, " \t\r"); delimiter == "---" || delimiter == "..." {
+		if delim := strings.TrimRight(line, " \t\r"); delim == "---" || delim == "..." {
 			if metadata && !prose {
 				return raw[headerStart:lineStart], offset
 			}
-			candidate := raw[headerStart:lineStart]
-			if strings.HasPrefix(strings.TrimSpace(candidate), "{") {
-				return candidate, offset
+			cand := strings.TrimSpace(raw[headerStart:lineStart])
+			if cand == "" && !commentOrHeading && !prose {
+				return "", offset
+			}
+			if strings.HasPrefix(cand, "{") {
+				return raw[headerStart:lineStart], offset
 			}
 			return "", start
 		}
 		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && line[0] != ' ' && line[0] != '\t' && !strings.HasPrefix(trimmed, "#") {
-			if metadataKey.MatchString(trimmed) {
-				metadata = true
-			} else if !strings.HasPrefix(trimmed, "- ") {
-				prose = true
+		if trimmed != "" {
+			if strings.HasPrefix(trimmed, "#") {
+				commentOrHeading = true
+			} else if line[0] != ' ' && line[0] != '\t' {
+				if metadataKey.MatchString(trimmed) {
+					metadata = true
+				} else if !strings.HasPrefix(trimmed, "- ") {
+					prose = true
+				}
 			}
 		}
 		rest = next
 	}
 	return "", start
 }
-
-// Property links are explicit wikilinks in a scalar or list of scalar values.
-// Free text, nested mappings and malformed YAML remain valid note content.
 func (s *Schema) metadata(name, content string) (parsed, int) {
 	return s.metadataWithTags(name, content, []string{})
 }
-
 func (s *Schema) metadataWithTags(name, content string, tags []string) (parsed, int) {
+	p, base := s.parseFrontmatter(name, content, tags)
+	s.finalizeFrontmatter(&p)
+	return p, base
+}
+func (s *Schema) parseFrontmatter(name, content string, tags []string) (parsed, int) {
 	header, base := frontmatter(content)
 	p := parsed{note: Note{Path: name, Content: content, Aliases: []string{}, Tags: tags, Headings: []Heading{}, Links: []Link{}}}
 	n := &p.note
 	props := map[string]string{}
-	var doc yaml.Node
 	if header != "" {
+		var doc yaml.Node
 		err := yaml.Unmarshal([]byte(header), &doc)
 		if err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 			p.frontmatterIssue = &LintIssue{Path: name, Line: 2, Code: "frontmatter", Message: "frontmatter must be a valid YAML mapping"}
 			if err != nil {
 				p.frontmatterIssue.Message += ": " + err.Error()
-				if match := yamlErrorLine.FindStringSubmatch(err.Error()); match != nil {
-					if line, err := strconv.Atoi(match[1]); err == nil {
-						p.frontmatterIssue.Line = line + 1
+				if m := yamlErrorLine.FindStringSubmatch(err.Error()); m != nil {
+					if ln, err := strconv.Atoi(m[1]); err == nil {
+						p.frontmatterIssue.Line = ln + 1
 					}
 				}
 			}
@@ -192,9 +209,9 @@ func (s *Schema) metadataWithTags(name, content string, tags []string) (parsed, 
 				p.fields = append(p.fields, noteField{key: k.Value, line: k.Line + 1, value: v})
 				if v.Kind == yaml.ScalarNode {
 					props[key] = v.Value
-				}
-				if s.hasTypedProperty(key) {
-					continue
+					if key == "tree_scope" {
+						p.treeScope = v.Value
+					}
 				}
 				values := []*yaml.Node{v}
 				if v.Kind == yaml.SequenceNode {
@@ -204,30 +221,24 @@ func (s *Schema) metadataWithTags(name, content string, tags []string) (parsed, 
 					if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" {
 						continue
 					}
-					if key == "aliases" || key == "alias" {
-						if a := strings.TrimSpace(item.Value); a != "" && !slices.Contains(n.Aliases, a) {
-							n.Aliases = append(n.Aliases, a)
+					switch key {
+					case "aliases", "alias":
+						if _, hasProp := s.Properties[key]; !hasProp {
+							if a := strings.TrimSpace(item.Value); a != "" && !slices.Contains(n.Aliases, a) {
+								n.Aliases = append(n.Aliases, a)
+							}
 						}
-						continue
-					}
-					if key == "tags" {
+					case "tags":
 						for _, tag := range strings.FieldsFunc(item.Value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
-							tag = strings.TrimPrefix(tag, "#")
-							if tag != "" && !slices.Contains(n.Tags, tag) {
+							if tag = strings.TrimPrefix(tag, "#"); tag != "" && !slices.Contains(n.Tags, tag) {
 								n.Tags = append(n.Tags, tag)
 							}
 						}
-						continue
+					case "", "tree_scope":
+					default:
+						p.fmProps = append(p.fmProps, fmPropItem{rawKey: k.Value, normKey: key, val: item.Value, line: item.Line + 1})
 					}
-					if key == "" || key == "tree_scope" {
-						continue
-					}
-					rel, hier := s.ResolveRelation(key)
-					appendProperty(n, k.Value, rel, hier, item.Value, item.Line+1)
 				}
-			}
-			for i := range n.Links {
-				n.Links[i].TreeScope = s.propertyScope(n.Links[i].Relation, props["tree_scope"])
 			}
 		}
 	}
@@ -236,10 +247,20 @@ func (s *Schema) metadataWithTags(name, content string, tags []string) (parsed, 
 	if p.entityRule != nil {
 		n.Entity = p.entityRule.Entity
 	}
-	s.evalTypedProperties(&p)
 	return p, base
 }
-
+func (s *Schema) finalizeFrontmatter(p *parsed) {
+	n := &p.note
+	for _, fp := range p.fmProps {
+		if _, hasProp := s.propertyRule(p.entityRule, n.Path, fp.normKey); hasProp {
+			continue
+		}
+		rel, hier := s.ResolveRelation(fp.normKey)
+		appendProperty(n, fp.rawKey, rel, hier, s.propertyScope(rel, p.treeScope), fp.val, fp.line)
+	}
+	p.fmProps = nil
+	s.evalTypedProperties(p)
+}
 func (s *Schema) evalTypedProperties(p *parsed) {
 	p.propertyIssues = nil
 	p.note.Properties = nil
@@ -252,7 +273,7 @@ func (s *Schema) evalTypedProperties(p *parsed) {
 		if !ok {
 			continue
 		}
-		value, err := rule.fromYAML(field.value)
+		val, err := rule.fromYAML(field.value)
 		if err != nil {
 			msg := fmt.Sprintf("property %q: %v", key, err)
 			if p.entityRule != nil {
@@ -260,18 +281,16 @@ func (s *Schema) evalTypedProperties(p *parsed) {
 					msg = fmt.Sprintf("property %q (entity %q): %v", key, p.entityRule.Entity, err)
 				}
 			}
-			p.propertyIssues = append(p.propertyIssues, LintIssue{
-				Path: p.note.Path, Line: field.line, Code: "property_value", Message: msg,
-			})
+			p.propertyIssues = append(p.propertyIssues, LintIssue{Path: p.note.Path, Line: field.line, Code: "property_value", Message: msg})
 		} else {
 			if p.note.Properties == nil {
 				p.note.Properties = make(map[string]any)
 			}
-			p.note.Properties[key] = value
+			p.note.Properties[key] = val
 		}
 	}
 }
-func appendProperty(n *Note, key, relation string, hierarchy bool, value string, line int) {
+func appendProperty(n *Note, key, relation string, hierarchy bool, treeScope, value string, line int) {
 	v := strings.TrimSpace(value)
 	v, open := strings.CutPrefix(v, "[[")
 	v, close := strings.CutSuffix(v, "]]")
@@ -286,9 +305,22 @@ func appendProperty(n *Note, key, relation string, hierarchy bool, value string,
 	if !hasLabel {
 		label = raw
 	}
-	n.Links = append(n.Links, Link{Origin: n.Path, Source: n.Path, Kind: "property", IsHierarchy: hierarchy, Snippet: shortSnippet(key + ": " + value), Relation: relation, Raw: raw, Label: strings.TrimSpace(label), Fragment: linkFragment(raw), line: line})
+	n.Links = append(n.Links, Link{Origin: n.Path, Source: n.Path, Kind: "property", IsHierarchy: hierarchy, TreeScope: treeScope,
+		Snippet: shortSnippet(key + ": " + value), Relation: relation, Raw: raw, Label: strings.TrimSpace(label),
+		Fragment: linkFragment(raw), line: line})
 }
-
+func parseLinkTarget(raw string, md bool) (target string, ok bool) {
+	target, _, _ = strings.Cut(strings.TrimSpace(raw), "#")
+	if md {
+		target, _, _ = strings.Cut(target, "?")
+		decoded, err := url.PathUnescape(target)
+		if err != nil {
+			return "", false
+		}
+		target = decoded
+	}
+	return strings.TrimSpace(strings.ReplaceAll(target, "\\", "/")), true
+}
 func linkFragment(raw string) string {
 	_, frag, _ := strings.Cut(raw, "#")
 	if decoded, err := url.PathUnescape(frag); err == nil {
@@ -314,14 +346,9 @@ func stem(name string) string {
 }
 func internal(raw string) bool {
 	target, _, _ := strings.Cut(strings.TrimSpace(raw), "#")
-	if strings.HasPrefix(target, "//") || strings.HasPrefix(target, `\\`) || externalURL.MatchString(target) {
-		return false
-	}
-	return true
+	return !strings.HasPrefix(target, "//") && !strings.HasPrefix(target, `\\`) && !externalURL.MatchString(target)
 }
 func appendChunks(dst []chunk, heading string, source []byte) []chunk {
-	// Split long sections on a nearby whitespace boundary; a long unbroken
-	// CJK paragraph still has a bounded size and is never sliced inside UTF-8.
 	runes := []rune(strings.TrimSpace(string(source)))
 	const maxRunes = 600
 	for len(runes) > 0 {
@@ -334,8 +361,8 @@ func appendChunks(dst []chunk, heading string, source []byte) []chunk {
 				}
 			}
 		}
-		if content := strings.TrimSpace(string(runes[:end])); content != "" {
-			dst = append(dst, chunk{heading, content})
+		if c := strings.TrimSpace(string(runes[:end])); c != "" {
+			dst = append(dst, chunk{heading, c})
 		}
 		runes = runes[end:]
 	}
@@ -344,21 +371,55 @@ func appendChunks(dst []chunk, heading string, source []byte) []chunk {
 func (rules *Schema) Parse(name string, raw []byte) parsed {
 	return rules.parseNote(name, raw, true)
 }
-
-var bodyTag = regexp.MustCompile(`(?:^|[\s(（])#([\pL\pN_/-]+)`)
-
+func extractBodyTags(seg []byte, tags *[]string) {
+	if bytes.IndexByte(seg, '#') < 0 {
+		return
+	}
+	for _, m := range bodyTag.FindAllSubmatch(seg, -1) {
+		tag := string(m[1])
+		if strings.IndexFunc(tag, func(r rune) bool { return !unicode.IsNumber(r) }) >= 0 && !slices.Contains(*tags, tag) {
+			*tags = append(*tags, tag)
+		}
+	}
+}
+func wikilinkOffset(x *wikilink.Node, src []byte) int {
+	if at := sourceOffset(src, x.Target); at >= 0 {
+		if start := bytes.LastIndex(src[:at], []byte("[[")); start >= 0 {
+			return start
+		}
+		return at
+	}
+	if at := sourceOffset(src, x.Fragment); at >= 0 {
+		if start := bytes.LastIndex(src[:at], []byte("[[")); start >= 0 {
+			return start
+		}
+	}
+	first := -1
+	_ = ast.Walk(x, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
+		if enter && first < 0 {
+			if t, ok := n.(*ast.Text); ok {
+				first = t.Segment.Start
+				return ast.WalkStop, nil
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	if first >= 0 {
+		return bytes.LastIndex(src[:first], []byte("[["))
+	}
+	return -1
+}
 func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed {
-	result, base := rules.metadata(name, string(raw))
+	result, base := rules.parseFrontmatter(name, string(raw), []string{})
 	lineBase := bytes.Count(raw[:base], []byte{'\n'})
 	if lineBase == 0 && bytes.IndexByte(raw, '\n') >= 0 && unclosedFrontmatter(raw) {
 		result.frontmatterIssue = &LintIssue{Path: name, Line: 1, Code: "frontmatter", Message: "invalid or unclosed YAML frontmatter. Close the mapping with --- on its own line."}
 	}
 	src := raw[base:]
 	doc := markdown.Parser().Parse(text.NewReader(src))
-	// Tag-based entities affect both outline parsing and protected markers.
-	// Classify before visiting declarations, skipping code and link labels.
-	if bytes.Contains(src, []byte("#")) {
-		ast.Walk(doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
+	hasHash := bytes.IndexByte(src, '#') >= 0
+	if hasHash && rules.hasTagEntity {
+		_ = ast.Walk(doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
 			if !enter {
 				return ast.WalkContinue, nil
 			}
@@ -366,92 +427,80 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 			case *ast.CodeBlock, *ast.CodeSpan, *ast.FencedCodeBlock, *ast.Image, *ast.AutoLink, *ast.Link, *wikilink.Node, *ast.RawHTML, *ast.HTMLBlock:
 				return ast.WalkSkipChildren, nil
 			case *ast.Text:
-				for _, match := range bodyTag.FindAllSubmatch(x.Segment.Value(src), -1) {
-					tag := string(match[1])
-					if strings.IndexFunc(tag, func(r rune) bool { return !unicode.IsNumber(r) }) >= 0 && !slices.Contains(result.note.Tags, tag) {
-						result.note.Tags = append(result.note.Tags, tag)
-					}
-				}
+				extractBodyTags(x.Segment.Value(src), &result.note.Tags)
 			}
 			return ast.WalkContinue, nil
 		})
-		if len(result.note.Tags) > 0 && len(rules.Entities) > 0 {
+		if len(result.note.Tags) > 0 {
 			props := map[string]string{}
 			for _, f := range result.fields {
 				if f.value != nil && f.value.Kind == yaml.ScalarNode {
 					props[normalizeKey(f.key)] = f.value.Value
 				}
 			}
-			prevRule := result.entityRule
 			result.entityRule = rules.matchEntity(name, path.Base(name), props, result.note.Tags)
+			result.note.Entity = "note"
 			if result.entityRule != nil {
 				result.note.Entity = result.entityRule.Entity
 			}
-			if result.entityRule != prevRule {
-				rules.evalTypedProperties(&result)
-			}
 		}
 	}
+	rules.finalizeFrontmatter(&result)
 	starts := lineStarts(src)
-	inlineFields := make(map[int]string)
-	treeScope := ""
-	for _, field := range result.fields {
-		if normalizeKey(field.key) == "tree_scope" && field.value.Kind == yaml.ScalarNode {
-			treeScope = field.value.Value
-		}
-	}
+	inlineSpans := make(map[int][]inlineSpan)
 	section, heading := 0, ""
 	outlineNames := rules.outlineNames(result.note.Entity)
 	itemRefs := make(map[*ast.ListItem]string)
 	if result.entityRule != nil && len(result.entityRule.ProtectedBlocks) > 0 {
 		result.protectedMarkers = make(map[string]int)
 	}
-	ast.Walk(doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
 		if !enter {
 			return ast.WalkContinue, nil
 		}
 		var link Link
+		wpos := -1
 		switch x := n.(type) {
 		case *ast.CodeBlock, *ast.CodeSpan, *ast.FencedCodeBlock, *ast.Image, *ast.AutoLink, *ast.RawHTML:
 			return ast.WalkSkipChildren, nil
 		case *ast.HTMLBlock:
 			if result.protectedMarkers != nil && x.HTMLBlockType == ast.HTMLBlockType2 && x.Lines().Len() == 1 && x.Parent() == doc {
-				segment := x.Lines().At(0)
-				marker := strings.TrimRight(string(segment.Value(src)), "\r\n")
+				seg := x.Lines().At(0)
+				marker := strings.TrimRight(string(seg.Value(src)), "\r\n")
 				if strings.HasPrefix(marker, "<!-- leaf:") || strings.HasPrefix(marker, "<!-- /leaf:") {
 					result.protectedMarkers[marker]++
 				}
 			}
 			return ast.WalkSkipChildren, nil
 		case *ast.Text:
-			field, ok := inlineField(x, src, starts)
-			if ok {
-				inlineFields[field.line] = field.key
-				field.line += lineBase
-				result.fields = append(result.fields, field)
+			if hasHash && !rules.hasTagEntity {
+				extractBodyTags(x.Segment.Value(src), &result.note.Tags)
+			}
+			for _, f := range inlineFields(x, src, starts, inlineSpans, len(result.fields)) {
+				f.line += lineBase
+				result.fields = append(result.fields, f)
 			}
 			return ast.WalkContinue, nil
 		case *ast.Heading:
-			name := inlineText(x, src)
+			hName := inlineText(x, src)
 			pos := max(0, x.Pos())
 			line := sort.SearchInts(starts, pos+1) - 1
-			result.note.Headings = append(result.note.Headings, Heading{Level: x.Level, Text: name, Line: lineBase + line + 1})
+			result.note.Headings = append(result.note.Headings, Heading{Level: x.Level, Text: hName, Line: lineBase + line + 1})
 			if x.Level == 1 && result.note.Title == "" {
-				result.note.Title = name
+				result.note.Title = hName
 			}
 			if buildChunks {
 				result.chunks = appendChunks(result.chunks, heading, src[section:starts[line]])
 			}
 			last := line
 			if rows := x.Lines(); rows.Len() > 0 && rows.At(0).Start == pos {
-				// A setext heading includes its underline after the last line of text.
 				last = sort.SearchInts(starts, rows.At(rows.Len()-1).Start+1)
 			}
 			section = len(src)
 			if last+1 < len(starts) {
 				section = starts[last+1]
 			}
-			heading = name
+			heading = hName
 			return ast.WalkContinue, nil
 		case *ast.Link:
 			link.Kind = "markdown"
@@ -462,10 +511,11 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 			if x.Fragment != nil {
 				link.Raw += "#" + string(x.Fragment)
 			}
-			// GFM tables escape wikilink alias separators as \|, leaving a trailing \.
 			link.Raw = strings.TrimSuffix(link.Raw, "\\")
 			if x.Embed {
 				link.Kind = "embed"
+			} else {
+				wpos = wikilinkOffset(x, src)
 			}
 		default:
 			return ast.WalkContinue, nil
@@ -478,6 +528,9 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 			link.Relation = relationLinksTo
 			link.Fragment = linkFragment(link.Raw)
 			pos := n.Pos()
+			if pos < 0 && wpos >= 0 {
+				pos = wpos
+			}
 			if child := n.FirstChild(); pos < 0 && child != nil {
 				pos = child.Pos()
 			}
@@ -486,11 +539,18 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 			}
 			line := max(1, sort.SearchInts(starts, pos+1))
 			link.line = line + lineBase
-			if key := inlineFields[line]; key != "" && link.Kind == "wikilink" {
-				if !rules.hasTypedProperty(normalizeKey(key)) {
-					link.Kind = "property"
-					link.Relation, link.IsHierarchy = rules.ResolveRelation(key)
-					link.TreeScope = rules.propertyScope(link.Relation, treeScope)
+			if link.Kind == "wikilink" && wpos >= 0 {
+				for _, sp := range inlineSpans[line] {
+					if wpos >= sp.start && wpos < sp.end {
+						field := &result.fields[sp.field]
+						if _, hasProp := rules.propertyRule(result.entityRule, name, normalizeKey(field.key)); !hasProp {
+							field.hasTarget = true
+							link.Kind = "property"
+							link.Relation, link.IsHierarchy = rules.ResolveRelation(field.key)
+							link.TreeScope = rules.propertyScope(link.Relation, result.treeScope)
+						}
+						break
+					}
 				}
 			}
 			result.note.Links = append(result.note.Links, link)
@@ -514,14 +574,14 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 				}
 				itemRefs[item] = ref
 				for parent := item.Parent(); parent != nil; parent = parent.Parent() {
-					if ancestor, ok := parent.(*ast.ListItem); ok && itemRefs[ancestor] != "" {
-						target := itemRefs[ancestor]
-						outline := Link{
-							Origin: name, Kind: "outline", RawSource: ref, Raw: target, Fragment: linkFragment(target), Relation: relationParent,
-							TreeScope: "moc:" + name, IsHierarchy: true, Label: link.Label, Snippet: link.Snippet, line: link.line,
+					if anc, ok := parent.(*ast.ListItem); ok && itemRefs[anc] != "" {
+						target := itemRefs[anc]
+						outline := Link{Origin: name, Kind: "outline", RawSource: ref, Raw: target, Fragment: linkFragment(target),
+							Relation: relationParent, TreeScope: "moc:" + name, IsHierarchy: true,
+							Label: link.Label, Snippet: link.Snippet, line: link.line,
 						}
-						for _, hierarchy := range outlineNames {
-							outline.Hierarchy = hierarchy
+						for _, h := range outlineNames {
+							outline.Hierarchy = h
 							result.note.Links = append(result.note.Links, outline)
 						}
 						break
@@ -542,12 +602,8 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 	}
 	return result
 }
-
-var fieldName = regexp.MustCompile(`^[\pL\pN_][\pL\pN_-]*$`)
-var inlineProperty = regexp.MustCompile(`^(\[?)([\pL\pN_][\pL\pN_-]*)[ \t]*::(?:[ \t]|$)`)
-
 func lineStarts(raw []byte) []int {
-	starts := []int{0}
+	starts := make([]int, 1, bytes.Count(raw, []byte{'\n'})+2)
 	for i, b := range raw {
 		if b == '\n' {
 			starts = append(starts, i+1)
@@ -555,31 +611,96 @@ func lineStarts(raw []byte) []int {
 	}
 	return starts
 }
-
-func inlineField(node *ast.Text, src []byte, starts []int) (noteField, bool) {
+func bracketEnd(src []byte, openPos, lineEnd int) int {
+	depth := 0
+	for i := openPos; i < lineEnd; i++ {
+		switch src[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+func unbracketedValueEnd(src []byte, valStart, lineEnd int) int {
+	cur, end := valStart, valStart
+	for cur < lineEnd {
+		for cur < lineEnd {
+			r, size := utf8.DecodeRune(src[cur:lineEnd])
+			if r != ' ' && r != '\t' && r != ',' && r != '，' && r != '、' {
+				break
+			}
+			cur += size
+		}
+		if cur+4 <= lineEnd && src[cur] == '[' && src[cur+1] == '[' {
+			if closeIdx := bytes.Index(src[cur+2:lineEnd], []byte("]]")); closeIdx >= 0 {
+				cur += 4 + closeIdx
+				end = cur
+				continue
+			}
+		}
+		break
+	}
+	return end
+}
+func inlineFields(node *ast.Text, src []byte, starts []int, spans map[int][]inlineSpan, fieldBase int) []noteField {
 	block := node.Parent()
 	switch block.(type) {
 	case *ast.Paragraph, *ast.TextBlock:
 	default:
-		return noteField{}, false
+		return nil
 	}
 	pos := node.Segment.Start
+	line := sort.SearchInts(starts, pos+1)
+	lineEnd := len(src)
+	if line < len(starts) {
+		lineEnd = starts[line] - 1
+	}
+	for lineEnd > pos && (src[lineEnd-1] == '\r' || src[lineEnd-1] == ' ' || src[lineEnd-1] == '\t') {
+		lineEnd--
+	}
+	var out []noteField
+	add := func(key string, start, end int) {
+		spans[line] = append(spans[line], inlineSpan{field: fieldBase + len(out), start: start, end: end})
+		out = append(out, noteField{key: key, line: line})
+	}
 	rows := block.Lines()
-	// Text inside a code span, label or emphasis has a different parent.
 	i := sort.Search(rows.Len(), func(i int) bool { return rows.At(i).Start >= pos })
-	if i >= rows.Len() || rows.At(i).Start != pos {
-		return noteField{}, false
+	for p := pos; p < node.Segment.Stop; p++ {
+		if p == pos && i < rows.Len() && rows.At(i).Start == pos {
+			row := src[pos:lineEnd]
+			if parts := inlineProperty.FindSubmatchIndex(row); parts != nil {
+				key := string(row[parts[4]:parts[5]])
+				if parts[2] != parts[3] {
+					if closePos := bracketEnd(src, pos, lineEnd); closePos >= 0 {
+						add(key, pos+parts[1], closePos)
+						p = closePos
+						continue
+					}
+				} else {
+					valStart := pos + parts[1]
+					add(key, valStart, unbracketedValueEnd(src, valStart, lineEnd))
+					break
+				}
+			}
+		}
+		if src[p] == '[' && (p == 0 || src[p-1] != '[') && (p+1 >= lineEnd || src[p+1] != '[') {
+			row := src[p:lineEnd]
+			if parts := inlineProperty.FindSubmatchIndex(row); parts != nil && parts[2] != parts[3] {
+				if closePos := bracketEnd(src, p, lineEnd); closePos >= 0 {
+					key := string(row[parts[4]:parts[5]])
+					add(key, p+parts[1], closePos)
+					p = closePos
+				}
+			}
+		}
 	}
-	segment := rows.At(i)
-	row := bytes.TrimRight(segment.Value(src), " \t\r\n")
-	parts := inlineProperty.FindSubmatchIndex(row)
-	if parts == nil || parts[2] != parts[3] && !bytes.HasSuffix(row, []byte("]")) {
-		return noteField{}, false
-	}
-	return noteField{key: string(row[parts[4]:parts[5]]), line: sort.SearchInts(starts, pos+1)}, true
+	return out
 }
-
-// Tight lists use TextBlock in Goldmark; loose lists use Paragraph.
 func linkContext(n ast.Node) (block ast.Node, item *ast.ListItem) {
 	for p := n.Parent(); p != nil; p = p.Parent() {
 		switch x := p.(type) {
@@ -606,7 +727,6 @@ func shortSnippet(s string) string {
 	}
 	return strings.Join(strings.Fields(s), " ")
 }
-
 func declarationSnippet(block, link ast.Node, src []byte) string {
 	if block == nil || block.Lines().Len() == 0 {
 		return ""
@@ -620,8 +740,6 @@ func declarationSnippet(block, link ast.Node, src []byte) string {
 	if pos < lo || pos >= hi {
 		pos = lo
 	}
-	// Keep the text around this occurrence even in a long paragraph with
-	// several different links. Start on a rune boundary.
 	start := pos
 	for i := 0; i < 70 && start > lo; i++ {
 		_, size := utf8.DecodeLastRune(src[lo:start])

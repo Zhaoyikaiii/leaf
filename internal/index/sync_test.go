@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -138,6 +139,64 @@ func TestPreparedScanRejectsChangedSchema(t *testing.T) {
 	note, err := s.Note(t.Context(), "Note.md")
 	if err != nil || note.Title != "Updated" || note.Entity != "example" {
 		t.Fatal(note, err)
+	}
+}
+
+func TestRootSchemaCacheInvalidation(t *testing.T) {
+	s, root := fixture(t)
+	const note = "projects/sub/Note.md"
+	const local = "projects/sub/schema.yaml"
+	const rootRule = "entities: [{entity: alpha, match: {path: 'projects/**'}}]\n"
+	write(t, root, note, "# Note")
+	write(t, root, schemaFilename, rootRule)
+	syncNow(t, s, root)
+	// 模拟同步工具改写文件后还原修改时间。目录时间也可能被还原。
+	restoreTime := func(p string, update func()) {
+		t.Helper()
+		name := filepath.Join(root, p)
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		update()
+		if err := os.Chtimes(name, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, want string
+		change     func()
+	}{
+		{"unchanged", "alpha", func() {}},
+		{"rewrite root", "bravo", func() {
+			restoreTime(schemaFilename, func() {
+				write(t, root, schemaFilename, strings.Replace(rootRule, "alpha", "bravo", 1))
+			})
+		}},
+		{"add local", "local", func() {
+			restoreTime("projects/sub", func() {
+				write(t, root, local, "entities: [{entity: local, match: {path: Note.md}}]\n")
+			})
+		}},
+		{"remove local", "bravo", func() {
+			if err := os.Remove(filepath.Join(root, local)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"remove root", "note", func() {
+			if err := os.Remove(filepath.Join(root, schemaFilename)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		tc.change()
+		if err := s.SyncPaths(t.Context(), root, []string{note}); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		got, err := s.Note(t.Context(), note)
+		if err != nil || got.Entity != tc.want {
+			t.Fatalf("%s: entity %q, want %q, error %v", tc.name, got.Entity, tc.want, err)
+		}
 	}
 }
 

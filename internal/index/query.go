@@ -4,26 +4,28 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/maphash"
+	"leaf.local/app/internal/dbsql"
 	"maps"
+	"math"
+	"math/bits"
 	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
-
-	"leaf.local/app/internal/dbsql"
-	"leaf.local/app/internal/enum"
 )
 
 var (
 	ErrVectorsUnavailable = errors.New("未找到可用的本地 BGE 模型")
 	ErrVectorsNotReady    = errors.New("尚未建立可用的向量索引")
+	qHashSeed             = maphash.MakeSeed()
 )
 
 type VectorSearcher interface {
 	Search(context.Context, string, int, map[string]bool) ([]Hit, error)
 }
-
 type QueryRequest struct {
 	View              string         `json:"view,omitempty" jsonschema:"Exact shared view name from describe_schema. Use scope for a project and limit for result count. Omit other search filters."`
 	Q                 string         `json:"q,omitempty" jsonschema:"Search text. Optional for graph_only. Omit when using view."`
@@ -62,14 +64,14 @@ type QueryItem struct {
 	Related   []RelatedNote `json:"related,omitempty"`
 }
 type Evidence struct {
-	Origin    string             `json:"origin"`
-	Source    string             `json:"source"`
-	Target    string             `json:"target"`
-	Direction enum.EdgeDirection `json:"direction"` // Relative to RelatedNote.Via.
-	Relation  string             `json:"relation"`
-	Hierarchy string             `json:"hierarchy,omitempty"`
-	TreeScope string             `json:"tree_scope,omitempty"`
-	Snippet   string             `json:"snippet"`
+	Origin    string        `json:"origin"`
+	Source    string        `json:"source"`
+	Target    string        `json:"target"`
+	Direction EdgeDirection `json:"direction"`
+	Relation  string        `json:"relation"`
+	Hierarchy string        `json:"hierarchy,omitempty"`
+	TreeScope string        `json:"tree_scope,omitempty"`
+	Snippet   string        `json:"snippet"`
 }
 type RelatedNote struct {
 	Path     string     `json:"path"`
@@ -78,7 +80,97 @@ type RelatedNote struct {
 	Depth    int        `json:"depth"`
 	Evidence []Evidence `json:"evidence,omitempty"`
 }
+type ContextRequest struct {
+	Query    QueryRequest `json:"query" jsonschema:"Vault query to supply the ranked notes and scope"`
+	MaxChars int          `json:"max_chars,omitempty" jsonschema:"Maximum Unicode characters in context, 1 to 50000 (default 6000)"`
+}
+type PackedContext struct {
+	Mode       string `json:"mode"`
+	Context    string `json:"context"`
+	Characters int    `json:"characters"`
+	Truncated  bool   `json:"truncated"`
+}
+type whereAtom struct {
+	key, op, s string
+	f          float64
+	kind       uint8
+}
+type fastQueryKey struct {
+	mode, q, folder, treeScope, incEnt, excEnt string
+	anchors, tags                              [2]string
+	w                                          [2]whereAtom
+	direction                                  ScopeDirection
+	combine                                    ScopeCombination
+	maxDepth, limit                            int
+	nAnchors, nTags, nInc, nExc, nWhere        uint8
+	includeSelf, includeSuperseded             bool
+}
+type qCacheEntry struct {
+	rev   int64
+	stamp [3]uint64
+	key   fastQueryKey
+	res   QueryResult
+}
+type kwCacheKey struct {
+	needle, paths string
+	limit         int
+}
+type kwCacheEntry struct {
+	rev   int64
+	stamp [3]uint64
+	key   kwCacheKey
+	hits  []Hit
+}
 
+func makeFastQueryKey(req QueryRequest) (fastQueryKey, bool) {
+	if req.View != "" || (req.Mode != "graph_only" && req.Mode != "keyword") || req.Regex || req.Enrich.Ancestors || req.Enrich.Related != 0 ||
+		req.Scope.EdgeFilter.active() || len(req.Scope.Anchors) > 2 || len(req.Tags) > 2 || len(req.IncludeEntities) > 1 || len(req.ExcludeEntities) > 1 || len(req.Where) > 2 {
+		return fastQueryKey{}, false
+	}
+	k := fastQueryKey{
+		mode: req.Mode, q: req.Q, folder: req.Scope.Folder, treeScope: req.Scope.TreeScope, direction: req.Scope.Direction, combine: req.Scope.Combine,
+		maxDepth: req.Scope.MaxDepth, limit: req.Limit, nAnchors: uint8(len(req.Scope.Anchors)), nTags: uint8(len(req.Tags)),
+		nInc: uint8(len(req.IncludeEntities)), nExc: uint8(len(req.ExcludeEntities)), includeSelf: req.Scope.IncludeSelf, includeSuperseded: req.IncludeSuperseded,
+	}
+	copy(k.anchors[:], req.Scope.Anchors)
+	copy(k.tags[:], req.Tags)
+	if len(req.IncludeEntities) == 1 {
+		k.incEnt = req.IncludeEntities[0]
+	}
+	if len(req.ExcludeEntities) == 1 {
+		k.excEnt = req.ExcludeEntities[0]
+	}
+	for field, raw := range req.Where {
+		op, val := "eq", raw
+		if m, isMap := raw.(map[string]any); isMap {
+			if len(m) != 1 {
+				return fastQueryKey{}, false
+			}
+			for op, val = range m {
+			}
+		}
+		a := whereAtom{key: field, op: op}
+		if f, ok := toFloat(val); ok && !math.IsNaN(f) {
+			a.kind, a.f = 2, f
+		} else if s, ok := val.(string); ok {
+			a.kind, a.s = 1, s
+		} else if b, ok := val.(bool); ok {
+			a.kind, a.f = 3, iff(b, 1.0, 0.0)
+		} else {
+			return fastQueryKey{}, false
+		}
+		if k.nWhere == 0 {
+			k.w[0], k.nWhere = a, 1
+		} else {
+			k.w[0], k.w[1], k.nWhere = iff(a.key < k.w[0].key, a, k.w[0]), iff(a.key < k.w[0].key, k.w[0], a), 2
+		}
+	}
+	return k, true
+}
+func cloneQueryResult(r QueryResult) QueryResult {
+	r.Items, r.EntityCounts, r.PropertyCounts = slices.Clone(r.Items), maps.Clone(r.EntityCounts), maps.Clone(r.PropertyCounts)
+	return r
+}
 func (req *QueryRequest) normalize() error {
 	switch req.Mode {
 	case "":
@@ -98,9 +190,7 @@ func (req *QueryRequest) normalize() error {
 	if req.Regex && req.Mode != "grep" {
 		return invalid("regex requires grep mode")
 	}
-	if req.Limit == 0 {
-		req.Limit = 25
-	}
+	req.Limit = iff(req.Limit == 0, 25, req.Limit)
 	if req.Limit < 1 || req.Limit > 100 {
 		return invalid("limit must be between 1 and 100")
 	}
@@ -110,175 +200,375 @@ func (req *QueryRequest) normalize() error {
 	return nil
 }
 
+type propertyPredicate struct {
+	key, op, s string
+	f          float64
+	b          bool
+	kind       uint8
+	col        *propCol
+}
+
+func evalOrd(c int, op string) bool {
+	return (c < 0 && (op == "lt" || op == "lte")) || (c > 0 && (op == "gt" || op == "gte")) || (c == 0 && (op == "eq" || op == "lte" || op == "gte")) || (c != 0 && op == "ne")
+}
+func (p propertyPredicate) matchesDoc(id uint32, d *docNode) bool {
+	if p.kind == 2 && p.col != nil && p.col.nums != nil {
+		x := p.col.nums[id]
+		return !math.IsNaN(x) && evalOrd(cmp.Compare(x, p.f), p.op)
+	}
+	v, ok := d.properties[p.key]
+	if !ok {
+		return false
+	}
+	if p.op == "eq" || p.op == "ne" {
+		switch p.kind {
+		case 1:
+			s, ok := v.(string)
+			return ok && (s == p.s) == (p.op == "eq")
+		case 2:
+			f, ok := v.(float64)
+			return ok && (f == p.f) == (p.op == "eq")
+		case 3:
+			b, ok := v.(bool)
+			return ok && (b == p.b) == (p.op == "eq")
+		}
+	}
+	s, ok := v.(string)
+	return ok && evalOrd(cmp.Compare(s, p.s), p.op)
+}
+func propertyPredicates(rules map[string]PropertyRule, where map[string]any) ([]propertyPredicate, error) {
+	if len(where) == 0 {
+		return nil, nil
+	}
+	var filters []propertyPredicate
+	seen := make(map[string]bool, len(where))
+	for _, field := range slices.Sorted(maps.Keys(where)) {
+		key := normalizeKey(field)
+		rule, ok := rules[key]
+		if !ok || seen[key] {
+			return nil, iff(!ok, invalid("where: undeclared property %q", field), invalid("where: duplicate property %q", field))
+		}
+		seen[key] = true
+		comparisons, ok := where[field].(map[string]any)
+		if !ok {
+			comparisons = map[string]any{"eq": where[field]}
+		}
+		if len(comparisons) == 0 {
+			return nil, invalid("where.%s requires a value or comparison", key)
+		}
+		for _, op := range slices.Sorted(maps.Keys(comparisons)) {
+			switch op {
+			case "eq", "ne":
+			case "lt", "lte", "gt", "gte":
+				if !slices.Contains([]string{"integer", "number", "date", "datetime"}, rule.Type) {
+					return nil, invalid("where.%s: %s is not ordered", key, rule.Type)
+				}
+			default:
+				return nil, invalid("where.%s: unknown comparison %q", key, op)
+			}
+			operand, err := rule.normalize(comparisons[op], false)
+			if err != nil {
+				return nil, invalid("where.%s.%s: %v", key, op, err)
+			}
+			pred := propertyPredicate{key: key, op: op}
+			switch x := operand.(type) {
+			case int64:
+				pred.kind, pred.f = 2, float64(x)
+			case float64:
+				pred.kind, pred.f = 2, x
+			case bool:
+				pred.kind, pred.b = 3, x
+			case string:
+				pred.kind, pred.s = 1, x
+			}
+			filters = append(filters, pred)
+		}
+	}
+	return filters, nil
+}
+
 type candidates struct {
-	depth             map[string]int
-	allowed, excluded map[string]bool
-	items             []QueryItem
-	entityCounts      map[string]int
-	propertyCounts    map[string]int
-	parentGroups      map[string]ParentGroup
+	depth                                       map[string]int
+	allowed, excluded                           map[string]bool
+	docIDs                                      []uint32
+	hasDocIDs, hasFolderRange, unfilteredFolder bool
+	rangeLo, rangeHi                            uint32
+	baseSlashes                                 uint16
+	maxFolderDepth                              int
+	items                                       []QueryItem
+	entityCounts, propertyCounts                map[string]int
+	parentGroups                                map[string]ParentGroup
 }
 
-func (s *Store) candidates(ctx context.Context, req QueryRequest) (c candidates, err error) {
-	// 共享视图即使没有属性筛选也会返回状态，需要看到其他进程已提交的修改。
-	if req.View != "" || len(req.Where)+len(req.Tags) > 0 {
-		tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		if err != nil {
-			return c, err
+func (c *candidates) ensureAllowed(g *graphSnap) map[string]bool {
+	if c.allowed == nil && c.hasDocIDs {
+		c.allowed = make(map[string]bool, len(c.docIDs))
+		for _, id := range c.docIDs {
+			c.allowed[g.docs[id].Path] = true
 		}
-		defer tx.Rollback()
-		err = s.readGraphSnapshot(ctx, tx, func(g *adjacency, _ int64) error {
-			return c.selectNotes(ctx, g, req)
-		})
-		return c, err
+	} else if c.allowed == nil && c.unfilteredFolder {
+		c.allowed = make(map[string]bool, c.rangeHi-c.rangeLo)
+		for id := c.rangeLo; id < c.rangeHi; id++ {
+			if d := &g.docs[id]; !d.superseded && (c.maxFolderDepth <= 0 || int(d.slashCount-c.baseSlashes)+1 <= c.maxFolderDepth) {
+				c.allowed[d.Path] = true
+			}
+		}
 	}
-	s.graph.mu.RLock()
-	defer s.graph.mu.RUnlock()
-	err = c.selectNotes(ctx, &s.graph.adjacency, req)
-	return c, err
+	return c.allowed
 }
-
-func (c *candidates) selectNotes(ctx context.Context, g *adjacency, req QueryRequest) error {
-	if len(req.Where) > 0 && g.properties == nil {
-		return sql.ErrNoRows // No schema has been committed yet.
+func (c *candidates) item(g *graphSnap, h Hit) QueryItem {
+	var depth int
+	scoped := false
+	if c.hasFolderRange {
+		if id, ok := g.pathToID[h.Path]; ok {
+			depth, scoped = int(g.docs[id].slashCount-c.baseSlashes)+1, true
+		}
+	} else if c.depth != nil {
+		depth, scoped = c.depth[h.Path], true
 	}
-	filters, err := propertyPredicates(g.properties, req.Where)
-	if err != nil {
-		return err
-	}
-	c.depth, err = g.scope(ctx, req.Scope)
-	if err != nil {
-		return err
-	}
-	filtered := c.depth != nil || len(filters)+len(req.Tags)+len(req.IncludeEntities)+len(req.ExcludeEntities) > 0
-	if !filtered && req.Mode != "graph_only" {
-		if req.IncludeSuperseded || len(g.superseded) == 0 {
-			return nil
-		}
-		if req.Mode == "grep" {
-			c.excluded = maps.Clone(g.superseded) // Also search files not yet indexed.
-			return nil
-		}
-	}
-	paths := g.ordered
-	if c.depth != nil {
-		paths = slices.Collect(maps.Keys(c.depth))
-		if req.Mode == "graph_only" {
-			slices.SortFunc(paths, func(a, b string) int {
-				return cmp.Or(cmp.Compare(c.depth[a], c.depth[b]), strings.Compare(a, b))
-			})
-		}
-	}
-	if req.Mode == "graph_only" {
-		c.items = make([]QueryItem, 0, min(len(paths), req.Limit))
-	} else {
-		c.allowed = make(map[string]bool)
-	}
-	if c.depth != nil {
-		c.entityCounts = make(map[string]int)
-	}
-	if c.depth != nil || len(req.IncludeEntities) > 0 {
-		c.propertyCounts = make(map[string]int)
-	}
-	// 共享视图按指定树的直接上级汇总。路径区分不同项目中的同名分组。
-	var parents edgeMatch
-	if req.Mode == "graph_only" && req.Enrich.Ancestors {
-		parents = req.Scope.EdgeFilter.matcher().inTree(req.Scope.TreeScope)
-		if req.View != "" && req.Scope.TreeScope != "" {
-			c.parentGroups = make(map[string]ParentGroup)
-		}
-	}
-notes:
-	for _, p := range paths {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		n := g.nodes[p]
-		if !req.IncludeSuperseded && g.superseded[p] || slices.Contains(req.ExcludeEntities, n.Entity) {
-			continue
-		}
-		for _, t := range req.Tags {
-			if !slices.Contains(n.tags, strings.TrimPrefix(t, "#")) {
-				continue notes
-			}
-		}
-		if c.entityCounts != nil {
-			ent := n.Entity
-			if ent == "" {
-				ent = "note"
-			}
-			c.entityCounts[ent]++
-		}
-		if len(req.IncludeEntities) > 0 && !slices.Contains(req.IncludeEntities, n.Entity) {
-			continue
-		}
-		if c.propertyCounts != nil && len(n.properties) > 0 {
-			for k := range n.properties {
-				if _, ok := g.properties[k]; ok {
-					c.propertyCounts[k]++
-				}
-			}
-		}
-		for _, f := range filters {
-			if !f.matches(n.properties) {
-				continue notes
-			}
-		}
-		if c.allowed != nil {
-			c.allowed[p] = true
-			continue
-		}
-		// 在全部筛选条件之后、明细条数限制之前统计，多个上级关系指向同一页时只记一次。
-		if c.parentGroups != nil {
-			seen := make(map[string]bool)
-			for parent := range g.step(p, enum.ScopeAncestors, parents) {
-				if seen[parent] {
-					continue
-				}
-				seen[parent] = true
-				group := c.parentGroups[parent]
-				group.Title = g.nodes[parent].Title
-				group.Count++
-				if n.Status != "" {
-					if group.StatusCounts == nil {
-						group.StatusCounts = make(map[string]int)
-					}
-					group.StatusCounts[n.Status]++
-				}
-				c.parentGroups[parent] = group
-			}
-		}
-		if len(c.items) < req.Limit {
-			// Paths are already ranked. Only materialize up to the requested limit.
-			item := c.item(Hit{Path: p, Title: n.Title, Score: 1})
-			if req.View != "" {
-				item.Status = n.Status
-			}
-			if req.Enrich.Ancestors {
-				item.Ancestors = g.ancestors(ctx, p, parents)
-			}
-			c.items = append(c.items, item)
-		}
-		if c.entityCounts == nil && c.propertyCounts == nil && len(c.items) == req.Limit {
-			break
-		}
-	}
-	return nil
-}
-
-func (c *candidates) item(h Hit) QueryItem {
-	depth := c.depth[h.Path]
-	if c.depth != nil {
-		factor := 1 + 1/float64(1+depth)
-		if h.Score < 0 {
-			h.Score /= factor
-		} else {
-			h.Score *= factor
-		}
+	if scoped {
+		f := 1 + 1/float64(1+depth)
+		h.Score = iff(h.Score < 0, h.Score/f, h.Score*f)
 	}
 	return QueryItem{Hit: h, Depth: depth}
 }
-
+func decodePropMask(g *graphSnap, counts *[64]int, extra map[string]int) map[string]int {
+	out := make(map[string]int, len(g.propNames))
+	for i := range min(64, len(g.propNames)) {
+		if counts[i] > 0 {
+			out[g.propNames[i]] = counts[i]
+		}
+	}
+	maps.Copy(out, extra)
+	return out
+}
+func addPropCounts(g *graphSnap, d *docNode, counts *[64]int, extra *map[string]int) {
+	for mask := d.propMask; mask != 0; mask &= mask - 1 {
+		counts[bits.TrailingZeros64(mask)]++
+	}
+	if len(g.propNames) > 64 && len(d.properties) > 0 {
+		if *extra == nil {
+			*extra = map[string]int{}
+		}
+		for _, k := range g.propNames[64:] {
+			if _, ok := d.properties[k]; ok {
+				(*extra)[k]++
+			}
+		}
+	}
+}
+func (c *candidates) recordParentGroup(g *graphSnap, d *docNode, parents edgeMatch) {
+	if c.parentGroups == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for parent := range g.step(d.Path, ScopeAncestors, parents) {
+		if !seen[parent] {
+			seen[parent] = true
+			grp := c.parentGroups[parent]
+			grp.Title, grp.Count = g.docs[g.pathToID[parent]].Title, grp.Count+1
+			if d.Status != "" {
+				if grp.StatusCounts == nil {
+					grp.StatusCounts = map[string]int{}
+				}
+				grp.StatusCounts[d.Status]++
+			}
+			c.parentGroups[parent] = grp
+		}
+	}
+}
+func (s *Store) candidates(ctx context.Context, g *graphSnap, req QueryRequest) (c candidates, err error) {
+	if len(req.Where) > 0 && g.properties == nil {
+		return c, sql.ErrNoRows
+	}
+	filters, err := propertyPredicates(g.properties, req.Where)
+	if err != nil {
+		return c, err
+	}
+	for i := range filters {
+		filters[i].col = g.propIdx[filters[i].key]
+	}
+	sp := req.Scope
+	var pc [64]int
+	var extra map[string]int
+	var parents edgeMatch
+	if req.Mode == "graph_only" && req.Enrich.Ancestors {
+		parents = sp.EdgeFilter.matcher().inTree(sp.TreeScope)
+		if req.View != "" && sp.TreeScope != "" {
+			c.parentGroups = map[string]ParentGroup{}
+		}
+	}
+	acceptDoc := func(id uint32, countEnt, countProp bool) bool {
+		d := &g.docs[id]
+		if (!req.IncludeSuperseded && d.superseded) || slices.Contains(req.ExcludeEntities, d.Entity) {
+			return false
+		}
+		for _, t := range req.Tags {
+			if !slices.Contains(d.tags, strings.TrimPrefix(t, "#")) {
+				return false
+			}
+		}
+		if countEnt {
+			c.entityCounts[cmp.Or(d.Entity, "note")]++
+		}
+		if len(req.IncludeEntities) > 0 && !slices.Contains(req.IncludeEntities, d.Entity) {
+			return false
+		}
+		if countProp {
+			addPropCounts(g, d, &pc, &extra)
+		}
+		return !slices.ContainsFunc(filters, func(f propertyPredicate) bool { return !f.matchesDoc(id, d) })
+	}
+	emitGraph := func(id uint32) {
+		d := &g.docs[id]
+		c.recordParentGroup(g, d, parents)
+		if len(c.items) < req.Limit {
+			item := c.item(g, Hit{Path: d.Path, Title: d.Title, Score: 1})
+			item.Status = iff(req.View != "", d.Status, "")
+			if req.Enrich.Ancestors {
+				item.Ancestors = g.ancestors(ctx, d.Path, parents)
+			}
+			c.items = append(c.items, item)
+		}
+	}
+	if len(sp.Anchors) == 0 && sp.Folder != "" && (sp.Direction == "" || sp.Direction == ScopeSelf) && sp.Combine == "" && sp.TreeScope == "" && sp.MaxDepth >= 0 {
+		folder := strings.TrimSuffix(sp.Folder, "/")
+		if len(g.folderHierarchies) == 0 || !validFolder(folder) {
+			return c, invalid("invalid or disabled folder scope %q", sp.Folder)
+		}
+		lo, hi, base := g.folderRange(folder)
+		c.hasFolderRange, c.rangeLo, c.rangeHi, c.baseSlashes, c.maxFolderDepth, c.entityCounts = true, uint32(lo), uint32(hi), base, sp.MaxDepth, make(map[string]int, 4)
+		if len(filters)+len(req.Tags)+len(req.IncludeEntities)+len(req.ExcludeEntities) == 0 && req.Mode != "graph_only" && !req.IncludeSuperseded {
+			c.unfilteredFolder = true
+			for id := uint32(lo); id < uint32(hi); id++ {
+				if d := &g.docs[id]; !d.superseded && (sp.MaxDepth <= 0 || int(d.slashCount-base)+1 <= sp.MaxDepth) {
+					c.entityCounts[cmp.Or(d.Entity, "note")]++
+					addPropCounts(g, d, &pc, &extra)
+				}
+			}
+			c.propertyCounts = decodePropMask(g, &pc, extra)
+			return c, ctx.Err()
+		}
+		c.hasDocIDs = req.Mode != "graph_only"
+		var ids []uint32
+		for id := uint32(lo); id < uint32(hi); id++ {
+			if (sp.MaxDepth <= 0 || int(g.docs[id].slashCount-base)+1 <= sp.MaxDepth) && acceptDoc(id, true, true) {
+				if req.Mode == "graph_only" {
+					ids = append(ids, id)
+				} else {
+					c.docIDs = append(c.docIDs, id)
+				}
+			}
+		}
+		c.propertyCounts = decodePropMask(g, &pc, extra)
+		if req.Mode == "graph_only" {
+			slices.SortFunc(ids, func(a, b uint32) int {
+				return cmp.Or(cmp.Compare(g.docs[a].slashCount, g.docs[b].slashCount), cmp.Compare(a, b))
+			})
+			c.items = make([]QueryItem, 0, min(len(ids), req.Limit))
+			for _, id := range ids {
+				if len(c.items) >= req.Limit && c.parentGroups == nil {
+					break
+				}
+				emitGraph(id)
+			}
+		}
+		return c, ctx.Err()
+	}
+	if c.depth, err = g.scope(ctx, sp); err != nil {
+		return c, err
+	}
+	if c.depth == nil && len(filters)+len(req.Tags)+len(req.IncludeEntities)+len(req.ExcludeEntities) == 0 && req.Mode != "graph_only" {
+		if !req.IncludeSuperseded && len(g.superseded) > 0 && req.Mode == "grep" {
+			c.excluded = maps.Clone(g.superseded)
+		}
+		if req.IncludeSuperseded || len(g.superseded) == 0 || req.Mode == "grep" {
+			return c, nil
+		}
+	}
+	if c.depth == nil {
+		var seed []uint32
+		hasSeed := false
+		pick := func(list []uint32) {
+			if !hasSeed || len(list) < len(seed) {
+				seed, hasSeed = list, true
+			}
+		}
+		for _, t := range req.Tags {
+			pick(g.byTag[strings.TrimPrefix(t, "#")])
+		}
+		if len(req.IncludeEntities) == 1 {
+			pick(g.byEntity[cmp.Or(req.IncludeEntities[0], "note")])
+		}
+		for _, f := range filters {
+			if f.col != nil {
+				if f.op == "eq" && f.kind == 1 && f.col.byStr != nil {
+					pick(f.col.byStr[f.s])
+				} else if f.op == "eq" && f.kind == 3 {
+					pick(f.col.byBool[iff(f.b, 1, 0)])
+				} else {
+					pick(f.col.present)
+				}
+			}
+		}
+		needProp := len(req.IncludeEntities) > 0
+		if req.Mode == "graph_only" {
+			c.items = make([]QueryItem, 0, min(len(g.docs), req.Limit))
+		} else {
+			c.hasDocIDs = true
+		}
+		visit := func(id uint32) bool {
+			if acceptDoc(id, false, needProp) {
+				if c.hasDocIDs {
+					c.docIDs = append(c.docIDs, id)
+				} else {
+					emitGraph(id)
+				}
+			}
+			return c.hasDocIDs || needProp || c.parentGroups != nil || len(c.items) < req.Limit
+		}
+		if hasSeed {
+			for _, id := range seed {
+				if !visit(id) {
+					break
+				}
+			}
+		} else {
+			for i := range g.docs {
+				if !visit(uint32(i)) {
+					break
+				}
+			}
+		}
+		if needProp {
+			c.propertyCounts = decodePropMask(g, &pc, extra)
+		}
+		return c, ctx.Err()
+	}
+	paths := slices.Collect(maps.Keys(c.depth))
+	if req.Mode == "graph_only" {
+		slices.SortFunc(paths, func(a, b string) int { return cmp.Or(cmp.Compare(c.depth[a], c.depth[b]), strings.Compare(a, b)) })
+		c.items = make([]QueryItem, 0, min(len(paths), req.Limit))
+	} else {
+		slices.Sort(paths)
+		c.hasDocIDs = true
+	}
+	c.entityCounts = map[string]int{}
+	for _, p := range paths {
+		if ctx.Err() != nil {
+			return c, ctx.Err()
+		}
+		if id := g.pathToID[p]; acceptDoc(id, true, true) {
+			if c.hasDocIDs {
+				c.docIDs = append(c.docIDs, id)
+			} else {
+				emitGraph(id)
+			}
+		}
+	}
+	c.propertyCounts = decodePropMask(g, &pc, extra)
+	return c, nil
+}
 func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vectors VectorSearcher) (QueryResult, error) {
 	if req.View != "" {
 		if err := req.applyView(root, ""); err != nil {
@@ -288,74 +578,105 @@ func (s *Store) Query(ctx context.Context, root string, req QueryRequest, vector
 	if err := req.normalize(); err != nil {
 		return QueryResult{}, err
 	}
-	result := QueryResult{Mode: req.Mode, Items: []QueryItem{}}
-	c, err := s.candidates(ctx, req)
+	g, err := s.ensureFresh(ctx)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	sp := req.Scope
+	if req.Mode == "graph_only" && req.View == "" && sp.Folder == "" && sp.Combine == "" && sp.TreeScope == "" && !sp.EdgeFilter.active() &&
+		len(req.Tags)+len(req.Where)+len(req.IncludeEntities)+len(req.ExcludeEntities) == 0 && !req.Enrich.Ancestors && req.Enrich.Related == 0 {
+		if len(sp.Anchors) == 0 && sp.Direction == "" && sp.MaxDepth == 0 && req.Limit <= 100 {
+			src := iff(req.IncludeSuperseded, g.defaultAllItems, g.defaultActiveItems)
+			return QueryResult{Mode: "graph_only", Items: slices.Clone(src[:min(req.Limit, len(src))])}, ctx.Err()
+		}
+		if len(sp.Anchors) == 1 && (sp.Direction == "" || sp.Direction == ScopeSelf) && sp.MaxDepth >= 0 {
+			id, ok := g.pathToID[sp.Anchors[0]]
+			if !ok {
+				return QueryResult{}, fmt.Errorf("%s: %w", sp.Anchors[0], sql.ErrNoRows)
+			}
+			d := &g.docs[id]
+			if !req.IncludeSuperseded && d.superseded {
+				return QueryResult{Mode: "graph_only", Items: []QueryItem{}, EntityCounts: map[string]int{}, PropertyCounts: map[string]int{}}, ctx.Err()
+			}
+			var pc [64]int
+			var extra map[string]int
+			addPropCounts(g, d, &pc, &extra)
+			return QueryResult{Mode: "graph_only", Items: []QueryItem{{Hit: Hit{Path: d.Path, Title: d.Title, Score: 2}}},
+				EntityCounts: map[string]int{cmp.Or(d.Entity, "note"): 1}, PropertyCounts: decodePropMask(g, &pc, extra)}, ctx.Err()
+		}
+	}
+	// Only graph and keyword requests qualify, even when a vector service is configured.
+	fkey, canCache := makeFastQueryKey(req)
+	var slot0, slot1 uint64
+	if canCache {
+		h := maphash.Comparable(qHashSeed, fkey)
+		slot0, slot1 = h&4095, (h+1)&4095
+		for _, sl := range [2]uint64{slot0, slot1} {
+			if e := s.qcache[sl].Load(); e != nil && e.rev == g.revision && e.stamp == g.stamp && e.key == fkey {
+				return cloneQueryResult(e.res), ctx.Err()
+			}
+		}
+	}
+	c, err := s.candidates(ctx, g, req)
+	result := QueryResult{Mode: req.Mode, Items: []QueryItem{}, EntityCounts: c.entityCounts, PropertyCounts: c.propertyCounts, ParentGroups: c.parentGroups}
 	if err != nil {
 		return result, err
 	}
-	result.EntityCounts = c.entityCounts
-	result.PropertyCounts = c.propertyCounts
-	result.ParentGroups = c.parentGroups
 	if req.Mode == "graph_only" {
 		result.Items = c.items
 	} else {
-		hits, err := s.retrieve(ctx, root, req, c, vectors)
+		hits, err := s.retrieve(ctx, g, root, req, &c, vectors)
 		if err != nil {
 			return result, err
 		}
-		result.Items = make([]QueryItem, 0, len(hits))
-		for _, h := range hits {
-			result.Items = append(result.Items, c.item(h))
-		}
+		result.Items = mapSlice(hits, func(h Hit) QueryItem { return c.item(g, h) })
 		slices.SortFunc(result.Items, func(a, b QueryItem) int {
 			return cmp.Or(cmp.Compare(b.Score, a.Score), strings.Compare(a.Path, b.Path))
 		})
 		result.Items = result.Items[:min(req.Limit, len(result.Items))]
 	}
 	if req.Enrich.Ancestors && req.Mode != "graph_only" {
+		parents := sp.EdgeFilter.matcher().inTree(sp.TreeScope)
 		for i := range result.Items {
-			item := &result.Items[i]
-			item.Ancestors, err = s.Ancestors(ctx, item.Path, req.Scope.TreeScope, req.Scope.EdgeFilter)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return result, err
+			if _, ok := g.pathToID[result.Items[i].Path]; ok {
+				result.Items[i].Ancestors = g.ancestors(ctx, result.Items[i].Path, parents)
 			}
 		}
 	}
 	if req.Enrich.Related > 0 {
-		if err := s.addRelated(ctx, result.Items, req.Enrich.Related, req.Scope.EdgeFilter, req.Enrich.Relations, req.IncludeSuperseded); err != nil {
+		if err := s.addRelated(ctx, g, result.Items, req.Enrich.Related, sp.EdgeFilter, req.Enrich.Relations, req.IncludeSuperseded); err != nil {
 			return result, err
 		}
 	}
+	if canCache && ctx.Err() == nil {
+		if prev := s.qcache[slot0].Load(); prev != nil && prev.rev == g.revision && prev.stamp == g.stamp {
+			s.qcache[slot1].Store(prev)
+		}
+		s.qcache[slot0].Store(&qCacheEntry{rev: g.revision, stamp: g.stamp, key: fkey, res: cloneQueryResult(result)})
+	}
 	return result, ctx.Err()
 }
-
-func (s *Store) retrieve(ctx context.Context, root string, req QueryRequest, c candidates, vectors VectorSearcher) ([]Hit, error) {
-	recall := req.Limit
-	if c.depth != nil || req.Mode == "hybrid" || req.Mode == "semantic" {
-		recall *= 4
-	}
-	empty := c.allowed != nil && len(c.allowed) == 0
+func (s *Store) retrieve(ctx context.Context, g *graphSnap, root string, req QueryRequest, c *candidates, vectors VectorSearcher) ([]Hit, error) {
+	recall := iff(c.depth != nil || c.hasFolderRange || req.Mode == "hybrid" || req.Mode == "semantic", req.Limit*4, req.Limit)
+	empty := (c.hasDocIDs && len(c.docIDs) == 0) || (c.unfilteredFolder && c.rangeLo >= c.rangeHi) || (c.allowed != nil && len(c.allowed) == 0)
 	if req.Mode == "grep" {
 		m, err := matcher(req.Q, req.Regex)
 		if err != nil || empty {
 			return nil, err
 		}
-		hits, err := s.grep(ctx, root, m, c.allowed, c.excluded, recall)
-		s.graph.mu.RLock()
-		defer s.graph.mu.RUnlock()
+		hits, err := s.grep(ctx, g, root, m, c.ensureAllowed(g), c.excluded, recall)
 		for i, h := range hits {
 			hits[i].Score = 1
-			if n, ok := s.graph.nodes[h.Path]; ok {
-				hits[i].Title = n.Title
+			if id, ok := g.pathToID[h.Path]; ok {
+				hits[i].Title = g.docs[id].Title
 			}
 		}
 		return hits, err
 	}
-	var text, semantic []Hit
+	var text, sem []Hit
 	var err error
 	if !empty && req.Mode != "semantic" {
-		text, err = s.keyword(ctx, req.Q, recall, c.allowed)
-		if err != nil {
+		if text, err = s.keywordCandidates(ctx, g, req.Q, recall, c); err != nil {
 			return nil, err
 		}
 	}
@@ -365,40 +686,254 @@ func (s *Store) retrieve(ctx context.Context, root string, req QueryRequest, c c
 		}
 		return text, nil
 	}
+	allowed := c.ensureAllowed(g)
 	if vectors == nil {
 		err = ErrVectorsUnavailable
 	} else {
-		semantic, err = vectors.Search(ctx, req.Q, recall, c.allowed)
+		sem, err = vectors.Search(ctx, req.Q, recall, allowed)
 	}
 	if err != nil {
-		if req.Mode != "hybrid" || !errors.Is(err, ErrVectorsUnavailable) && !errors.Is(err, ErrVectorsNotReady) {
+		if req.Mode != "hybrid" || (!errors.Is(err, ErrVectorsUnavailable) && !errors.Is(err, ErrVectorsNotReady)) {
 			return nil, err
 		}
-		semantic = nil
+		sem = nil
 	}
-	// Keep the keyword snippet when a path appears in both rankings.
-	ranked := make(map[string]Hit, len(text)+len(semantic))
-	for _, list := range [][]Hit{text, semantic} {
+	ranked := make(map[string]Hit, len(text)+len(sem))
+	for _, list := range [][]Hit{text, sem} {
 		for i, h := range list {
-			if c.allowed != nil && !c.allowed[h.Path] {
-				continue
-			}
-			if req.Mode == "hybrid" {
-				h.Score = 0
-				if prev, ok := ranked[h.Path]; ok {
-					h = prev
+			if allowed == nil || allowed[h.Path] {
+				if req.Mode == "hybrid" {
+					if prev, ok := ranked[h.Path]; ok {
+						h = prev
+					} else {
+						h.Score = 0
+					}
+					h.Score += 1 / float64(61+i)
 				}
-				h.Score += 1 / float64(60+i+1)
+				ranked[h.Path] = h
 			}
-			ranked[h.Path] = h
 		}
 	}
 	return slices.Collect(maps.Values(ranked)), nil
 }
-
-type edgePair [2]string
-
-func (s *Store) addRelated(ctx context.Context, items []QueryItem, hops int, filter EdgeFilter, relations []string, includeSuperseded bool) error {
+func (s *Store) keyword(ctx context.Context, query string, limit int, allowedPaths map[string]bool) ([]Hit, error) {
+	needle := strings.TrimSpace(query)
+	if needle == "" || limit <= 0 || (allowedPaths != nil && len(allowedPaths) == 0) {
+		return []Hit{}, nil
+	}
+	g, err := s.ensureFresh(ctx)
+	if err != nil {
+		return nil, err
+	}
+	canCache := allowedPaths == nil || len(allowedPaths) <= 64
+	var key kwCacheKey
+	var slot uint64
+	if canCache {
+		key = kwCacheKey{needle: needle, limit: limit}
+		if allowedPaths != nil {
+			key.paths, _ = dbsql.PathList(allowedPaths)
+		}
+		slot = maphash.Comparable(qHashSeed, key) & 255
+		if e := s.kwcache[slot].Load(); e != nil && e.rev == g.revision && e.stamp == g.stamp && e.key == key {
+			return slices.Clone(e.hits), ctx.Err()
+		}
+	}
+	var c candidates
+	if allowedPaths != nil {
+		c.hasDocIDs = true
+		if len(allowedPaths) < len(g.docs)/2 {
+			for p, ok := range allowedPaths {
+				if id, exists := g.pathToID[p]; ok && exists {
+					c.docIDs = append(c.docIDs, id)
+				}
+			}
+			slices.Sort(c.docIDs)
+		} else {
+			for i := range g.docs {
+				if allowedPaths[g.docs[i].Path] {
+					c.docIDs = append(c.docIDs, uint32(i))
+				}
+			}
+		}
+		if len(c.docIDs) == 0 {
+			return []Hit{}, ctx.Err()
+		}
+	}
+	hits, err := s.keywordCandidates(ctx, g, needle, limit, &c)
+	if err == nil && canCache && len(hits) <= 100 {
+		key.needle = strings.Clone(needle)
+		s.kwcache[slot].Store(&kwCacheEntry{rev: g.revision, stamp: g.stamp, key: key, hits: slices.Clone(hits)})
+	}
+	return hits, err
+}
+func subRange(list []uint32, lo, hi uint32) []uint32 {
+	if len(list) == 0 || list[len(list)-1] < lo || list[0] >= hi {
+		return nil
+	}
+	start, end := 0, len(list)
+	if list[0] < lo {
+		start, _ = slices.BinarySearch(list, lo)
+	}
+	if list[len(list)-1] >= hi {
+		off, _ := slices.BinarySearch(list[start:], hi)
+		end = start + off
+	}
+	return list[start:end]
+}
+func intersectPostings(lists [][]uint32, visit func(id uint32, single bool) bool) {
+	slices.SortFunc(lists, func(a, b []uint32) int { return cmp.Compare(len(a), len(b)) })
+	base, others := lists[0], lists[1:]
+	var cBuf [32]int
+	cursors := cBuf[:min(len(others), len(cBuf))]
+	if len(others) > len(cBuf) {
+		cursors = make([]int, len(others))
+	}
+	single := len(base) == 1
+outer:
+	for _, id := range base {
+		for k, other := range others {
+			cur := cursors[k]
+			for cur < len(other) && other[cur] < id {
+				if other[min(len(other)-1, cur+8)] < id {
+					off, _ := slices.BinarySearch(other[cur:], id)
+					cur += off
+					break
+				}
+				cur++
+			}
+			cursors[k] = cur
+			if cur >= len(other) {
+				break outer
+			}
+			if other[cur] != id {
+				continue outer
+			}
+		}
+		if !visit(id, single) {
+			return
+		}
+	}
+}
+func (s *Store) keywordCandidates(ctx context.Context, g *graphSnap, query string, limit int, c *candidates) ([]Hit, error) {
+	needle := strings.TrimSpace(query)
+	if needle == "" || limit <= 0 || len(g.docs) == 0 {
+		return []Hit{}, nil
+	}
+	lowerNeedle, lo, hi := strings.ToLower(needle), uint32(0), uint32(len(g.docs))
+	if c.unfilteredFolder {
+		lo, hi = c.rangeLo, c.rangeHi
+	} else if c.hasDocIDs {
+		if len(c.docIDs) == 0 {
+			return []Hit{}, nil
+		}
+		lo, hi = c.docIDs[0], c.docIDs[len(c.docIDs)-1]+1
+	}
+	if lo >= hi {
+		return []Hit{}, nil
+	}
+	var qBuf [32]uint64
+	qTris := appendTrigrams(qBuf[:0], lowerNeedle)
+	useBM25 := len(qTris) > 0
+	if useBM25 {
+		slices.Sort(qTris)
+		qTris = slices.Compact(qTris)
+	}
+	type scoredDoc struct {
+		id      uint32
+		inTitle bool
+		score   float64
+	}
+	better := func(a, b scoredDoc) bool {
+		return iff(a.inTitle != b.inTitle, a.inTitle, iff(a.score != b.score, a.score > b.score, a.id < b.id))
+	}
+	var topBuf [32]scoredDoc
+	top := topBuf[:0]
+	if limit > len(topBuf) {
+		top = make([]scoredDoc, 0, min(limit, 128))
+	}
+	consider := func(id uint32, single bool) bool {
+		d := &g.docs[id]
+		if c.unfilteredFolder && (d.superseded || (c.maxFolderDepth > 0 && int(d.slashCount-c.baseSlashes)+1 > c.maxFolderDepth)) {
+			return true
+		}
+		inTitle := strings.Contains(d.lowerTitle, lowerNeedle)
+		if len(top) == limit && !inTitle && top[limit-1].inTitle {
+			return true
+		}
+		inContent := strings.Contains(d.lowerContent, lowerNeedle)
+		inPath := !inTitle && !inContent && strings.Contains(d.lowerPath, lowerNeedle)
+		if !inTitle && !inContent && !inPath {
+			return true
+		}
+		var score float64
+		if useBM25 {
+			if single {
+				score = 1
+			} else {
+				tf := iff(inContent, strings.Count(d.lowerContent, lowerNeedle), 0) + iff(inTitle, 2*strings.Count(d.lowerTitle, lowerNeedle), 0) + iff(inPath, 1, 0)
+				score = float64(tf) * 2.2 / (float64(tf) + 1.2*(0.25+0.75*float64(d.runeLen)/g.avgRuneLen))
+			}
+		}
+		cand := scoredDoc{id, inTitle, score}
+		if len(top) < limit || better(cand, top[limit-1]) {
+			if pos := sort.Search(len(top), func(i int) bool { return better(cand, top[i]) }); pos < limit {
+				top = slices.Insert(top[:min(len(top), limit-1)], pos, cand)
+			}
+		}
+		return true
+	}
+	if !useBM25 {
+		if c.hasDocIDs {
+			for _, id := range c.docIDs {
+				consider(id, false)
+			}
+		} else {
+			for id := lo; id < hi; id++ {
+				consider(id, false)
+			}
+		}
+	} else {
+		triMap, spanLen := g.ensureTrigrams(), int(hi-lo)
+		var listBuf [33][]uint32
+		lists := listBuf[:0]
+		if c.hasDocIDs {
+			lists = append(lists, c.docIDs)
+		}
+		for _, t := range qTris {
+			sub := subRange(triMap[t], lo, hi)
+			if len(sub) == 0 {
+				return []Hit{}, ctx.Err()
+			}
+			if c.hasDocIDs || len(sub) < spanLen {
+				lists = append(lists, sub)
+			}
+		}
+		if len(lists) == 0 {
+			for id := lo; id < hi; id++ {
+				consider(id, spanLen == 1)
+			}
+		} else {
+			intersectPostings(lists, consider)
+		}
+	}
+	return mapSlice(top, func(it scoredDoc) Hit {
+		d := &g.docs[it.id]
+		return Hit{Path: d.Path, Title: d.Title, Snippet: searchSnippetDoc(d, lowerNeedle)}
+	}), ctx.Err()
+}
+func searchSnippetDoc(d *docNode, lowerNeedle string) string {
+	body, folded := d.content[d.bodyStart:], d.lowerContent[d.bodyLowerOff:]
+	at, start := strings.Index(folded, lowerNeedle), 0
+	if at > 0 {
+		start = max(0, utf8.RuneCountInString(folded[:at])-45)
+	}
+	words := strings.Fields(rangePrefix(body[len(rangePrefix(body, start)):], 135))
+	if len(words) == 1 {
+		return strings.Clone(words[0])
+	}
+	return strings.Join(words, " ")
+}
+func (s *Store) addRelated(ctx context.Context, g *graphSnap, items []QueryItem, hops int, filter EdgeFilter, relations []string, includeSuperseded bool) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -407,87 +942,111 @@ func (s *Store) addRelated(ctx context.Context, items []QueryItem, hops int, fil
 		base := matches
 		matches = func(k edgeKind) bool { return base.allows(k) && slices.Contains(relations, k.relation) }
 	}
-	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	byPair := map[edgePair][]Evidence{}
-	err = s.readGraphSnapshot(ctx, tx, func(g *adjacency, _ int64) error {
-		for i := range items {
-			item := &items[i]
-			g.walk(ctx, item.Path, enum.ScopeNeighbors, hops, matches, includeSuperseded, func(via, peer string, depth int) bool {
-				item.Related = append(item.Related, RelatedNote{Path: peer, Title: g.nodes[peer].Title, Via: via, Depth: depth})
-				byPair[edgePair{via, peer}] = nil
-				byPair[edgePair{peer, via}] = nil
-				return len(item.Related) < 50
-			})
-		}
-		return ctx.Err()
-	})
-	if err != nil || len(byPair) == 0 {
-		return err
-	}
-	raw, err := json.Marshal(slices.Collect(maps.Keys(byPair)))
-	if err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, dbsql.EdgeSnippets, string(raw))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var e Evidence
-	var hierarchy bool
-	for rows.Next() {
-		if err := rows.Scan(&e.Source, &e.Target, &e.Relation, &e.Hierarchy, &e.TreeScope, &hierarchy, &e.Snippet, &e.Origin); err != nil {
-			return err
-		}
-		pair := edgePair{e.Source, e.Target}
-		if len(byPair[pair]) < 5 && matches.allows(edgeKind{relation: e.Relation, hierarchy: e.Hierarchy, scope: e.TreeScope, isHierarchy: hierarchy}) {
-			byPair[pair] = append(byPair[pair], e)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, item := range items {
-		for i := range item.Related {
-			n := &item.Related[i]
-			for _, pair := range []edgePair{{n.Via, n.Path}, {n.Path, n.Via}} {
-				for _, evidence := range byPair[pair] {
-					evidence.Direction = enum.EdgeOut
-					if evidence.Source != n.Via {
-						evidence.Direction = enum.EdgeIn
+	for i := range items {
+		item := &items[i]
+		g.walk(ctx, item.Path, ScopeNeighbors, hops, matches, includeSuperseded, func(via, peer string, depth int) bool {
+			rel := RelatedNote{Path: peer, Title: g.docs[g.pathToID[peer]].Title, Via: via, Depth: depth}
+			for _, pair := range [][2]string{{via, peer}, {peer, via}} {
+				dir, kept := iff(pair[0] == via, EdgeOut, EdgeIn), 0
+				for _, ev := range g.evidence[pair] {
+					if k := ev.kind.Value(); matches.allows(k) {
+						rel.Evidence = append(rel.Evidence, Evidence{ev.origin, pair[0], pair[1], dir, k.relation, k.hierarchy, k.scope, ev.snippet})
+						if kept++; kept == 5 {
+							break
+						}
 					}
-					n.Evidence = append(n.Evidence, evidence)
+				}
+			}
+			item.Related = append(item.Related, rel)
+			return len(item.Related) < 50
+		})
+	}
+	return ctx.Err()
+}
+func (s *Store) PackContext(ctx context.Context, root string, req ContextRequest, vectors VectorSearcher) (PackedContext, error) {
+	req.MaxChars = iff(req.MaxChars == 0, 6000, req.MaxChars)
+	if req.MaxChars < 1 || req.MaxChars > 50000 {
+		return PackedContext{}, invalid("max_chars must be between 1 and 50000")
+	}
+	req.Query.Enrich.Ancestors, req.Query.Enrich.Related = true, cmp.Or(req.Query.Enrich.Related, 1)
+	res, err := s.Query(ctx, root, req.Query, vectors)
+	return packQuery(res, req.MaxChars), err
+}
+func packQuery(result QueryResult, budget int) PackedContext {
+	var out strings.Builder
+	rem := budget
+	done := func(trunc bool) PackedContext { return PackedContext{result.Mode, out.String(), budget - rem, trunc} }
+	add := func(line string) bool {
+		if rem == 0 {
+			return false
+		}
+		line = iff(out.Len() > 0, "\n"+line, line)
+		if sz := utf8.RuneCountInString(line); sz <= rem {
+			out.WriteString(line)
+			rem -= sz
+			return true
+		}
+		out.WriteString(rangePrefix(line, rem-1) + "…")
+		rem = 0
+		return false
+	}
+	label := func(p, t string) string {
+		return iff(t == "", p, fmt.Sprintf("%s (%s)", strings.Join(strings.Fields(t), " "), p))
+	}
+	if len(result.Items) > 0 && !add("## Matches") {
+		return done(true)
+	}
+	seen := map[string]bool{}
+	for _, it := range result.Items {
+		if !seen[it.Path] {
+			seen[it.Path] = true
+			if !add("- " + label(it.Path, it.Title) + iff(it.Snippet != "", " — "+strings.Join(strings.Fields(it.Snippet), " "), "")) {
+				return done(true)
+			}
+		}
+	}
+	hasAnc, ancSeen := false, map[[2]string]bool{}
+	for _, it := range result.Items {
+		for _, anc := range it.Ancestors {
+			if k := [2]string{it.Path, anc.Path}; !ancSeen[k] {
+				ancSeen[k] = true
+				if !hasAnc && !add("## Ancestors") {
+					return done(true)
+				}
+				hasAnc = true
+				lbl := iff(seen[anc.Path], anc.Path, label(anc.Path, anc.Title))
+				seen[anc.Path] = true
+				if !add(fmt.Sprintf("- %s ← %s (depth %d)", it.Path, lbl, anc.Depth)) {
+					return done(true)
 				}
 			}
 		}
 	}
-	return tx.Commit()
+	hasEv, evSeen := false, map[Evidence]bool{}
+	for _, it := range result.Items {
+		for _, rel := range it.Related {
+			for _, ev := range rel.Evidence {
+				if ev.Direction = ""; !evSeen[ev] {
+					evSeen[ev] = true
+					if !hasEv && !add("## Related evidence") {
+						return done(true)
+					}
+					hasEv = true
+					if !add(fmt.Sprintf("- %s → %s [%s, %s] — %s", ev.Source, ev.Target, ev.Relation, ev.Origin, strings.Join(strings.Fields(ev.Snippet), " "))) {
+						return done(true)
+					}
+				}
+			}
+		}
+	}
+	return done(false)
 }
-
-func (s *Store) readGraphSnapshot(ctx context.Context, tx *sql.Tx, visit func(*adjacency, int64) error) error {
-	g := s.graph
-	g.mu.RLock()
-	// The first read pins the SQLite snapshot while local graph publishers
-	// are excluded. BeginTx must happen first for the single-connection store.
-	revision, err := dbsql.New(tx).GraphRevision(ctx)
-	if err != nil {
-		g.mu.RUnlock()
-		return err
+func rangePrefix(text string, runes int) string {
+	for pos := range text {
+		if runes == 0 {
+			return text[:pos]
+		}
+		runes--
 	}
-	if revision == g.revision {
-		defer g.mu.RUnlock()
-		return visit(&g.adjacency, revision)
-	}
-	g.mu.RUnlock()
-	// Another process advanced the index. Read its graph from this snapshot
-	// until the local watcher reconciles.
-	snapshot, err := loadGraph(ctx, tx)
-	if err != nil {
-		return err
-	}
-	return visit(&snapshot.adjacency, revision)
+	return text
 }

@@ -172,6 +172,8 @@ Leaf classifies notes with `kind: task` in frontmatter as tasks and fills in `st
 
 To reuse a query that filters tasks by status, save a [shared view](#shared-views) in `.leaf/views.yaml` at the vault root.
 
+One `schema.yaml` at the vault root can cover the whole vault. Use `match.path` for directory-specific rules. Once Leaf has confirmed that there are no local schemas, subsequent syncs reread the root file and skip schema discovery when directory change timestamps are available and unchanged.
+
 Subdirectories can also contain local `schema.yaml` files that add or override `entities`, `properties`, `relations`, `hierarchies`, `keys`, and `guidelines` for notes under that directory (deeper directories take precedence, and `match.path` is relative to the local directory, defaulting to `<dir>/**`). Leaf's [defaults](../internal/index/default.yaml) cover ignored directories (including `.leaf/**`), metadata keys, and the folder hierarchy.
 
 | Field | Behavior |
@@ -190,7 +192,7 @@ Use `match.path` for a vault-relative glob, `filename_regex` for a Go regular ex
 
 A relation's `from` and `to` each accept one entity or a list. Omit a side to allow any entity. Set `is_hierarchy: true` to use the edge in hierarchy queries, and `acyclic: true` to report cycles in `relation_cycles`. Lint checks all hierarchy edges together within each `tree_scope`, including outline edges. An explicit `acyclic: true` adds a vault-wide check for that relation across scopes. Relations sharing an `exclusive_group` allow at most one outgoing property link from a given note across the group.
 
-Leaf reclassifies notes and updates links on the next scan after a schema change. Cache version 5 rebuilds from Markdown in a new SQLite file and leaves older caches in place. Rebuild vectors for semantic retrieval.
+Leaf reclassifies notes and updates links on the next scan after a schema change. Cache version 6 rebuilds from Markdown in a new SQLite file and leaves older caches in place. Rebuild vectors for semantic retrieval.
 
 ### Typed properties and queries
 
@@ -269,7 +271,7 @@ flowchart TD
 | --- | --- |
 | Body link | An internal Markdown link, reference-style link, Wiki link, or Wiki embed produces `source → target` with relation `links_to`. Links inside code examples are skipped. |
 | Front matter property | A value that consists of one complete Wiki link, such as `parent: "[[Roadmap]]"`, produces a property edge from the current note to the linked note. A list can hold multiple link values. |
-| Inline property | A `key::` at the start of a paragraph line or list-item text gives Wiki links on that line a typed edge, for example `depends_on:: [[Cache]]` or `[depends_on:: [[Cache]]]`. A Wiki link in mid-line prose such as `Wait on depends_on:: [[Cache]]` remains a `links_to` edge. |
+| Inline property | A relation at the start of a paragraph line or list item applies to consecutive Wiki links separated by spaces, tabs, commas, `，` or `、`. In `depends_on:: [[Cache]]、[[Queue]] see [[Guide]]`, only the first two links are dependencies. In prose, use brackets as in `Ask [owner:: [[Lee]]]`. Each bracketed field is validated separately. An unbracketed mid-line link such as `Wait on depends_on:: [[Cache]]` stays a `links_to` edge. |
 | Indented outline | In a note selected by an outline rule, the first internal body link in each list item represents that item. A linked item points to the nearest linked ancestor item with a `parent` edge. Text-only grouping items pass through to the nearest linked ancestor. Each edge carries the rule name in `hierarchy` and `moc:<declaring-path>` in `tree_scope`. The top-level link still produces its regular body link. |
 
 Frontmatter and inline relations inherit the note's top-level `tree_scope` by default. Set `tree_scope` on a relation in `relations` to override it for that relation. Outline edges retain a scope per declaring file. With the default `lint.enforce: false`, the index accepts a property key without a declared relation as a lowercased, non-hierarchical relation. With `lint.enforce: true`, `leaf lint` reports unknown keys and those errors block publication of the index revision.
@@ -393,10 +395,10 @@ Ordinary queries also accept `mode: "text"` and report `keyword` in the response
 
 | Mode | Use it for | Data and matching |
 | --- | --- | --- |
-| `keyword` | A known term, identifier, or phrase | Matches the indexed path, title, or body. SQLite FTS5 trigram matches queries of at least three Unicode characters as a literal phrase. Shorter queries use substring matching. Title matches rank first. |
+| `keyword` | A known term, identifier, or phrase | Matches a case-insensitive literal substring in the indexed path, title or content. For queries of at least three Unicode characters, Leaf uses an in-memory trigram index to narrow the candidates and verifies the full phrase. Shorter queries use a direct substring scan. Title matches rank first. |
 | `semantic` | A concept expressed in different words | Embeds the query with the local model. Each note is ranked by the cosine similarity of its best indexed chunk. HTTP returns `409` when the model or vectors are unavailable. |
 | `hybrid` (default) | A mix of exact terms and conceptual matches | Combines keyword and semantic ranks by reciprocal rank fusion. Uses keyword results alone when the model or vectors are unavailable. |
-| `grep` | Current disk contents, exact case, or a regular expression | Scans UTF-8 Markdown on disk and returns the first matching line per file. Matching is case-sensitive. Set `regex: true` for a Go regular expression. Files with invalid UTF-8 or lines longer than 1 MiB are skipped. With no scope, entity, property or tag filters, newly created files can match before indexing. |
+| `grep` | Current text, exact case, or a regular expression | Returns the first matching line per UTF-8 Markdown file. Matching is case-sensitive. Set `regex: true` for a Go regular expression. Live searches skip files with invalid UTF-8 or lines over 1 MiB. Without scope, entity, property or tag filters, new files can match before indexing. With `lint.enforce` enabled, grep searches the last accepted snapshot. |
 | `graph_only` | A set of notes selected through relationships, directory scope, or filters | Lists eligible indexed notes without text matching, ordered by distance and then path. `q` may be omitted. |
 
 Semantic search works with partial vector coverage and considers indexed chunks that already have vectors for the current model. Set the model with `-model`, `LEAF_MODEL_DIR`, or the default local model directory. The BAAI/bge-small-zh-v1.5 ONNX export has been verified. Use `POST /api/vectors` to build missing vectors or start with `-auto-vectors` to build them after indexing. See `vectors.indexed/total` in `GET /api/status`.
@@ -409,7 +411,7 @@ flowchart TD
     View --> Scope["Resolve graph and directory scope"]
     Scope --> Candidates["Filter by entity, properties, tags and supersession"]
     Candidates --> Mode{"Retrieval mode"}
-    Mode -->|keyword| Text["FTS5 or substring"]
+    Mode -->|keyword| Text["In-memory substring search"]
     Mode -->|semantic| Vec["Chunk similarity"]
     Mode -->|hybrid| Fusion["Fuse text and vector ranks"]
     Mode -->|grep| Disk["Scan files on disk"]
@@ -528,7 +530,12 @@ URL-encode query parameters such as paths. A request that encounters a SQLite lo
 | --- | --- |
 | `POST /api/library` | Open a vault and begin indexing. Pass an absolute `root` path. Returns `202`. |
 | `GET /api/status` | Read the active vault, index status, revision, errors, and vector coverage. `watchError` reports file watcher errors. |
-| `GET /api/events` | Subscribe to indexing updates over SSE. |
+| `GET /api/events` | Subscribe to index updates and `agent` events over SSE. |
+| `GET /api/agent/providers`, `GET /api/agent/proxy`, `GET /api/agent/config` | Inspect local agents, proxy details and settings. Use `POST /api/agent/config` to save settings. |
+| `POST /api/agent/start`, `prompt`, `cancel`, `close` | Start a session, send a prompt, cancel a turn or close the session. All paths use the `/api/agent/` prefix. A prompt returns `202`. Match streamed events by `card_id` and `turn_id`. |
+| `POST /api/agent/policy`, `POST /api/agent/permission` | Set a session’s permission policy or answer an ACP permission request. |
+| `GET /api/agent/herdr`, `POST /api/agent/herdr/focus`, `POST /api/agent/herdr/keys` | List live terminals, focus or peek at a terminal, or send keys. Pass a terminal address as `terminal` to the start endpoint to attach. |
+| `POST /api/agent/herdr/watch` | Send `card_id`, `generation`, a unique `watch_id`, and `action`. Use `open`, sequential `read` calls, then `close`. Initialize the terminal using `cols` and `rows`. Decode each `data` field from Base64 and write the bytes in order. Continue on empty frames until `ended`. SSE carries session events. The default is read-only. If the size frame includes `can_control: true`, call `open` with a new ID, `control: true`, `cols`, and `rows` for interactive access to the same terminal. During an interactive attach, send `input` (Base64 `data`, up to 32 KiB decoded per call) and `resize` (`cols`, `rows`) in order. Closing the connection leaves the terminal running. |
 | `POST /api/reindex` | Reconcile the vault with the filesystem. Returns `202`. |
 | `GET /api/graph` | Read all graph nodes and matching directed edges. With `center`, returns a bounded subgraph. `hops` accepts 0–6, and `limit` accepts 1–5,000 nodes including the center. |
 | `GET /api/neighbors?path=...` | Page through one-hop neighbors. `direction` accepts `in`, `out`, or `both`. `total` counts distinct neighbor notes. |
@@ -606,7 +613,8 @@ If an external edit fails lint, MCP `read_note` can return the last indexed note
 
 - Leaf watches the vault using fsnotify on Linux and macOS, and recursive `ReadDirectoryChangesW` on Windows. Watch events are batched. Ordinary edits are reconciled by path and content hash. Directory structure changes and event overflows trigger a full reconciliation. On Linux and macOS, `SIGTERM` initiates a graceful shutdown.
 - Notes, links, chunks, and vectors share a versioned SQLite cache. Leaf uses WAL, one writer connection, and up to four reader connections, with a target page cache of about 4 MiB per connection. On startup Leaf loads path order, graph edges, tags and typed properties from SQLite into memory. It publishes updates only after a successful commit. A new cache format rebuilds from Markdown. To retain vector data, use SQLite's online backup API while Leaf is running or copy the cache after a clean shutdown and WAL checkpoint.
-- The database baseline is in [001_base.sql](../internal/dbsql/sql/migrations/001_base.sql), full-text indexing is in [search.sql](../internal/dbsql/sql/search.sql), and queries and their Go row mappings are in [internal/dbsql](../internal/dbsql). Edit them together. There is no generation step. Use `CGO_ENABLED=0` with the target `GOOS` and `GOARCH` for cross-compilation.
-- Each open vault retains up to 64 small keyword result lists (up to 64 KiB per list) and 64 query embeddings in memory. The keyword key includes the committed index revision, search text, candidate paths and retrieval limit. Vector searches rank current chunks on every request. Live grep reads the files directly.
+- The database baseline is in [001_base.sql](../internal/dbsql/sql/migrations/001_base.sql). SQLite queries and Go row mappings live in [internal/dbsql](../internal/dbsql). [graph.go](../internal/index/graph.go) builds the in-memory keyword index and [query.go](../internal/index/query.go) verifies and ranks matches. Use `CGO_ENABLED=0` with the target `GOOS` and `GOARCH` for cross-compilation.
+- Each open vault has 4,096 cache slots for eligible keyword and graph queries. Reuse requires matching filters, limits and index revision. Leaf caches up to 64 query embeddings and ranks current chunks on each vector search. [Live grep](../internal/index/grep.go) checks file size, modification time and metadata change time before reusing text. It rereads files when the change time is unavailable.
 - Run `go test ./...` for backend tests. If the local embedding model is installed, set `LEAF_TEST_BGE_DIR` and run `go test -count=1 ./internal/semantic` to exercise real inference.
 - Run `go test ./internal/index -run '^$' -bench '^BenchmarkQuery$' -benchmem -benchtime=600ms -count=3` to benchmark [retrieval](../internal/index/benchmark_test.go) over 10,000 generated notes. Timings cover `Store.Query` after indexing. The two `Repeated` cases include cache hits. `Unique` rotates identifiers and `Scoped` varies both the phrase and the folder. The benchmark excludes network overhead and model inference.
+- Run `go test ./internal/index -run '^$' -bench '^BenchmarkEditAndQuery$' -benchtime=11x -benchmem` to measure a single body edit in a vault of 50,000 notes. The benchmark reports mean times in microseconds for incremental sync, the first keyword query and the first live grep after each edit.

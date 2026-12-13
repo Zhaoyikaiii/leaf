@@ -3,16 +3,24 @@ package acp
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"leaf.local/app/internal/mcptools"
 )
 
 type rpcResponse struct {
@@ -23,150 +31,116 @@ type rpcResponse struct {
 type requestHandler func(context.Context, string, json.RawMessage) (any, *rpcError)
 
 type connection struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	stderr io.ReadCloser
-
-	writeMu sync.Mutex
-	nextID  atomic.Int64
-
-	pendingMu sync.Mutex
-	pending   map[string]chan rpcResponse
-
-	stderrMu  sync.Mutex
-	stderrBuf []string
-
-	onNotification func(method string, params json.RawMessage)
-	bindRequest    func() requestHandler
-
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	errMu  sync.RWMutex
-	exit   error
+	cmd                       *exec.Cmd
+	stdin                     io.WriteCloser
+	stdout, stderr            io.ReadCloser
+	writeMu, pendingMu, errMu sync.Mutex
+	nextID                    atomic.Int64
+	pending                   map[string]chan rpcResponse
+	stderrBuf                 []string
+	onNotification            func(string, json.RawMessage)
+	bindRequest               func() requestHandler
+	ctx                       context.Context
+	cancel                    context.CancelFunc
+	done                      chan struct{}
+	exit                      error
 }
 
-func startConnection(
-	parent context.Context,
-	command string,
-	args []string,
-	cwd string,
-	env []string,
-	onNotification func(method string, params json.RawMessage),
-	bindRequest func() requestHandler,
-) (*connection, error) {
+func startConnection(parent context.Context, command string, args []string, cwd string, env []string, onNote func(string, json.RawMessage), bindReq func() requestHandler) (*connection, error) {
 	ctx, cancel := context.WithCancel(parent)
 	cmd := exec.CommandContext(ctx, command, args...)
-	cmd.Dir = cwd
-	if len(env) > 0 {
-		cmd.Env = env
-	}
+	cmd.Dir, cmd.Env = cwd, env
 	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		cancel()
-		return nil, err
+	var stdout, stderr io.ReadCloser
+	if err == nil {
+		stdout, err = cmd.StdoutPipe()
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		return nil, err
+	if err == nil {
+		stderr, err = cmd.StderrPipe()
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		cancel()
-		return nil, err
+	if err == nil {
+		err = cmd.Start()
 	}
-	if err := cmd.Start(); err != nil {
+	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("启动 ACP 进程失败 (%s): %w", command, err)
 	}
-	c := &connection{
-		cmd:            cmd,
-		stdin:          stdin,
-		stdout:         stdout,
-		stderr:         stderr,
-		pending:        make(map[string]chan rpcResponse),
-		onNotification: onNotification,
-		bindRequest:    bindRequest,
-		ctx:            ctx,
-		cancel:         cancel,
-		done:           make(chan struct{}),
-	}
-	// A launcher such as npx can leave a child holding the inherited pipes.
-	// Unblock readers and writers even if that child outlives the launcher.
-	context.AfterFunc(ctx, func() {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		_ = stderr.Close()
-	})
-	go c.readStderr()
-	go c.readLoop()
+	c := &connection{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr, pending: make(map[string]chan rpcResponse),
+		onNotification: onNote, bindRequest: bindReq, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	context.AfterFunc(ctx, func() { _ = stdin.Close(); _ = stdout.Close(); _ = stderr.Close() })
+	go func() {
+		sc := bufio.NewScanner(c.stderr)
+		for sc.Scan() {
+			if t := strings.TrimSpace(sc.Text()); t != "" {
+				c.errMu.Lock()
+				c.stderrBuf = append(c.stderrBuf[max(0, len(c.stderrBuf)-24):], t)
+				c.errMu.Unlock()
+			}
+		}
+	}()
+	go func() {
+		defer func() {
+			c.cancel()
+			werr := cmp.Or(c.cmd.Wait(), c.ctx.Err())
+			c.errMu.Lock()
+			c.exit = werr
+			c.errMu.Unlock()
+			cerr := c.closedError(werr)
+			c.pendingMu.Lock()
+			for k, ch := range c.pending {
+				delete(c.pending, k)
+				ch <- rpcResponse{err: cerr}
+			}
+			c.pendingMu.Unlock()
+			close(c.done)
+		}()
+		r := bufio.NewReaderSize(c.stdout, 64*1024)
+		for {
+			line, err := r.ReadBytes('\n')
+			if t := bytes.TrimSpace(line); len(t) > 0 && t[0] == '{' {
+				c.dispatchLine(t)
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	return c, nil
 }
 
-func (c *connection) readStderr() {
-	reader := bufio.NewReader(c.stderr)
-	for {
-		line, err := reader.ReadString('\n')
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			c.stderrMu.Lock()
-			c.stderrBuf = append(c.stderrBuf, trimmed)
-			if len(c.stderrBuf) > 25 {
-				c.stderrBuf = c.stderrBuf[len(c.stderrBuf)-25:]
-			}
-			c.stderrMu.Unlock()
-		}
-		if err != nil {
-			return
-		}
-	}
-}
-
 func (c *connection) stderrTail() string {
-	c.stderrMu.Lock()
-	defer c.stderrMu.Unlock()
-	if len(c.stderrBuf) == 0 {
-		return ""
-	}
-	start := max(0, len(c.stderrBuf)-6)
-	return strings.Join(c.stderrBuf[start:], "\n")
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+	return strings.Join(c.stderrBuf[max(0, len(c.stderrBuf)-6):], "\n")
 }
 
-func (c *connection) readLoop() {
-	defer func() {
-		c.cancel()
-		waitErr := c.cmd.Wait()
-		if waitErr == nil && c.ctx.Err() != nil {
-			waitErr = c.ctx.Err()
-		}
-		c.errMu.Lock()
-		c.exit = waitErr
-		c.errMu.Unlock()
-		c.failAllPending(c.closedError(waitErr))
-		close(c.done)
-	}()
+func (c *connection) exitError() error {
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+	return c.exit
+}
 
-	reader := bufio.NewReaderSize(c.stdout, 64*1024)
-	for {
-		line, err := reader.ReadBytes('\n')
-		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) > 0 && trimmed[0] == '{' {
-			c.dispatchLine(trimmed)
+func (c *connection) closedError(werr error) error {
+	tail := c.stderrTail()
+	if werr != nil && !errors.Is(werr, context.Canceled) {
+		if tail != "" {
+			return fmt.Errorf("ACP 进程已退出 (%v): %s", werr, tail)
 		}
-		if err != nil {
-			return
-		}
+		return fmt.Errorf("ACP 进程已退出: %w", werr)
 	}
+	if tail != "" {
+		return fmt.Errorf("ACP 连接已关闭: %s", tail)
+	}
+	return errors.New("ACP 连接已关闭")
 }
 
 func (c *connection) dispatchLine(line []byte) {
 	var msg rpcMessage
-	if err := json.Unmarshal(line, &msg); err != nil {
+	if json.Unmarshal(line, &msg) != nil {
 		return
 	}
-	// Response to a client->agent request.
-	if msg.Method == "" && len(msg.ID) > 0 {
+	switch {
+	case msg.Method == "" && len(msg.ID) > 0:
 		key := canonicalID(msg.ID)
 		c.pendingMu.Lock()
 		ch := c.pending[key]
@@ -179,47 +153,33 @@ func (c *connection) dispatchLine(line []byte) {
 				ch <- rpcResponse{result: msg.Result}
 			}
 		}
-		return
-	}
-	// Notification from agent.
-	if msg.Method != "" && len(msg.ID) == 0 {
+	case msg.Method != "" && len(msg.ID) == 0:
 		if c.onNotification != nil {
 			c.onNotification(msg.Method, msg.Params)
 		}
-		return
-	}
-	// Inbound request from agent (e.g. session/request_permission).
-	if msg.Method != "" && len(msg.ID) > 0 {
-		id := append(json.RawMessage(nil), msg.ID...)
-		method := msg.Method
-		params := append(json.RawMessage(nil), msg.Params...)
-		// Capture the turn on the reader goroutine, before a later prompt
-		// response can release it. Only the permission wait is asynchronous.
+	case msg.Method != "" && len(msg.ID) > 0:
+		id, method, params := slices.Clone(msg.ID), msg.Method, slices.Clone(msg.Params)
 		handle := c.bindRequest()
 		go func() {
-			res, rpcErr := handle(c.ctx, method, params)
-			if rpcErr != nil {
-				_ = c.sendError(id, rpcErr.Code, rpcErr.Message)
-				return
+			if res, rpcErr := handle(c.ctx, method, params); rpcErr != nil {
+				_ = c.writeUntil(nil, rpcMessage{JSONRPC: "2.0", ID: id, Error: rpcErr})
+			} else if raw, err := json.Marshal(res); err == nil {
+				_ = c.writeUntil(nil, rpcMessage{JSONRPC: "2.0", ID: id, Result: raw})
 			}
-			_ = c.sendResult(id, res)
 		}()
 	}
 }
 
-func (c *connection) call(ctx context.Context, method string, params any, dst any) error {
+func (c *connection) call(ctx context.Context, method string, params, dst any) error {
 	return c.callSent(ctx, method, params, dst, nil)
 }
 
-// A cancellation must never overtake its prompt on stdin.
 func (c *connection) callSent(ctx context.Context, method string, params, dst any, sent chan<- struct{}) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	idNum := c.nextID.Add(1)
-	idRaw := json.RawMessage(strconv.FormatInt(idNum, 10))
+	idRaw := json.RawMessage(strconv.FormatInt(c.nextID.Add(1), 10))
 	key := canonicalID(idRaw)
-
 	rawParams, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -234,19 +194,12 @@ func (c *connection) callSent(ctx context.Context, method string, params, dst an
 		c.pending[key] = ch
 	}
 	c.pendingMu.Unlock()
-
-	if err := c.writeMessage(rpcMessage{
-		JSONRPC: "2.0",
-		ID:      idRaw,
-		Method:  method,
-		Params:  rawParams,
-	}); err != nil {
+	if err := c.writeUntil(nil, rpcMessage{JSONRPC: "2.0", ID: idRaw, Method: method, Params: rawParams}); err != nil {
 		c.pendingMu.Lock()
 		delete(c.pending, key)
 		c.pendingMu.Unlock()
 		return err
 	}
-
 	if sent != nil {
 		close(sent)
 	}
@@ -255,10 +208,8 @@ func (c *connection) callSent(ctx context.Context, method string, params, dst an
 		if resp.err != nil {
 			return resp.err
 		}
-		if dst != nil && len(resp.result) > 0 {
-			if err := json.Unmarshal(resp.result, dst); err != nil {
-				return fmt.Errorf("解析 %s 响应失败: %w", method, err)
-			}
+		if dst != nil && len(resp.result) > 0 && json.Unmarshal(resp.result, dst) != nil {
+			return fmt.Errorf("解析 %s 响应失败", method)
 		}
 		return nil
 	case <-ctx.Done():
@@ -272,39 +223,11 @@ func (c *connection) callSent(ctx context.Context, method string, params, dst an
 }
 
 func (c *connection) notifyUntil(done <-chan struct{}, method string, params any) error {
-	rawParams, err := json.Marshal(params)
+	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	return c.writeUntil(done, rpcMessage{
-		JSONRPC: "2.0",
-		Method:  method,
-		Params:  rawParams,
-	})
-}
-
-func (c *connection) sendResult(id json.RawMessage, result any) error {
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	return c.writeMessage(rpcMessage{
-		JSONRPC: "2.0",
-		ID:      id,
-		Result:  raw,
-	})
-}
-
-func (c *connection) sendError(id json.RawMessage, code int, message string) error {
-	return c.writeMessage(rpcMessage{
-		JSONRPC: "2.0",
-		ID:      id,
-		Error:   &rpcError{Code: code, Message: message},
-	})
-}
-
-func (c *connection) writeMessage(msg rpcMessage) error {
-	return c.writeUntil(nil, msg)
+	return c.writeUntil(done, rpcMessage{JSONRPC: "2.0", Method: method, Params: raw})
 }
 
 func (c *connection) writeUntil(done <-chan struct{}, msg rpcMessage) error {
@@ -312,55 +235,308 @@ func (c *connection) writeUntil(done <-chan struct{}, msg rpcMessage) error {
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	select {
 	case <-done:
 		return nil
 	default:
+		_, err = c.stdin.Write(append(data, '\n'))
+		return err
 	}
-	_, err = c.stdin.Write(data)
-	return err
-}
-
-func (c *connection) failAllPending(err error) {
-	c.pendingMu.Lock()
-	defer c.pendingMu.Unlock()
-	for k, ch := range c.pending {
-		delete(c.pending, k)
-		ch <- rpcResponse{err: err}
-	}
-}
-
-func (c *connection) exitError() error {
-	c.errMu.RLock()
-	defer c.errMu.RUnlock()
-	return c.exit
-}
-
-func (c *connection) closedError(waitErr error) error {
-	tail := c.stderrTail()
-	if waitErr != nil && !errors.Is(waitErr, context.Canceled) {
-		if tail != "" {
-			return fmt.Errorf("ACP 进程已退出 (%v): %s", waitErr, tail)
-		}
-		return fmt.Errorf("ACP 进程已退出: %w", waitErr)
-	}
-	if tail != "" {
-		return fmt.Errorf("ACP 连接已关闭: %s", tail)
-	}
-	return errors.New("ACP 连接已关闭")
 }
 
 func canonicalID(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 {
 		return ""
 	}
 	var s string
-	if err := json.Unmarshal(trimmed, &s); err == nil {
+	if json.Unmarshal(t, &s) == nil {
 		return "s:" + s
 	}
-	return "n:" + string(trimmed)
+	return "n:" + string(t)
+}
+
+func resolveProvider(id, name string, custom ProviderConfig, pathEnv string) ProviderInfo {
+	hint := "npm i -g @agentclientprotocol/codex-acp"
+	if id == ProviderGemini {
+		hint = "npm i -g @google/gemini-cli"
+	}
+	info := ProviderInfo{ID: id, Name: name, Runtime: "acp", InstallHint: hint, CustomCommand: strings.TrimSpace(custom.Command), CustomArgs: slices.Clone(custom.Args)}
+	if info.CustomCommand != "" {
+		info.Command, info.Args = info.CustomCommand, slices.Clone(custom.Args)
+		if bin, ok := lookPathIn(info.CustomCommand, pathEnv); ok {
+			info.Command, info.Available, info.Detail = bin, true, "使用自定义命令"
+		} else {
+			info.Detail = "未找到自定义命令: " + info.CustomCommand
+		}
+		return info
+	}
+	type cand struct {
+		bin  string
+		args []string
+		npx  bool
+		desc string
+	}
+	var cands []cand
+	if id == ProviderGemini {
+		cands = []cand{{"gemini", []string{"--acp"}, false, "已检测到本机 gemini"}, {"agy", []string{"acp"}, false, "已检测到本机 agy (Gemini / Antigravity ACP)"}, {"npx", []string{"-y", "@google/gemini-cli", "--acp"}, true, "将通过 npx 按需启动 @google/gemini-cli"}}
+		info.Command, info.Args, info.Detail = "gemini", []string{"--acp"}, "未检测到 gemini、agy 或 npx"
+	} else {
+		cands = []cand{{"codex-acp", []string{}, false, "已检测到本机 codex-acp"}, {"npx", []string{"-y", "@agentclientprotocol/codex-acp"}, true, "将通过 npx 按需启动 @agentclientprotocol/codex-acp"}}
+		info.Command, info.Args, info.Detail = "codex-acp", []string{}, "未检测到 codex-acp 或 npx"
+	}
+	for _, c := range cands {
+		if bin, ok := lookPathIn(c.bin, pathEnv); ok {
+			info.Available, info.Command, info.Args, info.ResolvedViaNPX, info.Detail = true, bin, c.args, c.npx, c.desc
+			break
+		}
+	}
+	return info
+}
+
+func enrichedPath(current string) string {
+	if runtime.GOOS == "windows" {
+		return current
+	}
+	extras := []string{"/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/bin", "/bin"}
+	if home, _ := os.UserHomeDir(); home != "" {
+		var homeDirs []string
+		for _, sub := range []string{".local/share/mise/shims", ".local/bin", ".volta/bin", ".bun/bin", ".cargo/bin", "go/bin", ".npm-global/bin"} {
+			homeDirs = append(homeDirs, filepath.Join(home, filepath.FromSlash(sub)))
+		}
+		extras = append(homeDirs, extras...)
+	}
+	seen, parts := map[string]bool{}, []string{}
+	for _, d := range append(filepath.SplitList(current), extras...) {
+		if d != "" && !seen[d] {
+			seen[d], parts = true, append(parts, d)
+		}
+	}
+	return strings.Join(parts, string(os.PathListSeparator))
+}
+
+func withPath(environ []string, pathVal string) []string {
+	out, ok := slices.Clone(environ), false
+	for i, e := range out {
+		if strings.HasPrefix(e, "PATH=") {
+			out[i], ok = "PATH="+pathVal, true
+		}
+	}
+	if !ok {
+		out = append(out, "PATH="+pathVal)
+	}
+	return out
+}
+
+func resolveProxy(environ []string, custom string) ProxyInfo {
+	const defNo = "127.0.0.1,localhost,::1"
+	if custom = strings.TrimSpace(custom); custom != "" {
+		if !strings.Contains(custom, "://") {
+			custom = "http://" + custom
+		}
+		info := ProxyInfo{Active: true, Source: "custom", NoProxy: defNo, Summary: "自定义代理 · " + custom}
+		if strings.HasPrefix(strings.ToLower(custom), "socks") {
+			info.SOCKS = custom
+		} else {
+			info.HTTP, info.HTTPS = custom, custom
+		}
+		return info
+	}
+	getEnv := func(keys ...string) string {
+		for _, k := range keys {
+			for _, e := range environ {
+				if v, ok := strings.CutPrefix(e, k+"="); ok && strings.TrimSpace(v) != "" {
+					return strings.TrimSpace(v)
+				}
+			}
+		}
+		return ""
+	}
+	if eh, ehs, ea := getEnv("HTTP_PROXY", "http_proxy"), getEnv("HTTPS_PROXY", "https_proxy"), getEnv("ALL_PROXY", "all_proxy"); eh != "" || ehs != "" || ea != "" {
+		return ProxyInfo{Active: true, Source: "env", HTTP: firstNonEmpty(eh, ehs), HTTPS: firstNonEmpty(ehs, eh), SOCKS: ea, NoProxy: firstNonEmpty(getEnv("NO_PROXY", "no_proxy"), defNo), Summary: "环境变量代理 · " + firstNonEmpty(ehs, eh, ea)}
+	}
+	if runtime.GOOS == "darwin" {
+		scutil := "/usr/sbin/scutil"
+		if _, err := os.Stat(scutil); err != nil {
+			scutil = "scutil"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if raw, err := exec.CommandContext(ctx, scutil, "--proxy").Output(); err == nil {
+			if hp, hsp, sp, exc := parseMacSystemProxy(string(raw)); hp != "" || hsp != "" || sp != "" {
+				return ProxyInfo{Active: true, Source: "system", HTTP: firstNonEmpty(hp, hsp), HTTPS: firstNonEmpty(hsp, hp), SOCKS: sp, NoProxy: mergeNoProxy(exc), Summary: "已识别系统代理 · " + firstNonEmpty(hsp, hp, sp)}
+			}
+		}
+	}
+	return ProxyInfo{Source: "none", Summary: "未检测到代理（直连）"}
+}
+
+func applyProxy(environ []string, info ProxyInfo) []string {
+	if !info.Active {
+		return environ
+	}
+	out := slices.Clone(environ)
+	hv, hsv := firstNonEmpty(info.HTTP, info.HTTPS), firstNonEmpty(info.HTTPS, info.HTTP)
+	av, np := firstNonEmpty(info.SOCKS, hsv, hv), firstNonEmpty(info.NoProxy, "127.0.0.1,localhost,::1")
+	for _, kv := range [][2]string{{"HTTP_PROXY", hv}, {"http_proxy", hv}, {"HTTPS_PROXY", hsv}, {"https_proxy", hsv}, {"ALL_PROXY", av}, {"all_proxy", av}, {"NO_PROXY", np}, {"no_proxy", np}, {"NODE_USE_ENV_PROXY", "1"}, {"npm_config_proxy", hv}, {"npm_config_https_proxy", hsv}} {
+		if kv[1] == "" {
+			continue
+		}
+		idx := slices.IndexFunc(out, func(e string) bool { return strings.HasPrefix(e, kv[0]+"=") })
+		if idx >= 0 {
+			out[idx] = kv[0] + "=" + kv[1]
+		} else {
+			out = append(out, kv[0]+"="+kv[1])
+		}
+	}
+	return out
+}
+
+func parseMacSystemProxy(text string) (httpURL, httpsURL, socksURL string, exceptions []string) {
+	vals, inExc := map[string]string{}, false
+	for line := range strings.SplitSeq(text, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(t, "ExceptionsList"):
+			inExc = true
+		case inExc && t == "}":
+			inExc = false
+		case inExc:
+			if _, val, ok := strings.Cut(t, ":"); ok {
+				if v := strings.TrimSpace(val); v != "" && v != "<local>" {
+					exceptions = append(exceptions, v)
+				}
+			}
+		default:
+			if k, v, ok := strings.Cut(t, ":"); ok && strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+				vals[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			}
+		}
+	}
+	if vals["HTTPEnable"] == "1" && vals["HTTPProxy"] != "" && vals["HTTPPort"] != "" {
+		httpURL = "http://" + vals["HTTPProxy"] + ":" + vals["HTTPPort"]
+	}
+	if vals["HTTPSEnable"] == "1" && vals["HTTPSProxy"] != "" && vals["HTTPSPort"] != "" {
+		httpsURL = "http://" + vals["HTTPSProxy"] + ":" + vals["HTTPSPort"]
+	}
+	if vals["SOCKSEnable"] == "1" && vals["SOCKSProxy"] != "" && vals["SOCKSPort"] != "" {
+		socksURL = "socks5://" + vals["SOCKSProxy"] + ":" + vals["SOCKSPort"]
+	}
+	return
+}
+
+func mergeNoProxy(exceptions []string) string {
+	seen, out := map[string]bool{}, []string{}
+	for _, it := range append([]string{"127.0.0.1", "localhost", "::1"}, exceptions...) {
+		if it = strings.TrimSpace(it); it != "" && !seen[it] {
+			seen[it], out = true, append(out, it)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func lookPathIn(file, pathEnv string) (string, bool) {
+	if strings.ContainsRune(file, os.PathSeparator) || (runtime.GOOS == "windows" && strings.ContainsRune(file, '/')) {
+		info, err := os.Stat(file)
+		return file, err == nil && !info.IsDir()
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir != "" {
+			c := filepath.Join(dir, file)
+			if info, err := os.Stat(c); err == nil && !info.IsDir() && (runtime.GOOS == "windows" || info.Mode()&0111 != 0) {
+				return c, true
+			}
+		}
+	}
+	r, err := exec.LookPath(file)
+	return r, err == nil
+}
+
+func buildPromptText(userText, vaultRoot, mcpHint string, firstTurn, sendContext bool, activeNote string, openNotes []string) string {
+	var b strings.Builder
+	writeCtx := func() {
+		if activeNote == "" {
+			b.WriteString("No focused note on canvas.\n")
+		} else {
+			b.WriteString("Currently focused note on canvas: " + activeNote + "\n")
+		}
+		if len(openNotes) == 0 {
+			b.WriteString("No open notes in current workspace group.\n")
+		} else {
+			b.WriteString("Open notes in current workspace group: " + strings.Join(openNotes[:min(len(openNotes), 12)], ", ") + "\n")
+		}
+	}
+	if firstTurn {
+		b.WriteString("<leaf-workspace>\nYou are collaborating inside Leaf, an AI-native Markdown knowledge base.\nVault root: " + vaultRoot + "\nIMPORTANT: Always use the Leaf tools (" + mcptools.Summary() + ") for reading, searching, creating, editing, moving, and validating notes. Call `describe_schema` before your first write or schema-aware query. Do NOT bypass Leaf with raw filesystem edits.\n")
+		if mcpHint != "" {
+			b.WriteString(mcpHint + "\n")
+		}
+		if sendContext {
+			writeCtx()
+		}
+		b.WriteString("</leaf-workspace>\n\n")
+	} else if sendContext {
+		b.WriteString("<leaf-canvas-context>\n")
+		writeCtx()
+		b.WriteString("</leaf-canvas-context>\n\n")
+	}
+	b.WriteString(userText)
+	return b.String()
+}
+
+func extractContentText(raw json.RawMessage) string {
+	t := strings.TrimSpace(string(raw))
+	if t == "" || t == "null" {
+		return ""
+	}
+	type node struct {
+		Text    string                 `json:"text"`
+		Content *struct{ Text string } `json:"content"`
+	}
+	var list []node
+	if t[0] == '[' {
+		_ = json.Unmarshal(raw, &list)
+	} else {
+		var n node
+		if json.Unmarshal(raw, &n) == nil {
+			list = []node{n}
+		}
+	}
+	var parts []string
+	for _, it := range list {
+		if it.Text != "" {
+			parts = append(parts, it.Text)
+		} else if it.Content != nil && it.Content.Text != "" {
+			parts = append(parts, it.Content.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func compactJSON(raw json.RawMessage, maxLen int) string {
+	t := strings.TrimSpace(string(raw))
+	if t == "" || t == "null" || t == "{}" || t == "[]" {
+		return ""
+	}
+	var v any
+	if json.Unmarshal(raw, &v) == nil {
+		if p, err := json.Marshal(v); err == nil {
+			t = string(p)
+		}
+	}
+	if len(t) <= maxLen {
+		return t
+	}
+	return t[:maxLen] + "…"
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }

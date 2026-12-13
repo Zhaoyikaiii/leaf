@@ -172,6 +172,8 @@ Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Lea
 
 要复用按状态筛选任务的查询，请将[共享视图](#共享视图)保存在库根目录的 `.leaf/views.yaml` 中。
 
+全库可以只维护根目录的一份 `schema.yaml`。用 `match.path` 为不同目录指定规则。首次扫描确认没有局部配置后，Leaf 在同步时会重新读取根配置。如果目录没有变化且系统提供可靠的变更时间，就可以跳过逐层查找配置文件的步骤。
+
 子目录中也可以放置局部 `schema.yaml`，为该目录新增或覆盖 `entities`、`properties`、`relations`、`hierarchies`、`keys` 和 `guidelines`（更深层目录优先，局部 `match.path` 相对该目录解析，省略时默认为 `<dir>/**`）。[默认配置](../internal/index/default.yaml) 提供物理路径忽略规则（含 `.leaf/**`）、通用元数据键和目录层级。
 
 | 字段 | 行为 |
@@ -190,7 +192,7 @@ Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Lea
 
 关系的 `from` 和 `to` 各接受单个实体名或列表。省略的一端允许任意实体。`is_hierarchy: true` 让边参与层级查询，`acyclic: true` 让诊断把该关系的环路列入 `relation_cycles`。层级检查按 `tree_scope` 分组，同一作用域内的不同层级关系一起检查，包括大纲边。显式声明 `acyclic: true` 时，另按关系名跨作用域检查全库环路。共享 `exclusive_group` 的关系在同一笔记中最多只能有一条属性出边。
 
-修改 Schema 后，Leaf 在下一次扫描中重新分类并更新链接。第 5 版缓存会从 Markdown 重建到新的 SQLite 文件，旧缓存保留。需要语义检索时请重新生成向量。
+修改 Schema 后，Leaf 在下一次扫描中重新分类并更新链接。第 6 版缓存会从 Markdown 重建到新的 SQLite 文件，旧缓存保留。需要语义检索时请重新生成向量。
 
 ### 属性类型与查询
 
@@ -272,7 +274,7 @@ flowchart TD
 | --- | --- |
 | 正文链接 | 库内的普通 Markdown 链接、引用式链接、Wiki 链接或 Wiki 嵌入会生成 `源 → 目标` 的 `links_to` 边。代码示例中的链接会跳过。 |
 | Frontmatter 属性 | 值由一个完整的 Wiki 链接组成时，例如 `parent: "[[Roadmap]]"`，会生成从当前笔记指向目标笔记的属性边。列表可包含多个链接值。 |
-| 行内属性 | 段落或列表项文本的行首出现 `key::` 时，同一行的 Wiki 链接生成带类型的边，例如 `depends_on:: [[Cache]]` 或 `[depends_on:: [[Cache]]]`。正文行中间的 Wiki 链接仍生成 `links_to` 边，例如 `等待 depends_on:: [[Cache]]`。 |
+| 行内属性 | 段落行首或列表项开头的关系声明可连续指向多个 Wiki 链接，支持空格、制表符、英文逗号、中文逗号和顿号分隔。在 `depends_on:: [[Cache]]、[[Queue]] 另见 [[Guide]]` 中，只有前两个链接是依赖。行中可写 `请找 [owner:: [[Lee]]]`，同一行的每个括号字段单独校验。行中未加括号的 `等待 depends_on:: [[Cache]]` 仍生成 `links_to` 边。 |
 | 缩进大纲 | 对命中大纲规则的笔记，每个列表项的第一个库内正文链接代表该项。带链接的子项向最近带链接的上级项生成 `parent` 边。纯文本分组会沿用最近带链接的上级。边的 `hierarchy` 记录规则名，`tree_scope` 为 `moc:<声明文件路径>`。顶层列表项里的链接仍生成普通正文边。 |
 
 Frontmatter 和行内关系默认继承笔记顶层的 `tree_scope`。在 `relations` 的某项中设置 `tree_scope` 可以覆盖该关系的作用域。大纲边仍按声明文件独立分组。默认 `lint.enforce: false` 时，未声明关系的属性键按自身的小写名称生成非层级关系。启用 `lint.enforce: true` 后，`leaf lint` 会报告未知属性键，这类错误会阻止新索引版本发布。
@@ -396,10 +398,10 @@ Leaf 每次查询都会从 `.leaf/views.yaml` 读取同名视图。带 `q` 的�
 
 | 模式 | 适用场景 | 数据来源与匹配方式 |
 | --- | --- | --- |
-| `keyword` | 查找已知术语、标识符或短语 | 搜索已索引的路径、标题和正文。至少三个 Unicode 字符的查询用 SQLite FTS5 trigram 按字面短语匹配，更短的查询使用子串匹配。标题命中优先。 |
+| `keyword` | 查找已知术语、标识符或短语 | 对已索引的路径、标题和内容做不区分大小写的字面子串匹配。查询达到三个 Unicode 字符时，先用内存中的三元组索引筛选候选，再核对完整短语。更短的查询直接查找子串。标题命中优先。 |
 | `semantic` | 按含义查找措辞不同的内容 | 用本机模型向量化查询，按每篇笔记最佳分块的余弦相似度排名。模型或向量不可用时，HTTP 返回 `409`。 |
 | `hybrid`（默认） | 同时查找确切用词和相关概念 | 用倒数排名融合全文与语义结果。模型或向量不可用时使用全文结果。 |
-| `grep` | 查磁盘上的最新内容，按大小写或正则匹配 | 逐行扫描磁盘上的 UTF-8 Markdown，每篇返回首个匹配行，区分大小写。设置 `regex: true` 可使用 Go 正则。含无效 UTF-8 或单行超过 1 MiB 的文件会跳过。省略范围、实体、属性和标签过滤时，尚未入索引的新文件也可命中。 |
+| `grep` | 按大小写或正则查找原文 | 每篇 UTF-8 Markdown 返回首个匹配行，区分大小写。设置 `regex: true` 可使用 Go 正则。实时搜索会跳过含无效 UTF-8 或单行超过 1 MiB 的文件。省略范围、实体、属性和标签过滤时，尚未入索引的新文件也可命中。开启 `lint.enforce` 时，grep 只搜索上次通过校验的快照。 |
 | `graph_only` | 按关系、目录或过滤条件列出笔记 | 直接返回符合条件的已索引笔记，按距离及路径排列。可以省略 `q`。 |
 
 语义检索支持部分向量覆盖，参与检索的是已为当前模型生成向量的分块。模型通过 `-model`、`LEAF_MODEL_DIR` 或本机默认目录指定。已验证 BAAI/bge-small-zh-v1.5 的 ONNX 导出。用 `POST /api/vectors` 补齐缺失向量，或以 `-auto-vectors` 启动，在索引后自动补齐。覆盖情况见 `GET /api/status` 的 `vectors.indexed/total`。
@@ -412,7 +414,7 @@ flowchart TD
     View --> Scope["计算图范围与目录范围"]
     Scope --> Candidates["按类型、属性、标签和替代关系筛选"]
     Candidates --> Mode{"选择检索模式"}
-    Mode -->|keyword| Text["FTS5 或子串匹配"]
+    Mode -->|keyword| Text["内存子串检索"]
     Mode -->|semantic| Vec["计算分块相似度"]
     Mode -->|hybrid| Fusion["融合全文与向量名次"]
     Mode -->|grep| Disk["扫描磁盘文件"]
@@ -531,7 +533,12 @@ flowchart TD
 | --- | --- |
 | `POST /api/library` | 传入绝对路径 `root` 打开笔记库并启动索引，返回 `202`。 |
 | `GET /api/status` | 查看当前库、索引状态、修订号、错误和向量覆盖。`watchError` 记录文件监听错误。 |
-| `GET /api/events` | 通过 SSE 订阅索引更新。 |
+| `GET /api/events` | 通过 SSE 订阅索引更新和 `agent` 事件。 |
+| `GET /api/agent/providers`、`GET /api/agent/proxy`、`GET /api/agent/config` | 查看本机 Agent、代理和配置。用 `POST /api/agent/config` 保存配置。 |
+| `POST /api/agent/start`、`prompt`、`cancel`、`close` | 共用 `/api/agent/` 前缀，分别用于启动会话、提问、取消本轮和关闭会话。提问返回 `202`，可按 `card_id` 和 `turn_id` 匹配流式事件。 |
+| `POST /api/agent/policy`、`POST /api/agent/permission` | 设置会话权限策略或回应 ACP 授权请求。 |
+| `GET /api/agent/herdr`、`POST /api/agent/herdr/focus`、`POST /api/agent/herdr/keys` | 列出活跃终端、聚焦或预览终端、发送按键。启动会话时用 `terminal` 指定要连接的终端地址。 |
+| `POST /api/agent/herdr/watch` | 传入 `card_id`、`generation`、每次连接唯一的 `watch_id` 和 `action`。先 `open`，再依次 `read`，最后 `close`。按返回的 `cols` 和 `rows` 创建终端，依次写入 Base64 解码后的 `data`。空帧继续读，`ended` 表示结束。SSE 只传递 Herdr 会话状态。默认只读。尺寸帧带有 `can_control: true` 时，可用新的 ID 和 `control: true`、`cols`、`rows` 重新 `open` 接管同一终端。接管期间可按顺序发送 `input`（Base64 编码的 `data`，解码后每次最多 32 KiB）和 `resize`（`cols`、`rows`）。`close` 仅断开连接。 |
 | `POST /api/reindex` | 将索引与磁盘重新核对，返回 `202`。 |
 | `GET /api/graph` | 返回图节点和满足过滤条件的有向边。指定 `center` 可查询局部图，`hops` 支持 0–6，`limit` 为 1–5,000 个节点，含中心节点。 |
 | `GET /api/neighbors?path=...` | 分页查询一跳邻居。`direction` 可取 `in`、`out` 或 `both`，`total` 为去重后的邻居笔记数。 |
@@ -609,7 +616,8 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 
 - Linux 和 macOS 通过 fsnotify 监听库，Windows 通过 `ReadDirectoryChangesW` 递归监听。各平台都会合并事件，普通编辑按路径和内容哈希核对，目录结构变化和事件溢出触发全量核对。Linux 和 macOS 可使用 `SIGTERM` 正常关闭。
 - 笔记、链接、分块和向量共用带格式版本的 SQLite 缓存。Leaf 使用 WAL、一个写连接和最多四个读连接，每个连接的页缓存目标约为 4 MiB。启动时从 SQLite 加载有序路径、图边、标签和类型化属性到内存。扫描成功提交后才会发布更新。缓存格式更新后会从 Markdown 重建索引。如需保留向量，运行中可使用 SQLite 的在线备份接口，也可在服务正常关闭并写回 WAL 后复制缓存。
-- 数据库基线见 [001_base.sql](../internal/dbsql/sql/migrations/001_base.sql)，全文索引定义见 [search.sql](../internal/dbsql/sql/search.sql)，查询和对应的 Go 字段映射在 [internal/dbsql](../internal/dbsql) 中一同维护，无需生成代码。交叉构建时使用 `CGO_ENABLED=0` 并设置目标 `GOOS` 和 `GOARCH`。
-- 每个已打开的库在内存中最多保留 64 组关键词检索结果（每组最多约 64 KiB）和 64 个查询向量。关键词缓存按已提交的索引版本、查询文本、候选路径和召回上限区分。语义检索每次都对当前分块重新排名，实时 grep 直接读取磁盘文件。
+- 数据库基线见 [001_base.sql](../internal/dbsql/sql/migrations/001_base.sql)。SQLite 查询和对应的 Go 字段映射在 [internal/dbsql](../internal/dbsql) 中一同维护。关键词索引由 [graph.go](../internal/index/graph.go) 在内存中构建，[query.go](../internal/index/query.go) 负责核对命中和排序。交叉构建时使用 `CGO_ENABLED=0` 并设置目标 `GOOS` 和 `GOARCH`。
+- 每个已打开的库有 4,096 个缓存槽位，供符合条件的关键词和图查询使用。复用结果时会核对查询条件、上限和索引版本。Leaf 最多缓存 64 个查询向量，每次语义检索都会对当前分块重新排名。[实时 grep](../internal/index/grep.go) 复用文件内容前会检查大小、修改时间和元数据变更时间。无法取得变更时间时会重读文件。
 - 用 `go test ./...` 运行后端测试。已安装本机模型时，设置 `LEAF_TEST_BGE_DIR` 后运行 `go test -count=1 ./internal/semantic` 可验证真实推理。
 - 用 `go test ./internal/index -run '^$' -bench '^BenchmarkQuery$' -benchmem -benchtime=600ms -count=3` 运行[检索基准](../internal/index/benchmark_test.go)。基准生成一万篇笔记，计时范围为建索引后的 `Store.Query`。两项 `Repeated` 包含缓存命中，`Unique` 轮换标识符，`Scoped` 同时切换短语和目录。耗时不含网络传输和模型推理。
+- 用 `go test ./internal/index -run '^$' -bench '^BenchmarkEditAndQuery$' -benchtime=11x -benchmem` 测量五万篇笔记中单篇正文改动后的表现。基准分别报告增量同步、首次关键词查询和首次实时 grep 的平均耗时，单位为微秒。

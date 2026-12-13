@@ -1,20 +1,24 @@
 package index
 
 import (
+	"archive/tar"
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
+	"io"
 	"io/fs"
+	"leaf.local/app/internal/dbsql"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"gopkg.in/yaml.v3"
 )
 
 type LintIssue struct {
@@ -25,28 +29,22 @@ type LintIssue struct {
 	Warning bool   `json:"warning"`
 }
 
-func (issue LintIssue) String() string {
-	level := "ERROR"
-	if issue.Warning {
-		level = "WARNING"
+func (i LintIssue) String() string {
+	lvl := "ERROR"
+	if i.Warning {
+		lvl = "WARNING"
 	}
-	return fmt.Sprintf("%s %s:%d: %s", level, issue.Path, issue.Line, issue.Message)
+	return fmt.Sprintf("%s %s:%d: %s", lvl, i.Path, i.Line, i.Message)
 }
 
-type LintError struct {
-	Issues []LintIssue
-}
+type LintError struct{ Issues []LintIssue }
 
-func (err *LintError) Error() string {
-	lines := make([]string, 0, len(err.Issues))
-	for _, issue := range err.Issues {
-		lines = append(lines, issue.String())
+func (e *LintError) Error() string {
+	lines := make([]string, len(e.Issues))
+	for i, iss := range e.Issues {
+		lines[i] = iss.String()
 	}
 	return strings.Join(lines, "\n")
-}
-
-func Lint(ctx context.Context, root string) ([]LintIssue, error) {
-	return LintVault(ctx, root, LintRequest{})
 }
 
 type LintRequest struct {
@@ -54,7 +52,9 @@ type LintRequest struct {
 	Content *string `json:"content,omitempty" jsonschema:"Proposed full Markdown for path. Check the whole vault with this proposed content in memory."`
 }
 
-// LintVault validates live Markdown, optionally substituting one draft in memory.
+func Lint(ctx context.Context, root string) ([]LintIssue, error) {
+	return LintVault(ctx, root, LintRequest{})
+}
 func LintVault(ctx context.Context, root string, req LintRequest) ([]LintIssue, error) {
 	if req.Path != "" || req.Content != nil {
 		if err := validateNotePath(req.Path); err != nil {
@@ -76,7 +76,6 @@ func LintVault(ctx context.Context, root string, req LintRequest) ([]LintIssue, 
 	}
 	return rules.lintVault(ctx, dir, req, req.Path != "" && req.Content == nil)
 }
-
 func (s *Schema) lintVault(ctx context.Context, dir *os.Root, req LintRequest, onlyPath bool) ([]LintIssue, error) {
 	notes, err := readVaultNotes(ctx, dir, s)
 	if err != nil {
@@ -89,13 +88,10 @@ func (s *Schema) lintVault(ctx context.Context, dir *os.Root, req LintRequest, o
 	}
 	issues, err := s.lintNotes(ctx, notes)
 	if onlyPath {
-		issues = slices.DeleteFunc(issues, func(issue LintIssue) bool { return issue.Path != req.Path })
+		issues = slices.DeleteFunc(issues, func(i LintIssue) bool { return i.Path != req.Path })
 	}
 	return issues, err
 }
-
-// Strict writes validate the entire draft vault. With enforcement disabled,
-// scaffolding still validates its own note.
 func (s *Schema) checkDraft(ctx context.Context, dir *os.Root, path, content string) error {
 	issues, err := s.lintVault(ctx, dir, LintRequest{Path: path, Content: &content}, !s.Lint.Enforce)
 	if err != nil {
@@ -103,7 +99,6 @@ func (s *Schema) checkDraft(ctx context.Context, dir *os.Root, path, content str
 	}
 	return lintErrors(issues)
 }
-
 func lintErrors(issues []LintIssue) error {
 	blocked := slices.DeleteFunc(slices.Clone(issues), func(i LintIssue) bool { return i.Warning })
 	if len(blocked) != 0 {
@@ -111,7 +106,6 @@ func lintErrors(issues []LintIssue) error {
 	}
 	return nil
 }
-
 func walkMarkdown(ctx context.Context, dir *os.Root, ignore func(string) bool, visit func(string) error) error {
 	return fs.WalkDir(dir.FS(), ".", func(name string, d fs.DirEntry, scanErr error) error {
 		if name != "." && errors.Is(scanErr, fs.ErrNotExist) {
@@ -135,7 +129,6 @@ func walkMarkdown(ctx context.Context, dir *os.Root, ignore func(string) bool, v
 		return nil
 	})
 }
-
 func readVaultNotes(ctx context.Context, dir *os.Root, rules *Schema) (map[string]parsed, error) {
 	notes := make(map[string]parsed)
 	err := walkMarkdown(ctx, dir, rules.IsIgnored, func(name string) error {
@@ -147,7 +140,6 @@ func readVaultNotes(ctx context.Context, dir *os.Root, rules *Schema) (map[strin
 	})
 	return notes, err
 }
-
 func noteDestinations(notes map[string]parsed) lookup {
 	idx := newLookup()
 	for _, p := range notes {
@@ -155,23 +147,17 @@ func noteDestinations(notes map[string]parsed) lookup {
 	}
 	return idx
 }
-
-func resolveDeclaration(idx lookup, link *Link) (source, target, status string) {
-	source = link.Origin
-	target, status = idx.resolve(source, link.Kind, link.Raw)
-	if link.Kind == "outline" {
-		source, _ = idx.resolve(link.Origin, "wikilink", link.RawSource)
+func resolveDeclaration(idx lookup, l *Link) (src, dst, status string) {
+	src = l.Origin
+	dst, status = idx.resolve(src, l.Kind, l.Raw)
+	if l.Kind == "outline" {
+		src, _ = idx.resolve(l.Origin, "wikilink", l.RawSource)
 	}
-	return source, target, status
+	return
 }
-
 func (s *Schema) lintNotes(ctx context.Context, notes map[string]parsed) ([]LintIssue, error) {
 	return s.lintResolved(ctx, notes, noteDestinations(notes))
 }
-
-// Simulate the move in memory, including path-based classification. Protect
-// existing Markdown links and embeds as well as wikilinks. Unresolved assets
-// outside the note graph are irrelevant to this check.
 func (s *Schema) enforceArchive(ctx context.Context, dir *os.Root, req ArchiveRequest, raw []byte) error {
 	notes, err := readVaultNotes(ctx, dir, s)
 	if err != nil {
@@ -188,7 +174,6 @@ func (s *Schema) enforceArchive(ctx context.Context, dir *os.Root, req ArchiveRe
 	if err := lintErrors(issues); err != nil {
 		return err
 	}
-
 	for _, name := range slices.Sorted(maps.Keys(notes)) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -197,62 +182,43 @@ func (s *Schema) enforceArchive(ctx context.Context, dir *os.Root, req ArchiveRe
 		if name == req.Destination {
 			origin = req.Path
 		}
-		for _, link := range notes[name].note.Links {
-			if link.Kind == "outline" {
+		for _, l := range notes[name].note.Links {
+			if l.Kind == "outline" {
 				continue
-			} // Its original body links are checked separately.
-			want, status := before.resolve(origin, link.Kind, link.Raw)
-			if status != "resolved" {
+			}
+			want, st := before.resolve(origin, l.Kind, l.Raw)
+			if st != "resolved" {
 				continue
 			}
 			if want == req.Path {
 				want = req.Destination
 			}
-			got, status := after.resolve(name, link.Kind, link.Raw)
-			if status != "resolved" || got != want {
-				issues = append(issues, LintIssue{Path: origin, Line: link.line, Code: "link", Message: fmt.Sprintf("moving %q to %q would break or redirect link %q. Expected target %q.", req.Path, req.Destination, link.Raw, want)})
+			if got, st := after.resolve(name, l.Kind, l.Raw); st != "resolved" || got != want {
+				issues = append(issues, LintIssue{Path: origin, Line: l.line, Code: "link", Message: fmt.Sprintf("moving %q to %q would break or redirect link %q. Expected target %q.", req.Path, req.Destination, l.Raw, want)})
 			}
 		}
 	}
 	return lintErrors(issues)
 }
 
-var assetExtensions = map[string]bool{
-	".pdf": true, ".epub": true, ".png": true, ".jpg": true, ".jpeg": true,
-	".gif": true, ".webp": true, ".svg": true, ".m4a": true, ".mp3": true,
-	".wav": true, ".mp4": true, ".mov": true, ".zip": true, ".csv": true,
-	".xlsx": true, ".docx": true, ".pptx": true,
+var assetExtensions = map[string]bool{".pdf": true, ".epub": true, ".png": true, ".jpg": true, ".jpeg": true, ".gif": true,
+	".webp": true, ".svg": true, ".m4a": true, ".mp3": true, ".wav": true, ".mp4": true,
+	".mov": true, ".zip": true, ".csv": true, ".xlsx": true, ".docx": true, ".pptx": true,
 }
 
-func isNonMarkdownAsset(raw string) bool {
-	target, _, _ := strings.Cut(strings.TrimSpace(raw), "#")
-	target, _, _ = strings.Cut(target, "?")
-	ext := strings.ToLower(path.Ext(strings.TrimSpace(target)))
-	return assetExtensions[ext]
-}
-
-func isLocalMarkdownLink(raw string) bool {
-	target, _, _ := strings.Cut(strings.TrimSpace(raw), "#")
-	target, _, _ = strings.Cut(target, "?")
-	target = strings.TrimSpace(target)
-	if target == "" || externalURL.MatchString(target) || strings.HasPrefix(target, "//") {
-		return false
-	}
-	return markdownPath(target)
-}
-
-// 目录、附件和其他文件不参与 Markdown 笔记图的断链统计。
 func isNoteLink(kind, raw string) bool {
+	t, _, _ := strings.Cut(strings.TrimSpace(raw), "#")
+	t, _, _ = strings.Cut(t, "?")
+	t = strings.TrimSpace(t)
 	switch kind {
 	case "embed", "wikilink", "property":
-		return !isNonMarkdownAsset(raw)
+		return !assetExtensions[strings.ToLower(path.Ext(t))]
 	case "markdown":
-		return isLocalMarkdownLink(raw)
+		return t != "" && !externalURL.MatchString(t) && !strings.HasPrefix(t, "//") && markdownPath(t)
 	default:
 		return true
 	}
 }
-
 func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx lookup) ([]LintIssue, error) {
 	var issues []LintIssue
 	checks := make(cycleChecks)
@@ -260,13 +226,11 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 	if s.SupersessionRelation != "" {
 		for _, p := range notes {
 			for i := range p.note.Links {
-				link := &p.note.Links[i]
-				if link.Relation != s.SupersessionRelation || (link.Kind != "property" && link.Kind != "outline") {
-					continue
-				}
-				source, target, status := resolveDeclaration(idx, link)
-				if status == "resolved" && source != "" && target != "" && source != target {
-					superseded[target] = true
+				l := &p.note.Links[i]
+				if l.Relation == s.SupersessionRelation && (l.Kind == "property" || l.Kind == "outline") {
+					if src, dst, st := resolveDeclaration(idx, l); st == "resolved" && src != "" && dst != "" && src != dst {
+						superseded[dst] = true
+					}
 				}
 			}
 		}
@@ -277,99 +241,93 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 		}
 		p := notes[name]
 		issues = append(issues, s.lintFields(p)...)
-		exclusiveLinks := make(map[string][]*Link)
+		exLinks := make(map[string][]*Link)
 		for i := range p.note.Links {
-			link := &p.note.Links[i]
-			if !isNoteLink(link.Kind, link.Raw) {
+			l := &p.note.Links[i]
+			if !isNoteLink(l.Kind, l.Raw) {
 				continue
 			}
-			source, target, status := resolveDeclaration(idx, link)
-			if status != "resolved" || source == "" {
-				message := fmt.Sprintf("wikilink [[%s]] is %s. Use an existing vault-relative Markdown path.", link.Raw, status)
-				if link.Kind == "markdown" {
-					message = fmt.Sprintf("Markdown link %q is %s. Use an existing vault-relative Markdown path.", link.Raw, status)
-				} else if source == "" {
-					message = fmt.Sprintf("outline child [[%s]] could not be resolved. Use an existing vault-relative Markdown path.", link.RawSource)
+			src, dst, st := resolveDeclaration(idx, l)
+			if st != "resolved" || src == "" {
+				msg := fmt.Sprintf("wikilink [[%s]] is %s. Use an existing vault-relative Markdown path.", l.Raw, st)
+				if l.Kind == "markdown" {
+					msg = fmt.Sprintf("Markdown link %q is %s. Use an existing vault-relative Markdown path.", l.Raw, st)
+				} else if src == "" {
+					msg = fmt.Sprintf("outline child [[%s]] could not be resolved. Use an existing vault-relative Markdown path.", l.RawSource)
 				}
-				issues = append(issues, LintIssue{Path: name, Line: link.line, Code: "link", Message: message})
+				issues = append(issues, LintIssue{Path: name, Line: l.line, Code: "link", Message: msg})
 				continue
 			}
-			if link.Fragment != "" {
-				if fragStatus, _ := fragmentLocation(idx.headings[target], link.Fragment); fragStatus == "missing" || fragStatus == "ambiguous" {
-					issues = append(issues, LintIssue{
-						Path: name, Line: link.line, Code: "fragment",
-						Message: fmt.Sprintf("heading fragment #%s in %q is %s.", link.Fragment, target, fragStatus),
-					})
+			if l.Fragment != "" {
+				if fs, _ := fragmentLocation(idx.headings[dst], l.Fragment); fs == "missing" || fs == "ambiguous" {
+					issues = append(issues, LintIssue{Path: name, Line: l.line, Code: "fragment", Message: fmt.Sprintf("heading fragment #%s in %q is %s.", l.Fragment, dst, fs)})
 				}
 			}
-			if !superseded[source] && superseded[target] && link.Relation != s.SupersessionRelation {
-				issues = append(issues, LintIssue{
-					Path: name, Line: link.line, Code: "stale_link", Warning: true,
-					Message: fmt.Sprintf("link to superseded note %q. Update it to point to the newer replacement.", target),
-				})
+			if !superseded[src] && superseded[dst] && l.Relation != s.SupersessionRelation {
+				issues = append(issues, LintIssue{Path: name, Line: l.line, Code: "stale_link", Warning: true, Message: fmt.Sprintf("link to superseded note %q. Update it to point to the newer replacement.", dst)})
 			}
-			if link.Kind != "property" && link.Kind != "outline" {
+			if l.Kind != "property" && l.Kind != "outline" {
 				continue
 			}
-			rule, defined := s.relations[link.Relation]
-			if source == target && link.Relation == s.SupersessionRelation && !(link.IsHierarchy || (defined && rule.Acyclic)) {
-				issues = append(issues, LintIssue{
-					Path: name, Line: link.line, Code: "self_relation",
-					Message: fmt.Sprintf("relation %q cannot reference the note itself (%q).", link.Relation, source),
-				})
+			rule, defined := s.relations[l.Relation]
+			if src == dst && l.Relation == s.SupersessionRelation && !(l.IsHierarchy || (defined && rule.Acyclic)) {
+				issues = append(issues, LintIssue{Path: name, Line: l.line, Code: "self_relation", Message: fmt.Sprintf("relation %q cannot reference the note itself (%q).", l.Relation, src)})
 				continue
 			}
-			if link.IsHierarchy {
-				checks.add(cycleKey{scope: link.TreeScope}, source, target, link)
+			if l.IsHierarchy {
+				checks.add(cycleKey{scope: l.TreeScope}, src, dst, l)
 			}
 			if !defined {
 				continue
 			}
-			from, to := notes[source].note.Entity, notes[target].note.Entity
-			checkEndpoint := func(entity string, allowed StringOrSlice, action, label string) {
-				if !allowsEntity(allowed, entity) {
-					issues = append(issues, LintIssue{Path: name, Line: link.line, Code: "relation_endpoint",
-						Message: fmt.Sprintf("relation %q cannot %s entity %q (allowed %s: %s). %s",
-							rule.Name, action, entity, label, strings.Join(allowed, ", "), s.endpointAlternatives(from, to))})
+			from, to := notes[src].note.Entity, notes[dst].note.Entity
+			checkEnd := func(ent string, allowed StringOrSlice, action, lbl string) {
+				if !allowsEntity(allowed, ent) {
+					names := s.relationNames(from, func(r RelationRule) bool { return allowsEntity(r.To, to) })
+					alt := fmt.Sprintf("Choose a permitted endpoint entity. The schema declares no relations from %q to %q.", from, to)
+					if len(names) > 0 {
+						alt = fmt.Sprintf("Allowed relations from %q to %q: %s.", from, to, strings.Join(names, ", "))
+					}
+					issues = append(issues, LintIssue{Path: name, Line: l.line, Code: "relation_endpoint",
+						Message: fmt.Sprintf("relation %q cannot %s entity %q (allowed %s: %s). %s", rule.Name, action, ent, lbl, strings.Join(allowed, ", "), alt)})
 				}
 			}
-			checkEndpoint(from, rule.From, "originate from", "sources")
-			checkEndpoint(to, rule.To, "target", "targets")
-			if rule.ExclusiveGroup != "" && link.Kind == "property" && source == name {
-				exclusiveLinks[rule.ExclusiveGroup] = append(exclusiveLinks[rule.ExclusiveGroup], link)
+			checkEnd(from, rule.From, "originate from", "sources")
+			checkEnd(to, rule.To, "target", "targets")
+			if rule.ExclusiveGroup != "" && l.Kind == "property" && src == name {
+				exLinks[rule.ExclusiveGroup] = append(exLinks[rule.ExclusiveGroup], l)
 			}
 			if rule.Acyclic {
-				checks.add(cycleKey{relation: link.Relation}, source, target, link)
+				checks.add(cycleKey{relation: l.Relation}, src, dst, l)
 			}
 		}
-		for group, links := range exclusiveLinks {
+		for grp, links := range exLinks {
 			if len(links) > 1 {
-				names := make([]string, 0, len(links))
-				for _, link := range links {
-					names = append(names, link.Relation)
+				names := make([]string, len(links))
+				for i, l := range links {
+					names[i] = l.Relation
 				}
-				options := s.relationNames(p.note.Entity, func(r RelationRule) bool { return r.ExclusiveGroup == group })
-				correction := "Remove the links in this group."
-				if len(options) > 0 {
-					correction = fmt.Sprintf("Keep at most one link using [%s].", strings.Join(options, ", "))
+				opts := s.relationNames(p.note.Entity, func(r RelationRule) bool { return r.ExclusiveGroup == grp })
+				fix := "Remove the links in this group."
+				if len(opts) > 0 {
+					fix = fmt.Sprintf("Keep at most one link using [%s].", strings.Join(opts, ", "))
 				}
 				issues = append(issues, LintIssue{Path: name, Line: links[1].line, Code: "exclusive_group",
-					Message: fmt.Sprintf("conflicting relations in exclusive_group %q: %s. %s", group, strings.Join(names, ", "), correction)})
+					Message: fmt.Sprintf("conflicting relations in exclusive_group %q: %s. %s", grp, strings.Join(names, ", "), fix)})
 			}
 		}
 	}
-	err := checks.visit(ctx, func(key cycleKey, graph *diagnosticGraph, component []string) error {
-		cycle, err := graph.cyclePath(ctx, component)
+	err := checks.visit(ctx, func(key cycleKey, g *diagnosticGraph, comp []string) error {
+		cycle, err := g.cyclePath(ctx, comp)
 		if err != nil {
 			return err
 		}
-		link := graph.locations[[2]string{cycle[0], cycle[1]}]
-		message := fmt.Sprintf("%s cycle %s.", link.Relation, strings.Join(cycle, " -> "))
+		l := g.locations[[2]string{cycle[0], cycle[1]}]
+		msg := fmt.Sprintf("%s cycle %s.", l.Relation, strings.Join(cycle, " -> "))
 		if key.scope != "" {
-			message += fmt.Sprintf(" Tree scope: %q.", key.scope)
+			msg += fmt.Sprintf(" Tree scope: %q.", key.scope)
 		}
-		issues = append(issues, LintIssue{Path: link.Origin, Line: link.line, Code: "cycle",
-			Message: message + " Remove or redirect a declaration on the cycle."})
+		issues = append(issues, LintIssue{Path: l.Origin, Line: l.line, Code: "cycle", Message: msg + " Remove or redirect a declaration on the cycle."})
 		return nil
 	})
 	if err != nil {
@@ -380,100 +338,79 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 	})
 	return slices.Compact(issues), nil
 }
-
-func (s *Schema) endpointAlternatives(from, to string) string {
-	names := s.relationNames(from, func(r RelationRule) bool { return allowsEntity(r.To, to) })
-	if len(names) == 0 {
-		return fmt.Sprintf("Choose a permitted endpoint entity. The schema declares no relations from %q to %q.", from, to)
-	}
-	return fmt.Sprintf("Allowed relations from %q to %q: %s.", from, to, strings.Join(names, ", "))
-}
-
 func (s *Schema) lintFields(p parsed) []LintIssue {
 	name := p.note.Path
 	issues := slices.Clone(p.propertyIssues)
-	add := func(line int, code, message string) {
-		issues = append(issues, LintIssue{Path: name, Line: line, Code: code, Message: message})
+	add := func(line int, code, msg string) {
+		issues = append(issues, LintIssue{Path: name, Line: line, Code: code, Message: msg})
 	}
 	if p.frontmatterIssue != nil {
 		issues = append(issues, *p.frontmatterIssue)
 	}
 	fields := make(map[string]noteField)
-	inlineTargets := make(map[int]bool)
-	for _, link := range p.note.Links {
-		if link.Kind == "property" {
-			inlineTargets[link.line] = true
-		}
-	}
-	for _, field := range p.fields {
-		key := normalizeKey(field.key)
+	for _, f := range p.fields {
+		key := normalizeKey(f.key)
 		_, seen := fields[key]
-		if seen && field.value != nil {
-			add(field.line, "duplicate_key", fmt.Sprintf("duplicate frontmatter key %q. Combine its values into one field.", field.key))
+		if seen && f.value != nil {
+			add(f.line, "duplicate_key", fmt.Sprintf("duplicate frontmatter key %q. Combine its values into one field.", f.key))
 		}
-		if field.value != nil || !seen {
-			fields[key] = field
+		if f.value != nil || !seen {
+			fields[key] = f
 		}
-		if _, typed := s.propertyRule(p.entityRule, name, key); typed && field.value == nil {
-			add(field.line, "property_value", fmt.Sprintf("property %q must be set in YAML frontmatter", field.key))
+		if _, typed := s.propertyRule(p.entityRule, name, key); typed && f.value == nil {
+			add(f.line, "property_value", fmt.Sprintf("property %q must be set in YAML frontmatter", f.key))
 		}
 		if s.Lint.Enforce && !s.allowedKeys[key] {
-			add(field.line, "unknown_key", fmt.Sprintf("unknown property key %q. %s", field.key, s.suggestKey(key)))
+			add(f.line, "unknown_key", fmt.Sprintf("unknown property key %q. %s", f.key, s.suggestKey(key)))
 		}
-		if _, relation := s.relations[key]; relation {
-			if field.value != nil && !validRelationValue(field.value) {
-				add(field.line, "relation_value", fmt.Sprintf("relation %q needs a quoted wikilink or a list of quoted wikilinks, for example %q.", field.key, "[[Target]]"))
-			} else if field.value == nil && !inlineTargets[field.line] {
-				add(field.line, "relation_value", fmt.Sprintf("relation %q needs a wikilink, for example %s:: [[Target]].", field.key, field.key))
+		if _, rel := s.relations[key]; rel {
+			if f.value != nil && !validRelationValue(f.value) {
+				add(f.line, "relation_value", fmt.Sprintf("relation %q needs a quoted wikilink or a list of quoted wikilinks, for example %q.", f.key, "[[Target]]"))
+			} else if f.value == nil && !f.hasTarget {
+				add(f.line, "relation_value", fmt.Sprintf("relation %q needs a wikilink, for example %s:: [[Target]].", f.key, f.key))
 			}
 		}
 	}
-	if field := fields["entity"]; field.value != nil {
-		value := field.value.Value
-		if normalizeKey(value) != p.note.Entity && (p.entityRule == nil || p.entityRule.Match.Frontmatter == nil ||
-			p.entityRule.Match.Frontmatter.Key != "entity" || p.entityRule.Match.Frontmatter.Equals != value) {
-			add(field.line, "entity", fmt.Sprintf("no matching entity for %q. Check the allowed entities and their match conditions: %s.", value, strings.Join(s.entityNames, ", ")))
+	if f := fields["entity"]; f.value != nil {
+		v := f.value.Value
+		if normalizeKey(v) != p.note.Entity && (p.entityRule == nil || p.entityRule.Match.Frontmatter == nil ||
+			p.entityRule.Match.Frontmatter.Key != "entity" || p.entityRule.Match.Frontmatter.Equals != v) {
+			add(f.line, "entity", fmt.Sprintf("no matching entity for %q. Check the allowed entities and their match conditions: %s.", v, strings.Join(s.entityNames, ", ")))
 		}
 	}
 	if r := p.entityRule; r != nil {
-		for _, key := range r.RequiredKeys {
-			if field := fields[key]; field.value == nil || field.value.ShortTag() == "!!null" ||
-				field.value.Kind == yaml.ScalarNode && strings.TrimSpace(field.value.Value) == "" ||
-				(field.value.Kind == yaml.SequenceNode || field.value.Kind == yaml.MappingNode) && len(field.value.Content) == 0 {
-				add(1, "required_key", fmt.Sprintf("%s requires a nonempty frontmatter key %q.", r.Entity, key))
+		for _, k := range r.RequiredKeys {
+			if f := fields[k]; f.value == nil || f.value.ShortTag() == "!!null" ||
+				(f.value.Kind == yaml.ScalarNode && strings.TrimSpace(f.value.Value) == "") || ((f.value.Kind == yaml.SequenceNode || f.value.Kind == yaml.MappingNode) && len(f.value.Content) == 0) {
+				add(1, "required_key", fmt.Sprintf("%s requires a nonempty frontmatter key %q.", r.Entity, k))
 			}
 		}
 		for _, want := range r.RequiredHeadings {
-			if !slices.ContainsFunc(p.note.Headings, func(h Heading) bool {
-				return strings.EqualFold(strings.TrimSpace(h.Text), want)
-			}) {
+			if !slices.ContainsFunc(p.note.Headings, func(h Heading) bool { return strings.EqualFold(strings.TrimSpace(h.Text), want) }) {
 				add(1, "required_heading", fmt.Sprintf("%s requires a Markdown heading %q.", r.Entity, want))
 			}
 		}
-		if len(r.ProtectedBlocks) == 0 {
-			return issues
-		}
-		body := "\n" + strings.ReplaceAll(p.note.Content, "\r\n", "\n") + "\n"
-		for name, content := range r.ProtectedBlocks {
-			block := protectedBlock(name, content)
-			begin, end := blockMarkers(name)
-			if !strings.Contains(body, "\n"+block+"\n") || p.protectedMarkers[begin] != 1 || p.protectedMarkers[end] != 1 {
-				add(1, "protected_block", fmt.Sprintf("missing or modified protected block %q. Restore it from schema.yaml.", name))
+		if len(r.ProtectedBlocks) > 0 {
+			body := "\n" + strings.ReplaceAll(p.note.Content, "\r\n", "\n") + "\n"
+			for blk, content := range r.ProtectedBlocks {
+				begin, end := blockMarkers(blk)
+				if !strings.Contains(body, "\n"+protectedBlock(blk, content)+"\n") || p.protectedMarkers[begin] != 1 || p.protectedMarkers[end] != 1 {
+					add(1, "protected_block", fmt.Sprintf("missing or modified protected block %q. Restore it from schema.yaml.", blk))
+				}
 			}
 		}
 	}
 	return issues
 }
-
-func validRelationValue(value *yaml.Node) bool {
-	nodes := []*yaml.Node{value}
-	if value.Kind == yaml.SequenceNode {
-		nodes = value.Content
+func validRelationValue(v *yaml.Node) bool {
+	nodes := []*yaml.Node{v}
+	if v.Kind == yaml.SequenceNode {
+		nodes = v.Content
 	}
-	for _, node := range nodes {
-		test := Note{}
-		if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!str" {
-			appendProperty(&test, "", "", false, node.Value, 0)
+	for _, n := range nodes {
+		var test Note
+		if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" {
+			appendProperty(&test, "", "", false, "", n.Value, 0)
 		}
 		if len(test.Links) == 0 {
 			return false
@@ -481,12 +418,11 @@ func validRelationValue(value *yaml.Node) bool {
 	}
 	return true
 }
-
 func (s *Schema) suggestKey(key string) string {
-	closest, distance := "", 4
+	closest, dist := "", 4
 	for _, allowed := range slices.Sorted(maps.Keys(s.allowedKeys)) {
-		if d := editDistance(key, allowed); d < distance {
-			closest, distance = allowed, d
+		if d := editDistance(key, allowed); d < dist {
+			closest, dist = allowed, d
 		}
 	}
 	if closest != "" {
@@ -494,38 +430,32 @@ func (s *Schema) suggestKey(key string) string {
 	}
 	return "See leaf schema prompt for allowed keys."
 }
-
 func editDistance(a, b string) int {
-	left, right := []rune(a), []rune(b)
-	row := make([]int, len(right)+1)
+	l, r := []rune(a), []rune(b)
+	row := make([]int, len(r)+1)
 	for i := range row {
 		row[i] = i
 	}
-	for i, x := range left {
-		diagonal := row[0]
+	for i, x := range l {
+		diag := row[0]
 		row[0] = i + 1
-		for j, y := range right {
+		for j, y := range r {
 			cost := 0
 			if x != y {
 				cost = 1
 			}
-			row[j+1], diagonal = min(row[j]+1, row[j+1]+1, diagonal+cost), row[j+1]
+			row[j+1], diag = min(row[j]+1, row[j+1]+1, diag+cost), row[j+1]
 		}
 	}
-	return row[len(right)]
+	return row[len(r)]
 }
-
 func blockMarkers(name string) (string, string) {
 	return "<!-- leaf:" + name + " -->", "<!-- /leaf:" + name + " -->"
 }
-
 func protectedBlock(name, content string) string {
-	begin, end := blockMarkers(name)
-	return begin + "\n" + strings.TrimRight(content, "\n") + "\n" + end
+	b, e := blockMarkers(name)
+	return b + "\n" + strings.TrimRight(content, "\n") + "\n" + e
 }
-
-// Match a plausible unclosed frontmatter header without treating an ordinary
-// leading Markdown thematic break as an error.
 func unclosedFrontmatter(raw []byte) bool {
 	raw = bytes.TrimPrefix(raw, []byte("\uFEFF"))
 	begin, rest, _ := bytes.Cut(raw, []byte("\n"))
@@ -541,4 +471,395 @@ func unclosedFrontmatter(raw []byte) bool {
 		}
 	}
 	return false
+}
+func Doctor(ctx context.Context, root string) ([]LintIssue, error) {
+	dir, rules, err := openVault(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	notes, err := readVaultNotes(ctx, dir, rules)
+	if err != nil {
+		return nil, err
+	}
+	idx := noteDestinations(notes)
+	connected := make(map[string]bool)
+	for _, p := range notes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for i := range p.note.Links {
+			if src, dst, st := resolveDeclaration(idx, &p.note.Links[i]); st == "resolved" && src != "" && src != dst {
+				connected[src], connected[dst] = true, true
+			}
+		}
+	}
+	var issues []LintIssue
+	for _, name := range slices.Sorted(maps.Keys(notes)) {
+		if !connected[name] {
+			issues = append(issues, LintIssue{Path: name, Line: 1, Warning: true, Code: "isolated", Message: "isolated note. Review whether it needs a link or can be archived."})
+		}
+	}
+	return issues, ctx.Err()
+}
+func NewFindings(ctx context.Context, root, revision string, current []LintIssue) ([]LintIssue, error) {
+	files, err := revisionFiles(ctx, root, revision)
+	if err != nil {
+		return nil, err
+	}
+	raw := files[schemaFilename]
+	filter, err := compileIgnoreFilter(raw)
+	if err != nil {
+		return nil, err
+	}
+	var locals []localSchemaFile
+	for name, data := range files {
+		if name != schemaFilename && path.Base(name) == schemaFilename && !filter.IsIgnored(name) {
+			locals = append(locals, localSchemaFile{dir: path.Dir(name), raw: data})
+		}
+	}
+	sortSchemas(locals)
+	rules, err := compileSchemas(raw, locals)
+	if err != nil {
+		return nil, fmt.Errorf("schema at %s: %w", revision, err)
+	}
+	notes := make(map[string]parsed)
+	for name, data := range files {
+		if markdownPath(name) && !rules.IsIgnored(name) && utf8.Valid(data) {
+			notes[name] = rules.parseNote(name, data, false)
+		}
+	}
+	before, err := rules.lintNotes(ctx, notes)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[LintIssue]int)
+	for _, iss := range before {
+		iss.Line = 0
+		counts[iss]++
+	}
+	return slices.DeleteFunc(current, func(iss LintIssue) bool {
+		iss.Line = 0
+		counts[iss]--
+		return counts[iss] >= 0
+	}), nil
+}
+func revisionFiles(ctx context.Context, root, revision string) (map[string][]byte, error) {
+	git := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = root
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("git %s: %w (%s)", args[0], err, strings.TrimSpace(stderr.String()))
+		}
+		return out, nil
+	}
+	commit, err := git("rev-parse", "--verify", "--end-of-options", revision+"^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(string(commit))
+	names, err := git("ls-tree", "-rz", "--name-only", id)
+	if err != nil {
+		return nil, err
+	}
+	patterns := make(map[string]bool)
+	for nm := range strings.SplitSeq(string(names), "\x00") {
+		if markdownPath(nm) {
+			patterns["*"+path.Ext(nm)] = true
+		} else if path.Base(nm) == schemaFilename {
+			patterns["*"+schemaFilename] = true
+		}
+	}
+	files := make(map[string][]byte)
+	if len(patterns) == 0 {
+		return files, nil
+	}
+	data, err := git(append([]string{"archive", "--format=tar", id, "--"}, slices.Sorted(maps.Keys(patterns))...)...)
+	if err != nil {
+		return nil, err
+	}
+	r := tar.NewReader(bytes.NewReader(data))
+	for {
+		entry, err := r.Next()
+		if err == io.EOF {
+			return files, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if entry.Typeflag != tar.TypeReg || !fs.ValidPath(entry.Name) {
+			continue
+		}
+		if files[entry.Name], err = io.ReadAll(r); err != nil {
+			return nil, err
+		}
+	}
+}
+
+type DiagnoseRequest struct {
+	Limit int `json:"limit,omitempty" jsonschema:"Maximum findings in each category, 1 to 1000 (default 100)"`
+}
+type Findings[T any] struct {
+	Total int `json:"total"`
+	Items []T `json:"items"`
+}
+
+func (f *Findings[T]) add(item T, limit int) {
+	f.Total++
+	if len(f.Items) < limit {
+		f.Items = append(f.Items, item)
+	}
+}
+
+type Diagnosis struct {
+	GraphRevision   int64                    `json:"graph_revision"`
+	LinkIssues      Findings[LinkIssue]      `json:"link_issues"`
+	HierarchyCycles Findings[HierarchyCycle] `json:"hierarchy_cycles"`
+	RelationCycles  Findings[RelationCycle]  `json:"relation_cycles"`
+	IsolatedNotes   Findings[Node]           `json:"isolated_notes"`
+	StaleLinks      Findings[LinkIssue]      `json:"stale_links"`
+}
+type LinkIssue struct {
+	Origin         string `json:"origin"`
+	Ordinal        int64  `json:"ordinal"`
+	Source         string `json:"source,omitempty"`
+	RawSource      string `json:"raw_source,omitempty"`
+	Raw            string `json:"raw"`
+	Target         string `json:"target,omitempty"`
+	Relation       string `json:"relation"`
+	Status         string `json:"status"`
+	Fragment       string `json:"fragment,omitempty"`
+	FragmentStatus string `json:"fragment_status,omitempty"`
+}
+type HierarchyCycle struct {
+	TreeScope string   `json:"tree_scope"`
+	Paths     []string `json:"paths"`
+}
+type RelationCycle struct {
+	Relation string   `json:"relation"`
+	Paths    []string `json:"paths"`
+}
+
+func (s *Store) DiagnoseVault(ctx context.Context, root string, req DiagnoseRequest) (Diagnosis, error) {
+	if req.Limit == 0 {
+		req.Limit = 100
+	}
+	if req.Limit < 1 || req.Limit > 1000 {
+		return Diagnosis{}, invalid("limit must be between 1 and 1000")
+	}
+	report := Diagnosis{LinkIssues: Findings[LinkIssue]{Items: []LinkIssue{}}, HierarchyCycles: Findings[HierarchyCycle]{Items: []HierarchyCycle{}},
+		RelationCycles: Findings[RelationCycle]{Items: []RelationCycle{}}, IsolatedNotes: Findings[Node]{Items: []Node{}},
+		StaleLinks: Findings[LinkIssue]{Items: []LinkIssue{}}}
+	dir, rules, err := openVault(root)
+	if err != nil {
+		return Diagnosis{}, err
+	}
+	defer dir.Close()
+	g, err := s.ensureFresh(ctx)
+	if err != nil {
+		return Diagnosis{}, err
+	}
+	report.GraphRevision = g.revision
+	checks := make(cycleChecks)
+	for i := range g.docs {
+		if err := ctx.Err(); err != nil {
+			return Diagnosis{}, err
+		}
+		d := &g.docs[i]
+		p := d.Path
+		connected := slices.ContainsFunc(g.in[p], func(e graphEdge) bool { return e.target != p })
+		for _, e := range g.out[p] {
+			connected = connected || e.target != p
+			k := e.kind.Value()
+			if k.isHierarchy {
+				checks.add(cycleKey{scope: k.scope}, p, e.target, nil)
+			}
+			if (k.isProperty || k.hierarchy != "") && rules.relations[k.relation].Acyclic {
+				checks.add(cycleKey{relation: k.relation}, p, e.target, nil)
+			}
+		}
+		if !connected {
+			report.IsolatedNotes.add(d.Node, req.Limit)
+		}
+	}
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Diagnosis{}, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, dbsql.DiagnosticLinks, g.supersessionRelation)
+	if err != nil {
+		return Diagnosis{}, err
+	}
+	for rows.Next() {
+		var iss LinkIssue
+		var kind string
+		var stale bool
+		if err := rows.Scan(&iss.Origin, &iss.Ordinal, &iss.Source, &iss.RawSource, &iss.Raw, &iss.Target, &iss.Relation, &kind, &iss.Status, &iss.Fragment, &iss.FragmentStatus, &stale); err != nil {
+			rows.Close()
+			return Diagnosis{}, err
+		}
+		if iss.Status == "missing" && !isNoteLink(kind, iss.Raw) {
+			continue
+		}
+		if stale {
+			report.StaleLinks.add(iss, req.Limit)
+		}
+		if iss.Status != "resolved" || iss.FragmentStatus == "missing" || iss.FragmentStatus == "ambiguous" {
+			report.LinkIssues.add(iss, req.Limit)
+		}
+	}
+	rows.Close()
+	if err := errors.Join(rows.Err(), tx.Commit()); err != nil {
+		return Diagnosis{}, err
+	}
+	err = checks.visit(ctx, func(key cycleKey, dg *diagnosticGraph, comp []string) error {
+		if key.relation == "" {
+			if len(report.HierarchyCycles.Items) < req.Limit {
+				comp = slices.Clone(comp)
+				slices.Sort(comp)
+			}
+			report.HierarchyCycles.add(HierarchyCycle{TreeScope: key.scope, Paths: comp}, req.Limit)
+			return nil
+		}
+		var paths []string
+		if len(report.RelationCycles.Items) < req.Limit {
+			var err error
+			if paths, err = dg.cyclePath(ctx, comp); err != nil {
+				return err
+			}
+		}
+		report.RelationCycles.add(RelationCycle{Relation: key.relation, Paths: paths}, req.Limit)
+		return nil
+	})
+	return report, errors.Join(err, ctx.Err())
+}
+
+type cycleKey struct{ relation, scope string }
+type cycleChecks map[cycleKey]*diagnosticGraph
+type diagnosticGraph struct {
+	out, in   map[string][]string
+	locations map[[2]string]*Link
+}
+
+func (c cycleChecks) add(key cycleKey, source, target string, link *Link) {
+	g := c[key]
+	if g == nil {
+		g = &diagnosticGraph{out: make(map[string][]string), in: make(map[string][]string)}
+		c[key] = g
+	}
+	if link != nil {
+		if g.locations == nil {
+			g.locations = make(map[[2]string]*Link)
+		}
+		edge := [2]string{source, target}
+		if g.locations[edge] != nil {
+			return
+		}
+		g.locations[edge] = link
+	}
+	g.out[source] = append(g.out[source], target)
+	g.in[target] = append(g.in[target], source)
+}
+func (c cycleChecks) visit(ctx context.Context, visit func(cycleKey, *diagnosticGraph, []string) error) error {
+	keys := slices.SortedFunc(maps.Keys(c), func(a, b cycleKey) int {
+		return cmp.Or(cmp.Compare(a.relation, b.relation), cmp.Compare(a.scope, b.scope))
+	})
+	ident := func(p string) string { return p }
+	for _, key := range keys {
+		g := c[key]
+		var order []string
+		if _, err := depthFirst(ctx, slices.Sorted(maps.Keys(g.out)), g.out, ident, func(ps []string) error { order = append(order, ps...); return nil }); err != nil {
+			return err
+		}
+		slices.Reverse(order)
+		if _, err := depthFirst(ctx, order, g.in, ident, func(comp []string) error {
+			if len(comp) > 1 || slices.Contains(g.out[comp[0]], comp[0]) {
+				return visit(key, g, comp)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func depthFirst[E any](ctx context.Context, roots []string, edges map[string][]E, target func(E) string, finish func([]string) error) ([]string, error) {
+	pos := make(map[string]int, len(roots))
+	var stack, tree []string
+	var next []int
+	for _, root := range roots {
+		if _, seen := pos[root]; seen {
+			continue
+		}
+		stack, next = append(stack, root), append(next, 0)
+		pos[root] = 0
+		for len(stack) > 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			i := len(stack) - 1
+			p := stack[i]
+			out := edges[p]
+			if next[i] == len(out) {
+				if finish != nil {
+					tree = append(tree, p)
+				}
+				pos[p] = -1
+				stack, next = stack[:i], next[:i]
+				continue
+			}
+			child := target(out[next[i]])
+			next[i]++
+			if child == "" {
+				continue
+			}
+			if at, seen := pos[child]; !seen {
+				pos[child] = len(stack)
+				stack, next = append(stack, child), append(next, 0)
+			} else if at >= 0 && finish == nil {
+				return append(slices.Clone(stack[at:]), child), nil
+			}
+		}
+		if finish != nil {
+			if err := finish(tree); err != nil {
+				return nil, err
+			}
+			tree = tree[:0]
+		}
+	}
+	return []string{}, nil
+}
+func (g *diagnosticGraph) cyclePath(ctx context.Context, comp []string) ([]string, error) {
+	start := slices.Min(comp)
+	prev := make(map[string]string, len(comp))
+	for _, p := range comp {
+		prev[p] = ""
+	}
+	queue := []string{start}
+	for i := 0; i < len(queue); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		p := queue[i]
+		for _, nxt := range g.out[p] {
+			if nxt == start {
+				cycle := []string{start}
+				for n := p; n != start; n = prev[n] {
+					cycle = append(cycle, n)
+				}
+				cycle = append(cycle, start)
+				slices.Reverse(cycle)
+				return cycle, nil
+			}
+			if pr, member := prev[nxt]; member && pr == "" {
+				prev[nxt] = p
+				queue = append(queue, nxt)
+			}
+		}
+	}
+	return nil, fmt.Errorf("cyclic component has no path through %q", start)
 }

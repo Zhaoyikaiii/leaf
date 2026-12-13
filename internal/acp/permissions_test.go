@@ -68,3 +68,35 @@ func TestPermissionSourceAndScope(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexMCPIdentification(t *testing.T) {
+	const start = `{"sessionUpdate":"tool_call","toolCallId":"id","kind":"execute","title":"leaf: query_vault",
+	"status":"in_progress","rawInput":{"server":"leaf","tool":"query_vault","arguments":{"q":"test"}},
+	"_meta":{"is_mcp_tool_call":true}}`
+	var update sessionUpdateEnvelope
+	if err := json.Unmarshal([]byte(start), &update); err != nil {
+		t.Fatal(err)
+	}
+	s := &cardSession{tools: make(map[string]*toolMeta)}
+	if !s.recordToolUpdate(update).IsLeafMCP {
+		t.Fatal("unrecognized Codex MCP call")
+	}
+	done := s.recordToolUpdate(sessionUpdateEnvelope{ToolCallID: "id", SessionUpdate: "tool_call_update", Status: "completed"})
+	if !done.IsLeafMCP || done.Title != "leaf: query_vault" {
+		t.Fatalf("lost tool identity at completion: %+v", done)
+	}
+	for _, tc := range []struct {
+		name, raw string
+		marked    bool
+	}{
+		{"", string(update.RawInput), false},
+		{"shell", string(update.RawInput), true},
+		{"", `{"server":"other","tool":"query_vault"}`, true},
+		{"", `{"server":"leaf","tool":"query_vault","serverName":"leaf","toolName":"edit_note"}`, true},
+		{"", `{"server":"leaf","tool":"unknown"}`, true},
+	} {
+		if got := identifyTool(tc.name, json.RawMessage(tc.raw), toolMetadata{IsMCPToolCall: tc.marked}); got.leaf() {
+			t.Errorf("unexpected Leaf identity for %+v", tc)
+		}
+	}
+}

@@ -3,154 +3,244 @@ package index
 import (
 	"bytes"
 	"cmp"
+	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bmatcuk/doublestar/v4"
+	"gopkg.in/yaml.v3"
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
-
-	"github.com/bmatcuk/doublestar/v4"
-	"gopkg.in/yaml.v3"
-	"leaf.local/app/internal/enum"
+	"time"
 )
 
-const schemaFilename = "schema.yaml"
+const (
+	schemaFilename  = "schema.yaml"
+	propertyInstant = "2006-01-02T15:04:05.000000000Z"
+)
 
 //go:embed default.yaml
 var defaults []byte
 
 type Schema struct {
-	Ignore struct {
-		Paths []string `yaml:"paths"`
-	} `yaml:"ignore"`
-	Properties           map[string]PropertyRule `yaml:"properties"`
-	Entities             []EntityRule            `yaml:"entities"`
-	Relations            []RelationRule          `yaml:"relations"`
-	Hierarchies          []HierarchyRule         `yaml:"hierarchies"`
-	Keys                 []string                `yaml:"keys"`
-	Guidelines           string                  `yaml:"guidelines"`
-	SupersessionRelation string                  `yaml:"supersession_relation"`
-	Lint                 struct {
-		Enforce bool `yaml:"enforce"`
-	} `yaml:"lint"`
-	relations        map[string]RelationRule
-	queryProperties  map[string]PropertyRule
-	scopedProperties []scopedPropertyMap
-	localGuidelines  []scopedGuideline
-	localFiles       []string
-	allowedKeys      map[string]bool
-	entityNames      []string
-	outlines         []HierarchyRule
-	folders          []string
-	ignoreParts      map[string]bool
-	ignoreGlobs      []string
-	digest           string
+	Ignore               struct{ Paths []string } `yaml:"ignore"`
+	Properties           map[string]PropertyRule  `yaml:"properties" json:"properties,omitempty"`
+	Entities             []EntityRule             `yaml:"entities" json:"entities,omitempty"`
+	Relations            []RelationRule           `yaml:"relations" json:"relations,omitempty"`
+	Hierarchies          []HierarchyRule          `yaml:"hierarchies" json:"-"`
+	Keys                 []string                 `yaml:"keys" json:"keys,omitempty"`
+	Guidelines           string                   `yaml:"guidelines" json:"-"`
+	SupersessionRelation string                   `yaml:"supersession_relation" json:"supersession_relation,omitempty"`
+	Lint                 struct{ Enforce bool }   `yaml:"lint"`
+	relations            map[string]RelationRule
+	queryProperties      map[string]PropertyRule
+	scopedProperties     []scopedPropertyMap
+	localGuidelines      []scopedGuideline
+	localFiles           []string
+	allowedKeys          map[string]bool
+	entityNames          []string
+	outlines             []HierarchyRule
+	folders              []string
+	ignoreParts          map[string]bool
+	ignoreGlobs          []string
+	digest               string
+	hasTagEntity         bool
 }
-
 type scopedPropertyMap struct {
-	dir        string
-	properties map[string]PropertyRule
+	Dir        string                  `yaml:"scope_dir"`
+	Properties map[string]PropertyRule `yaml:"properties"`
 }
-
-type scopedGuideline struct {
-	dir  string
-	text string
-}
-
+type scopedGuideline struct{ dir, text string }
 type localSchemaFile struct {
 	dir string
 	raw []byte
 }
-
-type localSchemaYAML struct {
-	Properties  map[string]PropertyRule `yaml:"properties"`
-	Entities    []EntityRule            `yaml:"entities"`
-	Relations   []RelationRule          `yaml:"relations"`
-	Hierarchies []HierarchyRule         `yaml:"hierarchies"`
-	Keys        []string                `yaml:"keys"`
-	Guidelines  string                  `yaml:"guidelines"`
-}
-
-type frontmatterMatch struct {
-	Key    string
-	Equals string
-}
-
+type frontmatterMatch struct{ Key, Equals string }
 type EntityRule struct {
 	Entity           string                  `yaml:"entity"`
-	Description      string                  `yaml:"description"`
+	Description      string                  `yaml:"description,omitempty"`
 	ScopeDir         string                  `yaml:"scope_dir,omitempty"`
-	RequiredKeys     []string                `yaml:"required_keys"`
-	RequiredHeadings []string                `yaml:"required_headings"`
-	Properties       map[string]PropertyRule `yaml:"properties"`
-	ProtectedBlocks  map[string]string       `yaml:"protected_blocks"`
+	RequiredKeys     []string                `yaml:"required_keys,omitempty"`
+	RequiredHeadings []string                `yaml:"required_headings,omitempty"`
+	Properties       map[string]PropertyRule `yaml:"properties,omitempty"`
+	ProtectedBlocks  map[string]string       `yaml:"protected_blocks,omitempty"`
 	Match            struct {
-		Path          string            `yaml:"path"`
-		FilenameRegex string            `yaml:"filename_regex"`
-		TagPrefix     string            `yaml:"tag_prefix"`
-		Frontmatter   *frontmatterMatch `yaml:"frontmatter"`
+		Path          string            `yaml:"path,omitempty"`
+		FilenameRegex string            `yaml:"filename_regex,omitempty"`
+		TagPrefix     string            `yaml:"tag_prefix,omitempty"`
+		Frontmatter   *frontmatterMatch `yaml:"frontmatter,omitempty"`
 	} `yaml:"match"`
 	re *regexp.Regexp
 }
-
-// StringOrSlice accepts either a single entity name or a list of names.
 type StringOrSlice []string
 
-func (s *StringOrSlice) UnmarshalYAML(value *yaml.Node) error {
-	nodes := []*yaml.Node{value}
-	if value.Kind == yaml.SequenceNode {
-		nodes = value.Content
-	}
-	result := make(StringOrSlice, 0, len(nodes))
-	for _, node := range nodes {
-		if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!str" {
-			return fmt.Errorf("line %d: expected an entity name or a list of entity names", node.Line)
+func (s *StringOrSlice) UnmarshalYAML(v *yaml.Node) error {
+	nodes := iff(v.Kind == yaml.SequenceNode, v.Content, []*yaml.Node{v})
+	res := make(StringOrSlice, 0, len(nodes))
+	for _, n := range nodes {
+		if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" {
+			return fmt.Errorf("line %d: expected an entity name or a list of entity names", n.Line)
 		}
-		if name := normalizeKey(node.Value); name != "" {
-			result = append(result, name)
+		if name := normalizeKey(n.Value); name != "" {
+			res = append(res, name)
 		}
 	}
-	*s = result
+	*s = res
 	return nil
 }
 
 type RelationRule struct {
 	Name           string        `yaml:"name"`
-	Description    string        `yaml:"description"`
-	From           StringOrSlice `yaml:"from"`
-	To             StringOrSlice `yaml:"to"`
-	IsHierarchy    bool          `yaml:"is_hierarchy"`
-	TreeScope      string        `yaml:"tree_scope"`
-	Acyclic        bool          `yaml:"acyclic"`
-	ExclusiveGroup string        `yaml:"exclusive_group"`
+	Description    string        `yaml:"description,omitempty"`
+	From           StringOrSlice `yaml:"from,omitempty"`
+	To             StringOrSlice `yaml:"to,omitempty"`
+	IsHierarchy    bool          `yaml:"is_hierarchy,omitempty"`
+	TreeScope      string        `yaml:"tree_scope,omitempty"`
+	Acyclic        bool          `yaml:"acyclic,omitempty"`
+	ExclusiveGroup string        `yaml:"exclusive_group,omitempty"`
 }
 
 func (r RelationRule) allows(from, to string) bool {
 	return allowsEntity(r.From, from) && allowsEntity(r.To, to)
 }
-
-func allowsEntity(entities StringOrSlice, entity string) bool {
-	return len(entities) == 0 || slices.Contains(entities, entity)
-}
+func allowsEntity(es StringOrSlice, e string) bool { return len(es) == 0 || slices.Contains(es, e) }
 
 type HierarchyRule struct {
 	Name           string
-	Source         enum.HierarchySource
+	Source         HierarchySource
 	OnlyInEntities []string `yaml:"only_in_entities"`
 	Enabled        *bool
 }
+type PropertyRule struct {
+	Type        string    `yaml:"type" json:"type"`
+	Values      []string  `yaml:"values,omitempty" json:"values,omitempty"`
+	Min         *float64  `yaml:"min,omitempty" json:"min,omitempty"`
+	Max         *float64  `yaml:"max,omitempty" json:"max,omitempty"`
+	DefaultNode yaml.Node `yaml:"default,omitempty" json:"-"`
+	Default     any       `yaml:"-" json:"-"`
+}
 
+func (r PropertyRule) MarshalYAML() (any, error) {
+	return struct {
+		Type    string   `yaml:"type"`
+		Values  []string `yaml:"values,omitempty"`
+		Min     *float64 `yaml:"min,omitempty"`
+		Max     *float64 `yaml:"max,omitempty"`
+		Default any      `yaml:"default,omitempty"`
+	}{r.Type, r.Values, r.Min, r.Max, r.Default}, nil
+}
+
+type dirStamp struct {
+	rel                  string
+	mtimeNsec, ctimeNsec int64
+}
+
+func (d dirStamp) matches(v fileVersion) bool {
+	return d.ctimeNsec != 0 && d.ctimeNsec == v.ctimeNsec && d.mtimeNsec == v.mtimeNsec
+}
+
+type fileStamp struct {
+	rel string
+	fileVersion
+	present bool
+}
+type cachedVaultSchema struct {
+	rules   *Schema
+	dirs    []dirStamp
+	schemas []fileStamp
+}
+
+var (
+	lastSchema    atomic.Pointer[Schema]
+	schemaCacheMu sync.RWMutex
+	schemaCache   = map[string]*cachedVaultSchema{}
+)
+
+func checkSchemaDirs(absRoot string, rootVersion fileVersion, rootEntries []fastDirent, c *cachedVaultSchema) bool {
+	if c == nil || len(c.dirs) == 0 || !c.dirs[0].matches(rootVersion) {
+		return false
+	}
+	for _, ds := range c.dirs[1:] {
+		if rootEntries != nil && !strings.Contains(ds.rel, "/") {
+			if e, ok := findRootEntry(rootEntries, ds.rel); !ok || e.kind != 2 || !ds.matches(e.fileVersion) {
+				return false
+			}
+		} else if info, err := os.Lstat(filepath.Join(absRoot, filepath.FromSlash(ds.rel))); err != nil || !info.IsDir() || !ds.matches(versionOf(info)) {
+			return false
+		}
+	}
+	return true
+}
+
+func findRootEntry(entries []fastDirent, name string) (fastDirent, bool) {
+	if i, ok := slices.BinarySearchFunc(entries, name, func(e fastDirent, t string) int { return strings.Compare(e.name, t) }); ok {
+		return entries[i], true
+	}
+	return fastDirent{}, false
+}
+
+func checkSchemaFiles(absRoot string, rootEntries []fastDirent, c *cachedVaultSchema) bool {
+	for _, file := range c.schemas {
+		if file.rel == schemaFilename {
+			if e, ok := findRootEntry(rootEntries, schemaFilename); ok != file.present || (ok && (e.kind != 1 || !e.fileVersion.matches(file.fileVersion))) {
+				return false
+			}
+		} else if info, err := os.Lstat(filepath.Join(absRoot, filepath.FromSlash(file.rel))); err != nil || !info.Mode().IsRegular() || !file.fileVersion.matches(versionOf(info)) {
+			return false
+		}
+	}
+	return true
+}
+func openVaultFast(root string) (string, *Schema, []fastDirent, error) {
+	abs, err := filepath.Abs(root)
+	if err == nil {
+		abs, err = filepath.EvalSymlinks(abs)
+	}
+	if err != nil {
+		return "", nil, nil, err
+	}
+	rootInfo, err := os.Stat(abs)
+	if err != nil || !rootInfo.IsDir() {
+		return "", nil, nil, cmp.Or(err, fmt.Errorf("%s is not a directory", root))
+	}
+	rootVersion := versionOf(rootInfo)
+	rootEntries, err := readDirFast(abs, nil)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	schemaCacheMu.RLock()
+	cached := schemaCache[abs]
+	schemaCacheMu.RUnlock()
+	if checkSchemaDirs(abs, rootVersion, rootEntries, cached) && checkSchemaFiles(abs, rootEntries, cached) {
+		return abs, cached.rules, rootEntries, nil
+	}
+	dir, err := os.OpenRoot(abs)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	defer dir.Close()
+	rules, _, err := loadSchema(dir)
+	return abs, rules, rootEntries, err
+}
 func openVault(root string) (*os.Root, *Schema, error) {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, nil, err
+	}
+	if _, rules, _, fastErr := openVaultFast(root); fastErr == nil {
+		return dir, rules, nil
 	}
 	rules, _, err := loadSchema(dir)
 	if err != nil {
@@ -159,330 +249,293 @@ func openVault(root string) (*os.Root, *Schema, error) {
 	}
 	return dir, rules, nil
 }
-
-// Compiled schemas are immutable. Share just the last one by content across
-// readers, always checking the actual YAML bytes (even after an atomic save).
-var lastSchema atomic.Pointer[Schema]
-
-func loadSchema(root *os.Root) (*Schema, string, error) {
-	raw, locals, err := readSchemas(root)
-	if err != nil {
-		return nil, "", err
-	}
+func compileOrReuseSchema(raw []byte, locals []localSchemaFile) (*Schema, string, error) {
 	hash := schemasDigest(raw, locals)
 	if s := lastSchema.Load(); s != nil && s.digest == hash {
 		return s, hash, nil
 	}
 	s, err := compileSchemas(raw, locals)
 	if err != nil {
-		if !strings.Contains(err.Error(), schemaFilename) {
-			return nil, "", fmt.Errorf("%s: %w", schemaFilename, err)
-		}
-		return nil, "", err
+		return nil, "", iff(strings.Contains(err.Error(), schemaFilename), err, fmt.Errorf("%s: %w", schemaFilename, err))
 	}
 	s.digest = hash
 	lastSchema.Store(s)
 	return s, hash, nil
 }
-
-func currentSchemaDigest(root *os.Root) (string, error) {
-	raw, locals, err := readSchemas(root)
+func loadSchema(root *os.Root) (*Schema, string, error) {
+	abs, err := filepath.Abs(root.Name())
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	return schemasDigest(raw, locals), nil
-}
-
-func readSchema(root *os.Root) ([]byte, error) {
-	var raw []byte
-	info, err := root.Lstat(schemaFilename)
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s must be a regular file", schemaFilename)
+	info, err := root.Stat(".")
+	if err != nil {
+		return nil, "", err
+	}
+	v := versionOf(info)
+	raw, stamp, err := readRootSchema(root)
+	if err != nil {
+		return nil, "", err
+	}
+	// 只有根配置时，每次都核对配置内容。目录未变即可确定没有新增局部配置。
+	schemaCacheMu.RLock()
+	cached := schemaCache[abs]
+	schemaCacheMu.RUnlock()
+	if cached != nil && len(cached.schemas) == 1 && cached.rules.digest == schemasDigest(raw, nil) {
+		if current, err := os.Stat(abs); err == nil && os.SameFile(info, current) && checkSchemaDirs(abs, v, nil, cached) {
+			return cached.rules, cached.rules.digest, nil
 		}
-		raw, err = root.ReadFile(schemaFilename)
 	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	locals, dirs, schemas, err := scanLocalSchemas(root, raw, stamp, v)
+	if err != nil {
+		return nil, "", err
 	}
-	return raw, err
+	rules, hash, err := compileOrReuseSchema(raw, locals)
+	if err != nil {
+		return nil, "", err
+	}
+	schemaCacheMu.Lock()
+	schemaCache[abs] = &cachedVaultSchema{rules: rules, dirs: dirs, schemas: schemas}
+	schemaCacheMu.Unlock()
+	return rules, hash, nil
 }
-
+func currentSchemaDigest(root *os.Root) (string, error) {
+	_, hash, err := loadSchema(root)
+	return hash, err
+}
+func validGlob(glob string) bool {
+	return fs.ValidPath(glob) && !strings.Contains(glob, "\\") && doublestar.ValidatePattern(glob)
+}
+func (s *Schema) buildIgnore(strict bool) error {
+	s.ignoreParts, s.ignoreGlobs = map[string]bool{}, nil
+	for _, glob := range s.Ignore.Paths {
+		if !validGlob(glob) {
+			if strict {
+				return fmt.Errorf("invalid ignore glob %q", glob)
+			}
+			continue
+		}
+		part, pfx := strings.CutPrefix(glob, "**/")
+		part, sfx := strings.CutSuffix(part, "/**")
+		if pfx && sfx && !strings.ContainsAny(part, "/*?{[") {
+			s.ignoreParts[part] = true
+		} else {
+			s.ignoreGlobs = append(s.ignoreGlobs, glob)
+		}
+	}
+	return nil
+}
 func compileIgnoreFilter(raw []byte) (*Schema, error) {
 	s := &Schema{}
 	if err := yaml.Unmarshal(defaults, s); err != nil {
 		return nil, err
 	}
-	defaultIgnore := s.Ignore.Paths
-	if len(raw) > 0 {
-		var onlyIgnore struct {
-			Ignore struct {
-				Paths []string `yaml:"paths"`
-			} `yaml:"ignore"`
-		}
-		if err := yaml.Unmarshal(raw, &onlyIgnore); err == nil && len(onlyIgnore.Ignore.Paths) > 0 {
-			s.Ignore.Paths = append(onlyIgnore.Ignore.Paths, defaultIgnore...)
-		}
+	var only Schema
+	if len(raw) > 0 && yaml.Unmarshal(raw, &only) == nil && len(only.Ignore.Paths) > 0 {
+		s.Ignore.Paths = append(only.Ignore.Paths, s.Ignore.Paths...)
 	}
-	validGlob := func(glob string) bool {
-		return fs.ValidPath(glob) && !strings.Contains(glob, "\\") && doublestar.ValidatePattern(glob)
-	}
-	s.ignoreParts = make(map[string]bool)
-	for _, glob := range s.Ignore.Paths {
-		if !validGlob(glob) {
-			continue
-		}
-		part, prefix := strings.CutPrefix(glob, "**/")
-		part, suffix := strings.CutSuffix(part, "/**")
-		if prefix && suffix && !strings.ContainsAny(part, "/*?{[") {
-			s.ignoreParts[part] = true
-		} else {
-			s.ignoreGlobs = append(s.ignoreGlobs, glob)
-		}
-	}
+	_ = s.buildIgnore(false)
 	return s, nil
 }
-
 func readSchemas(root *os.Root) ([]byte, []localSchemaFile, error) {
-	raw, err := readSchema(root)
+	raw, stamp, err := readRootSchema(root)
 	if err != nil {
 		return nil, nil, err
 	}
-	filter, err := compileIgnoreFilter(raw)
-	if err != nil {
-		return nil, nil, err
+	locals, _, _, err := scanLocalSchemas(root, raw, stamp, fileVersion{})
+	return raw, locals, err
+}
+func readRootSchema(root *os.Root) ([]byte, fileStamp, error) {
+	stamp := fileStamp{rel: schemaFilename}
+	info, err := root.Lstat(schemaFilename)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, stamp, nil
 	}
+	if err != nil {
+		return nil, stamp, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, stamp, fmt.Errorf("%s must be a regular file", schemaFilename)
+	}
+	raw, err := root.ReadFile(schemaFilename)
+	return raw, fileStamp{schemaFilename, versionOf(info), true}, err
+}
+func scanLocalSchemas(root *os.Root, raw []byte, stamp fileStamp, v fileVersion) ([]localSchemaFile, []dirStamp, []fileStamp, error) {
+	schemas := []fileStamp{stamp}
+	filter, _ := compileIgnoreFilter(raw)
+	dirs := []dirStamp{{"", v.mtimeNsec, v.ctimeNsec}}
 	var locals []localSchemaFile
-	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(schemaWalkFS(root), ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			if p == "." {
-				return walkErr
-			}
-			return nil
+			return iff(p == ".", walkErr, nil)
 		}
 		if d.IsDir() {
-			if p != "." && (p == ".leaf" || filter.IsIgnored(p)) {
+			if p == "." {
+				return nil
+			}
+			if p == ".leaf" || filter.IsIgnored(p) {
 				return fs.SkipDir
+			}
+			if v.ctimeNsec != 0 {
+				info, err := d.Info()
+				if err != nil {
+					return err
+				}
+				dirs = append(dirs, dirStamp{p, info.ModTime().UnixNano(), changeTime(info)})
 			}
 			return nil
 		}
-		if p == schemaFilename || path.Base(p) != schemaFilename {
-			return nil
-		}
-		if filter.IsIgnored(p) {
+		if p == schemaFilename || path.Base(p) != schemaFilename || filter.IsIgnored(p) {
 			return nil
 		}
 		info, err := root.Lstat(p)
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s must be a regular file", p)
+		if err != nil || !info.Mode().IsRegular() {
+			return cmp.Or(err, fmt.Errorf("%s must be a regular file", p))
 		}
 		data, err := root.ReadFile(p)
-		if err != nil {
-			return err
+		if err == nil {
+			schemas = append(schemas, fileStamp{p, versionOf(info), true})
+			locals = append(locals, localSchemaFile{dir: path.Dir(p), raw: data})
 		}
-		locals = append(locals, localSchemaFile{dir: path.Dir(p), raw: data})
-		return nil
+		return err
 	})
-	if err != nil {
-		return nil, nil, err
-	}
 	sortSchemas(locals)
-	return raw, locals, nil
+	return locals, dirs, schemas, err
 }
-
 func sortSchemas(locals []localSchemaFile) {
-	// Deepest directories first so more specific local schemas take precedence.
 	slices.SortFunc(locals, func(a, b localSchemaFile) int {
-		da := strings.Count(a.dir, "/")
-		db := strings.Count(b.dir, "/")
-		return cmp.Or(cmp.Compare(db, da), strings.Compare(a.dir, b.dir))
+		return cmp.Or(cmp.Compare(strings.Count(b.dir, "/"), strings.Count(a.dir, "/")), strings.Compare(a.dir, b.dir))
 	})
 }
-
-func schemaDigest(raw []byte) string {
-	return schemasDigest(raw, nil)
-}
-
 func schemasDigest(raw []byte, locals []localSchemaFile) string {
-	// All schema layers affect persisted metadata, including when the vault has no
-	// schema.yaml. Any change to root or local rules must reclassify notes.
-	parts := make([][]byte, 0, 2+len(locals)*2)
-	parts = append(parts, defaults, raw)
-	for _, local := range locals {
-		parts = append(parts, []byte(local.dir), local.raw)
+	// Reclassify cached links when inline relation boundaries change, even
+	// if neither the note nor its schema has changed on disk.
+	parts := [][]byte{[]byte("inline-relations-v2"), defaults, raw}
+	for _, l := range locals {
+		parts = append(parts, []byte(l.dir), l.raw)
 	}
 	return digest(bytes.Join(parts, []byte{0}))
 }
-
-func compileSchema(raw []byte) (*Schema, error) {
-	return compileSchemas(raw, nil)
+func compileSchema(raw []byte) (*Schema, error) { return compileSchemas(raw, nil) }
+func decodeSingleYAML(file string, raw []byte, dst any) error {
+	wrap := func(err error) error { return iff(file == "", err, fmt.Errorf("%s: %w", file, err)) }
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(dst); err != nil && err != io.EOF {
+		return wrap(err)
+	}
+	if err := dec.Decode(new(yaml.Node)); err != io.EOF {
+		return wrap(errors.New("expected one YAML document"))
+	}
+	return nil
 }
-
 func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 	s := &Schema{relations: map[string]RelationRule{}, allowedKeys: map[string]bool{}}
 	if err := yaml.Unmarshal(defaults, s); err != nil {
 		return nil, err
 	}
-	defaultIgnore := s.Ignore.Paths
-	defaultKeys := s.Keys
+	defIgnore, defKeys := s.Ignore.Paths, s.Keys
 	if len(raw) > 0 {
-		dec := yaml.NewDecoder(bytes.NewReader(raw))
-		dec.KnownFields(true)
-		if err := dec.Decode(s); err != nil && err != io.EOF {
-			return nil, fmt.Errorf("%s: %w", schemaFilename, err)
+		if err := decodeSingleYAML(schemaFilename, raw, s); err != nil {
+			return nil, err
 		}
-		var extra yaml.Node
-		if err := dec.Decode(&extra); err != io.EOF {
-			return nil, fmt.Errorf("%s: expected one YAML document", schemaFilename)
-		}
-		for _, glob := range defaultIgnore {
-			if !slices.Contains(s.Ignore.Paths, glob) {
-				s.Ignore.Paths = append(s.Ignore.Paths, glob)
+		for _, g := range defIgnore {
+			if !slices.Contains(s.Ignore.Paths, g) {
+				s.Ignore.Paths = append(s.Ignore.Paths, g)
 			}
 		}
 	}
-
-	// Parse and layer local subdirectory schema.yaml files (deepest first).
-	var localEntities []EntityRule
-	for _, local := range locals {
-		filePath := path.Join(local.dir, schemaFilename)
-		if len(bytes.TrimSpace(local.raw)) == 0 {
+	var localEnts []EntityRule
+	for _, l := range locals {
+		if len(bytes.TrimSpace(l.raw)) == 0 {
 			continue
 		}
-		var sub localSchemaYAML
-		dec := yaml.NewDecoder(bytes.NewReader(local.raw))
-		dec.KnownFields(true)
-		if err := dec.Decode(&sub); err != nil && err != io.EOF {
-			return nil, fmt.Errorf("%s: %w", filePath, err)
+		fp, sub := path.Join(l.dir, schemaFilename), Schema{}
+		if err := decodeSingleYAML(fp, l.raw, &sub); err != nil {
+			return nil, err
 		}
-		var extra yaml.Node
-		if err := dec.Decode(&extra); err != io.EOF {
-			return nil, fmt.Errorf("%s: expected one YAML document", filePath)
-		}
-		s.localFiles = append(s.localFiles, filePath)
-		for i := range sub.Entities {
-			e := &sub.Entities[i]
-			e.ScopeDir = local.dir
-			if e.Match.Path != "" {
-				if strings.HasPrefix(e.Match.Path, "/") || strings.Contains(e.Match.Path, "..") {
-					return nil, fmt.Errorf("%s: entity %q path %q must be relative to %s/", filePath, e.Entity, e.Match.Path, local.dir)
-				}
-				e.Match.Path = path.Join(local.dir, e.Match.Path)
-			} else {
-				e.Match.Path = local.dir + "/**"
+		s.localFiles = append(s.localFiles, fp)
+		for _, e := range sub.Entities {
+			e.ScopeDir = l.dir
+			if e.Match.Path != "" && (strings.HasPrefix(e.Match.Path, "/") || strings.Contains(e.Match.Path, "..")) {
+				return nil, fmt.Errorf("%s: entity %q path %q must be relative to %s/", fp, e.Entity, e.Match.Path, l.dir)
 			}
-			localEntities = append(localEntities, *e)
+			e.Match.Path = iff(e.Match.Path != "", path.Join(l.dir, e.Match.Path), l.dir+"/**")
+			localEnts = append(localEnts, e)
 		}
 		if len(sub.Properties) > 0 {
-			s.scopedProperties = append(s.scopedProperties, scopedPropertyMap{
-				dir:        local.dir,
-				properties: sub.Properties,
-			})
+			s.scopedProperties = append(s.scopedProperties, scopedPropertyMap{l.dir, sub.Properties})
 		}
-		s.Relations = append(s.Relations, sub.Relations...)
-		s.Hierarchies = append(s.Hierarchies, sub.Hierarchies...)
-		s.Keys = append(s.Keys, sub.Keys...)
+		s.Relations, s.Hierarchies, s.Keys = append(s.Relations, sub.Relations...), append(s.Hierarchies, sub.Hierarchies...), append(s.Keys, sub.Keys...)
 		if g := strings.TrimSpace(sub.Guidelines); g != "" {
-			s.localGuidelines = append(s.localGuidelines, scopedGuideline{dir: local.dir, text: g})
+			s.localGuidelines = append(s.localGuidelines, scopedGuideline{l.dir, g})
 		}
 	}
-	if len(localEntities) > 0 {
-		s.Entities = append(localEntities, s.Entities...)
-	}
-	for _, key := range slices.Concat(defaultKeys, s.Keys) {
-		if key = normalizeKey(key); key == "" {
-			return nil, fmt.Errorf("empty property key")
+	s.Entities = append(localEnts, s.Entities...)
+	for _, k := range slices.Concat(defKeys, s.Keys) {
+		if k = normalizeKey(k); k == "" {
+			return nil, errors.New("empty property key")
 		}
-		s.allowedKeys[key] = true
+		s.allowedKeys[k] = true
 	}
-	validGlob := func(glob string) bool {
-		return fs.ValidPath(glob) && !strings.Contains(glob, "\\") && doublestar.ValidatePattern(glob)
-	}
-	s.ignoreParts = make(map[string]bool)
-	for _, glob := range s.Ignore.Paths {
-		if !validGlob(glob) {
-			return nil, fmt.Errorf("invalid ignore glob %q", glob)
-		}
-		// **/literal/** excludes a path containing that whole component.
-		part, prefix := strings.CutPrefix(glob, "**/")
-		part, suffix := strings.CutSuffix(part, "/**")
-		if prefix && suffix && !strings.ContainsAny(part, "/*?{[") {
-			s.ignoreParts[part] = true
-		} else {
-			s.ignoreGlobs = append(s.ignoreGlobs, glob)
-		}
+	if err := s.buildIgnore(true); err != nil {
+		return nil, err
 	}
 	entities := map[string]bool{"note": true}
 	for i := range s.Entities {
 		r := &s.Entities[i]
-		r.Entity = normalizeKey(r.Entity)
-		if r.Entity == "" {
+		if r.Entity = normalizeKey(r.Entity); r.Entity == "" {
 			return nil, fmt.Errorf("entities[%d] requires an entity", i)
 		}
-		// 根目录规则省略匹配条件时使用 kind。局部规则已绑定到所在目录。
 		if r.Match.Path == "" && r.Match.FilenameRegex == "" && r.Match.TagPrefix == "" && r.Match.Frontmatter == nil {
-			r.Match.Frontmatter = &frontmatterMatch{Key: "kind", Equals: r.Entity}
+			r.Match.Frontmatter = &frontmatterMatch{"kind", r.Entity}
 		}
-		m := r.Match
-		entities[r.Entity] = true
-		if m.Path != "" && !validGlob(m.Path) {
-			return nil, fmt.Errorf("invalid path glob %q", m.Path)
+		entities[r.Entity], s.hasTagEntity = true, s.hasTagEntity || r.Match.TagPrefix != ""
+		if r.Match.Path != "" && !validGlob(r.Match.Path) {
+			return nil, fmt.Errorf("invalid path glob %q", r.Match.Path)
 		}
-		if fm := m.Frontmatter; fm != nil {
-			fm.Key = normalizeKey(fm.Key)
-			if fm.Key == "" {
-				return nil, fmt.Errorf("empty frontmatter match key")
+		if fm := r.Match.Frontmatter; fm != nil {
+			if fm.Key = normalizeKey(fm.Key); fm.Key == "" {
+				return nil, errors.New("empty frontmatter match key")
 			}
 			s.allowedKeys[fm.Key] = true
 		}
-		if m.FilenameRegex != "" {
+		if r.Match.FilenameRegex != "" {
 			var err error
-			r.re, err = regexp.Compile(m.FilenameRegex)
-			if err != nil {
+			if r.re, err = regexp.Compile(r.Match.FilenameRegex); err != nil {
 				return nil, err
 			}
 		}
-		for i, key := range r.RequiredKeys {
-			key = normalizeKey(key)
-			if key == "" {
+		for j, k := range r.RequiredKeys {
+			if k = normalizeKey(k); k == "" {
 				return nil, fmt.Errorf("entity %q has an empty required key", r.Entity)
 			}
-			r.RequiredKeys[i] = key
-			s.allowedKeys[key] = true
+			r.RequiredKeys[j], s.allowedKeys[k] = k, true
 		}
-		for i, heading := range r.RequiredHeadings {
-			heading = strings.TrimSpace(heading)
-			if heading == "" {
+		for j, h := range r.RequiredHeadings {
+			if h = strings.TrimSpace(h); h == "" {
 				return nil, fmt.Errorf("entity %q has an empty required heading", r.Entity)
 			}
-			r.RequiredHeadings[i] = heading
+			r.RequiredHeadings[j] = h
 		}
-		for _, block := range slices.Sorted(maps.Keys(r.ProtectedBlocks)) {
-			content := r.ProtectedBlocks[block]
-			if !fieldName.MatchString(block) || strings.Contains(content, "<!-- leaf:") || strings.Contains(content, "<!-- /leaf:") {
-				return nil, fmt.Errorf("invalid protected block %q in entity %q", block, r.Entity)
+		for blk, c := range r.ProtectedBlocks {
+			if !fieldName.MatchString(blk) || strings.Contains(c, "<!-- leaf:") || strings.Contains(c, "<!-- /leaf:") {
+				return nil, fmt.Errorf("invalid protected block %q in entity %q", blk, r.Entity)
 			}
 		}
 	}
 	s.entityNames = slices.Sorted(maps.Keys(entities))
 	for i := range s.Relations {
 		r := &s.Relations[i]
-		r.Name = normalizeKey(r.Name)
-		r.ExclusiveGroup = normalizeKey(r.ExclusiveGroup)
-		r.TreeScope = strings.TrimSpace(r.TreeScope)
-		if _, exists := s.relations[r.Name]; r.Name == "" || exists {
+		r.Name, r.ExclusiveGroup, r.TreeScope = normalizeKey(r.Name), normalizeKey(r.ExclusiveGroup), strings.TrimSpace(r.TreeScope)
+		if _, dup := s.relations[r.Name]; r.Name == "" || dup {
 			return nil, fmt.Errorf("empty or duplicate relation name %q", r.Name)
 		}
-		for _, entity := range slices.Concat(r.From, r.To) {
-			if !entities[entity] {
-				return nil, fmt.Errorf("relation %q references undeclared entity %q", r.Name, entity)
+		for _, ent := range slices.Concat(r.From, r.To) {
+			if !entities[ent] {
+				return nil, fmt.Errorf("relation %q references undeclared entity %q", r.Name, ent)
 			}
 		}
-		s.relations[r.Name] = *r
-		s.allowedKeys[r.Name] = true
+		s.relations[r.Name], s.allowedKeys[r.Name] = *r, true
 	}
 	if err := s.compileProperties(); err != nil {
 		return nil, err
@@ -491,26 +544,23 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 	if _, ok := s.relations[s.SupersessionRelation]; s.SupersessionRelation != "" && !ok {
 		return nil, fmt.Errorf("supersession_relation %q must name a declared relation", s.SupersessionRelation)
 	}
-
-	hierarchyNames := make(map[string]bool, len(s.Hierarchies))
+	hNames := map[string]bool{}
 	for i := range s.Hierarchies {
 		h := &s.Hierarchies[i]
-		h.Name = strings.TrimSpace(h.Name)
-		if h.Name == "" || hierarchyNames[h.Name] {
+		if h.Name = strings.TrimSpace(h.Name); h.Name == "" || hNames[h.Name] {
 			return nil, fmt.Errorf("empty or duplicate hierarchy name %q", h.Name)
 		}
-		hierarchyNames[h.Name] = true
-		for i, entity := range h.OnlyInEntities {
-			h.OnlyInEntities[i] = normalizeKey(entity)
+		hNames[h.Name] = true
+		for j, ent := range h.OnlyInEntities {
+			h.OnlyInEntities[j] = normalizeKey(ent)
 		}
-		enabled := h.Enabled == nil || *h.Enabled
-		switch h.Source {
-		case enum.FilesystemPath:
-			if enabled {
+		switch on := h.Enabled == nil || *h.Enabled; h.Source {
+		case FilesystemPath:
+			if on {
 				s.folders = append(s.folders, h.Name)
 			}
-		case enum.IndentedList:
-			if enabled {
+		case IndentedList:
+			if on {
 				s.outlines = append(s.outlines, *h)
 			}
 		default:
@@ -525,9 +575,7 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 	slices.Sort(s.folders)
 	return s, nil
 }
-
-func (s *Schema) outlineNames(entity string) []string {
-	var names []string
+func (s *Schema) outlineNames(entity string) (names []string) {
 	for _, h := range s.outlines {
 		if allowsEntity(h.OnlyInEntities, entity) {
 			names = append(names, h.Name)
@@ -542,10 +590,8 @@ func (s *Schema) IsIgnored(p string) bool {
 		}
 	}
 	for cur := p; len(s.ignoreGlobs) != 0 && cur != "." && cur != "/"; cur = path.Dir(cur) {
-		for _, glob := range s.ignoreGlobs {
-			if doublestar.MatchUnvalidated(glob, cur) {
-				return true
-			}
+		if slices.ContainsFunc(s.ignoreGlobs, func(g string) bool { return doublestar.MatchUnvalidated(g, cur) }) {
+			return true
 		}
 	}
 	return false
@@ -556,25 +602,21 @@ func (s *Schema) Classify(p, base string, props map[string]string, tags []string
 	}
 	return "note"
 }
-
 func (r *EntityRule) matchesPath(p, base string) bool {
 	return (r.Match.Path == "" || doublestar.MatchUnvalidated(r.Match.Path, p)) && (r.re == nil || r.re.MatchString(base))
 }
-
 func (s *Schema) matchEntity(p, base string, props map[string]string, tags []string) *EntityRule {
 	for i := range s.Entities {
 		r := &s.Entities[i]
-		m := r.Match
 		if !r.matchesPath(p, base) {
 			continue
 		}
-		if fm := m.Frontmatter; fm != nil {
-			v, ok := props[fm.Key]
-			if !ok || v != fm.Equals {
+		if fm := r.Match.Frontmatter; fm != nil {
+			if v, ok := props[fm.Key]; !ok || v != fm.Equals {
 				continue
 			}
 		}
-		if m.TagPrefix != "" && !slices.ContainsFunc(tags, func(t string) bool { return strings.HasPrefix(t, strings.TrimPrefix(m.TagPrefix, "#")) }) {
+		if pfx := strings.TrimPrefix(r.Match.TagPrefix, "#"); r.Match.TagPrefix != "" && !slices.ContainsFunc(tags, func(t string) bool { return strings.HasPrefix(t, pfx) }) {
 			continue
 		}
 		return r
@@ -582,16 +624,11 @@ func (s *Schema) matchEntity(p, base string, props map[string]string, tags []str
 	return nil
 }
 func (s *Schema) ResolveRelation(key string) (string, bool) {
-	key = normalizeKey(key)
-	return key, s.relations[key].IsHierarchy
+	k := normalizeKey(key)
+	return k, s.relations[k].IsHierarchy
 }
-
-func (s *Schema) propertyScope(relation, fallback string) string {
-	return cmp.Or(s.relations[relation].TreeScope, fallback)
-}
-
-func (s *Schema) relationNames(from string, match func(RelationRule) bool) []string {
-	var names []string
+func (s *Schema) propertyScope(rel, fb string) string { return cmp.Or(s.relations[rel].TreeScope, fb) }
+func (s *Schema) relationNames(from string, match func(RelationRule) bool) (names []string) {
 	for _, r := range s.Relations {
 		if allowsEntity(r.From, from) && match(r) {
 			names = append(names, r.Name)
@@ -599,89 +636,1019 @@ func (s *Schema) relationNames(from string, match func(RelationRule) bool) []str
 	}
 	return names
 }
-
-func normalizeKey(key string) string { return strings.ToLower(strings.TrimSpace(key)) }
-
-func pathInDir(notePath, dir string) bool {
-	if dir == "" {
-		return true
-	}
-	return notePath == dir || strings.HasPrefix(notePath, dir+"/")
+func normalizeKey(key string) string             { return strings.ToLower(strings.TrimSpace(key)) }
+func safeInteger(v float64) bool                 { return math.Trunc(v) == v && math.Abs(v) < 1<<53 }
+func (s *Schema) hasTypedProperty(k string) bool { _, ok := s.queryProperties[k]; return ok }
+func pathInDir(p, d string) bool                 { return d == "" || p == d || strings.HasPrefix(p, d+"/") }
+func sourceFileForDir(d string) string {
+	return iff(d == "", schemaFilename, path.Join(d, schemaFilename))
 }
 
-// MergedYAML serializes the effective vault schema (root + all local schemas)
-// for the frontend UI.
-func (s *Schema) MergedYAML() (string, error) {
-	type exportProperty struct {
-		Type    string   `yaml:"type"`
-		Values  []string `yaml:"values,omitempty"`
-		Min     *float64 `yaml:"min,omitempty"`
-		Max     *float64 `yaml:"max,omitempty"`
-		Default any      `yaml:"default,omitempty"`
-	}
-	exportProps := func(in map[string]PropertyRule) map[string]exportProperty {
-		if len(in) == 0 {
-			return nil
+func (s *Schema) compilePropertyMap(raw map[string]PropertyRule, owner string) (map[string]PropertyRule, error) {
+	rules, pfx := make(map[string]PropertyRule, len(raw)), iff(owner != "", fmt.Sprintf("entity %q ", owner), "")
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
+		key, r := normalizeKey(name), raw[name]
+		_, dup := rules[key]
+		_, rel := s.relations[key]
+		if key == "" || dup || rel || key == "entity" || key == "tags" || key == "tree_scope" {
+			return nil, fmt.Errorf("%sempty, duplicate, reserved or conflicting property name %q", pfx, name)
 		}
-		out := make(map[string]exportProperty, len(in))
-		for k, r := range in {
-			out[k] = exportProperty{Type: r.Type, Values: r.Values, Min: r.Min, Max: r.Max, Default: r.Default}
+		if err := r.validate(); err != nil {
+			return nil, fmt.Errorf("%sproperty %q: %w", pfx, key, err)
 		}
-		return out
+		if r.DefaultNode.Kind != 0 {
+			v, err := r.fromYAML(&r.DefaultNode)
+			if err != nil {
+				return nil, fmt.Errorf("%sproperty %q default: %w", pfx, key, err)
+			}
+			r.Default, r.DefaultNode = v, yaml.Node{}
+		}
+		rules[key], s.allowedKeys[key] = r, true
 	}
-	type exportEntity struct {
-		Entity           string                    `yaml:"entity"`
-		Description      string                    `yaml:"description,omitempty"`
-		ScopeDir         string                    `yaml:"scope_dir,omitempty"`
-		RequiredKeys     []string                  `yaml:"required_keys,omitempty"`
-		RequiredHeadings []string                  `yaml:"required_headings,omitempty"`
-		Properties       map[string]exportProperty `yaml:"properties,omitempty"`
-		ProtectedBlocks  map[string]string         `yaml:"protected_blocks,omitempty"`
-		Match            any                       `yaml:"match"`
+	return rules, nil
+}
+func (s *Schema) compileProperties() error {
+	rules, err := s.compilePropertyMap(s.Properties, "")
+	if err != nil {
+		return err
 	}
-	type exportScopedProps struct {
-		ScopeDir   string                    `yaml:"scope_dir"`
-		Properties map[string]exportProperty `yaml:"properties"`
+	s.Properties = rules
+	merged := maps.Clone(rules)
+	if merged == nil {
+		merged = map[string]PropertyRule{}
 	}
-	type exportDoc struct {
-		Properties           map[string]exportProperty `yaml:"properties,omitempty"`
-		ScopedProperties     []exportScopedProps       `yaml:"scoped_properties,omitempty"`
-		Entities             []exportEntity            `yaml:"entities,omitempty"`
-		Relations            []RelationRule            `yaml:"relations,omitempty"`
-		Keys                 []string                  `yaml:"keys,omitempty"`
-		SupersessionRelation string                    `yaml:"supersession_relation,omitempty"`
-		Lint                 struct {
-			Enforce bool `yaml:"enforce,omitempty"`
-		} `yaml:"lint,omitempty"`
+	addScope := func(owner string, raw map[string]PropertyRule) (map[string]PropertyRule, error) {
+		compiled, err := s.compilePropertyMap(raw, owner)
+		if err != nil {
+			return nil, err
+		}
+		for k, r := range compiled {
+			ex, ok := merged[k]
+			if !ok {
+				merged[k] = r
+				continue
+			}
+			if ex.Type != r.Type {
+				return nil, fmt.Errorf("%s property %q type %q conflicts with %q", owner, k, r.Type, ex.Type)
+			}
+			if ex.Type == "enum" {
+				ex.Values = slices.Clone(ex.Values)
+				for _, v := range r.Values {
+					if !slices.Contains(ex.Values, v) {
+						ex.Values = append(ex.Values, v)
+					}
+				}
+			}
+			ex.Min = iff(ex.Min != nil && r.Min != nil, iff(ex.Min != nil && r.Min != nil && *r.Min < *ex.Min, r.Min, ex.Min), nil)
+			ex.Max = iff(ex.Max != nil && r.Max != nil, iff(ex.Max != nil && r.Max != nil && *r.Max > *ex.Max, r.Max, ex.Max), nil)
+			merged[k] = ex
+		}
+		return compiled, nil
 	}
-	doc := exportDoc{
-		Properties:           exportProps(s.Properties),
-		Relations:            s.Relations,
-		Keys:                 s.Keys,
-		SupersessionRelation: s.SupersessionRelation,
+	for i := range s.scopedProperties {
+		sp := &s.scopedProperties[i]
+		if sp.Properties, err = addScope(sp.Dir+"/"+schemaFilename, sp.Properties); err != nil {
+			return err
+		}
 	}
-	doc.Lint.Enforce = s.Lint.Enforce
+	for i := range s.Entities {
+		if e := &s.Entities[i]; len(e.Properties) > 0 {
+			owner := iff(e.ScopeDir != "", e.ScopeDir+"/"+schemaFilename+" ", "") + "entity " + e.Entity
+			if e.Properties, err = addScope(owner, e.Properties); err != nil {
+				return err
+			}
+		}
+	}
+	s.queryProperties = merged
+	return nil
+}
+func (s *Schema) propertyRule(entityRule *EntityRule, notePath, key string) (PropertyRule, bool) {
+	if entityRule != nil {
+		if r, ok := entityRule.Properties[key]; ok {
+			return r, true
+		}
+	}
 	for _, sp := range s.scopedProperties {
-		doc.ScopedProperties = append(doc.ScopedProperties, exportScopedProps{
-			ScopeDir:   sp.dir,
-			Properties: exportProps(sp.properties),
-		})
+		if pathInDir(notePath, sp.Dir) {
+			if r, ok := sp.Properties[key]; ok {
+				return r, true
+			}
+		}
 	}
-	for _, e := range s.Entities {
-		doc.Entities = append(doc.Entities, exportEntity{
-			Entity:           e.Entity,
-			Description:      e.Description,
-			ScopeDir:         e.ScopeDir,
-			RequiredKeys:     e.RequiredKeys,
-			RequiredHeadings: e.RequiredHeadings,
-			Properties:       exportProps(e.Properties),
-			ProtectedBlocks:  e.ProtectedBlocks,
-			Match:            e.Match,
-		})
+	r, ok := s.Properties[key]
+	return r, ok
+}
+func (r PropertyRule) validate() error {
+	switch r.Type {
+	case "integer", "number", "string", "boolean", "date", "datetime":
+		if len(r.Values) != 0 {
+			return errors.New("values requires type enum")
+		}
+	case "enum":
+		if len(r.Values) == 0 {
+			return errors.New("enum requires values")
+		}
+		seen := map[string]bool{}
+		for _, v := range r.Values {
+			if strings.TrimSpace(v) == "" || seen[v] {
+				return fmt.Errorf("empty or repeated enum value %q", v)
+			}
+			seen[v] = true
+		}
+	default:
+		return fmt.Errorf("unsupported type %q", r.Type)
 	}
-	data, err := yaml.Marshal(doc)
+	for _, b := range []*float64{r.Min, r.Max} {
+		if b != nil && (r.Type != "number" && r.Type != "integer" || math.IsInf(*b, 0) || math.IsNaN(*b) || (r.Type == "integer" && !safeInteger(*b))) {
+			return iff(r.Type != "number" && r.Type != "integer", errors.New("min and max require number or integer"), fmt.Errorf("invalid %s bound %v", r.Type, *b))
+		}
+	}
+	if r.Min != nil && r.Max != nil && *r.Min > *r.Max {
+		return errors.New("min exceeds max")
+	}
+	return nil
+}
+func (r PropertyRule) normalize(value any, checkBounds bool) (any, error) {
+	text, isText := value.(string)
+	switch r.Type {
+	case "string":
+		if isText {
+			return text, nil
+		}
+	case "enum":
+		if isText && slices.Contains(r.Values, text) {
+			return text, nil
+		}
+		return nil, fmt.Errorf("expected one of %q", r.Values)
+	case "boolean":
+		if b, ok := value.(bool); ok {
+			return b, nil
+		}
+	case "integer", "number":
+		n, ok := toFloat(value)
+		if !ok || math.IsInf(n, 0) || math.IsNaN(n) {
+			return nil, fmt.Errorf("expected %s", r.Type)
+		}
+		if r.Type == "integer" && !safeInteger(n) {
+			return nil, errors.New("expected integer with absolute value below 2^53")
+		}
+		if checkBounds && r.Min != nil && n < *r.Min {
+			return nil, fmt.Errorf("minimum is %g", *r.Min)
+		}
+		if checkBounds && r.Max != nil && n > *r.Max {
+			return nil, fmt.Errorf("maximum is %g", *r.Max)
+		}
+		return iff[any](r.Type == "integer", int64(n), n), nil
+	case "date":
+		if _, err := time.Parse(time.DateOnly, text); err == nil {
+			return text, nil
+		}
+		return nil, errors.New("expected date YYYY-MM-DD")
+	case "datetime":
+		if t, err := time.Parse(time.RFC3339Nano, text); err == nil && t.UTC().Year() >= 0 && t.UTC().Year() <= 9999 {
+			return t.UTC().Format(propertyInstant), nil
+		}
+		return nil, errors.New("expected RFC3339 datetime with time zone")
+	}
+	return nil, fmt.Errorf("expected %s", r.Type)
+}
+func (r PropertyRule) fromYAML(node *yaml.Node) (any, error) {
+	if node == nil || node.Kind != yaml.ScalarNode {
+		return nil, fmt.Errorf("expected a scalar %s in frontmatter", r.Type)
+	}
+	if node.ShortTag() == "!!timestamp" && (r.Type == "date" || r.Type == "datetime") {
+		return r.normalize(node.Value, true)
+	}
+	var v any
+	if err := node.Decode(&v); err != nil {
+		return nil, err
+	}
+	return r.normalize(v, true)
+}
+func (r PropertyRule) scaffoldValue(text string) any {
+	switch r.Type {
+	case "integer":
+		if v, err := strconv.ParseInt(text, 10, 64); err == nil {
+			return v
+		}
+	case "number":
+		if v, err := strconv.ParseFloat(text, 64); err == nil {
+			return v
+		}
+	case "boolean":
+		if text == "true" || text == "false" {
+			return text == "true"
+		}
+	}
+	return text
+}
+func (r PropertyRule) example() string {
+	if r.Default != nil {
+		return fmt.Sprint(r.Default)
+	}
+	switch r.Type {
+	case "enum":
+		return r.Values[0]
+	case "number", "integer":
+		if b := cmp.Or(r.Min, r.Max); b != nil {
+			return strconv.FormatFloat(*b, 'f', -1, 64)
+		}
+		return "0"
+	case "boolean":
+		return "true"
+	case "date":
+		return "2026-01-01"
+	case "datetime":
+		return "2026-01-01T00:00:00Z"
+	}
+	return "example"
+}
+func formatPropertySpec(k string, r PropertyRule) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %s", k, r.Type)
+	putIf(&b, len(r.Values) > 0, " %q", r.Values)
+	if r.Min != nil {
+		fmt.Fprintf(&b, " min=%g", *r.Min)
+	}
+	if r.Max != nil {
+		fmt.Fprintf(&b, " max=%g", *r.Max)
+	}
+	putIf(&b, r.Default != nil, " default=%v", r.Default)
+	return b.String()
+}
+func (s *Schema) MergedYAML() (string, error) {
+	out := struct {
+		Properties           map[string]PropertyRule `yaml:"properties,omitempty"`
+		ScopedProperties     []scopedPropertyMap     `yaml:"scoped_properties,omitempty"`
+		Entities             []EntityRule            `yaml:"entities,omitempty"`
+		Relations            []RelationRule          `yaml:"relations,omitempty"`
+		Keys                 []string                `yaml:"keys,omitempty"`
+		SupersessionRelation string                  `yaml:"supersession_relation,omitempty"`
+		Lint                 any                     `yaml:"lint,omitempty"`
+	}{s.Properties, s.scopedProperties, s.Entities, s.Relations, s.Keys, s.SupersessionRelation, iff[any](s.Lint.Enforce, map[string]bool{"enforce": true}, nil)}
+	data, err := yaml.Marshal(out)
+	return string(data), err
+}
+
+type SchemaFileInfo struct {
+	Path        string `json:"path"`
+	ScopeDir    string `json:"scope_dir,omitempty"`
+	EntityCount int    `json:"entity_count"`
+	PropCount   int    `json:"prop_count"`
+	KeyCount    int    `json:"key_count"`
+	HasGuide    bool   `json:"has_guidelines"`
+}
+type SchemaPropertyInfo struct {
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	Values  []string `json:"values,omitempty"`
+	Min     *float64 `json:"min,omitempty"`
+	Max     *float64 `json:"max,omitempty"`
+	Default string   `json:"default,omitempty"`
+	Source  string   `json:"source,omitempty"`
+}
+type SchemaEntityInfo struct {
+	Entity           string               `json:"entity"`
+	Description      string               `json:"description,omitempty"`
+	ScopeDir         string               `json:"scope_dir,omitempty"`
+	SourceFile       string               `json:"source_file"`
+	Conditions       []string             `json:"conditions"`
+	RequiredKeys     []string             `json:"required_keys,omitempty"`
+	RequiredHeadings []string             `json:"required_headings,omitempty"`
+	Properties       []SchemaPropertyInfo `json:"properties,omitempty"`
+	ProtectedBlocks  []string             `json:"protected_blocks,omitempty"`
+	NoteCount        int                  `json:"note_count"`
+}
+type SchemaRelationInfo struct {
+	Name           string   `json:"name"`
+	Description    string   `json:"description,omitempty"`
+	From           []string `json:"from,omitempty"`
+	To             []string `json:"to,omitempty"`
+	IsHierarchy    bool     `json:"is_hierarchy,omitempty"`
+	TreeScope      string   `json:"tree_scope,omitempty"`
+	Acyclic        bool     `json:"acyclic,omitempty"`
+	ExclusiveGroup string   `json:"exclusive_group,omitempty"`
+	IsSupersession bool     `json:"is_supersession,omitempty"`
+}
+type SchemaHierarchyInfo struct {
+	Name           string   `json:"name"`
+	Source         string   `json:"source"`
+	OnlyInEntities []string `json:"only_in_entities,omitempty"`
+	Enabled        bool     `json:"enabled"`
+}
+type SchemaGuidelineInfo struct {
+	ScopeDir   string `json:"scope_dir,omitempty"`
+	SourceFile string `json:"source_file"`
+	Text       string `json:"text"`
+}
+type SchemaOverview struct {
+	HasRootSchema        bool                  `json:"has_root_schema"`
+	EnforceLint          bool                  `json:"enforce_lint"`
+	SupersessionRelation string                `json:"supersession_relation,omitempty"`
+	TotalNotes           int                   `json:"total_notes"`
+	FallbackNoteCount    int                   `json:"fallback_note_count"`
+	EntityCounts         map[string]int        `json:"entity_counts"`
+	Files                []SchemaFileInfo      `json:"files"`
+	Entities             []SchemaEntityInfo    `json:"entities"`
+	Properties           []SchemaPropertyInfo  `json:"properties"`
+	Relations            []SchemaRelationInfo  `json:"relations"`
+	Hierarchies          []SchemaHierarchyInfo `json:"hierarchies"`
+	Views                []ViewRule            `json:"views"`
+	ViewsError           string                `json:"views_error,omitempty"`
+	Guidelines           []SchemaGuidelineInfo `json:"guidelines"`
+	IgnorePaths          []string              `json:"ignore_paths"`
+	RawRootYAML          string                `json:"raw_root_yaml"`
+}
+type NoteSchemaExplanation struct {
+	Path                string                `json:"path"`
+	Entity              string                `json:"entity"`
+	Fallback            bool                  `json:"fallback"`
+	SourceFile          string                `json:"source_file,omitempty"`
+	RuleIndex           int                   `json:"rule_index,omitempty"`
+	Description         string                `json:"description,omitempty"`
+	MatchedConditions   []string              `json:"matched_conditions"`
+	RequiredKeys        []string              `json:"required_keys,omitempty"`
+	RequiredHeadings    []string              `json:"required_headings,omitempty"`
+	EffectiveProperties []SchemaPropertyInfo  `json:"effective_properties"`
+	Guidelines          []SchemaGuidelineInfo `json:"guidelines"`
+}
+
+func formatRuleConditions(e EntityRule) []string {
+	conds := []string{
+		iff(e.Match.Path != "", fmt.Sprintf("路径匹配 %q", e.Match.Path), ""),
+		iff(e.Match.FilenameRegex != "", fmt.Sprintf("文件名匹配正则 %q", e.Match.FilenameRegex), ""),
+		iff(e.Match.TagPrefix != "", fmt.Sprintf("包含标签前缀 #%s", strings.TrimPrefix(e.Match.TagPrefix, "#")), ""),
+	}
+	if fm := e.Match.Frontmatter; fm != nil {
+		conds = append(conds, fmt.Sprintf("Frontmatter 字段 %s = %q", fm.Key, fm.Equals))
+	}
+	return slices.DeleteFunc(conds, func(s string) bool { return s == "" })
+}
+func toSchemaPropInfo(name string, r PropertyRule, src string) SchemaPropertyInfo {
+	return SchemaPropertyInfo{name, r.Type, slices.Clone(r.Values), r.Min, r.Max, iff(r.Default != nil, fmt.Sprint(r.Default), ""), src}
+}
+func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview, error) {
+	out := SchemaOverview{EntityCounts: map[string]int{}, Files: []SchemaFileInfo{}, Entities: []SchemaEntityInfo{},
+		Properties: []SchemaPropertyInfo{}, Relations: []SchemaRelationInfo{}, Hierarchies: []SchemaHierarchyInfo{},
+		Guidelines: []SchemaGuidelineInfo{}, IgnorePaths: []string{}}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return out, err
+	}
+	defer dir.Close()
+	rawRoot, locals, err := readSchemas(dir)
+	if err != nil {
+		return out, err
+	}
+	rules, err := compileSchemas(rawRoot, locals)
+	if err != nil {
+		return out, err
+	}
+	out.HasRootSchema, out.EnforceLint, out.SupersessionRelation, out.RawRootYAML = len(rawRoot) > 0, rules.Lint.Enforce, rules.SupersessionRelation, string(rawRoot)
+	if len(rules.Ignore.Paths) > 0 {
+		out.IgnorePaths = slices.Clone(rules.Ignore.Paths)
+	}
+	byEntity := map[string][]*EntityRule{}
+	for i := range rules.Entities {
+		byEntity[rules.Entities[i].Entity] = append(byEntity[rules.Entities[i].Entity], &rules.Entities[i])
+	}
+	g, err := s.ensureFresh(ctx)
+	if err != nil {
+		return out, err
+	}
+	hits := map[*EntityRule]int{}
+	for i := range g.docs {
+		d := &g.docs[i]
+		ent := cmp.Or(d.Entity, "note")
+		out.EntityCounts[ent]++
+		out.TotalNotes++
+		if grp := byEntity[ent]; len(grp) == 0 && ent == "note" {
+			out.FallbackNoteCount++
+		} else if len(grp) == 1 && ent != "note" {
+			hits[grp[0]]++
+		} else if len(grp) > 0 {
+			if note, _ := rules.metadataWithTags(d.Path, d.content, d.tags); note.entityRule == nil {
+				out.FallbackNoteCount++
+			} else {
+				hits[note.entityRule]++
+			}
+		}
+	}
+	addFile := func(fp, scope string, raw []byte) {
+		var sub Schema
+		_ = yaml.Unmarshal(raw, &sub)
+		out.Files = append(out.Files, SchemaFileInfo{fp, scope, len(sub.Entities), len(sub.Properties), len(sub.Keys), strings.TrimSpace(sub.Guidelines) != ""})
+	}
+	if len(rawRoot) > 0 {
+		addFile(schemaFilename, "", rawRoot)
+	}
+	for _, l := range locals {
+		addFile(path.Join(l.dir, schemaFilename), l.dir, l.raw)
+	}
+	for i, e := range rules.Entities {
+		src, props := sourceFileForDir(e.ScopeDir), make([]SchemaPropertyInfo, 0, len(e.Properties))
+		for _, k := range slices.Sorted(maps.Keys(e.Properties)) {
+			props = append(props, toSchemaPropInfo(k, e.Properties[k], src+" · "+e.Entity))
+		}
+		out.Entities = append(out.Entities, SchemaEntityInfo{e.Entity, e.Description, e.ScopeDir, src, formatRuleConditions(e),
+			slices.Clone(e.RequiredKeys), slices.Clone(e.RequiredHeadings), props, slices.Sorted(maps.Keys(e.ProtectedBlocks)), hits[&rules.Entities[i]]})
+	}
+	for _, k := range slices.Sorted(maps.Keys(rules.Properties)) {
+		out.Properties = append(out.Properties, toSchemaPropInfo(k, rules.Properties[k], schemaFilename))
+	}
+	for _, sp := range rules.scopedProperties {
+		for _, k := range slices.Sorted(maps.Keys(sp.Properties)) {
+			out.Properties = append(out.Properties, toSchemaPropInfo(k, sp.Properties[k], sourceFileForDir(sp.Dir)))
+		}
+	}
+	for _, r := range rules.Relations {
+		out.Relations = append(out.Relations, SchemaRelationInfo{r.Name, r.Description, slices.Clone([]string(r.From)), slices.Clone([]string(r.To)),
+			r.IsHierarchy, r.TreeScope, r.Acyclic, r.ExclusiveGroup, r.Name == rules.SupersessionRelation})
+	}
+	for _, h := range rules.Hierarchies {
+		out.Hierarchies = append(out.Hierarchies, SchemaHierarchyInfo{h.Name, string(h.Source), slices.Clone(h.OnlyInEntities), h.Enabled == nil || *h.Enabled})
+	}
+	out.Views, out.ViewsError = rules.workspaceViews(dir)
+	if gt := strings.TrimSpace(rules.Guidelines); gt != "" {
+		out.Guidelines = append(out.Guidelines, SchemaGuidelineInfo{"", schemaFilename, gt})
+	}
+	for _, lg := range rules.localGuidelines {
+		out.Guidelines = append(out.Guidelines, SchemaGuidelineInfo{lg.dir, sourceFileForDir(lg.dir), lg.text})
+	}
+	return out, nil
+}
+func (s *Store) ExplainNote(_ context.Context, root, notePath string) (NoteSchemaExplanation, error) {
+	out := NoteSchemaExplanation{Path: notePath, Entity: "note", MatchedConditions: []string{}, EffectiveProperties: []SchemaPropertyInfo{}, Guidelines: []SchemaGuidelineInfo{}}
+	if !validEntry(notePath) || !markdownPath(notePath) {
+		return out, ErrInvalidEdit
+	}
+	dir, rules, err := openVault(root)
+	if err != nil {
+		return out, err
+	}
+	defer dir.Close()
+	if rules.IsIgnored(notePath) {
+		return out, ErrInvalidEdit
+	}
+	raw, err := dir.ReadFile(notePath)
+	if err != nil {
+		return out, err
+	}
+	p := rules.parseNote(notePath, raw, false)
+	out.Entity = p.note.Entity
+	if p.entityRule == nil {
+		out.Fallback, out.Description = true, "未命中任何自定义实体规则，默认归为通用笔记（note）。"
+	} else {
+		r := *p.entityRule
+		out.SourceFile, out.Description, out.MatchedConditions = sourceFileForDir(r.ScopeDir), r.Description, formatRuleConditions(r)
+		out.RequiredKeys, out.RequiredHeadings = slices.Clone(r.RequiredKeys), slices.Clone(r.RequiredHeadings)
+		for i := range rules.Entities {
+			if &rules.Entities[i] == p.entityRule {
+				out.RuleIndex = i + 1
+			}
+		}
+	}
+	seen := map[string]bool{}
+	addProps := func(m map[string]PropertyRule, src string) {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			if !seen[k] {
+				seen[k], out.EffectiveProperties = true, append(out.EffectiveProperties, toSchemaPropInfo(k, m[k], src))
+			}
+		}
+	}
+	if p.entityRule != nil {
+		addProps(p.entityRule.Properties, sourceFileForDir(p.entityRule.ScopeDir)+" · 实体 "+p.entityRule.Entity)
+	}
+	for _, sp := range rules.scopedProperties {
+		if pathInDir(notePath, sp.Dir) {
+			addProps(sp.Properties, sourceFileForDir(sp.Dir))
+		}
+	}
+	addProps(rules.Properties, schemaFilename)
+	for _, lg := range rules.localGuidelines {
+		if pathInDir(notePath, lg.dir) {
+			out.Guidelines = append(out.Guidelines, SchemaGuidelineInfo{lg.dir, sourceFileForDir(lg.dir), lg.text})
+		}
+	}
+	if g := strings.TrimSpace(rules.Guidelines); g != "" {
+		out.Guidelines = append(out.Guidelines, SchemaGuidelineInfo{"", schemaFilename, g})
+	}
+	return out, nil
+}
+func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string, error) {
+	dir, s, err := openVault(root)
 	if err != nil {
 		return "", err
 	}
-	return string(data), nil
+	defer dir.Close()
+	if targetEntity = normalizeKey(targetEntity); targetEntity != "" && !slices.Contains(s.entityNames, targetEntity) {
+		return "", fmt.Errorf("unknown entity %q", targetEntity)
+	}
+	selected := make(map[string]bool, len(selectedRelations))
+	for _, name := range selectedRelations {
+		if name = normalizeKey(name); s.relations[name].Name == "" {
+			return "", fmt.Errorf("unknown relation %q", name)
+		}
+		selected[name] = true
+	}
+	var out strings.Builder
+	g := strings.TrimSpace(s.Guidelines)
+	putIf(&out, g != "", "## Guidelines\n%s\n\n", g)
+	if len(s.localGuidelines) > 0 {
+		out.WriteString("## Scoped Guidelines\n")
+		for _, lg := range s.localGuidelines {
+			fmt.Fprintf(&out, "### %s/\n%s\n\n", lg.dir, lg.text)
+		}
+	}
+	out.WriteString("## Entities\n")
+	putIf(&out, targetEntity == "" || targetEntity == "note", "- note | Fallback for Markdown notes that match no entity rule.\n")
+	for _, e := range s.Entities {
+		if targetEntity != "" && e.Entity != targetEntity {
+			continue
+		}
+		fmt.Fprintf(&out, "- %s", e.Entity)
+		putIf(&out, e.ScopeDir != "", " (in %s/)", e.ScopeDir)
+		putIf(&out, e.Description != "", " | %s", e.Description)
+		putIf(&out, len(e.RequiredKeys) > 0, " | required: [%s]", strings.Join(e.RequiredKeys, ", "))
+		putIf(&out, len(e.RequiredHeadings) > 0, " | required headings: [%s]", strings.Join(e.RequiredHeadings, ", "))
+		putIf(&out, e.Match.Path != "", " | path matches %q", e.Match.Path)
+		putIf(&out, e.Match.FilenameRegex != "", " | filename matches %q", e.Match.FilenameRegex)
+		putIf(&out, e.Match.TagPrefix != "", " | tag starts with %q", e.Match.TagPrefix)
+		if fm := e.Match.Frontmatter; fm != nil {
+			fmt.Fprintf(&out, " | frontmatter %s equals %q", fm.Key, fm.Equals)
+		}
+		if len(e.Properties) > 0 {
+			specs := make([]string, 0, len(e.Properties))
+			for _, k := range slices.Sorted(maps.Keys(e.Properties)) {
+				specs = append(specs, formatPropertySpec(k, e.Properties[k]))
+			}
+			fmt.Fprintf(&out, " | properties: [%s]", strings.Join(specs, "; "))
+		}
+		putIf(&out, len(e.ProtectedBlocks) > 0, " | protected blocks: [%s] (generate with leaf new --entity %s)", strings.Join(slices.Sorted(maps.Keys(e.ProtectedBlocks)), ", "), e.Entity)
+		out.WriteByte('\n')
+	}
+	out.WriteString("The first entity rule whose conditions all match determines the entity. Fill required keys in YAML frontmatter.\n")
+	keys := slices.DeleteFunc(slices.Sorted(maps.Keys(s.allowedKeys)), func(k string) bool { _, ok := s.relations[k]; return ok })
+	fmt.Fprintf(&out, "\n## Properties\n%s\n", strings.Join(keys, ", "))
+	if len(s.Properties) > 0 {
+		out.WriteString("Typed frontmatter keys support query where filters (scalar equality, eq, ne, and gt/gte/lt/lte for numbers and dates). Defaults apply only to scaffolded notes.\n")
+		for _, k := range slices.Sorted(maps.Keys(s.Properties)) {
+			fmt.Fprintf(&out, "- %s\n", formatPropertySpec(k, s.Properties[k]))
+		}
+	}
+	out.WriteString("\n## Relations\n" + iff(len(s.Relations) == 0, "No relations declared. Ordinary wikilinks use links_to.\n",
+		"Use the relation name as a frontmatter key with a quoted wikilink value such as \"[[/path/to/Target.md]]\" or a list of quoted wikilinks. Inline properties use key:: [[/path/to/Target.md]].\nThe arrow runs from the declaring note to the linked note. * allows any entity. Hierarchy edges must not form cycles within a tree scope. Explicit acyclic relations must not form cycles across the vault. An exclusive group allows at most one outgoing property link per note.\n"))
+	for _, r := range s.Relations {
+		if len(selected) == 0 || selected[r.Name] {
+			out.WriteString("- ")
+			s.writeRelationLine(&out, r)
+		}
+	}
+	if len(s.folders)+len(s.outlines) > 0 {
+		out.WriteString("\n## Hierarchies\n")
+		for _, h := range s.folders {
+			fmt.Fprintf(&out, "- %s uses filesystem paths for folder scopes.\n", h)
+		}
+		for _, h := range s.outlines {
+			fmt.Fprintf(&out, "- %s derives child-to-parent links from nested Markdown lists%s.\n", h.Name, iff(len(h.OnlyInEntities) > 0, " in ["+strings.Join(h.OnlyInEntities, ", ")+"]", ""))
+		}
+	}
+	if targetEntity == "" && len(selected) == 0 {
+		views, issue := s.workspaceViews(dir)
+		putIf(&out, issue != "", "\nShared views unavailable: %s\n", issue)
+		if len(views) > 0 {
+			out.WriteString("\n## Saved Views\nUse query_vault with the exact view name. Filters below are already applied. Omit mode, q, where and entity filters. Read matches from items. The sidebar time window does not apply.\n")
+			putIf(&out, len(s.folders) > 0, "For a known project directory use {\"view\":\"<name>\",\"scope\":{\"folder\":\"<project directory>/\"}}.\n")
+			putIf(&out, slices.Contains(s.entityNames, "project"), "To find a project by name use {\"mode\":\"keyword\",\"q\":\"<project name>\",\"include_entities\":[\"project\"]}. Then use {\"view\":\"<name>\",\"scope\":{\"anchors\":[\"<returned project note path>\"]}} to search its descendants.\n")
+		}
+		for _, v := range views {
+			fmt.Fprintf(&out, "- %s", v.Name)
+			putIf(&out, v.Description != "", " | %s", v.Description)
+			putIf(&out, v.Entity != "", " | entity=%s", v.Entity)
+			if len(v.Where) > 0 {
+				filters, _ := json.Marshal(v.Where)
+				fmt.Fprintf(&out, " | where=%s", filters)
+			}
+			putIf(&out, v.TreeScope != "" && v.Ancestors && v.Query == "", " | parent_groups by direct parent in %s, counted before limit", v.TreeScope)
+			putIf(&out, v.Anchor != "" && v.Folder == "" && len(s.folders) > 0, " | anchor=%s (narrow by scope.folder)", v.Anchor)
+			out.WriteByte('\n')
+		}
+	}
+	s.writeSchemaExamples(&out, targetEntity, selected)
+	if targetEntity == "" && len(selected) == 0 {
+		writeVaultStructure(&out, dir, s, true)
+	}
+	out.WriteString("\nRun `leaf lint` after editing. Use `include_entities` to filter query results and `scope.max_depth` to bound traversal.\n")
+	return out.String(), nil
+}
+func SchemaSummary(root string) (string, error) {
+	dir, s, err := openVault(root)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	var out strings.Builder
+	g := strings.Join(strings.Fields(s.Guidelines), " ")
+	putIf(&out, g != "", "Vault guidelines: %s\n", truncateRunes(g, 500))
+	fmt.Fprintf(&out, "Entities: %s\n", strings.Join(s.entityNames, ", "))
+	for _, r := range s.Relations {
+		s.writeRelationLine(&out, r)
+	}
+	writeVaultStructure(&out, dir, s, false)
+	return truncateRunes(strings.TrimSpace(out.String()), 1800), nil
+}
+func topCounts(counts map[string]int, limit int) []string {
+	keys := slices.Collect(maps.Keys(counts))
+	slices.SortFunc(keys, func(a, b string) int { return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b)) })
+	return keys[:min(len(keys), limit)]
+}
+func writeVaultStructure(out *strings.Builder, dir *os.Root, s *Schema, detailed bool) {
+	type fp struct {
+		count   int
+		samples []string
+		keys    map[string]int
+	}
+	notes, _ := readVaultNotes(context.Background(), dir, s)
+	folders, rels, tags := map[string]*fp{}, map[string]int{}, map[string]int{}
+	for _, name := range slices.Sorted(maps.Keys(notes)) {
+		n := notes[name]
+		folder := iff(path.Dir(name) != ".", path.Dir(name)+"/", "(root)")
+		f := folders[folder]
+		if f == nil {
+			f = &fp{keys: map[string]int{}}
+			folders[folder] = f
+		}
+		f.count++
+		if len(f.samples) < 3 {
+			f.samples = append(f.samples, cmp.Or(n.note.Title, stem(path.Base(name))))
+		}
+		seenK, seenR := map[string]bool{}, map[string]bool{}
+		for _, fld := range n.fields {
+			if fld.value != nil && !seenK[fld.key] {
+				f.keys[fld.key], seenK[fld.key] = f.keys[fld.key]+1, true
+			}
+		}
+		for _, l := range n.note.Links {
+			if l.Relation != "" && l.Relation != relationLinksTo && !seenR[l.Relation] {
+				rels[l.Relation], seenR[l.Relation] = rels[l.Relation]+1, true
+			}
+		}
+		for _, t := range n.note.Tags {
+			tags[t]++
+		}
+	}
+	if len(folders)+len(rels)+len(tags) == 0 {
+		return
+	}
+	names := slices.SortedFunc(maps.Keys(folders), func(a, b string) int {
+		return cmp.Or(cmp.Compare(folders[b].count, folders[a].count), cmp.Compare(a, b))
+	})
+	fmtCounts := func(ks []string, m map[string]int) string {
+		ps := make([]string, len(ks))
+		for i, k := range ks {
+			ps[i] = fmt.Sprintf("%s (%d)", k, m[k])
+		}
+		return strings.Join(ps, ", ")
+	}
+	if !detailed {
+		if len(names) > 0 {
+			ps := make([]string, min(len(names), 12))
+			for i, nm := range names[:len(ps)] {
+				ps[i] = fmt.Sprintf("%s (%d)", nm, folders[nm].count)
+			}
+			fmt.Fprintf(out, "Folders: %s\n", strings.Join(ps, ", "))
+		}
+		rs := topCounts(rels, 10)
+		putIf(out, len(rs) > 0, "Observed relations: %s\n", strings.Join(rs, ", "))
+		return
+	}
+	out.WriteString("\n## Vault Structure\n")
+	if len(names) > 0 {
+		out.WriteString("Semantic folders observed on disk (place new notes in the folder matching their topic/role):\n")
+		for _, nm := range names[:min(len(names), 20)] {
+			f, ks := folders[nm], topCounts(folders[nm].keys, 5)
+			fmt.Fprintf(out, "- %s (%d notes", nm, f.count)
+			putIf(out, len(f.samples) > 0, "; e.g. %s", strings.Join(f.samples, ", "))
+			putIf(out, len(ks) > 0, "; keys: %s", strings.Join(ks, ", "))
+			out.WriteString(")\n")
+		}
+	}
+	rs, ts := topCounts(rels, 15), topCounts(tags, 15)
+	putIf(out, len(rs) > 0, "Observed relations: %s\n", fmtCounts(rs, rels))
+	putIf(out, len(ts) > 0, "Observed tags: %s\n", strings.Join(ts, ", "))
+}
+func (s *Schema) writeRelationLine(out *strings.Builder, r RelationRule) {
+	flags := slices.DeleteFunc([]string{
+		iff(r.IsHierarchy, "hierarchy", ""), iff(r.Acyclic, "acyclic", ""),
+		iff(r.TreeScope != "", "tree_scope:"+r.TreeScope, ""), iff(r.ExclusiveGroup != "", "exclusive:"+r.ExclusiveGroup, ""),
+		iff(r.Name == s.SupersessionRelation, "supersession", ""),
+	}, func(x string) bool { return x == "" })
+	fmt.Fprintf(out, "%s (%s -> %s)", r.Name, cmp.Or(strings.Join(r.From, "|"), "*"), cmp.Or(strings.Join(r.To, "|"), "*"))
+	putIf(out, len(flags) > 0, " [%s]", strings.Join(flags, ", "))
+	desc := strings.Join(strings.Fields(r.Description), " ")
+	putIf(out, desc != "", " | %s", desc)
+	out.WriteByte('\n')
+}
+func truncateRunes(text string, limit int) string {
+	r := []rune(text)
+	return iff(len(r) > limit, string(r[:min(len(r), limit-1)])+"…", text)
+}
+func (s *Schema) writeSchemaExamples(out *strings.Builder, targetEntity string, selected map[string]bool) {
+	type exNote struct {
+		path, entity string
+		rule         *EntityRule
+	}
+	var notes []exNote
+	addPaths := func(ent string, r *EntityRule) {
+		seen := map[string]bool{}
+		for _, f := range []string{"Example-" + ent + ".md", "Second-" + ent + ".md", "README.md"} {
+			cands := []string{f, "examples/" + f}
+			if r != nil && r.Match.Path != "" {
+				cands = append(cands, strings.NewReplacer("**/", "", "**", f, "*", strings.TrimSuffix(f, ".md"), "?", "a").Replace(r.Match.Path), path.Join(path.Dir(r.Match.Path), f))
+			}
+			for _, c := range cands {
+				if !seen[c] && validateNotePath(c) == nil && !s.IsIgnored(c) && (r == nil || r.matchesPath(c, path.Base(c))) {
+					seen[c], notes = true, append(notes, exNote{c, ent, r})
+					if len(seen) == 2 {
+						return
+					}
+				}
+			}
+		}
+	}
+	for i := range s.Entities {
+		addPaths(s.Entities[i].Entity, &s.Entities[i])
+	}
+	addPaths("note", nil)
+	render := func(ex exNote, links map[string]string, target exNote) parsed {
+		props := map[string]string{"title": "Example " + ex.entity}
+		var blocks map[string]string
+		var heads []string
+		if r := ex.rule; r != nil {
+			for _, k := range r.RequiredKeys {
+				rule, _ := s.propertyRule(r, ex.path, k)
+				props[k] = rule.example()
+				if rel, ok := s.relations[k]; ok && target.path != "" && rel.allows(ex.entity, target.entity) {
+					props[k] = "[[/" + target.path + "]]"
+				}
+			}
+			r.fillMatch(props)
+			blocks, heads = r.ProtectedBlocks, r.RequiredHeadings
+		}
+		for rel, dst := range links {
+			props[rel] = "[[/" + dst + "]]"
+		}
+		c, err := s.renderScaffold("Example "+ex.entity, ex.path, ex.rule, props, blocks)
+		if err != nil {
+			return parsed{}
+		}
+		for _, h := range heads {
+			c += "\n## " + h + "\n"
+		}
+		return s.parseNote(ex.path, []byte(c), false)
+	}
+	valid := func(ds ...parsed) bool {
+		m := make(map[string]parsed, len(ds))
+		for _, d := range ds {
+			m[d.note.Path] = d
+		}
+		iss, err := s.lintNotes(context.Background(), m)
+		return err == nil && len(iss) == 0
+	}
+	emit := func(idx int, rel string, ds ...parsed) {
+		putIf(out, idx == 0, "\n## Valid examples\nEach example describes its own sample notes. In the live vault, use an existing target path or create the target first. Use the entity match rules and fill required properties with real values.\n")
+		putIf(out, rel != "", "\n### %s\n", rel)
+		for _, d := range ds {
+			c, fence := strings.TrimSpace(d.note.Content), "```"
+			for strings.Contains(c, fence) {
+				fence += "`"
+			}
+			fmt.Fprintf(out, "\n%s (%s)\n%smarkdown\n%s\n%s\n", d.note.Path, d.note.Entity, fence, c, fence)
+		}
+	}
+	count, dem := 0, map[string]bool{}
+	for _, rel := range s.Relations {
+		if dem[rel.Name] || (len(selected) != 0 && !selected[rel.Name]) {
+			continue
+		}
+		var found []parsed
+		for _, from := range notes {
+			if (targetEntity != "" && targetEntity != from.entity) || !allowsEntity(rel.From, from.entity) || len(found) > 0 {
+				continue
+			}
+			for _, to := range notes {
+				if from.path == to.path || !allowsEntity(rel.To, to.entity) {
+					continue
+				}
+				tDraft := render(to, nil, from)
+				if tDraft.note.Entity != to.entity {
+					continue
+				}
+				links, drafts := map[string]string{rel.Name: to.path}, []parsed{tDraft}
+				if from.rule != nil {
+					for _, k := range from.rule.RequiredKeys {
+						if r, ok := s.relations[k]; ok && !r.allows(from.entity, to.entity) {
+							for _, o := range notes {
+								if o.path != from.path && o.path != to.path && r.allows(from.entity, o.entity) {
+									if ex := render(o, nil, exNote{}); ex.note.Entity == o.entity && valid(ex) {
+										links[k], drafts = o.path, append(drafts, ex)
+										break
+									}
+								}
+							}
+						}
+					}
+				}
+				if src := render(from, links, to); src.note.Entity == from.entity && slices.ContainsFunc(src.note.Links, func(l Link) bool { return l.Kind == "property" && l.Relation == rel.Name && l.Raw == "/"+to.path }) {
+					if all := append(drafts, src); valid(all...) {
+						found = all
+						break
+					}
+				}
+			}
+		}
+		if len(found) > 0 {
+			emit(count, rel.Name, found...)
+			for _, l := range found[len(found)-1].note.Links {
+				if l.Kind == "property" {
+					dem[l.Relation] = true
+				}
+			}
+			if count++; count == 2 {
+				return
+			}
+		}
+	}
+	if count != 0 {
+		return
+	}
+	for _, n := range notes {
+		if targetEntity == "" || n.entity == targetEntity {
+			if d := render(n, nil, exNote{}); d.note.Entity == n.entity && valid(d) {
+				emit(0, "", d)
+				return
+			}
+		}
+	}
+	out.WriteString("\nA frontmatter example could not be generated for the selected match rules and required fields. Use the entity rules above to choose a path and values, then preview the draft with lint_vault.\n")
+}
+
+type ScaffoldRequest struct {
+	Path       string            `json:"path" jsonschema:"New vault-relative Markdown path"`
+	Entity     string            `json:"entity,omitempty" jsonschema:"Entity from schema.yaml (default note)"`
+	Title      string            `json:"title,omitempty" jsonschema:"Note heading (defaults to the filename stem)"`
+	Parent     string            `json:"parent,omitempty" jsonschema:"Existing parent wikilink or target when the entity has one outgoing hierarchy relation"`
+	Properties map[string]string `json:"properties,omitempty" jsonschema:"Front matter keys and their string values"`
+}
+
+func (s *Store) Scaffold(ctx context.Context, root string, req ScaffoldRequest) (EditResult, error) {
+	return s.scaffoldWithBody(ctx, root, req, "")
+}
+func (s *Store) scaffoldWithBody(ctx context.Context, root string, req ScaffoldRequest, body string) (EditResult, error) {
+	if err := validateNotePath(req.Path); err != nil {
+		return EditResult{}, err
+	}
+	req.Entity = cmp.Or(normalizeKey(req.Entity), "note")
+	dir, rules, err := openVault(root)
+	if err != nil {
+		return EditResult{}, err
+	}
+	defer dir.Close()
+	content, err := rules.scaffoldContent(req)
+	if err != nil {
+		return EditResult{}, err
+	}
+	content = appendBody(content, body)
+	if !rules.Lint.Enforce {
+		if err := cmp.Or(requireUnused(dir, req.Path), rules.checkDraft(ctx, dir, req.Path, content)); err != nil {
+			return EditResult{}, err
+		}
+	}
+	return s.CreateNote(ctx, root, CreateRequest{Path: req.Path, Content: &content})
+}
+func (rules *Schema) scaffoldContent(req ScaffoldRequest) (string, error) {
+	if !slices.Contains(rules.entityNames, req.Entity) {
+		return "", fmt.Errorf("unknown entity %q. Use one of %s", req.Entity, strings.Join(rules.entityNames, ", "))
+	}
+	props := make(map[string]string, len(req.Properties))
+	for k, v := range req.Properties {
+		k = iff(rules.hasTypedProperty(normalizeKey(k)), normalizeKey(k), k)
+		if _, dup := props[k]; dup {
+			return "", fmt.Errorf("duplicate property %q", k)
+		}
+		props[k] = v
+	}
+	if req.Parent != "" {
+		p := strings.TrimSpace(req.Parent)
+		keys := rules.relationNames(req.Entity, func(r RelationRule) bool { return r.IsHierarchy })
+		if len(keys) != 1 {
+			return "", fmt.Errorf("entity %q needs exactly one outgoing hierarchy relation to use parent. Set the relation property explicitly", req.Entity)
+		}
+		if _, set := props[keys[0]]; set {
+			return "", fmt.Errorf("parent and front matter property %q cannot be supplied together", keys[0])
+		}
+		props[keys[0]] = iff(strings.HasPrefix(p, "[["), p, "[["+p+"]]")
+	}
+	base := path.Base(req.Path)
+	title := cmp.Or(strings.Join(strings.Fields(req.Title), " "), stem(base))
+	for _, rule := range rules.Entities {
+		if rule.Entity != req.Entity || !rule.matchesPath(req.Path, base) {
+			continue
+		}
+		cp := maps.Clone(props)
+		if fm := rule.Match.Frontmatter; fm != nil {
+			if v, ok := cp[fm.Key]; ok && v != fm.Equals {
+				continue
+			}
+		}
+		rule.fillMatch(cp)
+		proposed, err := rules.renderScaffold(title, req.Path, &rule, cp, nil)
+		if err != nil {
+			return "", err
+		}
+		if p, _ := rules.metadata(req.Path, proposed); p.entityRule != nil && p.note.Entity == req.Entity {
+			for _, h := range p.entityRule.RequiredHeadings {
+				proposed += "\n## " + h + "\n"
+			}
+			return addBlocks(proposed, p.entityRule.ProtectedBlocks), nil
+		}
+	}
+	if req.Entity != "note" {
+		return "", fmt.Errorf("path or properties do not match entity %q in schema.yaml", req.Entity)
+	}
+	content, err := rules.renderScaffold(title, req.Path, nil, props, nil)
+	if err != nil {
+		return "", err
+	}
+	if p, _ := rules.metadata(req.Path, content); p.note.Entity != req.Entity {
+		return "", fmt.Errorf("schema classifies %q as %q. Choose a matching path or properties for %q", req.Path, p.note.Entity, req.Entity)
+	}
+	return content, nil
+}
+func (r *EntityRule) fillMatch(props map[string]string) {
+	if fm := r.Match.Frontmatter; fm != nil {
+		props[fm.Key] = fm.Equals
+	}
+	if pfx := strings.TrimPrefix(r.Match.TagPrefix, "#"); pfx != "" && props["tags"] == "" {
+		props["tags"] = pfx
+	}
+}
+func (rules *Schema) renderFrontmatter(notePath string, entityRule *EntityRule, props map[string]string, withDefaults bool) (string, error) {
+	fields := make(map[string]any, len(props))
+	if withDefaults {
+		apply := func(m map[string]PropertyRule) {
+			for k, r := range m {
+				if r.Default != nil {
+					fields[k] = r.Default
+				}
+			}
+		}
+		apply(rules.Properties)
+		for i := len(rules.scopedProperties) - 1; i >= 0; i-- {
+			if sp := rules.scopedProperties[i]; pathInDir(notePath, sp.Dir) {
+				apply(sp.Properties)
+			}
+		}
+		if entityRule != nil {
+			apply(entityRule.Properties)
+		}
+	}
+	for k, v := range props {
+		if !withDefaults {
+			if v = strings.TrimSpace(v); k == "" || v == "" {
+				continue
+			}
+		}
+		if rule, ok := rules.propertyRule(entityRule, notePath, normalizeKey(k)); ok {
+			fields[k] = rule.scaffoldValue(v)
+		} else {
+			fields[k] = v
+		}
+	}
+	if len(fields) == 0 {
+		return "", nil
+	}
+	mapping := &yaml.Node{Kind: yaml.MappingNode}
+	for _, k := range slices.Sorted(maps.Keys(fields)) {
+		val, vn := fields[k], &yaml.Node{}
+		if err := vn.Encode(val); err != nil {
+			return "", err
+		}
+		if s, ok := val.(string); ok && !withDefaults && strings.HasPrefix(s, "[[") {
+			vn.Style = yaml.DoubleQuotedStyle
+		}
+		mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, vn)
+	}
+	raw, err := yaml.Marshal(mapping)
+	return "---\n" + string(raw) + "---\n\n", err
+}
+func (rules *Schema) renderScaffold(title, notePath string, entityRule *EntityRule, props, blocks map[string]string) (string, error) {
+	fm, err := rules.renderFrontmatter(notePath, entityRule, props, true)
+	return addBlocks(fm+"# "+title+"\n", blocks), err
+}
+func addBlocks(content string, blocks map[string]string) string {
+	for _, name := range slices.Sorted(maps.Keys(blocks)) {
+		content += "\n" + protectedBlock(name, blocks[name]) + "\n"
+	}
+	return content
 }

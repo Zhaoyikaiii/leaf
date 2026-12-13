@@ -3,41 +3,23 @@ package index
 import (
 	"cmp"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
-
-	"gopkg.in/yaml.v3"
-	"leaf.local/app/internal/enum"
 )
 
 const ViewsFilename = ".leaf/views.yaml"
 
-func ValidateViews(root string) error {
-	_, err := loadViews(root)
-	return err
-}
-
-func loadViews(root string) ([]ViewRule, error) {
-	dir, rules, err := openVault(root)
-	if err != nil {
-		return nil, err
-	}
-	defer dir.Close()
-	views, err := rules.readViews(dir)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", ViewsFilename, err)
-	}
-	return views, nil
-}
-
-// ViewRule defines a reusable vault-level saved query shared in .leaf/views.yaml.
 type ViewRule struct {
 	Name              string         `yaml:"name" json:"name"`
 	Description       string         `yaml:"description,omitempty" json:"description,omitempty"`
@@ -54,8 +36,28 @@ type ViewRule struct {
 	IncludeSuperseded bool           `yaml:"include_superseded,omitempty" json:"include_superseded,omitempty"`
 	Ancestors         bool           `yaml:"ancestors,omitempty" json:"ancestors,omitempty"`
 }
+type ViewRequest struct {
+	Name       string `json:"name"`
+	ActiveNote string `json:"active_note,omitempty"`
+	RecentDays int    `json:"recent_days,omitempty"`
+}
+type Workspace struct {
+	Views      []ViewRule          `json:"views"`
+	ViewsError string              `json:"views_error,omitempty"`
+	Schema     string              `json:"schema"`
+	Folders    []string            `json:"folders"`
+	Tags       []string            `json:"tags"`
+	Relations  []string            `json:"relations"`
+	Aliases    map[string][]string `json:"aliases"`
+}
 
-// 按名称查询时读取库里的最新视图，普通查询不依赖视图文件。
+func ValidateViews(root string) error { _, err := loadViews(root); return err }
+func loadViews(root string) ([]ViewRule, error) {
+	return withVault(root, func(dir *os.Root, rules *Schema) ([]ViewRule, error) {
+		v, err := rules.readViews(dir)
+		return v, iff(err != nil, fmt.Errorf("%s: %w", ViewsFilename, err), nil)
+	})
+}
 func (req *QueryRequest) applyView(root, activeNote string) error {
 	views, err := loadViews(root)
 	if err != nil {
@@ -67,176 +69,111 @@ func (req *QueryRequest) applyView(root, activeNote string) error {
 		return invalid("unknown shared view %q in %s", name, ViewsFilename)
 	}
 	v := views[i]
-	if v.Anchor == "" && (v.Direction != "" || v.Relation != "" || v.TreeScope != "" || v.MaxDepth > 0 && v.Folder == "") {
+	if v.Anchor == "" && (v.Direction != "" || v.Relation != "" || v.TreeScope != "" || (v.MaxDepth > 0 && v.Folder == "")) {
 		v.Anchor = activeNote
 	}
-	if req.Q != "" || req.Mode != "" || req.Regex || req.IncludeSuperseded ||
-		len(req.IncludeEntities)+len(req.ExcludeEntities)+len(req.Tags)+len(req.Where) != 0 {
+	if req.Q != "" || req.Mode != "" || req.Regex || req.IncludeSuperseded || len(req.IncludeEntities)+len(req.ExcludeEntities)+len(req.Tags)+len(req.Where) != 0 {
 		return invalid("view accepts only scope, limit and enrich alongside its name")
 	}
-	req.Mode = "graph_only"
-	if v.Query != "" {
-		req.Q, req.Mode = v.Query, "keyword"
-	}
+	req.Mode, req.Q, req.Where, req.Tags, req.IncludeSuperseded = iff(v.Query != "", "keyword", "graph_only"), v.Query, v.Where, v.Tags, v.IncludeSuperseded
 	if v.Entity != "" {
 		req.IncludeEntities = []string{v.Entity}
 	}
-	req.Where, req.Tags, req.IncludeSuperseded = v.Where, v.Tags, v.IncludeSuperseded
 	req.Enrich.Ancestors = req.Enrich.Ancestors || v.Ancestors
-
-	// 未指定范围的视图可直接复用调用方的项目范围。已配置的条件不能被覆盖。
-	s := &req.Scope
-	if v.Anchor != "" && len(s.Anchors) != 0 || v.Folder != "" && s.Folder != "" ||
-		v.MaxDepth != 0 && s.MaxDepth != 0 || v.TreeScope != "" && s.TreeScope != "" ||
-		v.Direction != "" && s.Direction != "" || v.Relation != "" && len(s.IncludeRelations) != 0 {
+	sp := &req.Scope
+	if (v.Anchor != "" && len(sp.Anchors) != 0) || (v.Folder != "" && sp.Folder != "") || (v.MaxDepth != 0 && sp.MaxDepth != 0) ||
+		(v.TreeScope != "" && sp.TreeScope != "") || (v.Direction != "" && sp.Direction != "") || (v.Relation != "" && len(sp.IncludeRelations) != 0) {
 		return invalid("scope conflicts with shared view %q", name)
 	}
 	if v.Anchor != "" {
-		s.Anchors = []string{v.Anchor}
+		sp.Anchors = []string{v.Anchor}
 	}
-	s.Folder = cmp.Or(v.Folder, s.Folder)
-	s.MaxDepth = cmp.Or(v.MaxDepth, s.MaxDepth)
-	s.TreeScope = cmp.Or(v.TreeScope, s.TreeScope)
-	s.Direction = cmp.Or(enum.ScopeDirection(v.Direction), s.Direction)
+	sp.Folder, sp.MaxDepth, sp.TreeScope, sp.Direction = cmp.Or(v.Folder, sp.Folder), cmp.Or(v.MaxDepth, sp.MaxDepth), cmp.Or(v.TreeScope, sp.TreeScope), cmp.Or(ScopeDirection(v.Direction), sp.Direction)
 	if v.Relation != "" {
-		s.IncludeRelations = []string{v.Relation}
-		s.Direction = cmp.Or(s.Direction, enum.ScopeOutgoing)
+		sp.IncludeRelations, sp.Direction = []string{v.Relation}, cmp.Or(sp.Direction, ScopeOutgoing)
 	}
-	if len(s.Anchors) != 0 {
-		s.Direction = cmp.Or(s.Direction, enum.ScopeDescendants)
-	} else if s.MaxDepth > 0 && s.Folder == "" {
+	if len(sp.Anchors) != 0 {
+		sp.Direction = cmp.Or(sp.Direction, ScopeDescendants)
+	} else if sp.MaxDepth > 0 && sp.Folder == "" {
 		return invalid("view %q requires scope.anchors", name)
 	}
 	return nil
 }
-
-// ViewRequest keeps the sidebar's time window separate from the shared query.
-type ViewRequest struct {
-	Name       string `json:"name"`
-	ActiveNote string `json:"active_note,omitempty"`
-	RecentDays int    `json:"recent_days,omitempty"`
-}
-
-// ViewPaths supplies all matches in the selected window for local sorting and paging.
 func (s *Store) ViewPaths(ctx context.Context, root string, view ViewRequest) ([]string, error) {
 	if view.RecentDays != 0 && view.RecentDays != 3 && view.RecentDays != 7 {
 		return nil, invalid("recent_days must be 0, 3 or 7")
 	}
 	req := QueryRequest{View: view.Name}
-	if err := req.applyView(root, view.ActiveNote); err != nil {
+	if err := cmp.Or(req.applyView(root, view.ActiveNote), req.normalize()); err != nil {
 		return nil, err
 	}
-	if err := req.normalize(); err != nil {
+	req.Enrich.Ancestors, req.Limit = false, math.MaxInt
+	g, err := s.ensureFresh(ctx)
+	if err != nil {
 		return nil, err
 	}
-	// 这里只返回路径，侧栏在时间筛选后按图中的上级分组。
-	req.Enrich.Ancestors = false
-	req.Limit = math.MaxInt
-	c, err := s.candidates(ctx, req)
+	c, err := s.candidates(ctx, g, req)
 	if err != nil {
 		return nil, err
 	}
 	var paths []string
 	if req.Mode == "keyword" {
-		hits, err := s.keyword(ctx, req.Q, req.Limit, c.allowed)
+		hits, err := s.keywordCandidates(ctx, g, req.Q, req.Limit, &c)
 		if err != nil {
 			return nil, err
 		}
-		paths = make([]string, len(hits))
-		for i, h := range hits {
-			paths[i] = h.Path
-		}
+		paths = mapSlice(hits, func(h Hit) string { return h.Path })
 	} else {
-		paths = make([]string, len(c.items))
-		for i, item := range c.items {
-			paths[i] = item.Path
-		}
+		paths = mapSlice(c.items, func(it QueryItem) string { return it.Path })
 	}
 	if view.RecentDays > 0 && len(paths) > 0 {
 		return recentViewPaths(ctx, root, paths, view.RecentDays, time.Now())
 	}
 	return paths, nil
 }
-
-// 视图错误独立显示，不参与笔记校验和索引版本计算。
 func (s *Schema) workspaceViews(dir *os.Root) ([]ViewRule, string) {
 	views, err := s.readViews(dir)
-	if err != nil {
-		return []ViewRule{}, fmt.Sprintf("%s: %v", ViewsFilename, err)
-	}
-	return views, ""
+	return iff(err != nil, []ViewRule{}, views), iff(err != nil, fmt.Sprintf("%s: %v", ViewsFilename, err), "")
 }
-
 func (s *Schema) readViews(dir *os.Root) ([]ViewRule, error) {
 	stat, err := dir.Lstat(ViewsFilename)
 	if errors.Is(err, fs.ErrNotExist) {
 		return []ViewRule{}, nil
 	}
+	if err != nil || !stat.Mode().IsRegular() {
+		return nil, cmp.Or(err, errors.New("expected a regular file"))
+	}
+	raw, err := dir.ReadFile(ViewsFilename)
 	if err != nil {
 		return nil, err
 	}
-	if !stat.Mode().IsRegular() {
-		return nil, errors.New("expected a regular file")
-	}
-	file, err := dir.Open(ViewsFilename)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
 	var doc struct {
 		Views []ViewRule `yaml:"views"`
 	}
-	dec := yaml.NewDecoder(file)
-	dec.KnownFields(true)
-	if err := dec.Decode(&doc); err != nil && err != io.EOF {
-		return nil, err
+	if err := decodeSingleYAML("", raw, &doc); err != nil || doc.Views == nil {
+		return []ViewRule{}, err
 	}
-	if err := dec.Decode(new(yaml.Node)); err != io.EOF {
-		return nil, errors.New("expected one YAML document")
-	}
-	if doc.Views == nil {
-		return []ViewRule{}, nil
-	}
-	if err := s.compileViews(doc.Views); err != nil {
-		return nil, err
-	}
-	return doc.Views, nil
+	return doc.Views, s.compileViews(doc.Views)
 }
-
-// yaml.v3 会把未加引号的日期解析为 time.Time。查询接口使用日期或带时区的时间字符串。
 func viewValue(rule PropertyRule, v any) any {
 	if t, ok := v.(time.Time); ok {
-		if rule.Type == "date" {
-			return t.Format(time.DateOnly)
-		}
-		return t.Format(time.RFC3339Nano)
+		return t.Format(iff(rule.Type == "date", time.DateOnly, time.RFC3339Nano))
 	}
 	return v
 }
-
 func (s *Schema) compileViews(views []ViewRule) error {
 	seen := make(map[string]bool, len(views))
 	for i := range views {
 		v := &views[i]
-		v.Name = strings.TrimSpace(v.Name)
-		v.Description = strings.TrimSpace(v.Description)
-		v.Anchor = strings.TrimPrefix(strings.TrimSpace(v.Anchor), "/")
-		v.Direction = normalizeKey(v.Direction)
-		v.Relation = normalizeKey(v.Relation)
-		v.TreeScope = strings.TrimSpace(v.TreeScope)
-		v.Entity = normalizeKey(v.Entity)
-		v.Folder = strings.Trim(strings.TrimSpace(v.Folder), "/")
-		v.Query = strings.TrimSpace(v.Query)
+		v.Name, v.Description, v.Query = strings.TrimSpace(v.Name), strings.TrimSpace(v.Description), strings.TrimSpace(v.Query)
+		v.Anchor, v.TreeScope, v.Folder = strings.TrimPrefix(strings.TrimSpace(v.Anchor), "/"), strings.TrimSpace(v.TreeScope), strings.Trim(strings.TrimSpace(v.Folder), "/")
+		v.Direction, v.Relation, v.Entity = normalizeKey(v.Direction), normalizeKey(v.Relation), normalizeKey(v.Entity)
 		if v.Name == "" || seen[v.Name] {
 			return fmt.Errorf("empty or duplicate view name %q", v.Name)
 		}
 		seen[v.Name] = true
-		if v.Direction != "" {
-			switch v.Direction {
-			case "self", "ancestors", "descendants", "siblings", "outgoing", "incoming", "neighbors":
-			default:
-				return fmt.Errorf("view %q: unknown direction %q", v.Name, v.Direction)
-			}
+		if v.Direction != "" && !slices.Contains([]string{"self", "ancestors", "descendants", "siblings", "outgoing", "incoming", "neighbors"}, v.Direction) {
+			return fmt.Errorf("view %q: unknown direction %q", v.Name, v.Direction)
 		}
 		if v.Folder != "" && (len(s.folders) == 0 || !validFolder(v.Folder)) {
 			return fmt.Errorf("view %q: invalid or disabled folder %q", v.Name, v.Folder)
@@ -247,38 +184,225 @@ func (s *Schema) compileViews(views []ViewRule) error {
 		if v.Entity != "" && !slices.Contains(s.entityNames, v.Entity) {
 			return fmt.Errorf("view %q: unknown entity %q", v.Name, v.Entity)
 		}
-		for ti, tag := range v.Tags {
-			v.Tags[ti] = strings.TrimPrefix(strings.TrimSpace(tag), "#")
-		}
+		v.Tags = mapSlice(v.Tags, func(t string) string { return strings.TrimPrefix(strings.TrimSpace(t), "#") })
 		if len(v.Where) > 0 {
-			normalized := make(map[string]any, len(v.Where))
+			norm := make(map[string]any, len(v.Where))
 			for rawKey, cond := range v.Where {
 				key := normalizeKey(rawKey)
-				if !s.hasTypedProperty(key) {
-					return fmt.Errorf("view %q: where references undeclared property %q", v.Name, rawKey)
-				}
-				if _, exists := normalized[key]; exists {
+				if _, dup := norm[key]; dup {
 					return fmt.Errorf("view %q: duplicate where property %q", v.Name, key)
 				}
 				if opMap, ok := cond.(map[string]any); ok {
-					cleanOps := make(map[string]any, len(opMap))
+					ops := make(map[string]any, len(opMap))
 					for op, val := range opMap {
 						op = normalizeKey(op)
-						if _, exists := cleanOps[op]; exists {
+						if _, dup := ops[op]; dup {
 							return fmt.Errorf("view %q: duplicate comparison %q", v.Name, op)
 						}
-						cleanOps[op] = viewValue(s.queryProperties[key], val)
+						ops[op] = viewValue(s.queryProperties[key], val)
 					}
-					normalized[key] = cleanOps
+					norm[key] = ops
 				} else {
-					normalized[key] = viewValue(s.queryProperties[key], cond)
+					norm[key] = viewValue(s.queryProperties[key], cond)
 				}
 			}
-			if _, err := propertyPredicates(s.queryProperties, normalized); err != nil {
+			if _, err := propertyPredicates(s.queryProperties, norm); err != nil {
 				return fmt.Errorf("view %q: %w", v.Name, err)
 			}
-			v.Where = normalized
+			v.Where = norm
 		}
 	}
 	return nil
+}
+
+type gitCommitKey struct {
+	root, head                      string
+	headMtime, indexMtime, sinceSec int64
+}
+type gitCommitEntry struct {
+	cachedAt time.Time
+	clean    map[string]bool
+}
+
+var (
+	gitCacheMu sync.RWMutex
+	gitCache   = map[gitCommitKey]gitCommitEntry{}
+)
+
+func gitStateKey(root string, since time.Time) (gitCommitKey, bool) {
+	gitDir := filepath.Join(root, ".git")
+	if info, err := os.Stat(gitDir); err != nil {
+		return gitCommitKey{}, false
+	} else if !info.IsDir() {
+		raw, err := os.ReadFile(gitDir)
+		if err != nil {
+			return gitCommitKey{}, false
+		}
+		if rel, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:"); ok {
+			p := strings.TrimSpace(rel)
+			gitDir = iff(filepath.IsAbs(p), p, filepath.Join(root, p))
+		}
+	}
+	headInfo, err := os.Stat(filepath.Join(gitDir, "HEAD"))
+	headBytes, rErr := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil || rErr != nil {
+		return gitCommitKey{}, false
+	}
+	headVal, headMt := strings.TrimSpace(string(headBytes)), headInfo.ModTime().UnixNano()
+	if ref, ok := strings.CutPrefix(headVal, "ref:"); ok {
+		if refBytes, err := os.ReadFile(filepath.Join(gitDir, filepath.FromSlash(strings.TrimSpace(ref)))); err == nil {
+			headVal = strings.TrimSpace(string(refBytes))
+		} else if packed, err := os.Stat(filepath.Join(gitDir, "packed-refs")); err == nil {
+			headMt ^= packed.ModTime().UnixNano()
+		}
+	}
+	var idxMt int64
+	if idx, err := os.Stat(filepath.Join(gitDir, "index")); err == nil {
+		idxMt = idx.ModTime().UnixNano()
+	}
+	return gitCommitKey{root, headVal, headMt, idxMt, since.Unix()}, true
+}
+func recentViewPaths(ctx context.Context, root string, paths []string, days int, now time.Time) ([]string, error) {
+	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, 1-days)
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	var committed map[string]bool
+	var cachedAt time.Time
+	if _, err := dir.Lstat(".git"); err == nil {
+		committed, cachedAt = recentCommits(ctx, root, since, now)
+	}
+	matches := paths[:0]
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		recent, clean := committed[p]
+		if !clean || !cachedAt.IsZero() {
+			info, err := dir.Stat(p)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !clean || !info.ModTime().Before(cachedAt) {
+				recent = !info.ModTime().Before(since) && !info.ModTime().After(now)
+			}
+		}
+		if recent {
+			matches = append(matches, p)
+		}
+	}
+	return matches, nil
+}
+func recentCommits(ctx context.Context, root string, since, now time.Time) (map[string]bool, time.Time) {
+	key, hasKey := gitStateKey(root, since)
+	if hasKey {
+		gitCacheMu.RLock()
+		e, ok := gitCache[key]
+		gitCacheMu.RUnlock()
+		if ok {
+			return e.clean, e.cachedAt
+		}
+	}
+	stamp := time.Now()
+	git := func(args ...string) ([]string, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
+		cmd.Dir, cmd.Env = root, append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
+		out, err := cmd.Output()
+		return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), err
+	}
+	tracked, e1 := git("ls-files", "--cached", "-z")
+	changes, e2 := git("log", "--reverse", "--format=", "--name-status", "-z", "--find-renames=100%", "--diff-filter=AMRT", fmt.Sprintf("--since=@%d", since.Unix()), fmt.Sprintf("--until=@%d", now.Unix()), "HEAD", "--", ".")
+	dirty, e3 := git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "HEAD", "--", ".")
+	if cmp.Or(e1, e2, e3) != nil {
+		return nil, time.Time{}
+	}
+	recent := map[string]bool{}
+	for len(changes) >= 2 {
+		st, p := changes[0], changes[1]
+		changes = changes[2:]
+		if st == "R100" && len(changes) > 0 {
+			recent[changes[0]] = recent[p]
+			delete(recent, p)
+			changes = changes[1:]
+		} else {
+			recent[p] = true
+		}
+	}
+	clean := make(map[string]bool, len(tracked))
+	for _, p := range tracked {
+		if p != "" {
+			clean[p] = recent[p]
+		}
+	}
+	for _, p := range dirty {
+		delete(clean, p)
+	}
+	if hasKey {
+		gitCacheMu.Lock()
+		if len(gitCache) >= 64 {
+			clear(gitCache)
+		}
+		gitCache[key] = gitCommitEntry{stamp, clean}
+		gitCacheMu.Unlock()
+	}
+	return clean, time.Time{}
+}
+func (s *Store) Workspace(ctx context.Context, root string) (Workspace, error) {
+	return withVault(root, func(dir *os.Root, rules *Schema) (Workspace, error) {
+		w := Workspace{Folders: []string{}, Tags: []string{}, Relations: []string{}, Aliases: map[string][]string{}}
+		var err error
+		if w.Schema, err = rules.MergedYAML(); err != nil {
+			return w, err
+		}
+		w.Views, w.ViewsError = rules.workspaceViews(dir)
+		err = fs.WalkDir(dir.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() || p == "." {
+				return cmp.Or(err, ctx.Err())
+			}
+			if rules.IsIgnored(p) {
+				return fs.SkipDir
+			}
+			if p != ".leaf" {
+				w.Folders = append(w.Folders, p+"/")
+			}
+			return ctx.Err()
+		})
+		if err != nil {
+			return w, err
+		}
+		seen := map[string]bool{}
+		err = queryRows(ctx, s.readDB, "SELECT path,aliases,tags FROM notes WHERE aliases != '[]' OR tags != '[]'", func(rows *sql.Rows) error {
+			var p, a, t string
+			var aliases, tags []string
+			if err := cmp.Or(rows.Scan(&p, &a, &t), json.Unmarshal([]byte(a), &aliases), json.Unmarshal([]byte(t), &tags)); err != nil {
+				return err
+			}
+			if len(aliases) > 0 {
+				w.Aliases[p] = aliases
+			}
+			for _, tag := range tags {
+				if !seen[tag] {
+					w.Tags, seen[tag] = append(w.Tags, tag), true
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return w, err
+		}
+		slices.Sort(w.Tags)
+		return w, queryRows(ctx, s.readDB, "SELECT DISTINCT relation FROM links WHERE relation != ? ORDER BY relation", func(rows *sql.Rows) error {
+			var rel string
+			err := rows.Scan(&rel)
+			if rel != "" {
+				w.Relations = append(w.Relations, rel)
+			}
+			return err
+		}, relationLinksTo)
+	})
 }

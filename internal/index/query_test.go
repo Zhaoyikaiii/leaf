@@ -501,7 +501,7 @@ func TestQuerySnapshotsAndKeywordCache(t *testing.T) {
 	defer s.Close()
 	ctx := t.Context()
 	req := QueryRequest{Mode: "keyword", Q: "cache", Where: map[string]any{"priority": 1}}
-	if _, err := s.Query(ctx, root, req, nil); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := s.Query(ctx, root, req, &stubVectors{}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("before initial sync: %v", err)
 	}
 	write(t, root, schemaFilename, "properties: {priority: {type: integer}}\n")
@@ -510,7 +510,7 @@ func TestQuerySnapshotsAndKeywordCache(t *testing.T) {
 	syncNow(t, s, root)
 	check := func(want string) {
 		t.Helper()
-		r, err := s.Query(ctx, root, req, nil)
+		r, err := s.Query(ctx, root, req, &stubVectors{})
 		if err != nil || len(r.Items) != 1 || r.Items[0].Title != want || r.Items[0].Score != 1 {
 			t.Fatalf("query %+v = %+v, %v", req, r, err)
 		}
