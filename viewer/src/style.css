@@ -455,6 +455,11 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .vault-modal h3{font-size:13px;font-weight:600}.vault-modal p{overflow-wrap:anywhere;color:var(--muted);font-size:12px;user-select:text}.vault-modal a{color:var(--accent)}
 .vault-modal .recent{display:grid;text-align:left;border-radius:var(--r-xs);padding:6px 8px;gap:2px;border:1px solid var(--line)}.recent small{color:var(--muted)}
 .settings-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.settings-grid.two,.acp-provider-grid,.preset-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.language-select,.modal-head .language-select{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;white-space:nowrap}
+.modal-head .language-select{margin-left:auto}
+.language-select select,.modal-head .language-select select{width:auto;min-width:0;max-width:100%;height:30px;padding:0 8px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--paper);color:var(--ink);font:inherit;cursor:pointer}
+.language-select select:hover{border-color:var(--accent)}
+@media(max-width:480px){.modal-head .language-select span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.modal-head .language-select select{max-width:36vw}}
 .settings-modal{padding:0;overflow:hidden}
 .settings-form{display:flex;flex-direction:column;max-height:84dvh}
 .settings-modal .modal-head{padding:15px 18px 10px}

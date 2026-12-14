@@ -1,3 +1,5 @@
+import {providerDetail, providerName} from './agentLabels'
+import {tr} from './i18n.ts'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {Icon} from './Icon'
 import {Reading} from './Reading'
@@ -8,22 +10,22 @@ import type {PermissionPolicy, ToolEvent} from './mygo'
 import type {AgentCardState, AgentController, AgentMessage} from './useAgentCards'
 import {HerdrScreen} from './HerdrScreen'
 
-export const POLICY_LABELS: Record<PermissionPolicy, {short: string; label: string; hint: string}> = {
-  mcp: {short: 'MCP 自动', label: 'Leaf MCP 自动放行', hint: '自动同意已识别的 Leaf MCP 单次请求，其他请求需确认'},
-  yolo: {short: 'YOLO', label: 'YOLO 自动同意单次请求', hint: '自动同意所有工具的单次权限请求，包括外部操作'},
-  mcp_read: {short: '仅只读自动', label: '仅 Leaf MCP 只读自动', hint: '仅自动同意已识别的 Leaf 查询和阅读请求'},
-  ask: {short: '逐次确认', label: '全部逐次确认', hint: '每次权限请求都在面板中询问确认'},
-}
-const notePrompts = [
-  ['help', '通俗解释', '用通俗的语言解释这篇笔记的背景、核心观点和关键结论，并说明其中的专业术语。'],
-  ['layers', '分步讲解', '从直觉和类比开始，分步骤讲解这篇笔记的关键机制。最后出两道小题帮我检验理解。'],
-  ['network', '梳理关联', '请用 inspect_graph 查看前置和关联笔记，梳理这篇笔记在知识库中的位置。'],
-  ['list', '提炼待办', '请提炼这篇笔记的核心结论、关键决策和待跟进事项。'],
+export const policyLabels = (): Record<PermissionPolicy, {short: string; label: string; hint: string}> => ({
+  mcp: {short: tr('MCP 自动'), label: tr('Leaf MCP 自动放行'), hint: tr('自动同意已识别的 Leaf MCP 单次请求，其他请求需确认')},
+  yolo: {short: 'YOLO', label: tr('YOLO 自动同意单次请求'), hint: tr('自动同意所有工具的单次权限请求，包括外部操作')},
+  mcp_read: {short: tr('仅只读自动'), label: tr('仅 Leaf MCP 只读自动'), hint: tr('仅自动同意已识别的 Leaf 查询和阅读请求')},
+  ask: {short: tr('逐次确认'), label: tr('全部逐次确认'), hint: tr('每次权限请求都在面板中询问确认')},
+})
+const notePrompts = () => [
+  ['help', tr('通俗解释'), tr('用通俗的语言解释这篇笔记的背景、核心观点和关键结论，并说明其中的专业术语。')],
+  ['layers', tr('分步讲解'), tr('从直觉和类比开始，分步骤讲解这篇笔记的关键机制。最后出两道小题帮我检验理解。')],
+  ['network', tr('梳理关联'), tr('请用 inspect_graph 查看前置和关联笔记，梳理这篇笔记在知识库中的位置。')],
+  ['list', tr('提炼待办'), tr('请提炼这篇笔记的核心结论、关键决策和待跟进事项。')],
 ]
-const vaultPrompts = [
-  ['search', '概览主题', '先用 describe_schema 了解知识库结构，再帮我概览核心主题和孤立笔记。'],
-  ['link', '检查双链', '请检查当前打开的笔记，列出可以补充的双链和属性。'],
-  ['list', '整理大纲', '基于知识库里的现有笔记，整理一份导航大纲建议。'],
+const vaultPrompts = () => [
+  ['search', tr('概览主题'), tr('先用 describe_schema 了解知识库结构，再帮我概览核心主题和孤立笔记。')],
+  ['link', tr('检查双链'), tr('请检查当前打开的笔记，列出可以补充的双链和属性。')],
+  ['list', tr('整理大纲'), tr('基于知识库里的现有笔记，整理一份导航大纲建议。')],
 ]
 
 function resolveVaultNote(rawHref: string, labelText: string, vaultRoot: string, cards: Map<string, GlobalNode>): string | null {
@@ -85,12 +87,12 @@ function ToolCallRow({tool, cards, openNote}: {tool: ToolEvent; cards: Map<strin
   return (
     <div className="agent-tool" data-leaf={tool.is_leaf_mcp} data-status={tool.status || 'in_progress'}>
       <button type="button" className="agent-tool-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <span className="agent-tool-badge">{tool.is_leaf_mcp ? 'Leaf MCP' : '外部工具'}</span>
+        <span className="agent-tool-badge">{tool.is_leaf_mcp ? 'Leaf MCP' : tr('外部工具')}</span>
         <span className="agent-tool-title" title={tool.name || tool.title}>{tool.title || tool.name || tool.id}</span>
-        <span className="agent-tool-state">{tool.status === 'cancelled' ? '已停止' : failed ? '失败' : done ? '完成' : '执行中…'}</span>
+        <span className="agent-tool-state">{tool.status === 'cancelled' ? tr('已停止') : failed ? tr('失败') : done ? tr('完成') : tr('执行中…')}</span>
       </button>
-      {paths.length > 0 && <div className="agent-tool-notes">{paths.map((p) => <button key={p} type="button" className="agent-note-chip" onClick={() => openNote(p)} title={'在画布打开 ' + p}><Icon name="file" /><span>{cards.get(p)?.title || p}</span></button>)}</div>}
-      {open && (tool.input || tool.output) && <div className="agent-tool-detail">{tool.input && <div><small>输入</small><pre>{tool.input}</pre></div>}{tool.output && <div><small>输出</small><pre>{tool.output}</pre></div>}</div>}
+      {paths.length > 0 && <div className="agent-tool-notes">{paths.map((p) => <button key={p} type="button" className="agent-note-chip" onClick={() => openNote(p)} title={tr('在画布打开 {0}', p)}><Icon name="file" /><span>{cards.get(p)?.title || p}</span></button>)}</div>}
+      {open && (tool.input || tool.output) && <div className="agent-tool-detail">{tool.input && <div><small>{tr('输入')}</small><pre>{tool.input}</pre></div>}{tool.output && <div><small>{tr('输出')}</small><pre>{tool.output}</pre></div>}</div>}
     </div>
   )
 }
@@ -103,24 +105,24 @@ function MessageItem({msg, vaultRoot, cards, sourcePath, providerLabel, openNote
   if (msg.role === 'user') return <div className="agent-msg user"><div className="agent-bubble">{msg.text}</div></div>
   return (
     <div className="agent-msg assistant">
-      {msg.thought && <details className="agent-thought"><summary>思考过程</summary><pre>{msg.thought}</pre></details>}
+      {msg.thought && <details className="agent-thought"><summary>{tr('思考过程')}</summary><pre>{msg.thought}</pre></details>}
       {!!msg.tools?.length && <div className="agent-tools">{msg.tools.map((t) => <ToolCallRow key={t.id} tool={t} cards={cards} openNote={openNote} />)}</div>}
-      {doc ? <div className="agent-markdown"><Reading doc={doc} open={openNote} /></div> : !msg.done && !msg.error ? <div className="agent-typing">正在处理…</div> : null}
-      {msg.cancelled && <div className="agent-typing">已停止生成</div>}
+      {doc ? <div className="agent-markdown"><Reading doc={doc} open={openNote} /></div> : !msg.done && !msg.error ? <div className="agent-typing">{tr('正在处理…')}</div> : null}
+      {msg.cancelled && <div className="agent-typing">{tr('已停止生成')}</div>}
       {msg.error && <div className="agent-inline-error" role="alert">{msg.error}</div>}
       {msg.done && msg.text.trim() && (
         <div className="agent-msg-actions">
           {msg.savedPath ? (
-            <button type="button" className="agent-msg-btn saved" title={'在画布打开 ' + msg.savedPath} onClick={() => openNote(msg.savedPath!)}>
-              <Icon name="check" /><span>已存为笔记 · {cards.get(msg.savedPath)?.title || msg.savedPath.split('/').pop()}</span>
+            <button type="button" className="agent-msg-btn saved" title={tr('在画布打开 {0}', msg.savedPath)} onClick={() => openNote(msg.savedPath!)}>
+              <Icon name="check" /><span>{tr('已存为笔记 · {0}', cards.get(msg.savedPath)?.title || msg.savedPath.split('/').pop())}</span>
             </button>
           ) : (
-            <button type="button" className="agent-msg-btn primary" title={sourcePath ? `保存为知识库笔记，可选与「${cards.get(sourcePath)?.title || sourcePath}」建立关联` : '保存为知识库笔记'} onClick={() => onSaveNote(msg)}>
-              <Icon name="sparkles" /><span>{sourcePath ? '存为关联笔记' : '存为知识库笔记'}</span>
+            <button type="button" className="agent-msg-btn primary" title={sourcePath ? tr('保存为知识库笔记，可选与「{0}」建立关联', cards.get(sourcePath)?.title || sourcePath) : tr('保存为知识库笔记')} onClick={() => onSaveNote(msg)}>
+              <Icon name="sparkles" /><span>{sourcePath ? tr('存为关联笔记') : tr('存为知识库笔记')}</span>
             </button>
           )}
-          <button type="button" className="agent-msg-btn" title={'复制 ' + providerLabel + ' 回复原文'} onClick={() => { void copyText(msg.text); setCopied(true); setTimeout(() => setCopied(false), 1500) }}>
-            <Icon name={copied ? 'check' : 'copy'} /><span>{copied ? '已复制' : '复制'}</span>
+          <button type="button" className="agent-msg-btn" title={tr('复制 {0} 回复原文', providerLabel)} onClick={() => { void copyText(msg.text); setCopied(true); setTimeout(() => setCopied(false), 1500) }}>
+            <Icon name={copied ? 'check' : 'copy'} /><span>{copied ? tr('已复制') : tr('复制')}</span>
           </button>
         </div>
       )}
@@ -132,8 +134,13 @@ const fallbackProviders: AgentProvider[] = [
   {id: 'gemini', name: 'Gemini CLI', available: true, command: 'gemini', args: ['--acp'], runtime: 'acp'},
   {id: 'codex', name: 'Codex', available: true, command: 'codex-acp', args: [], runtime: 'acp'},
 ]
-export const providerDisplayName = (id: string, list: AgentProvider[]) =>
-  list.find((p) => p.id === id)?.name || (id === 'herdr:terminal' ? 'Herdr · 终端' : id.startsWith('herdr:') ? 'Herdr · ' + id.slice(6) : id === 'codex' ? 'Codex' : 'Gemini')
+export function providerDisplayName(id: string, list: AgentProvider[]) {
+  const provider = list.find((p) => p.id === id)
+  if (provider) return providerName(provider)
+  if (id === 'herdr:terminal') return tr('Herdr · 终端')
+  if (id.startsWith('herdr:')) return providerName({id, name: 'Herdr · ' + id.slice(6)})
+  return id === 'codex' ? 'Codex' : 'Gemini'
+}
 
 export function AgentCard({card, active, vaultRoot, controller, cards, activeNote, openNotes, openNote, openSettings}: {
   card: AgentCardState; active: boolean; vaultRoot: string; controller: AgentController; cards: Map<string, GlobalNode>; activeNote: string | null
@@ -152,7 +159,8 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
 
   const viewing = isHerdr && !!card.terminal && !!card.sessionId && !!card.generation
   const source = card.sendContext && contextPath ? (cards.get(contextPath)?.title || contextPath) : ''
-  const prompts = source ? notePrompts : vaultPrompts
+  const prompts = source ? notePrompts() : vaultPrompts()
+  const policies = policyLabels()
   const locked = busy || card.policyPending || card.status === 'connecting'
   useEffect(() => {
     if (active && feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight
@@ -169,13 +177,13 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
     setInput((draft) => draft ? draft + '\n' + text : text)
     inputRef.current?.focus()
   }
-  const statusLabel = isBlocked ? '等待终端确认' : card.permissions.length ? '等待确认' : {
-    connecting: isHerdr ? '正在连接 Herdr…' : '正在连接 ACP…', running: '生成中…', blocked: '等待终端确认', cancelling: '正在停止…',
-    ready: card.mcpVerified ? 'Leaf MCP 已调用' : isHerdr ? 'Herdr 会话就绪' : 'ACP 已连接',
-    error: '请求失败', disconnected: '会话已断开', idle: isHerdr ? '发送后接入 Herdr' : '发送后连接 ACP',
+  const statusLabel = isBlocked ? tr('等待终端确认') : card.permissions.length ? tr('等待确认') : {
+    connecting: isHerdr ? tr('正在连接 Herdr…') : tr('正在连接 ACP…'), running: tr('生成中…'), blocked: tr('等待终端确认'), cancelling: tr('正在停止…'),
+    ready: card.mcpVerified ? tr('Leaf MCP 已调用') : isHerdr ? tr('Herdr 会话就绪') : tr('ACP 已连接'),
+    error: tr('请求失败'), disconnected: tr('会话已断开'), idle: isHerdr ? tr('发送后接入 Herdr') : tr('发送后连接 ACP'),
   }[card.status]
   return (
-    <section className="agent-session" aria-label={'AI 助手 · ' + providerLabel} hidden={!active}>
+    <section className="agent-session" aria-label={tr('AI 助手 · {0}', providerLabel)} hidden={!active}>
       <div className="agent-subbar">
         <div className="agent-status" title={card.error || statusLabel}><i data-state={isBlocked ? 'blocked' : card.status} /><span>{statusLabel}</span></div>
         {card.terminal ? (
@@ -183,15 +191,15 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
             <span className="herdr-badge" data-status={liveTerm?.status || card.status} title={liveTerm?.cwd || card.terminal}>{card.terminal}{liveTerm?.status ? ' · ' + liveTerm.status : ''}</span>
             {controller.herdr?.app_available !== false && (
               <>
-                <button type="button" className="herdr-action-chip" title="在 Herdr 中悬停预览该终端 (Peek)" onClick={() => void controller.focusHerdr(card.id, card.terminal!, 'peek')}><Icon name="eye" /><span>预览</span></button>
-                <button type="button" className="herdr-action-chip" title="切换到 Herdr 打开该终端" onClick={() => void controller.focusHerdr(card.id, card.terminal!, 'focus')}><Icon name="outgoing" /><span>打开 Herdr</span></button>
+                <button type="button" className="herdr-action-chip" title={tr('在 Herdr 中悬停预览该终端 (Peek)')} onClick={() => void controller.focusHerdr(card.id, card.terminal!, 'peek')}><Icon name="eye" /><span>{tr('预览')}</span></button>
+                <button type="button" className="herdr-action-chip" title={tr('切换到 Herdr 打开该终端')} onClick={() => void controller.focusHerdr(card.id, card.terminal!, 'focus')}><Icon name="outgoing" /><span>{tr('打开 Herdr')}</span></button>
               </>
             )}
           </div>
         ) : controller.herdr?.available && terminals.length > 0 ? (
-          <select className="herdr-attach-select" aria-label="接入 Herdr 终端" disabled={locked} value="" onFocus={() => void controller.refreshHerdr()}
+          <select className="herdr-attach-select" aria-label={tr('接入 Herdr 终端')} disabled={locked} value="" onFocus={() => void controller.refreshHerdr()}
             onChange={(e) => { const t = terminals.find((x) => x.address === e.target.value); if (t) void controller.attachTerminal(card.id, t) }}>
-            <option value="">接入 Herdr 终端 ({terminals.length})…</option>
+            <option value="">{tr('接入 Herdr 终端 ({0})…', terminals.length)}</option>
             {terminals.map((t) => <option key={t.address} value={t.address}>{t.in_vault ? '★ ' : ''}{[t.address, t.title || t.agent, t.cwd].filter(Boolean).join(' · ')}</option>)}
           </select>
         ) : null}
@@ -205,17 +213,17 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
           <div className="agent-empty">
             <div className="agent-empty-head">
               <Icon name={isHerdr ? 'terminal' : 'sparkles'} />
-              <strong>{card.sendContext && card.selection ? '聊聊这段选文' : source ? '一起读这篇笔记' : '从知识库开始'}</strong>
-              <p>{source || '搜索笔记、梳理关系，或直接提问。'}</p>
+              <strong>{card.sendContext && card.selection ? tr('聊聊这段选文') : source ? tr('一起读这篇笔记') : tr('从知识库开始')}</strong>
+              <p>{source || tr('搜索笔记、梳理关系，或直接提问。')}</p>
             </div>
             <div className="agent-starters">
               {prompts.map(([icon, label, text]) => <button key={label} type="button" className="agent-starter" onClick={() => suggest(text)}><Icon name={icon} />{label}</button>)}
             </div>
             {providerInfo && !providerInfo.available && (
               <div className="agent-provider-note" data-ok="false">
-                <span>{providerInfo.detail || '当前 Agent 不可用'}</span>
-                {providerInfo.install_hint && <code>{providerInfo.install_hint}</code>}
-                <button type="button" className="text-button" onClick={openSettings}>AI 设置</button>
+                <span>{providerDetail(providerInfo) || tr('当前 Agent 不可用')}</span>
+                {providerInfo.install_hint && <code>{providerInfo.id === 'herdr:agy' ? tr('安装 Antigravity CLI (agy)') : providerInfo.install_hint}</code>}
+                <button type="button" className="text-button" onClick={openSettings}>{tr('AI 设置')}</button>
               </div>
             )}
           </div>
@@ -228,24 +236,24 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
         {card.error && (viewing || card.error !== card.messages.at(-1)?.error) && <div className="agent-inline-error" role="alert">{card.error}</div>}
         {isBlocked && card.terminal && (
           <div className="agent-permission herdr-blocked" role="alert">
-            <div className="agent-perm-head"><span className="agent-tool-badge">Herdr 终端等待输入 · {card.terminal}</span><strong>终端正在等待交互确认</strong></div>
+            <div className="agent-perm-head"><span className="agent-tool-badge">{tr('Herdr 终端等待输入 · {0}', card.terminal)}</span><strong>{tr('终端正在等待交互确认')}</strong></div>
             <div className="agent-perm-actions">
-              <button type="button" className="plain-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['up'])}>上一项 ↑</button>
-              <button type="button" className="plain-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['down'])}>下一项 ↓</button>
-              <button type="button" className="primary-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['enter'])}>确认 Enter</button>
-              <button type="button" className="plain-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['y', 'enter'])}>确认 y</button>
-              <button type="button" className="plain-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['esc'])}>取消 Esc</button>
-              <button type="button" className="agent-yolo-quick" onClick={() => void controller.focusHerdr(card.id, card.terminal!, 'focus')}>切到 Herdr 处理</button>
+              <button type="button" className="plain-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['up'])}>{tr('上一项 ↑')}</button>
+              <button type="button" className="plain-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['down'])}>{tr('下一项 ↓')}</button>
+              <button type="button" className="primary-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['enter'])}>{tr('确认 Enter')}</button>
+              <button type="button" className="plain-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['y', 'enter'])}>{tr('确认 y')}</button>
+              <button type="button" className="plain-button" onClick={() => void controller.sendHerdrKeys(card.id, card.terminal!, ['esc'])}>{tr('取消 Esc')}</button>
+              <button type="button" className="agent-yolo-quick" onClick={() => void controller.focusHerdr(card.id, card.terminal!, 'focus')}>{tr('切到 Herdr 处理')}</button>
             </div>
           </div>
         )}
         {card.permissions.map((perm) => (
           <div className="agent-permission" key={perm.request_id} data-leaf={perm.is_leaf_mcp}>
-            <div className="agent-perm-head"><span className="agent-tool-badge">{perm.is_leaf_mcp ? 'Leaf MCP 权限' : '外部操作确认'}</span><strong>{perm.title || perm.tool_name}</strong></div>
+            <div className="agent-perm-head"><span className="agent-tool-badge">{perm.is_leaf_mcp ? tr('Leaf MCP 权限') : tr('外部操作确认')}</span><strong>{perm.title || perm.tool_name}</strong></div>
             {perm.input && <pre className="agent-perm-input">{perm.input}</pre>}
             <div className="agent-perm-actions">
               {perm.options.map((opt) => <button key={opt.optionId} type="button" className={opt.kind.startsWith('allow') ? 'primary-button' : 'plain-button'} onClick={() => controller.respondPermission(card.id, perm.request_id, opt.optionId)}>{opt.name}</button>)}
-              <button type="button" className="agent-yolo-quick" disabled={card.policyPending || card.policy === 'yolo'} onClick={() => controller.setPolicy(card.id, 'yolo')}>本会话开启 YOLO</button>
+              <button type="button" className="agent-yolo-quick" disabled={card.policyPending || card.policy === 'yolo'} onClick={() => controller.setPolicy(card.id, 'yolo')}>{tr('本会话开启 YOLO')}</button>
             </div>
           </div>
         ))}
@@ -254,39 +262,39 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
       <form className="agent-composer" onSubmit={(e) => { e.preventDefault(); submitPrompt() }}>
         {card.sendContext && card.selection && <div className="agent-quote">
           <span title={card.selection}>{card.selection}</span>
-          <button type="button" className="text-button" onClick={() => suggest('请结合笔记上下文解释这段选文。')}>解释选文</button>
-          <button type="button" className="icon-button" aria-label="移除选文" onClick={() => controller.change(card.id, {selection: undefined})}><Icon name="close" /></button>
+          <button type="button" className="text-button" onClick={() => suggest(tr('请结合笔记上下文解释这段选文。'))}>{tr('解释选文')}</button>
+          <button type="button" className="icon-button" aria-label={tr('移除选文')} onClick={() => controller.change(card.id, {selection: undefined})}><Icon name="close" /></button>
         </div>}
         <div className="agent-composer-box">
           <div className="agent-context">
-            <label className="agent-context-toggle" title={card.sourcePath ? '随提问附加这篇笔记的路径和已选文字' : '随提问附加当前画布中的笔记路径'}>
+            <label className="agent-context-toggle" title={card.sourcePath ? tr('随提问附加这篇笔记的路径和已选文字') : tr('随提问附加当前画布中的笔记路径')}>
               <input type="checkbox" checked={card.sendContext} onChange={(e) => controller.change(card.id, {sendContext: e.target.checked})} />
-              <span>{card.sourcePath ? '引用笔记' : '画布上下文'}</span>
+              <span>{card.sourcePath ? tr('引用笔记') : tr('画布上下文')}</span>
             </label>
             {source && contextPath && <button type="button" className="agent-source" title={contextPath} onClick={() => openNote(contextPath)}><Icon name="file" /><span>{source}</span></button>}
-            {card.sendContext && !card.sourcePath && openNotes.length > 1 && <span>{Math.min(openNotes.length, 12)} 篇</span>}
+            {card.sendContext && !card.sourcePath && openNotes.length > 1 && <span>{tr('{0} 篇', Math.min(openNotes.length, 12))}</span>}
           </div>
-          <textarea ref={inputRef} rows={2} aria-label="提问" placeholder={viewing ? '发送到 ' + card.terminal + '…' : source ? '问问这篇笔记…' : '有什么想问的？'}
+          <textarea ref={inputRef} rows={2} aria-label={tr('提问')} placeholder={viewing ? tr('发送到 {0}…', card.terminal) : source ? tr('问问这篇笔记…') : tr('有什么想问的？')}
             value={input} onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); submitPrompt() } }} />
           <div className="agent-toolbar">
-            <select className="agent-select provider" aria-label="选择 AI Agent" disabled={locked} value={card.provider} onChange={(e) => controller.switchProvider(card.id, e.target.value)}>
+            <select className="agent-select provider" aria-label={tr('选择 AI Agent')} disabled={locked} value={card.provider} onChange={(e) => controller.switchProvider(card.id, e.target.value)}>
               {!list.some((p) => p.id === card.provider) && <option value={card.provider}>{providerLabel}</option>}
-              {herdrProviders.length > 0 && <optgroup label="Herdr 持久终端">{herdrProviders.map((p) => <option key={p.id} value={p.id}>{p.name}{!p.available ? ' (未安装)' : ''}</option>)}</optgroup>}
-              <optgroup label={herdrProviders.length ? 'ACP 直连' : 'AI Agent'}>{acpProviders.map((p) => <option key={p.id} value={p.id}>{p.name}{!p.available ? ' (未安装)' : ''}</option>)}</optgroup>
+              {herdrProviders.length > 0 && <optgroup label={tr('Herdr 持久终端')}>{herdrProviders.map((p) => <option key={p.id} value={p.id}>{providerName(p)}{!p.available ? tr(' (未安装)') : ''}</option>)}</optgroup>}
+              <optgroup label={herdrProviders.length ? tr('ACP 直连') : 'AI Agent'}>{acpProviders.map((p) => <option key={p.id} value={p.id}>{providerName(p)}{!p.available ? tr(' (未安装)') : ''}</option>)}</optgroup>
             </select>
             {!isHerdr && (
-              <select className="agent-select policy" data-yolo={card.policy === 'yolo'} aria-label="权限策略" disabled={card.policyPending || card.status === 'cancelling'}
-                title={POLICY_LABELS[card.policy].hint} value={card.policy} onChange={(e) => controller.setPolicy(card.id, e.target.value as PermissionPolicy)}>
-                {(Object.entries(POLICY_LABELS) as [PermissionPolicy, {short: string}][]).map(([v, m]) => <option key={v} value={v}>{m.short}</option>)}
+              <select className="agent-select policy" data-yolo={card.policy === 'yolo'} aria-label={tr('权限策略')} disabled={card.policyPending || card.status === 'cancelling'}
+                title={policies[card.policy].hint} value={card.policy} onChange={(e) => controller.setPolicy(card.id, e.target.value as PermissionPolicy)}>
+                {(Object.entries(policies) as [PermissionPolicy, {short: string}][]).map(([v, m]) => <option key={v} value={v}>{m.short}</option>)}
               </select>
             )}
             {!isHerdr && policyDiffers && (
-              <button type="button" className="agent-default-btn" title={'将「' + POLICY_LABELS[card.policy].label + '」设为默认'} disabled={card.policyPending}
-                onClick={async () => { setSaveError(''); try { await controller.saveDefaultPolicy(card.policy) } catch (e) { setSaveError('默认权限保存失败 · ' + errorText(e)) } }}>设为默认</button>
+              <button type="button" className="agent-default-btn" title={tr('将「{0}」设为默认', policies[card.policy].label)} disabled={card.policyPending}
+                onClick={async () => { setSaveError(''); try { await controller.saveDefaultPolicy(card.policy) } catch (e) { setSaveError(tr('默认权限保存失败 · {0}', errorText(e))) } }}>{tr('设为默认')}</button>
             )}
-            {busy ? <button type="button" className="agent-stop-btn" title="停止生成" aria-label="停止生成" disabled={card.status === 'cancelling'} onClick={() => controller.cancel(card.id)}><Icon name="stop" /></button>
-              : <button type="submit" className="primary-button agent-send-btn" disabled={!input.trim() || locked} title="Enter 发送，Shift + Enter 换行" aria-label="发送"><Icon name="arrowUp" /></button>}
+            {busy ? <button type="button" className="agent-stop-btn" title={tr('停止生成')} aria-label={tr('停止生成')} disabled={card.status === 'cancelling'} onClick={() => controller.cancel(card.id)}><Icon name="stop" /></button>
+              : <button type="submit" className="primary-button agent-send-btn" disabled={!input.trim() || locked} title={tr('Enter 发送，Shift + Enter 换行')} aria-label={tr('发送')}><Icon name="arrowUp" /></button>}
           </div>
         </div>
       </form>

@@ -1,3 +1,6 @@
+import {herdrSummary} from './agentLabels'
+import {LanguageSelect, useLanguage} from './Language'
+import {tr} from './i18n.ts'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
 import {useWalk} from './useWalk'
@@ -17,8 +20,8 @@ import {useCanvasTerminals} from './useCanvasTerminals'
 import {Desktop} from './mygo'
 import type {SchemaView} from './vault'
 
-const empty: GlobalData = {nodes: [], edges: []}, themeNames = {system: '跟随系统', light: '浅色', dark: '深色'}
-type Theme = keyof typeof themeNames
+const empty: GlobalData = {nodes: [], edges: []}
+type Theme = 'system' | 'light' | 'dark'
 const resetFilters = {query: '', kind: '', relation: '', connected: false}
 
 const sameGraph = (a: GlobalData, b: GlobalData) =>
@@ -34,6 +37,8 @@ function buildLinks(data: GlobalData) {
 }
 
 export default function App() {
+  const {locale} = useLanguage()
+  const themeNames = {system: tr('跟随系统'), light: tr('浅色'), dark: tr('深色')}
   const [data, setData] = useState<GlobalData>(empty), [status, setStatus] = useState<Status | null>(null)
   const [loading, setLoading] = useState(true), [loadError, setLoadError] = useState(''), [revision, setRevision] = useState(0)
   const [statusReady, setStatusReady] = useState(false), [statusError, setStatusError] = useState(''), [actionError, setActionError] = useState(''), [submitting, setSubmitting] = useState(false)
@@ -61,6 +66,11 @@ export default function App() {
     const dismiss = (e: PointerEvent) => { if (!(e.target as Element).closest(inside)) setMenu(null) }
     document.addEventListener('pointerdown', dismiss); return () => document.removeEventListener('pointerdown', dismiss)
   }, [menu])
+  useEffect(() => {
+    document.documentElement.lang = locale
+    document.title = status?.name ? status.name + ' · Leaf' : 'Leaf · ' + tr('本地笔记图谱')
+  }, [locale, status?.name])
+
   useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('leaf.theme', theme) } catch {} }, [theme])
   useEffect(() => {
     const mq = matchMedia('(prefers-reduced-motion: reduce)'), update = () => setMotion(!mq.matches)
@@ -107,7 +117,6 @@ export default function App() {
         if (ctl.signal.aborted || gen !== storeGen.current) return
         const next = normalizeGraph(g)
         setData((old) => (sameGraph(old, next) ? old : next))
-        document.title = (statusSnap.current?.name || '笔记图谱') + ' · Leaf'
       })
       .catch((e) => { if (!ctl.signal.aborted && gen === storeGen.current) setLoadError(errorText(e)) })
       .finally(() => { if (!ctl.signal.aborted && gen === storeGen.current) setLoading(false) })
@@ -115,7 +124,7 @@ export default function App() {
   }, [revision, statusReady])
 
   const cards = useMemo(() => new Map(data.nodes.map((n) => [n.path, n])), [data.nodes])
-  const nodeTypes = useMemo(() => [...new Set(data.nodes.flatMap((n) => (n.node_type ? [n.node_type] : [])))].sort((a, b) => nodeTypeLabel(a).localeCompare(nodeTypeLabel(b), 'zh-CN')), [data.nodes])
+  const nodeTypes = useMemo(() => [...new Set(data.nodes.flatMap((n) => (n.node_type ? [n.node_type] : [])))].sort((a, b) => nodeTypeLabel(a).localeCompare(nodeTypeLabel(b), locale)), [data.nodes, locale])
   const links = useMemo(() => buildLinks(data), [data]), relations = useMemo(() => [...new Set(data.edges.map((e) => e.relation))].sort(), [data])
   const filter = useMemo(() => ({root: walk.root, id: group.id, text: query.trim().toLowerCase()}), [walk.root, group.id, query])
   const deferred = useDeferredValue(filter), text = deferred.root === filter.root && deferred.id === filter.id ? deferred.text : filter.text
@@ -239,9 +248,9 @@ export default function App() {
 
   const vectors = status?.vectors, indexBusy = !!(status?.indexing || vectors?.busy), themeIcon = theme === 'system' ? 'system' : theme === 'light' ? 'sun' : 'moon'
   const indexIssue = statusError || status?.error || status?.watchError || vectors?.error
-  const sidebarToggle = <button className="icon-button collapse" title={libraryOpen ? '收起目录' : '展开目录'} aria-label={libraryOpen ? '收起目录' : '展开目录'} aria-expanded={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}><Icon name="menu" /></button>
-  const vaultButton = <button className="vault-name" aria-label="打开文件夹" title={status?.root || '打开文件夹'} disabled={switchBusy} onClick={showLibrary}><img src="./assets/leaf.svg" alt="" className="vault-logo" /><span>{status?.name || '打开文件夹'}</span><Icon name="down" /></button>
-  const title = center ? cards.get(center)?.title || '关联笔记' : folder ? folder.split('/').at(-2) : '画布'
+  const sidebarToggle = <button className="icon-button collapse" title={libraryOpen ? tr('收起目录') : tr('展开目录')} aria-label={libraryOpen ? tr('收起目录') : tr('展开目录')} aria-expanded={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}><Icon name="menu" /></button>
+  const vaultButton = <button className="vault-name" aria-label={tr('打开文件夹')} title={status?.root || tr('打开文件夹')} disabled={switchBusy} onClick={showLibrary}><img src="./assets/leaf.svg" alt="" className="vault-logo" /><span>{status?.name || tr('打开文件夹')}</span><Icon name="down" /></button>
+  const title = center ? cards.get(center)?.title || tr('关联笔记') : folder ? folder.split('/').at(-2) : tr('画布')
   const showGroup = (action: GroupAction) => { setMenu(null); setGroupAction(action) }
   const board = {walk, cards, links, revision, search: () => search(), local, create: (point?: {x: number; y: number}) => desk.newNote(folder, {point}), organize: (p: string) => showGroup({type: 'transfer', path: p}), agents, terminals: canvasTerminals, openSettings: (tab?: string) => desk.file('settings', tab || '')}
 
@@ -251,25 +260,25 @@ export default function App() {
         <div className="layout">
           {libraryOpen && (
             <>
-              <button aria-label="收起目录" className="side-scrim" onClick={() => setLibraryOpen(false)} />
+              <button aria-label={tr('收起目录')} className="side-scrim" onClick={() => setLibraryOpen(false)} />
               <aside className="library">
                 <div className="brand-row">{vaultButton}{sidebarToggle}</div>
-                <button className="open-search" onClick={() => search()}><Icon name="search" /><span>搜索笔记</span><kbd>{command}K</kbd></button>
+                <button className="open-search" onClick={() => search()}><Icon name="search" /><span>{tr('搜索笔记')}</span><kbd>{command}K</kbd></button>
                 <Library key={JSON.stringify([walk.root, group.id])} data={data} folder={folder} select={chooseFolder} local={!!center} type={sidebarView ? '' : kind}
                   setType={setKind} visible={visible} active={walk.active} openNote={addCard} focus={local} filtered={hasFilter}
                   view={sidebarView} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView} />
                 <footer className="sidebar-footer">
-                  <button className="index-open" title={indexIssue || '索引管理'} aria-label="索引管理" onClick={() => { setDialog('index'); if (window.innerWidth < 800) setLibraryOpen(false) }}>
+                  <button className="index-open" title={indexIssue || tr('索引管理')} aria-label={tr('索引管理')} onClick={() => { setDialog('index'); if (window.innerWidth < 800) setLibraryOpen(false) }}>
                     <i data-status={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'} />
-                    <span>{indexIssue ? '索引异常' : indexBusy ? '更新索引中' : !status?.root ? '未打开库' : '索引就绪'}</span>
+                    <span>{indexIssue ? tr('索引异常') : indexBusy ? tr('更新索引中') : !status?.root ? tr('未打开库') : tr('索引就绪')}</span>
                   </button>
-                  {!!status?.root && <button className="icon-button" title="知识库结构（Schema）" aria-label="知识库结构" onClick={() => openSchema()}><Icon name="layers" /></button>}
-                  <button className="icon-button" title="应用设置" aria-label="设置" onClick={() => desk.file('settings')}><Icon name="settings" /></button>
-                  <label className="theme-control" title={'外观 · ' + themeNames[theme]}>
+                  {!!status?.root && <button className="icon-button" title={tr('知识库结构（Schema）')} aria-label={tr('知识库结构')} onClick={() => openSchema()}><Icon name="layers" /></button>}
+                  <button className="icon-button" title={tr('应用设置')} aria-label={tr('设置')} onClick={() => desk.file('settings')}><Icon name="settings" /></button>
+                  <label className="theme-control" title={tr('外观 · {0}', themeNames[theme])}>
                     <Icon name={themeIcon} />
-                    <select aria-label="外观" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>{Object.entries(themeNames).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                    <select aria-label={tr('外观')} value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>{Object.entries(themeNames).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
                   </label>
-                  <button className="icon-button" aria-label="操作指南" title="操作指南  ?" onClick={() => setDialog('help')}><Icon name="help" /></button>
+                  <button className="icon-button" aria-label={tr('操作指南')} title={tr('操作指南  ?')} onClick={() => setDialog('help')}><Icon name="help" /></button>
                 </footer>
               </aside>
             </>
@@ -278,77 +287,78 @@ export default function App() {
             <header className="workspace-heading">
               <div className="workspace-title">
                 {!libraryOpen && <>{sidebarToggle}{vaultButton}<span className="crumb">/</span></>}
-                {(center || folder) && <button className="icon-button" title="上一步" aria-label="上一步" onClick={() => (center ? back() : chooseFolder(''))}><Icon name="left" /></button>}
+                {(center || folder) && <button className="icon-button" title={tr('上一步')} aria-label={tr('上一步')} onClick={() => (center ? back() : chooseFolder(''))}><Icon name="left" /></button>}
                 {(center || folder || !walk.root) && <h1 title={title}>{title}</h1>}
-                <div className="graph-stats" role="status"><span>{format(visible.nodes.length)} 篇</span><i /><span>{format(visible.edges.length)} 关系</span></div>
+                <div className="graph-stats" role="status"><span>{tr('{0} 篇', format(visible.nodes.length))}</span><i /><span>{tr('{0} 关系', format(visible.edges.length))}</span></div>
               </div>
               {!!walk.root && <GroupBar walk={walk} cards={cards} show={showGroup} expanded={menu === 'notes'} setExpanded={(o) => setMenu(o ? 'notes' : null)} />}
               <div className="tool-menus">
                 {!!walk.root && (
-                  <button className="plain-button herdr-launch" aria-expanded={agents.panelOpen} aria-label="终端"
+                  <button className="plain-button herdr-launch" aria-expanded={agents.panelOpen} aria-label={tr('终端')}
                     aria-controls={agents.panelOpen ? 'agent-panel' : undefined}
-                    title={(agents.herdr?.summary || '终端与机器') + '  ' + command + 'J'}
+                    title={(herdrSummary(agents.herdr) || tr('终端与机器')) + '  ' + command + 'J'}
                     onClick={() => (agents.panelOpen ? agents.hide() : agents.openHub())}>
                     <Icon name="terminal" />
-                    <span>终端</span>
+                    <span>{tr('终端')}</span>
                     {!!agents.herdr?.terminals?.length && <small className="herdr-count">{agents.herdr.terminals.length}</small>}
                   </button>
                 )}
-                {!!walk.root && <button className="plain-button new-note" title={'新建笔记  ' + command + 'N'} onClick={() => board.create()}>＋ 新建</button>}
+                {!!walk.root && <button className="plain-button new-note" title={tr('新建笔记  {0}N', command)} onClick={() => board.create()}>{tr('＋ 新建')}</button>}
                 <WalkBar board={board} showSearch={!libraryOpen} />
                 {(!!walk.items.length || !libraryOpen) && <i className="divider" />}
-                <button className="filter-button" aria-label="筛选" aria-expanded={menu === 'filter'} data-active={hasFilter} title="筛选  /" onClick={() => setMenu(menu === 'filter' ? null : 'filter')}><Icon name="funnel" /><span>筛选</span></button>
-                <button className="icon-button display" aria-label="视图选项" title="视图选项" aria-expanded={menu === 'display'} onClick={() => setMenu(menu === 'display' ? null : 'display')}><Icon name="filter" /></button>
+                <button className="filter-button" aria-label={tr('筛选')} aria-expanded={menu === 'filter'} data-active={hasFilter} title={tr('筛选  /')} onClick={() => setMenu(menu === 'filter' ? null : 'filter')}><Icon name="funnel" /><span>{tr('筛选')}</span></button>
+                <button className="icon-button display" aria-label={tr('视图选项')} title={tr('视图选项')} aria-expanded={menu === 'display'} onClick={() => setMenu(menu === 'display' ? null : 'display')}><Icon name="filter" /></button>
                 {menu === 'filter' && (
-                  <div className="popover filters" role="group" aria-label="筛选笔记">
-                    <header><strong>筛选笔记</strong><button className="text-button" disabled={!hasFilter} onClick={clear}>重置</button></header>
-                    <label className="map-filter"><Icon name="search" /><input ref={filterInput} aria-label="过滤笔记" placeholder="名称或路径" value={query} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) setMenu(null) }} onChange={(e) => setScope({query: e.target.value})} /></label>
-                    {nodeTypes.length > 1 && <label>笔记类型<select value={kind} onChange={(e) => setKind(e.target.value)}><option value="">全部类型</option>{nodeTypes.map((t) => <option key={t} value={t}>{nodeTypeLabel(t)}</option>)}</select></label>}
-                    <label>关系<select value={relation} onChange={(e) => setScope({relation: e.target.value})}><option value="">全部关系</option>{relations.map((r) => <option key={r} value={r}>{r}</option>)}</select></label>
-                    <label>隐藏孤立节点<input type="checkbox" checked={connected || !!relation} disabled={!!relation} onChange={(e) => setScope({connected: e.target.checked})} /></label>
+                  <div className="popover filters" role="group" aria-label={tr('筛选笔记')}>
+                    <header><strong>{tr('筛选笔记')}</strong><button className="text-button" disabled={!hasFilter} onClick={clear}>{tr('重置')}</button></header>
+                    <label className="map-filter"><Icon name="search" /><input ref={filterInput} aria-label={tr('过滤笔记')} placeholder={tr('名称或路径')} value={query} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) setMenu(null) }} onChange={(e) => setScope({query: e.target.value})} /></label>
+                    {nodeTypes.length > 1 && <label>{tr('笔记类型')}<select value={kind} onChange={(e) => setKind(e.target.value)}><option value="">{tr('全部类型')}</option>{nodeTypes.map((t) => <option key={t} value={t}>{nodeTypeLabel(t)}</option>)}</select></label>}
+                    <label>{tr('关系')}<select value={relation} onChange={(e) => setScope({relation: e.target.value})}><option value="">{tr('全部关系')}</option>{relations.map((r) => <option key={r} value={r}>{r}</option>)}</select></label>
+                    <label>{tr('隐藏孤立节点')}<input type="checkbox" checked={connected || !!relation} disabled={!!relation} onChange={(e) => setScope({connected: e.target.checked})} /></label>
                   </div>
                 )}
                 {menu === 'display' && (
-                  <div className="popover settings" role="group" aria-label="视图选项">
-                    <header><strong>视图选项</strong></header>
-                    <label>外观<select aria-label="视图外观" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>{Object.entries(themeNames).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-                    <label>显示标题<input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /></label>
-                    <label>背景点阵<input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} /></label>
-                    <label>导航缩略图<input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} /></label>
+                  <div className="popover settings" role="group" aria-label={tr('视图选项')}>
+                    <header><strong>{tr('视图选项')}</strong></header>
+                    <label>{tr('外观')}<select aria-label={tr('视图外观')} value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>{Object.entries(themeNames).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+                    <label>{tr('显示标题')}<input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /></label>
+                    <label>{tr('背景点阵')}<input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} /></label>
+                    <label>{tr('导航缩略图')}<input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} /></label>
                     <hr />
-                    <button onClick={() => { setMenu(null); setDialog('index') }}><Icon name="database" />索引管理</button>
-                    {!!status?.root && <button onClick={() => openSchema()}><Icon name="layers" />知识库结构</button>}
-                    <button onClick={() => { setMenu(null); desk.file('settings') }}><Icon name="settings" />应用设置</button>
-                    <button onClick={() => { setMenu(null); setDialog('help') }}><Icon name="help" />操作指南</button>
+                    <button onClick={() => { setMenu(null); setDialog('index') }}><Icon name="database" />{tr('索引管理')}</button>
+                    {!!status?.root && <button onClick={() => openSchema()}><Icon name="layers" />{tr('知识库结构')}</button>}
+                    <button onClick={() => { setMenu(null); desk.file('settings') }}><Icon name="settings" />{tr('应用设置')}</button>
+                    <button onClick={() => { setMenu(null); setDialog('help') }}><Icon name="help" />{tr('操作指南')}</button>
                   </div>
                 )}
               </div>
             </header>
             <div className="workspace-body">
-            <section className="map-area" aria-label="无限画布" data-grid={grid}>
+            <section className="map-area" aria-label={tr('无限画布')} data-grid={grid}>
               {(center || hasFilter) && (
                 <div className="scope-tools">
-                  {center && <button className="scope-pill" onClick={() => chooseFolder('')}><Icon name="network" />返回全局</button>}
-                  {hasFilter && <button className="scope-pill" title="清除筛选" aria-label="清除筛选" onClick={clear}><span>{!visible.nodes.length && '无匹配 · '}{[query, kind && nodeTypeLabel(kind), relation, connected && !relation && '隐藏孤立节点'].filter(Boolean).join(' · ')}</span><Icon name="close" /></button>}
+                  {center && <button className="scope-pill" onClick={() => chooseFolder('')}><Icon name="network" />{tr('返回全局')}</button>}
+                  {hasFilter && <button className="scope-pill" title={tr('清除筛选')} aria-label={tr('清除筛选')} onClick={clear}><span>{!visible.nodes.length && tr('无匹配 · ')}{[query, kind && nodeTypeLabel(kind), relation, connected && !relation && tr('隐藏孤立节点')].filter(Boolean).join(' · ')}</span><Icon name="close" /></button>}
                 </div>
               )}
               {loadError ? (
-                <div className="plot-message" role="alert"><Icon name="network" /><p>{loadError}</p><button className="plain-button" onClick={() => setRevision((v) => v + 1)}>重新读取</button></div>
+                <div className="plot-message" role="alert"><Icon name="network" /><p>{loadError}</p><button className="plain-button" onClick={() => setRevision((v) => v + 1)}>{tr('重新读取')}</button></div>
               ) : (loading || status?.indexing) && !data.nodes.length ? (
-                <div className="plot-message" role="status">{status?.indexing ? '正在索引当前文件夹…' : '正在读取图谱…'}</div>
+                <div className="plot-message" role="status">{status?.indexing ? tr('正在索引当前文件夹…') : tr('正在读取图谱…')}</div>
               ) : status && !status.root ? (
                 <div className="plot-message">
-                  <Icon name="folderOpen" /><h2>打开 Markdown 文件夹</h2>
-                  <button className="primary-button" disabled={switchBusy} onClick={showLibrary}>{native ? '打开或新建知识库' : '选择文件夹'}</button>
-                  {native && <button className="plain-button" disabled={switchBusy} onClick={() => void changeLibrary(() => Desktop.tryAtlas())}>体验 Atlas 示例库</button>}
+                  <Icon name="folderOpen" /><h2>{tr('打开 Markdown 文件夹')}</h2>
+                  <LanguageSelect />
+                  <button className="primary-button" disabled={switchBusy} onClick={showLibrary}>{native ? tr('打开或新建知识库') : tr('选择文件夹')}</button>
+                  {native && <button className="plain-button" disabled={switchBusy} onClick={() => void changeLibrary(() => Desktop.tryAtlas())}>{tr('体验 Atlas 示例库')}</button>}
                 </div>
               ) : (
                 <>
                   <GlobalCanvas key={walk.root} {...visible} center={center} board={board} motion={motion} labels={labels} minimap={minimap} grid={grid} />
                   {!visible.nodes.length && !walk.items.length && (
                     <div className="plot-message">
-                      <Icon name="network" /><h2>{data.nodes.length ? '没有匹配的笔记' : '还没有已索引的笔记'}</h2>
-                      {data.nodes.length ? <button className="plain-button" onClick={() => (hasFilter ? clear() : chooseFolder(''))}>清除筛选</button> : <button className="primary-button" onClick={() => board.create()}>新建第一篇笔记</button>}
+                      <Icon name="network" /><h2>{data.nodes.length ? tr('没有匹配的笔记') : tr('还没有已索引的笔记')}</h2>
+                      {data.nodes.length ? <button className="plain-button" onClick={() => (hasFilter ? clear() : chooseFolder(''))}>{tr('清除筛选')}</button> : <button className="primary-button" onClick={() => board.create()}>{tr('新建第一篇笔记')}</button>}
                     </div>
                   )}
                 </>
@@ -369,7 +379,7 @@ export default function App() {
         {dialog === 'library' && <VaultModal choose={(pick) => void changeLibrary(pick)} submitPath={() => void changeLibrary()} path={libraryPath} setPath={setLibraryPath} busy={switchBusy} error={libraryError} close={() => setDialog(null)} />}
         {dialog === 'index' && <IndexModal status={status} data={data} submitting={submitting} indexBusy={indexBusy} issue={actionError || indexIssue} submit={(act) => void submitIndex(act)} close={() => setDialog(null)} />}
         {desk.job && <WorkspaceDialogs moved={walk.relocate} onAgentConfigSaved={() => { void agents.reloadConfig(); void agents.refreshHerdr() }} />}
-        {desk.issue && <div className="workspace-message" role="alert">{desk.issue}<button className="icon-button" aria-label="关闭提示" onClick={() => desk.setIssue('')}><Icon name="close" /></button></div>}
+        {desk.issue && <div className="workspace-message" role="alert">{desk.issue}<button className="icon-button" aria-label={tr('关闭提示')} onClick={() => desk.setIssue('')}><Icon name="close" /></button></div>}
       </div>
     </Desk>
   )

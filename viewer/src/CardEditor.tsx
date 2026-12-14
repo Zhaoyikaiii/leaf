@@ -1,7 +1,9 @@
+import {useLanguage} from './Language'
+import {tr, type Message} from './i18n.ts'
 import {useLayoutEffect, useRef, type RefObject} from 'react'
 import {autocompletion, type CompletionContext} from '@codemirror/autocomplete'
 import {EditorView, keymap, lineNumbers, highlightActiveLine, type Command} from '@codemirror/view'
-import {EditorState, Prec} from '@codemirror/state'
+import {Compartment, EditorState, Prec} from '@codemirror/state'
 import {defaultKeymap, history, historyKeymap, redo, undo} from '@codemirror/commands'
 import {searchKeymap} from '@codemirror/search'
 import {defaultHighlightStyle, syntaxHighlighting} from '@codemirror/language'
@@ -53,7 +55,15 @@ const headingCmd: Command = (view) => {
   view.dispatch({changes: {from: line.from, to: line.from + old.length, insert: old === '## ' ? '' : '## '}})
   view.focus(); return true
 }
-const formats: [string, string, Command][] = [['粗体', 'Mod-b', wrap('**')], ['标题', 'Mod-Shift-h', headingCmd], ['代码块', 'Mod-Alt-c', wrap('\n```\n', '\n```\n')], ['撤销', 'Mod-z', undo], ['重做', 'Mod-Shift-z', redo]]
+const formats: [Message, string, Command][] = [['粗体', 'Mod-b', wrap('**')], ['标题', 'Mod-Shift-h', headingCmd], ['代码块', 'Mod-Alt-c', wrap('\n```\n', '\n```\n')], ['撤销', 'Mod-z', undo], ['重做', 'Mod-Shift-z', redo]]
+const editorLanguage = new Compartment()
+const editorChinese = EditorState.phrases.of({
+  Find: '查找', Replace: '替换', next: '下一处', previous: '上一处', all: '全部',
+  'match case': '区分大小写', regexp: '正则表达式', 'by word': '全词匹配',
+  replace: '替换', 'replace all': '全部替换', close: '关闭', 'current match': '当前匹配',
+  'on line': '所在行', 'replaced match on line $': '已替换第 $ 行的匹配', 'replaced $ matches': '已替换 $ 处',
+  'Go to line': '跳转到行', go: '跳转', Diagnostics: '诊断', 'No diagnostics': '没有诊断信息', Completions: '补全建议',
+})
 const formatting = keymap.of(formats.map(([, key, run]) => ({key, run})))
 
 const encode = (file: File) => new Promise<string>((res, rej) => {
@@ -67,6 +77,7 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
   session: CanvasDraft; open: (path: string) => void; edit?: Edit; finish?: () => void
   changed?: (content: string) => void; cursor: RefObject<number>; lintPanel?: number
 }) {
+  const {locale} = useLanguage()
   const desk = useDesk(), mount = useRef<HTMLDivElement>(null), cm = useRef<EditorView | null>(null)
   const live = useRef({desk, finish, open, changed}); live.current = {desk, finish, open, changed}
   const {doc, issues} = session.snapshot(), content = doc!.content
@@ -86,14 +97,14 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
       const cur = live.current.desk, ins = {at}
       uploads.add(ins); session.uploading(1)
       void Promise.all(images.map(async (f) => {
-        if (f.size > 32 * 1024 * 1024) throw Error('附件上限为 32 MiB')
+        if (f.size > 32 * 1024 * 1024) throw Error(tr('附件上限为 32 MiB'))
         return '![[' + (await uploadAsset(cur.root, cur.prefs.folder, 'image.' + f.type.slice(6), await encode(f))) + ']]'
       })).then((links) => {
         const insert = links.join('\n'), pos = ins.at
         if (!destroyed) view.dispatch({changes: {from: pos, insert}, selection: {anchor: pos + insert.length}})
         else {
           const text = view.state.doc
-          if (session.snapshot().doc?.content !== full(text.sliceString(0, undefined, lineBreak))) return cur.setIssue('正文已变化，请手动插入附件 · ' + insert)
+          if (session.snapshot().doc?.content !== full(text.sliceString(0, undefined, lineBreak))) return cur.setIssue(tr('正文已变化，请手动插入附件 · {0}', insert))
           session.replace(full(text.sliceString(0, pos, lineBreak) + insert.replaceAll('\n', lineBreak) + text.sliceString(pos, undefined, lineBreak)))
         }
       }).catch((e) => cur.setIssue(errorText(e))).finally(() => { uploads.delete(ins); session.uploading(-1) })
@@ -107,7 +118,7 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
         extensions: [
           EditorView.lineWrapping, history(),
           edit ? markdown() : [lineNumbers(), highlightActiveLine(), yamlFrontmatter({content: markdown()}), lintGutter()],
-          EditorView.contentAttributes.of({'aria-label': edit ? '编辑当前段落' : '编辑笔记源码'}),
+          editorLanguage.of([]),
           syntaxHighlighting(defaultHighlightStyle, {fallback: true}), completions(() => live.current.desk), formatting,
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, {key: 'Mod-s', run: () => { void session.save(); return true }}]),
           Prec.high(EditorView.domEventHandlers({
@@ -126,7 +137,7 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
               for (const m of line.text.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
                 if (pos < line.from + m.index || pos > line.from + m.index + m[0].length) continue
                 const w = live.current.desk, found = resolveWiki(m[1], path, w.nodes, w.info.aliases)
-                if (found === null) w.setIssue('有多个同名目标，请补全路径')
+                if (found === null) w.setIssue(tr('有多个同名目标，请补全路径'))
                 else if (found) live.current.open(found)
                 else void w.missing(m[1], path)
                 return true
@@ -164,6 +175,11 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
   }, [session, edit])
 
   useLayoutEffect(() => {
+    const attrs = EditorView.contentAttributes.of({'aria-label': edit ? tr('编辑当前段落') : tr('编辑笔记源码')})
+    cm.current?.dispatch({effects: editorLanguage.reconfigure(locale === 'zh-CN' ? [attrs, editorChinese] : attrs)})
+  }, [locale, session, edit])
+
+  useLayoutEffect(() => {
     const view = cm.current
     if (!view || edit) return
     const text = view.state.doc
@@ -177,7 +193,7 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
 
   return (
     <>
-      {!edit && <div className="source-tools">{formats.map(([title, key, run]) => <button key={title} title={title + ' · ' + key} onClick={() => cm.current && run(cm.current)}>{title}</button>)}</div>}
+      {!edit && <div className="source-tools">{formats.map(([title, key, run]) => <button key={key} title={tr(title) + ' · ' + key} onClick={() => cm.current && run(cm.current)}>{tr(title)}</button>)}</div>}
       <div ref={mount} className={edit ? 'inline-source' : 'source-editor'}
         onKeyDownCapture={(e) => { if (edit && e.key === 'Escape' && !e.nativeEvent.isComposing && !e.currentTarget.querySelector('.cm-tooltip-autocomplete')) { e.preventDefault(); e.stopPropagation(); finish?.() } }} />
     </>

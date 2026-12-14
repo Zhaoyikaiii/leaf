@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {parseDocument, isMap} from 'yaml'
 import type {GlobalNode} from './globalTypes'
 
@@ -20,7 +21,7 @@ export function yamlDoc(source: string) {
   const doc = parseDocument(source || '{}')
   if (doc.errors.length) throw doc.errors[0]
   if (doc.contents === null) doc.contents = parseDocument('{}').contents
-  if (!isMap(doc.contents)) throw Error('需要 YAML 键值表')
+  if (!isMap(doc.contents)) throw Error(tr('需要 YAML 键值表'))
   return doc
 }
 export function readSchema(raw: string): Schema {
@@ -38,7 +39,7 @@ export function frontmatter(content: string) {
 
 export function updateField(content: string, key: string, value: unknown) {
   const {source, body} = frontmatter(content)
-  if (!source && /^\uFEFF?---[ \t]*\r?\n/.test(content) && body === content.replace(/^\uFEFF/, '')) throw Error('请先在源码中检查属性分隔符')
+  if (!source && /^\uFEFF?---[ \t]*\r?\n/.test(content) && body === content.replace(/^\uFEFF/, '')) throw Error(tr('请先在源码中检查属性分隔符'))
   const doc = yamlDoc(source)
   value === undefined ? doc.delete(key) : doc.set(key, value)
   if (isMap(doc.contents)) doc.contents.flow = false

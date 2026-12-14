@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {createContext, useContext, useEffect, useMemo, useRef, useState} from 'react'
 import {canvasDrafts} from './canvasDraft'
 import type {CanvasNoteRequest, Workspace} from './mygo'
@@ -40,7 +41,7 @@ export function useWorkspace(
     read: readNote,
     write: (path, content, expected_hash) => editDocument(root, {path, content, expected_hash}),
     async copy(path, content) {
-      const res = await createDocument(root, {path: path.replace(ext, '') + ' 副本 ' + Date.now() + '.md', content})
+      const res = await createDocument(root, {path: tr('{0} 副本 {1}.md', path.replace(ext, ''), Date.now()), content})
       current.current.canvasOpen(res.path); return res.path
     },
     lint: (path, content, signal) => lintDocument(root, {path, content}, signal),
@@ -59,7 +60,7 @@ export function useWorkspace(
   function clean() {
     const path = drafts.unsaved()
     if (!path) return true
-    canvasOpen(path); setIssue('请先保存或处理未保存的笔记 · ' + path); return false
+    canvasOpen(path); setIssue(tr('请先保存或处理未保存的笔记 · {0}', path)); return false
   }
   const file = (action: FileAction, path = '', destination?: string) => {
     if (!['move', 'folder', 'trash', 'archive', 'replace'].includes(action) || clean()) setJob({action, path, destination})
@@ -69,7 +70,7 @@ export function useWorkspace(
     const rel = schema.supersession_relation
     if (!rel) return
     const stem = sourcePath.replace(ext, ''), m = stem.match(/^(.*)-v(\d+)$/)
-    setJob({action: 'create', path: m ? `${m[1]}-v${Number(m[2]) + 1}.md` : `${stem}-v2.md`, placement: {from: sourcePath}, preset: {relation: rel, reverse: true, entity: entity && entity !== 'note' ? entity : undefined, title: '写新版替代旧笔记'}})
+    setJob({action: 'create', path: m ? `${m[1]}-v${Number(m[2]) + 1}.md` : `${stem}-v2.md`, placement: {from: sourcePath}, preset: {relation: rel, reverse: true, entity: entity && entity !== 'note' ? entity : undefined, title: tr('写新版替代旧笔记')}})
   }
   const saveAINote = (aiSave: AISavePayload) => setJob({action: 'save_ai', path: aiSave.sourcePath || '', aiSave})
   async function create(req: CanvasNoteRequest, placement: Placement = {}) {
@@ -81,7 +82,7 @@ export function useWorkspace(
   }
   async function missing(target: string, origin: string, card = origin) {
     const path = wikiPath(target, origin)
-    if (!path) return setIssue('链接不在当前库内')
+    if (!path) return setIssue(tr('链接不在当前库内'))
     const placement = {from: card}
     if (schema.entities?.length) return setJob({action: 'create', path, placement, missing: true})
     try { await create({path}, placement) } catch (e) { setIssue(errorText(e)) }

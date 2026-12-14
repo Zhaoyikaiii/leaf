@@ -146,14 +146,14 @@ func (a *Agent) CloseAll()                 { a.manager.CloseAll() }
 
 func (a *Agent) Start(ctx context.Context, req acp.StartRequest) (acp.SessionInfo, error) {
 	if req.VaultRoot == "" {
-		return acp.SessionInfo{}, errors.New("请重新打开知识库后再试")
+		return acp.SessionInfo{}, errors.New(uiText("请重新打开知识库后再试", "Reopen the vault and try again."))
 	}
 	return a.manager.Start(ctx, req)
 }
 
 func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) error {
 	if req.VaultRoot == "" {
-		return errors.New("请重新打开知识库后再试")
+		return errors.New(uiText("请重新打开知识库后再试", "Reopen the vault and try again."))
 	}
 	return a.manager.Prompt(ctx, req)
 }
@@ -203,6 +203,35 @@ func (d *Desktop) flushWorkspaceActions() {
 	}
 }
 
+// Language returns the preference, which can differ from the displayed locale
+// when the user follows the system language.
+func (d *Desktop) Language() string {
+	if tag := mygo.App.ChosenLocale(); tag != "" {
+		return tag
+	}
+	return "system"
+}
+
+func (d *Desktop) SetLanguage(preference string) error {
+	switch preference {
+	case "system":
+		mygo.App.SetLocale("")
+	case "en", "zh-CN":
+		mygo.App.SetLocale(preference)
+	default:
+		return errors.New("unsupported language")
+	}
+	return nil
+}
+
+func uiText(zh, en string) string {
+	// Locale may dispatch to the UI thread, which is unavailable before startup.
+	if !mygo.App.IsReady() || strings.HasPrefix(mygo.App.Locale(), "zh") {
+		return zh
+	}
+	return en
+}
+
 func (d *Desktop) CopyPath(path string) error  { return mygo.Clipboard.Write(transfer.TextData(path)) }
 func (d *Desktop) MCPCommand() (string, error) { return os.Executable() }
 
@@ -213,7 +242,7 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	defer d.opening.Unlock()
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent: mygo.CallerWindow(ctx), Directory: true, DefaultPath: d.config.Root,
-		Title: "打开 Markdown 文件夹", ButtonLabel: "打开", Message: "选择要在 Leaf 中阅读、编辑和检索的笔记文件夹",
+		Title: uiText("打开 Markdown 文件夹", "Open a Markdown folder"), ButtonLabel: uiText("打开", "Open"), Message: uiText("选择要在 Leaf 中阅读、编辑和检索的笔记文件夹", "Choose the notes folder to read, edit and search in Leaf."),
 	})
 	if err != nil || len(paths) == 0 || ctx.Err() != nil {
 		return "", cmp.Or(err, ctx.Err())
@@ -278,10 +307,10 @@ func (d *Desktop) OpenRecent(root string) (string, error) {
 	d.opening.Lock()
 	defer d.opening.Unlock()
 	if !slices.Contains(d.config.Recent, root) {
-		return "", errors.New("请通过系统选择器授权该目录")
+		return "", errors.New(uiText("请通过系统选择器授权该目录", "Choose the folder in the system dialog to grant access."))
 	}
 	if actual, err := filepath.EvalSymlinks(root); err != nil || actual != root {
-		return "", errors.New("目录已变化，请重新选择")
+		return "", errors.New(uiText("目录已变化，请重新选择", "The folder has changed. Choose it again."))
 	}
 	return d.open(root)
 }
@@ -289,7 +318,7 @@ func (d *Desktop) OpenRecent(root string) (string, error) {
 func (d *Desktop) ChooseModel(ctx context.Context) (string, error) {
 	d.opening.Lock()
 	defer d.opening.Unlock()
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Directory: true, DefaultPath: d.config.Model, Title: "选择 BGE 模型文件夹"})
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Directory: true, DefaultPath: d.config.Model, Title: uiText("选择 BGE 模型文件夹", "Choose a BGE model folder")})
 	if err != nil || len(paths) == 0 {
 		return "", err
 	}
@@ -299,7 +328,7 @@ func (d *Desktop) ChooseModel(ctx context.Context) (string, error) {
 		return err == nil && f.Mode().IsRegular()
 	}
 	if !reg("tokenizer.json") || (!reg("model.onnx") && !reg("onnx/model.onnx")) {
-		return "", errors.New("需要 tokenizer.json 和 model.onnx")
+		return "", errors.New(uiText("需要 tokenizer.json 和 model.onnx", "The model requires tokenizer.json and model.onnx."))
 	}
 	next := d.config
 	next.Model = model
@@ -315,9 +344,9 @@ func (d *Desktop) CreateVault(ctx context.Context, name, template string) (strin
 	d.opening.Lock()
 	defer d.opening.Unlock()
 	if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, "/\\") || strings.TrimSpace(name) == "" {
-		return "", errors.New("请输入有效文件夹名")
+		return "", errors.New(uiText("请输入有效文件夹名", "Enter a valid folder name."))
 	}
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Directory: true, Title: "选择新知识库的上级文件夹"})
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Directory: true, Title: uiText("选择新知识库的上级文件夹", "Choose a parent folder for the new vault")})
 	if err != nil || len(paths) == 0 || ctx.Err() != nil {
 		return "", cmp.Or(err, ctx.Err())
 	}
@@ -341,7 +370,7 @@ func initVault(parent, name, template string) (string, error) {
 		embedded, subdir = examples.Atlas, "Atlas"
 	case "blank":
 	default:
-		return "", errors.New("未知模板")
+		return "", errors.New(uiText("未知模板", "Unknown vault template"))
 	}
 	if err := os.Mkdir(root, 0700); err != nil {
 		return "", err
@@ -371,7 +400,7 @@ func (d *Desktop) TryAtlas() (string, error) {
 			return "", err
 		}
 	} else if err != nil || !info.IsDir() {
-		return "", errors.New("无法打开示例目录")
+		return "", errors.New(uiText("无法打开示例目录", "Could not open the example folder."))
 	}
 	return d.open(root)
 }
@@ -412,6 +441,7 @@ func run() error {
 	}
 	app := mygo.App
 	app.SetName("Leaf")
+	app.SetLanguages("en", "zh-CN")
 	if !app.RequestSingleInstanceLock() {
 		return nil
 	}
@@ -458,14 +488,24 @@ func run() error {
 			}
 		}}
 	}
-	app.WhenReady(func() {
+	setMenu := func() {
 		app.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu},
-			{Label: "文件", Submenu: []*mygo.MenuItem{act("知识库…", "O", "open"), act("新建笔记…", "N", "new"), act("搜索笔记…", "K", "search"), act("AI 助手面板", "J", "agent"), mygo.Separator(), {Role: mygo.RoleClose}}},
+			{Label: uiText("文件", "File"), Submenu: []*mygo.MenuItem{
+				act(uiText("知识库…", "Vault…"), "O", "open"),
+				act(uiText("新建笔记…", "New note…"), "N", "new"),
+				act(uiText("搜索笔记…", "Search notes…"), "K", "search"),
+				act(uiText("AI 助手面板", "AI assistant"), "J", "agent"),
+				mygo.Separator(), {Role: mygo.RoleClose},
+			}},
 			{Role: mygo.RoleEditMenu},
-			{Label: "显示", Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
+			{Label: uiText("显示", "View"), Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
 			{Role: mygo.RoleWindowMenu},
 		}))
+	}
+	app.OnLocaleChanged(func(string) { setMenu() })
+	app.WhenReady(func() {
+		setMenu()
 		var problem error
 		if d.config.Root != "" {
 			if root, err := filepath.Abs(d.config.Root); err == nil {
@@ -491,7 +531,7 @@ func run() error {
 			}
 		})
 		if problem != nil {
-			go mygo.Dialog.Error("无法打开上次的笔记库", problem.Error())
+			go mygo.Dialog.Error(uiText("无法打开上次的笔记库", "Could not reopen your last vault"), problem.Error())
 		}
 	})
 	return app.Run()

@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {bounds, place} from './boardGeometry'
 import {closeCards, closeUnpinned, openCard, restoreLayout, restoreWalk, show, walkFields, type Card, type WalkState} from './walkState'
 
@@ -5,6 +6,10 @@ interface Filters { folder: string; query: string; kind: string; relation: strin
 export interface Scope extends Filters { trail: (Filters & {path: string})[] }
 export interface Group { id: string; name: string; color: number; walk: WalkState; scope: Scope; dockCollapsed: boolean }
 export interface GroupState { root: string; selected: string; groups: Group[] }
+
+// Localize the built-in label without changing saved names or MCP identifiers.
+export const groupLabel = (group: Pick<Group, 'id' | 'name'>) =>
+  group.id === 'default' && group.name === '默认' ? tr('默认') : group.name
 
 const emptyGroup = (root: string, id: string, name: string, color: number): Group => ({
   id, name, color, walk: restoreWalk(root), dockCollapsed: false,

@@ -1,3 +1,4 @@
+import {getLocale, tr} from './i18n.ts'
 import type {QueryRequest, ScopeDirection, ScopeSpec} from './mygo'
 import type {Property, Schema, SchemaView} from './vault'
 
@@ -97,16 +98,16 @@ function resolvePreset(id: string): {direction: ScopeDirection; relation?: strin
 }
 
 export function relationPresetsFor(schema: Schema, observedRelations: string[], anchorEntity = '', anchorPath = '', selected = ''): RelationPreset[] {
-  const presets: RelationPreset[] = [{id: 'descendants', label: '所有下级（层级子孙）', direction: 'descendants'}]
-  if (anchorFolder(anchorPath)) presets.push({id: 'folder_descendants', label: '当前目录下所有笔记（目录树）', direction: 'descendants'})
-  presets.push({id: 'self', label: '当前笔记', direction: 'self'}, {id: 'ancestors', label: '所属上级（层级祖先）', direction: 'ancestors'}, {id: 'siblings', label: '同级笔记（兄弟）', direction: 'siblings'})
+  const presets: RelationPreset[] = [{id: 'descendants', label: tr('所有下级（层级子孙）'), direction: 'descendants'}]
+  if (anchorFolder(anchorPath)) presets.push({id: 'folder_descendants', label: tr('当前目录下所有笔记（目录树）'), direction: 'descendants'})
+  presets.push({id: 'self', label: tr('当前笔记'), direction: 'self'}, {id: 'ancestors', label: tr('所属上级（层级祖先）'), direction: 'ancestors'}, {id: 'siblings', label: tr('同级笔记（兄弟）'), direction: 'siblings'})
   const declared = new Map((schema.relations || []).map((r) => [r.name, r]))
   for (const name of [...new Set([...declared.keys(), ...observedRelations])].filter((n) => n && n !== 'links_to')) {
     const rule = declared.get(name), note = rule?.description ? ' · ' + rule.description : ''
-    if (!rule || allowsEntity(rule.from, anchorEntity)) presets.push({id: 'out:' + name, label: name + '（它指向的）' + note, direction: 'outgoing', relation: name})
-    if (!rule || allowsEntity(rule.to, anchorEntity)) presets.push({id: 'in:' + name, label: name + '（指向它的）' + note, direction: 'incoming', relation: name})
+    if (!rule || allowsEntity(rule.from, anchorEntity)) presets.push({id: 'out:' + name, label: tr('{0}（它指向的）{1}', name, note), direction: 'outgoing', relation: name})
+    if (!rule || allowsEntity(rule.to, anchorEntity)) presets.push({id: 'in:' + name, label: tr('{0}（指向它的）{1}', name, note), direction: 'incoming', relation: name})
   }
-  presets.push({id: 'outgoing', label: '所有指向的笔记（出向）', direction: 'outgoing'}, {id: 'incoming', label: '所有指向它的笔记（入向）', direction: 'incoming'}, {id: 'neighbors', label: '所有关联笔记（双向）', direction: 'neighbors'})
+  presets.push({id: 'outgoing', label: tr('所有指向的笔记（出向）'), direction: 'outgoing'}, {id: 'incoming', label: tr('所有指向它的笔记（入向）'), direction: 'incoming'}, {id: 'neighbors', label: tr('所有关联笔记（双向）'), direction: 'neighbors'})
   if (selected.includes(':') && !presets.some((p) => p.id === selected)) {
     const {direction, relation} = resolvePreset(selected)
     presets.push({id: selected, direction, relation, label: (presets.find((p) => p.id === direction)?.label || direction) + ' · ' + relation})
@@ -129,7 +130,7 @@ export function scopedEntityOptions(allTypes: string[], entityCounts?: Record<st
     if (selected && !allTypes.includes(selected)) opts.push({entity: selected, count: 0})
     return opts
   }
-  const present = Object.entries(entityCounts).filter(([, c]) => c > 0).map(([entity, count]) => ({entity, count})).sort((a, b) => sortLabel(a.entity).localeCompare(sortLabel(b.entity), 'zh-CN'))
+  const present = Object.entries(entityCounts).filter(([, c]) => c > 0).map(([entity, count]) => ({entity, count})).sort((a, b) => sortLabel(a.entity).localeCompare(sortLabel(b.entity), getLocale()))
   if (selected && !present.some((o) => o.entity === selected)) present.push({entity: selected, count: 0})
   return present
 }

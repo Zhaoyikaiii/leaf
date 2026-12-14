@@ -1,3 +1,5 @@
+import {groupLabel} from './groupState'
+import {tr} from './i18n.ts'
 import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from 'react'
 import {Icon} from './Icon'
 import {Modal} from './Search'
@@ -13,9 +15,9 @@ function GroupNotes({walk, cards, close}: GroupProps & {close: () => void}) {
   const pinned = walk.items.filter((c) => c.pinned).length, unpinned = walk.items.length - pinned
   const locate = (path: string) => { walk.open(path); close() }
   return (
-    <div className="popover group-notes" id="group-notes" role="group" aria-label={'「' + walk.group.name + '」组内笔记'}>
-      <header><strong>组内笔记</strong>{!!walk.items.length && <small>双击定位</small>}</header>
-      {!walk.items.length && <p>这个组还没有打开的笔记</p>}
+    <div className="popover group-notes" id="group-notes" role="group" aria-label={tr('「{0}」组内笔记', groupLabel(walk.group))}>
+      <header><strong>{tr('组内笔记')}</strong>{!!walk.items.length && <small>{tr('双击定位')}</small>}</header>
+      {!walk.items.length && <p>{tr('这个组还没有打开的笔记')}</p>}
       <ul>
         {walk.items.map((card, i) => {
           const {path, minimized} = card, note = cards.get(path), title = note?.title || path, active = path === walk.active
@@ -30,10 +32,10 @@ function GroupNotes({walk, cards, close}: GroupProps & {close: () => void}) {
                 onClick={(e) => (!e.detail ? locate(path) : e.currentTarget.focus({preventScroll: true}))} onDoubleClick={() => locate(path)}>
                 <i className="note-dot" style={{background: note ? nodeColor(note) : 'var(--muted)'}} />
                 <span>{title}</span>
-                {active ? <small>当前</small> : minimized && <small>Dock</small>}
+                {active ? <small>{tr('当前')}</small> : minimized && <small>Dock</small>}
               </button>
               <CardPin walk={walk} card={card} title={title} />
-              <button className="icon-button group-note-close" aria-label={'关闭 ' + title} title="关闭卡片" onClick={(e) => {
+              <button className="icon-button group-note-close" aria-label={tr('关闭 {0}', title)} title={tr('关闭卡片')} onClick={(e) => {
                 const row = e.currentTarget.parentElement!, next = row.nextElementSibling ?? row.previousElementSibling
                 walk.close(path)
                 if (next) next.querySelector('button')?.focus({preventScroll: true}); else close()
@@ -45,9 +47,9 @@ function GroupNotes({walk, cards, close}: GroupProps & {close: () => void}) {
       {!!walk.items.length && (
         <footer>
           <button className="text-button" disabled={!unpinned}
-            title={unpinned ? '关闭本组中未固定的 ' + unpinned + ' 张卡片，保留笔记文件' : '本组笔记已全部固定'}
-            onClick={() => { walk.closeUnpinned(); close() }}>关闭未固定的笔记（{unpinned}）</button>
-          <small>已固定 {pinned} 篇</small>
+            title={unpinned ? tr('关闭本组中未固定的 {0} 张卡片，保留笔记文件', unpinned) : tr('本组笔记已全部固定')}
+            onClick={() => { walk.closeUnpinned(); close() }}>{tr('关闭未固定的笔记（{0}）', unpinned)}</button>
+          <small>{tr('已固定 {0} 篇', pinned)}</small>
         </footer>
       )}
     </div>
@@ -79,7 +81,7 @@ export function GroupBar({walk, cards, show, expanded, setExpanded}: GroupProps 
   }, [group.id, group.name, groups.length, walk.items.length, expanded])
 
   return (
-    <nav className="group-bar" aria-label="工作组"
+    <nav className="group-bar" aria-label={tr('工作组')}
       onKeyDown={(e) => { if (expanded && e.key === 'Escape') { e.preventDefault(); closeNotes() } }}
       onBlur={(e) => { if (expanded && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setExpanded(false) }}>
       <div className="group-tabs" ref={list}
@@ -97,31 +99,31 @@ export function GroupBar({walk, cards, show, expanded, setExpanded}: GroupProps 
           return (
             <div className="group-tab" key={item.id} data-current={current}>
               <button className="group-select" ref={current ? trigger : undefined}
-                aria-label={current ? '查看「' + item.name + '」组内笔记' : '切换到工作组「' + item.name + '」'}
+                aria-label={current ? tr('查看「{0}」组内笔记', groupLabel(item)) : tr('切换到工作组「{0}」', groupLabel(item))}
                 aria-current={current} aria-expanded={current ? expanded : undefined} aria-controls={current && expanded ? 'group-notes' : undefined}
-                title={item.name + ' · ' + total + ' 张卡片' + (current ? ' · 查看组内笔记' : i < 9 ? '   ⌥ ' + (i + 1) : '')}
+                title={tr('{0} · {1} 张卡片{2}', groupLabel(item), total, (current ? tr(' · 查看组内笔记') : i < 9 ? '   ⌥ ' + (i + 1) : ''))}
                 onClick={() => (current ? setExpanded(!expanded) : selectGroup(item.id))} onDoubleClick={() => show({type: 'edit'})}>
                 <i style={{background: colors[item.color][1]}} />
-                <span>{item.name}</span>
+                <span>{groupLabel(item)}</span>
                 {total > 0 && <small>{total}</small>}
                 {current && <Icon name="down" />}
               </button>
-              {current && <button className="icon-button group-edit" title="工作组设置" aria-label="工作组设置" onClick={() => show({type: 'edit'})}><Icon name="more" /></button>}
+              {current && <button className="icon-button group-edit" title={tr('工作组设置')} aria-label={tr('工作组设置')} onClick={() => show({type: 'edit'})}><Icon name="more" /></button>}
             </div>
           )
         })}
       </div>
       {expanded && <GroupNotes walk={walk} cards={cards} close={closeNotes} />}
       {overflow && (
-        <label className="icon-button group-jump" title="所有工作组">
+        <label className="icon-button group-jump" title={tr('所有工作组')}>
           <Icon name="down" />
-          <select aria-label="所有工作组" value={group.id} onChange={(e) => selectGroup(e.target.value)}>
-            {groups.map((g) => <option key={g.id} value={g.id}>{g.name} · {g.walk.items.length}</option>)}
+          <select aria-label={tr('所有工作组')} value={group.id} onChange={(e) => selectGroup(e.target.value)}>
+            {groups.map((g) => <option key={g.id} value={g.id}>{groupLabel(g)} · {g.walk.items.length}</option>)}
           </select>
         </label>
       )}
-      <button className="group-add" aria-label="新建工作组" title="新建工作组" onClick={() => show({type: 'new'})}>
-        <Icon name="plus" />{groups.length === 1 && <span>新建组</span>}
+      <button className="group-add" aria-label={tr('新建工作组')} title={tr('新建工作组')} onClick={() => show({type: 'new'})}>
+        <Icon name="plus" />{groups.length === 1 && <span>{tr('新建组')}</span>}
       </button>
     </nav>
   )
@@ -132,7 +134,7 @@ export function GroupDialog({action, walk, cards, close}: GroupProps & {action: 
   const [mode, setMode] = useState<GroupAction['type'] | 'delete'>(action.type)
   const editing = mode === 'edit', removing = mode === 'delete'
   const [target, setTarget] = useState(others[0]?.id || '')
-  const [name, setName] = useState(editing ? group.name : '')
+  const [name, setName] = useState(editing ? groupLabel(group) : '')
   const [color, setColor] = useState(editing ? group.color : groups.length % colors.length)
   const [paths, setPaths] = useState(() => new Set(action.type === 'transfer' && action.path ? [action.path] : []))
   const [copy, setCopy] = useState(false)
@@ -141,18 +143,18 @@ export function GroupDialog({action, walk, cards, close}: GroupProps & {action: 
   useEffect(() => { nameInput.current?.focus(); nameInput.current?.select() }, [editing, creating])
 
   const trimmed = name.trim()
-  const issue = !creating && !editing ? '' : Array.from(trimmed).length > 32 ? '名称最多 32 个字'
-    : groups.some((g) => (!editing || g.id !== group.id) && g.name === trimmed) ? '这个名称已在使用，请换一个。' : ''
+  const issue = !creating && !editing ? '' : Array.from(trimmed).length > 32 ? tr('名称最多 32 个字')
+    : groups.some((g) => (!editing || g.id !== group.id) && (groupLabel(g) === trimmed || g.name === trimmed)) ? tr('这个名称已在使用，请换一个。') : ''
   const disabled = !removing && (((creating || editing) && (!trimmed || !!issue)) || (mode === 'transfer' && !paths.size))
-  const title = removing ? '删除工作组' : editing ? '工作组设置' : creating ? '新建工作组' : '整理卡片'
-  const submitLabel = removing ? '删除工作组' : editing ? '保存' : creating ? (paths.size ? (copy ? '创建并复制' : '创建并移动') : '创建并切换') : copy ? '复制并切换' : '移动并切换'
+  const title = removing ? tr('删除工作组') : editing ? tr('工作组设置') : creating ? tr('新建工作组') : tr('整理卡片')
+  const submitLabel = removing ? tr('删除工作组') : editing ? tr('保存') : creating ? (paths.size ? (copy ? tr('创建并复制') : tr('创建并移动')) : tr('创建并切换')) : copy ? tr('复制并切换') : tr('移动并切换')
   const chosen = items.filter((c) => paths.has(c.path)).map((c) => c.path)
 
   function submit(e: FormEvent) {
     e.preventDefault()
     if (disabled) return
     if (removing) walk.removeGroup(group.id)
-    else if (editing) walk.editGroup(group.id, trimmed, color)
+    else if (editing) walk.editGroup(group.id, trimmed === groupLabel(group) ? group.name : trimmed, color)
     else if (creating) walk.createGroup(trimmed, color, chosen, copy)
     else walk.transfer(chosen, target, copy)
     close()
@@ -160,28 +162,28 @@ export function GroupDialog({action, walk, cards, close}: GroupProps & {action: 
   return (
     <Modal title={title} close={close} className="group-modal">
       <form onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }}>
-        <div className="modal-head"><h2>{title}</h2><button type="button" className="icon-button" aria-label="关闭" onClick={close}><Icon name="close" /></button></div>
+        <div className="modal-head"><h2>{title}</h2><button type="button" className="icon-button" aria-label={tr('关闭')} onClick={close}><Icon name="close" /></button></div>
         {removing ? (
-          <p className="group-warning">删除「{group.name}」会移除这个组的 {items.length} 张卡片、连线和访问记录。笔记文件和其他工作组都会保留。</p>
+          <p className="group-warning">{tr('删除「{0}」会移除这个组的 {1} 张卡片、连线和访问记录。笔记文件和其他工作组都会保留。', groupLabel(group), items.length)}</p>
         ) : (
           <>
             {mode === 'transfer' && others.length > 0 && (
-              <label className="group-target">目标工作组
+              <label className="group-target">{tr('目标工作组')}
                 <select value={target} onChange={(e) => setTarget(e.target.value)}>
-                  {others.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  <option value="">＋ 新建工作组</option>
+                  {others.map((g) => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}
+                  <option value="">{tr('＋ 新建工作组')}</option>
                 </select>
               </label>
             )}
             {(creating || editing) && (
               <>
-                <label className="path-field">工作组名称
-                  <input ref={nameInput} aria-label="工作组名称" placeholder="例如，版本发布" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!issue} />
+                <label className="path-field">{tr('工作组名称')}
+                  <input ref={nameInput} aria-label={tr('工作组名称')} placeholder={tr('例如，版本发布')} value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!issue} />
                   {issue && <span className="inline-error" role="alert">{issue}</span>}
                 </label>
-                <div role="group" aria-label="工作组颜色" className="group-colors">
+                <div role="group" aria-label={tr('工作组颜色')} className="group-colors">
                   {colors.map(([label, hex], i) => (
-                    <button key={hex} type="button" aria-label={label} title={label} aria-pressed={color === i} style={{background: hex}} onClick={() => setColor(i)}>
+                    <button key={hex} type="button" aria-label={tr(label)} title={tr(label)} aria-pressed={color === i} style={{background: hex}} onClick={() => setColor(i)}>
                       {color === i && <Icon name="check" />}
                     </button>
                   ))}
@@ -190,15 +192,15 @@ export function GroupDialog({action, walk, cards, close}: GroupProps & {action: 
             )}
             {editing && items.length > 0 && (
               <button type="button" className="group-organize" onClick={() => { setMode('transfer'); setName(''); setColor(groups.length % colors.length) }}>
-                <Icon name="groups" />整理卡片<span>{items.length} 张</span><Icon name="right" />
+                <Icon name="groups" />{tr('整理卡片')}<span>{tr('{0} 张', items.length)}</span><Icon name="right" />
               </button>
             )}
             {!editing && items.length > 0 && (
               <section className="group-cards">
                 <header>
-                  <span>{mode === 'new' ? '带入卡片' : '选择卡片'} <small>{paths.size} / {items.length}</small></span>
+                  <span>{mode === 'new' ? tr('带入卡片') : tr('选择卡片')} <small>{paths.size} / {items.length}</small></span>
                   <button type="button" className="text-button" onClick={() => setPaths(new Set(paths.size === items.length ? [] : items.map((c) => c.path)))}>
-                    {paths.size === items.length ? '取消全选' : '全选'}
+                    {paths.size === items.length ? tr('取消全选') : tr('全选')}
                   </button>
                 </header>
                 <div className="group-checklist">
@@ -211,15 +213,15 @@ export function GroupDialog({action, walk, cards, close}: GroupProps & {action: 
                   ))}
                 </div>
                 {paths.size > 0 && (
-                  <label className="group-copy"><input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} /><span>同时保留在「{group.name}」</span></label>
+                  <label className="group-copy"><input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} /><span>{tr('同时保留在「{0}」', groupLabel(group))}</span></label>
                 )}
               </section>
             )}
           </>
         )}
         <div className="modal-actions">
-          {editing && others.length > 0 && <button className="text-button group-remove" type="button" onClick={() => setMode('delete')}>删除工作组</button>}
-          <button type="button" className="plain-button" onClick={() => (removing ? setMode('edit') : close())}>取消</button>
+          {editing && others.length > 0 && <button className="text-button group-remove" type="button" onClick={() => setMode('delete')}>{tr('删除工作组')}</button>}
+          <button type="button" className="plain-button" onClick={() => (removing ? setMode('edit') : close())}>{tr('取消')}</button>
           <button className="primary-button" disabled={disabled} data-danger={removing}>{submitLabel}</button>
         </div>
       </form>

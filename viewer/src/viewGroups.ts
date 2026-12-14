@@ -1,3 +1,4 @@
+import {getLocale} from './i18n.ts'
 import type {GlobalData} from './globalTypes'
 import type {ViewRule} from './mygo'
 
@@ -20,7 +21,7 @@ export function viewGroups(data: GlobalData, paths: Set<string> | undefined, rul
     if (titles.has(title)) repeated.add(title)
     titles.add(title)
   }
-  return [...groups].sort(([a], [b]) => b.localeCompare(a, 'zh-CN', {numeric: true})).map(([path, members]) => {
+  return [...groups].sort(([a], [b]) => b.localeCompare(a, getLocale(), {numeric: true})).map(([path, members]) => {
     const title = labels.get(path) || path
     return {path, members, title: repeated.has(title) ? title + ' · ' + path : title}
   })

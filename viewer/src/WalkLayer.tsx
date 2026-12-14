@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {memo, useCallback, useMemo, useRef, useState, type PointerEvent, type RefObject} from 'react'
 import {CardContent, type Connections} from './CardContent'
 import {Icon} from './Icon'
@@ -67,8 +68,8 @@ export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, 
 const Content = memo(CardContent)
 
 export function CardPin({walk, card, title}: {walk: Walk; card: Card; title: string}) {
-  const label = card.pinned ? '取消固定' : '固定'
-  return <button className="icon-button card-pin" aria-label={label + ' ' + title} aria-pressed={!!card.pinned} title={card.pinned ? label : '固定笔记，批量关闭时保留'} onClick={() => walk.togglePin(card.path)}><Icon name="pin" /></button>
+  const label = card.pinned ? tr('取消固定') : tr('固定')
+  return <button className="icon-button card-pin" aria-label={label + ' ' + title} aria-pressed={!!card.pinned} title={card.pinned ? label : tr('固定笔记，批量关闭时保留')} onClick={() => walk.togglePin(card.path)}><Icon name="pin" /></button>
 }
 
 function Sheet({board, card, active, onLive}: {board: Board; card: Card; active: boolean; onLive: (id: string, rect: Rect | null) => void}) {
@@ -83,7 +84,7 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
   }
   const [visited, setVisited] = useState(!card.minimized)
   if (!visited) { if (card.minimized) return null; setVisited(true) }
-  const sizeLabel = card.originalSize ? '还原大小' : '展开阅读'
+  const sizeLabel = card.originalSize ? tr('还原大小') : tr('展开阅读')
   const selectCard = (target: EventTarget | null) => {
     if (!active && !(target as Element)?.closest('.card-handle button')) walk.activate(path)
   }
@@ -91,20 +92,20 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
   return (
     <article ref={sheetRef} className="walk-card" aria-label={note?.title || path} data-active={active} data-expanded={!!card.originalSize} hidden={!!card.minimized}
       style={frame.style} onPointerDownCapture={(e) => selectCard(e.target)} onFocusCapture={(e) => selectCard(e.target)}>
-      <button className="open-sheet" aria-label="放大阅读" onClick={() => walk.open(path)} />
+      <button className="open-sheet" aria-label={tr('放大阅读')} onClick={() => walk.open(path)} />
       <div className="card-handle" onPointerDown={(e) => frame.down(e)} {...frame.bind} onDoubleClick={(e) => { if (!(e.target as Element).closest('button')) toggleSize(e.currentTarget) }}>
         <i className="note-dot" style={{background: note ? nodeColor(note) : 'var(--muted)'}} />
         <h2 title={(note?.node_type ? nodeTypeLabel(note.node_type) + ' · ' : '') + path}>{note?.title || path}</h2>
         <CardPin walk={walk} card={card} title={note?.title || path} />
-        <button className="icon-button" aria-label="移到工作组" title="移动或复制到工作组" onClick={() => board.organize(path)}><Icon name="groups" /></button>
-        <button className="icon-button" disabled={!note} aria-label="查看局部关系" title="收起卡片，查看这篇笔记的局部关系" onClick={() => board.local(path)}><Icon name="network" /></button>
-        <button className="icon-button" aria-label="最小化到 Dock" title="最小化到 Dock" onClick={() => walk.minimize(path)}><Icon name="minus" /></button>
-        <button className="icon-button" aria-label={sizeLabel} title={sizeLabel + ' · 双击标题栏'} onClick={(e) => toggleSize(e.currentTarget)}><Icon name={card.originalSize ? 'shrink' : 'expand'} /></button>
-        <button className="icon-button close-card" aria-label="关闭卡片" title="关闭卡片" onClick={() => walk.close(path)}><Icon name="close" /></button>
+        <button className="icon-button" aria-label={tr('移到工作组')} title={tr('移动或复制到工作组')} onClick={() => board.organize(path)}><Icon name="groups" /></button>
+        <button className="icon-button" disabled={!note} aria-label={tr('查看局部关系')} title={tr('收起卡片，查看这篇笔记的局部关系')} onClick={() => board.local(path)}><Icon name="network" /></button>
+        <button className="icon-button" aria-label={tr('最小化到 Dock')} title={tr('最小化到 Dock')} onClick={() => walk.minimize(path)}><Icon name="minus" /></button>
+        <button className="icon-button" aria-label={sizeLabel} title={tr('{0} · 双击标题栏', sizeLabel)} onClick={(e) => toggleSize(e.currentTarget)}><Icon name={card.originalSize ? 'shrink' : 'expand'} /></button>
+        <button className="icon-button close-card" aria-label={tr('关闭卡片')} title={tr('关闭卡片')} onClick={() => walk.close(path)}><Icon name="close" /></button>
       </div>
       {note ? <Content note={note} cards={cards} links={links} revision={revision} active={active} open={open} />
-        : <div className="missing-card"><p>当前索引中找不到这篇笔记。</p><button className="text-button" onClick={board.search}>搜索笔记</button></div>}
-      <div className="card-resize" aria-hidden="true" title="拖动调整大小" onPointerDown={(e) => frame.down(e, true)} {...frame.bind}><Icon name="resize" /></div>
+        : <div className="missing-card"><p>{tr('当前索引中找不到这篇笔记。')}</p><button className="text-button" onClick={board.search}>{tr('搜索笔记')}</button></div>}
+      <div className="card-resize" aria-hidden="true" title={tr('拖动调整大小')} onPointerDown={(e) => frame.down(e, true)} {...frame.bind}><Icon name="resize" /></div>
     </article>
   )
 }
@@ -207,15 +208,15 @@ export function WalkBar({board, showSearch}: {board: Board; showSearch: boolean}
   const visibleCount = visible.length + (terminals?.visible.length || 0)
   return (
     <>
-      {showSearch && <button className="icon-button" onClick={search} title="搜索笔记" aria-label="搜索笔记"><Icon name="search" /></button>}
+      {showSearch && <button className="icon-button" onClick={search} title={tr('搜索笔记')} aria-label={tr('搜索笔记')}><Icon name="search" /></button>}
       {history.length > 1 && (
-        <div className="walk-history" role="group" aria-label="访问历史">
-          <button className="icon-button" aria-label="上一个访问的笔记" title="后退  ⌥ ←" disabled={index <= 0} onClick={() => walk.step(-1)}><Icon name="left" /></button>
-          <button className="icon-button" aria-label="下一个访问的笔记" title="前进  ⌥ →" disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
+        <div className="walk-history" role="group" aria-label={tr('访问历史')}>
+          <button className="icon-button" aria-label={tr('上一个访问的笔记')} title={tr('后退  ⌥ ←')} disabled={index <= 0} onClick={() => walk.step(-1)}><Icon name="left" /></button>
+          <button className="icon-button" aria-label={tr('下一个访问的笔记')} title={tr('前进  ⌥ →')} disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
         </div>
       )}
-      {visibleCount > 0 && <button className="dock-all" title={'将 ' + visibleCount + ' 张卡片收进 Dock'} aria-label="全部收起到 Dock"
-        onClick={() => { walk.minimizeAll(); terminals?.minimizeAll() }}><Icon name="dock" /><span>全部收起</span></button>}
+      {visibleCount > 0 && <button className="dock-all" title={tr('将 {0} 张卡片收进 Dock', visibleCount)} aria-label={tr('全部收起到 Dock')}
+        onClick={() => { walk.minimizeAll(); terminals?.minimizeAll() }}><Icon name="dock" /><span>{tr('全部收起')}</span></button>}
     </>
   )
 }
@@ -223,20 +224,20 @@ export function WalkBar({board, showSearch}: {board: Board; showSearch: boolean}
 export function WalkDock({board}: {board: Board}) {
   const {walk, cards, terminals} = board, collapsed = walk.group.dockCollapsed
   const dockedTerminals = terminals?.docked || []
-  const count = walk.docked.length + dockedTerminals.length, label = collapsed ? '展开 Dock' : '折叠 Dock'
+  const count = walk.docked.length + dockedTerminals.length, label = collapsed ? tr('展开 Dock') : tr('折叠 Dock')
   return (
     <div className="dock-space">
-      <nav className="walk-dock" aria-label={'Dock，已收起 ' + count + ' 张卡片'}>
+      <nav className="walk-dock" aria-label={tr('Dock，已收起 {0} 张卡片', count)}>
         <button className="dock-toggle" title={label} aria-label={label} aria-expanded={!collapsed} onClick={() => walk.setDockCollapsed(!collapsed)}><Icon name="layers" /><span>{count}</span><Icon name="down" /></button>
         <div className="dock-items" hidden={collapsed} onWheel={(e) => { if (!e.deltaX && !e.ctrlKey && !e.metaKey) e.currentTarget.scrollLeft += e.deltaY }}>
           {walk.docked.map(({path, pinned}) => {
             const note = cards.get(path), title = note?.title || path
             return (
               <div className="dock-item" key={path}>
-                <button className="dock-note" title={(pinned ? '已固定 · ' : '') + '展开 · ' + path} aria-label={'展开 ' + title} onClick={() => walk.open(path)}>
+                <button className="dock-note" title={tr('{0}展开 · {1}', (pinned ? tr('已固定 · ') : ''), path)} aria-label={tr('展开 {0}', title)} onClick={() => walk.open(path)}>
                   <i style={{color: note ? nodeColor(note) : 'var(--muted)'}}><Icon name={pinned ? 'pin' : 'file'} /></i><span>{title}</span>
                 </button>
-                <button className="dock-close" title="关闭卡片" aria-label={'关闭 ' + title} onClick={() => walk.close(path)}><Icon name="close" /></button>
+                <button className="dock-close" title={tr('关闭卡片')} aria-label={tr('关闭 {0}', title)} onClick={() => walk.close(path)}><Icon name="close" /></button>
               </div>
             )
           })}
@@ -245,17 +246,17 @@ export function WalkDock({board}: {board: Board}) {
             const color = machineAccent(card.machine, !card.machine)
             return (
               <div className="dock-item" key={card.id}>
-                <button className="dock-note" title={`展开终端 · ${card.machine || '本机'} · ${card.terminal}`} aria-label={'展开终端 ' + title}
+                <button className="dock-note" title={tr('展开终端 · {0} · {1}', card.machine || tr('本机'), card.terminal)} aria-label={tr('展开终端 {0}', title)}
                   onClick={() => terminals!.restore(card.id)}>
                   <i style={{color}}><Icon name="terminal" /></i><span>{card.machine ? `${card.machine} · ` : ''}{title}</span>
                 </button>
-                <button className="dock-close" title="移出画布（保留后台终端）" aria-label={'移出终端 ' + title} onClick={() => terminals!.remove(card.id)}><Icon name="close" /></button>
+                <button className="dock-close" title={tr('移出画布（保留后台终端）')} aria-label={tr('移出终端 {0}', title)} onClick={() => terminals!.remove(card.id)}><Icon name="close" /></button>
               </div>
             )
           })}
         </div>
-        {!collapsed && count > 1 && <button className="dock-restore" aria-label="全部展开" title="全部展开并查看所有卡片"
-          onClick={() => { walk.restoreAll(); terminals?.restoreAll() }}><Icon name="expand" /><span>全部展开</span></button>}
+        {!collapsed && count > 1 && <button className="dock-restore" aria-label={tr('全部展开')} title={tr('全部展开并查看所有卡片')}
+          onClick={() => { walk.restoreAll(); terminals?.restoreAll() }}><Icon name="expand" /><span>{tr('全部展开')}</span></button>}
       </nav>
     </div>
   )

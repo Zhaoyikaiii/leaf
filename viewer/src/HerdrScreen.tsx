@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {useEffect, useRef, useState} from 'react'
 import type {Terminal} from '@xterm/xterm'
 import {agentApi, copyText, errorText, type HerdrTerminal} from './api'
@@ -135,7 +136,7 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
         frame = await agentApi.watchHerdr({...request, action: 'read'}, signal)
       }
       if (signal.aborted) return
-      if (!frame.cols || !frame.rows) throw new Error('终端连接失败')
+      if (!frame.cols || !frame.rows) throw new Error(tr('终端连接失败'))
       term.resize(frame.cols, frame.rows)
       terminal.current = term
       setSize(frame.cols + ' × ' + frame.rows)
@@ -171,7 +172,7 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
       while (!signal.aborted) {
         frame = await agentApi.watchHerdr({...request, action: 'read'}, signal)
         if (signal.aborted) return
-        if (frame.ended) throw new Error('终端已断开')
+        if (frame.ended) throw new Error(tr('终端已断开'))
         if (!frame.data) continue
         const bytes = Uint8Array.from(atob(frame.data), (c) => c.charCodeAt(0))
         await new Promise<void>((resolve) => term.write(bytes, resolve))
@@ -196,13 +197,13 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
         <div className="herdr-size"><div className="herdr-grid" ref={host} /></div>
       </div>
       <div className="herdr-info">
-        {issue ? <><span role="alert" title={issue}>{issue}</span><button onClick={() => setRetry((n) => n + 1)}><Icon name="refresh" />重新连接</button></>
-          : selection ? <><span>已选中 {selection.length} 字</span><button onClick={() => void copyText(selection)}><Icon name="copy" />复制</button><button onClick={() => save(selection)}>存为笔记</button></>
+        {issue ? <><span role="alert" title={issue}>{issue}</span><button onClick={() => setRetry((n) => n + 1)}><Icon name="refresh" />{tr('重新连接')}</button></>
+          : selection ? <><span>{tr('已选中 {0} 字', selection.length)}</span><button onClick={() => void copyText(selection)}><Icon name="copy" />{tr('复制')}</button><button onClick={() => save(selection)}>{tr('存为笔记')}</button></>
           : <>
-            <span>{size || '正在连接终端…'}</span>
-            <button aria-pressed={following} data-pending={pending} title={following ? '暂停跟随，终端继续输出' : '回到最新输出并恢复跟随'}
+            <span>{size || tr('正在连接终端…')}</span>
+            <button aria-pressed={following} data-pending={pending} title={following ? tr('暂停跟随，终端继续输出') : tr('回到最新输出并恢复跟随')}
               onClick={() => { view.current?.follow(!following); terminal.current?.focus() }}>
-              {following ? '跟随输出' : '↓ 回到底部'}
+              {following ? tr('跟随输出') : tr('↓ 回到底部')}
             </button>
           </>}
       </div>

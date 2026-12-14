@@ -13,13 +13,15 @@
 
 ## Desktop app
 
-Open `Leaf.app` and use `⌘ O` to choose a Markdown folder. Select a view under **快捷视图** in the sidebar to browse matching notes. Press `⌘ K` to search by text, property or folder (**实体检索**) or follow a hierarchy or relation from a note (**关联检索**). Follow a link, backlink, or **关联笔记 → 关联查询** result to open the next note on the canvas. The standalone app embeds Leaf Viewer and calls the Go index directly.
+Choose **Use system language** (the default), **简体中文** or **English** from the **Language** menu at the top of **Settings** or in the vault picker. The change takes effect immediately. The desktop app and browser each remember your choice locally. Note content and custom names stay unchanged.
 
-Click a paragraph to edit it in place or use **源码** to edit the entire note. The **属性** tab edits frontmatter. Both editors and the property form share autosave, local draft recovery, and disk conflict handling. Double-click the card header to expand it for longer writing sessions. Reading cards also render KaTeX formulas, syntax-highlighted code blocks, Mermaid diagrams, callouts, interactive task checkboxes, clickable `#tags`, note/heading embeds, and local image or PDF assets.
+Open `Leaf.app` and use `⌘ O` to choose a Markdown folder. Select a view under **Quick views** in the sidebar to browse matching notes. Press `⌘ K` to search by text, property or folder (**Entities**) or follow a hierarchy or relation from a note (**Relations**). Follow a link, backlink, or **Related notes → Relation query** result to open the next note on the canvas. The standalone app embeds Leaf Viewer and calls the Go index directly.
 
-A blank vault needs no configuration. Press `⌘ N` or double-click blank canvas space to start writing Markdown. In the [Workspace preset](../examples/Workspace/README.md), open the example project and choose **关联笔记 → ＋ 新建任务**. Enter a name and Leaf fills in the project link and the initial `todo` status.
+Click a paragraph to edit it in place or use **Source** to edit the entire note. The **Properties** tab edits frontmatter. Both editors and the property form share autosave, local draft recovery, and disk conflict handling. Double-click the card header to expand it for longer writing sessions. Reading cards also render KaTeX formulas, syntax-highlighted code blocks, Mermaid diagrams, callouts, interactive task checkboxes, clickable `#tags`, note/heading embeds, and local image or PDF assets.
 
-Choose **关联笔记 → ＋ 关联新笔记** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
+A blank vault needs no configuration. Press `⌘ N` or double-click blank canvas space to start writing Markdown. In the [Workspace preset](../examples/Workspace/README.md), open the example project and choose **Related notes → ＋ New task**. Enter a name and Leaf fills in the project link and the initial `todo` status.
+
+Choose **Related notes → ＋ Link new note** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
 
 To build from source, install the Go version specified in [go.mod](../go.mod) and Node.js 24. Run these commands from the repository root.
 
@@ -74,11 +76,11 @@ Leaf identifies notes by vault-relative path and takes the title from the first 
 
 ## Shared views
 
-Open the [Workspace preset](../examples/Workspace/README.md), select **快捷视图 → 进行中的任务** (tasks in progress), then choose **全部** (all dates). The list below shows [设计开箱即用的快捷视图](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md). Switching views leaves the open cards on your canvas in place.
+Open the [Workspace preset](../examples/Workspace/README.md), select **Quick views → 进行中的任务** (tasks in progress), then choose **All** (all dates). The list below shows [设计开箱即用的快捷视图](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md). Switching views leaves the open cards on your canvas in place.
 
 | Where you open a view | What you see |
 | --- | --- |
-| Sidebar **快捷视图** | The default, **近 3 天**, includes today and the previous two local calendar days. Choose **近 7 天** for seven days or **全部** for all dates. |
+| Sidebar **Quick views** | The default, **Last 3 days**, includes today and the previous two local calendar days. Choose **Last 7 days** for seven days or **All** for all dates. |
 | `⌘ K` search | Select a shared view to load its filters and refine the query. |
 | MCP `query_vault` and HTTP `POST /api/query` | The saved filters and the scope of your request apply. A [project query](#query-a-shared-view-by-project) can still match older tasks when the sidebar shows only three days. |
 
@@ -86,7 +88,7 @@ If the vault root is a Git repository, Leaf uses local commit history to date ch
 
 ### Save and share a view
 
-Press `⌘ K`, set filters and name the view. **保存到本机** saves it in the current client. To share the filters with another device or an AI assistant, select **全文** or clear the search text. Choose **复制共享视图** and paste the YAML into [`.leaf/views.yaml`](../examples/Workspace/.leaf/views.yaml) at the vault root. If the file already has a `views:` key, append only the list item. To migrate an older preset, move the entire `views:` section from `schema.yaml` to this file.
+Press `⌘ K`, set filters and name the view. **Save locally** saves it in the current client. To share the filters with another device or an AI assistant, select **Full text** or clear the search text. Choose **Copy shared view** and paste the YAML into [`.leaf/views.yaml`](../examples/Workspace/.leaf/views.yaml) at the vault root. If the file already has a `views:` key, append only the list item. To migrate an older preset, move the entire `views:` section from `schema.yaml` to this file.
 
 For example, a vault using the [task rules below](#schemayaml-reference) can add a pending tasks view.
 

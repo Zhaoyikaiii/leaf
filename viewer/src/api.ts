@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {isMyGo} from 'mygo-runtime'
 import {
   Agent, Desktop, Library, events,
@@ -44,7 +45,7 @@ async function failure(res: Response) {
     if (typeof d.error === 'string') return d.error
     if (typeof d.message === 'string') return d.message
   } catch {}
-  return `请求失败（HTTP ${res.status}）`
+  return tr('请求失败（HTTP {0}）', res.status)
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -65,7 +66,7 @@ export function api<T>(path: string, signal?: AbortSignal): Promise<T> {
     const note = new URLSearchParams(path.slice('/api/note?'.length)).get('path')
     if (note) return Library.note.with({signal})(note) as Promise<T>
   }
-  return Promise.reject(new Error('不支持的读取请求'))
+  return Promise.reject(new Error(tr('不支持的读取请求')))
 }
 
 export const post = <T = unknown>(action: 'reindex' | 'vectors' | 'query', data: QueryRequest = {}, signal?: AbortSignal): Promise<T> =>

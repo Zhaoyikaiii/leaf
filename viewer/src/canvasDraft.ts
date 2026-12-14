@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import type {Document} from './api'
 import type {EditConflict, LintIssue, SaveResult} from './mygo'
 
@@ -27,12 +28,12 @@ export function canvasDrafts(root: string, services: Services) {
     const src = sessions.get(path)
     if (src) {
       await src.save()
-      if (src.pending()) throw Error('请先在源卡片中处理未保存的修改或冲突')
+      if (src.pending()) throw Error(tr('请先在源卡片中处理未保存的修改或冲突'))
       const doc = src.snapshot().doc
       if (doc) return doc.content_hash
     }
     const disk = await services.read(path, new AbortController().signal)
-    if (sessions.get(path)?.pending()) throw Error('请先在源卡片中处理未保存的修改或冲突')
+    if (sessions.get(path)?.pending()) throw Error(tr('请先在源卡片中处理未保存的修改或冲突'))
     return disk.content_hash
   }
   return {get, unsaved, sourceHash, reloadOpen: (path: string) => sessions.get(path)?.load()}
@@ -54,7 +55,7 @@ function createSession(root: string, path: string, services: Services, release: 
   const publish = (patch: Partial<Snapshot>) => {
     state = {...state, ...patch}; state.dirty = state.doc?.content !== base?.content
     for (const fn of listeners) fn()
-    if (!listeners.size && (state.error || state.conflict)) services.report('有未处理的修改 · ' + path)
+    if (!listeners.size && (state.error || state.conflict)) services.report(tr('有未处理的修改 · {0}', path))
     collect()
   }
   const cacheDraft = () => {
@@ -63,7 +64,7 @@ function createSession(root: string, path: string, services: Services, release: 
       state.dirty || state.busy || state.conflict
         ? localStorage.setItem(cache, JSON.stringify({content: state.doc.content, hash: state.conflict ? '' : base.content_hash}))
         : localStorage.removeItem(cache)
-    } catch { services.report('本地草稿空间不足，关闭前请确认已保存到磁盘') }
+    } catch { services.report(tr('本地草稿空间不足，关闭前请确认已保存到磁盘')) }
   }
   const recovery = (doc: Document) => {
     try {
@@ -78,7 +79,7 @@ function createSession(root: string, path: string, services: Services, release: 
     const ctl = (checking = new AbortController())
     lintTimer = setTimeout(async () => {
       try { const issues = await services.lint(path, doc.content, ctl.signal); if (!ctl.signal.aborted) publish({issues: issues.filter((i) => i.path === path)}) }
-      catch (e) { if (!ctl.signal.aborted) services.report('校验失败 · ' + msg(e)) }
+      catch (e) { if (!ctl.signal.aborted) services.report(tr('校验失败 · {0}', msg(e))) }
     }, 750)
   }
   const conflictWith = (disk: Document, proposed: string): EditConflict => {

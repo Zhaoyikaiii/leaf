@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from 'react'
 import {createPortal, flushSync} from 'react-dom'
 import {headingOffset, headingTargets, sectionAt, type Headings, type Section} from './outline'
@@ -65,17 +66,17 @@ function OutlinePanel({article, headings, title, showDocument, jumpTo}: Props & 
     const plot = target.parentElement!, rect = heading.getBoundingClientRect(), area = plot.getBoundingClientRect()
     if (plot.dataset.overview === 'true' || rect.left >= area.right || rect.right <= area.left || rect.top >= area.bottom || rect.bottom <= area.top) locate()
   }
-  const base = headings.reduce((min, h) => Math.min(min, h.level), 6), action = expanded ? '收起本文目录' : '展开本文目录'
+  const base = headings.reduce((min, h) => Math.min(min, h.level), 6), action = expanded ? tr('收起本文目录') : tr('展开本文目录')
   return createPortal(
-    <nav className="note-outline" aria-label={'本文目录 · ' + title}
+    <nav className="note-outline" aria-label={tr('本文目录 · {0}', title)}
       onKeyDown={(e) => { if (e.key === 'Escape' && expanded) { e.preventDefault(); setExpanded(false); toggle.current?.focus() } }}>
       <button className="outline-toggle" ref={toggle} title={action + ' · ' + title} aria-label={action} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <Icon name="list" />{expanded && <><span>本文目录</span><small>{headings.length}</small><Icon name="down" /></>}
+        <Icon name="list" />{expanded && <><span>{tr('本文目录')}</span><small>{headings.length}</small><Icon name="down" /></>}
       </button>
       {expanded && (
         <ol className="outline-sections" ref={list}>
           {headings.map(({line, text, level}, i) => (
-            <li key={line}><button aria-current={current === i ? 'location' : undefined} title={text} style={{paddingLeft: 11 + (level - base) * 13}} onClick={() => choose(i)}>{text || '第 ' + line + ' 行'}</button></li>
+            <li key={line}><button aria-current={current === i ? 'location' : undefined} title={text} style={{paddingLeft: 11 + (level - base) * 13}} onClick={() => choose(i)}>{text || tr('第 {0} 行', line)}</button></li>
           ))}
         </ol>
       )}

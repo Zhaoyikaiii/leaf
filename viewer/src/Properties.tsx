@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {useId, useMemo, useState, useRef, useEffect} from 'react'
 import {useDesk} from './desk'
 import {errorText} from './api'
@@ -30,7 +31,7 @@ export function Field({name, value, change, entity = '', notePath = '', required
         <div>{(list ? value : value ? [value] : []).map((v, i, all) => (
           <button type="button" key={i} onClick={() => change(list ? all.filter((_, j) => j !== i) : undefined)}>{String(v)} ×</button>
         ))}</div>
-        <input aria-label={name} placeholder="搜索笔记…" value={query} onChange={(e) => setQuery(e.target.value)} onFocus={() => setShow(true)} onBlur={() => setShow(false)} />
+        <input aria-label={name} placeholder={tr('搜索笔记…')} value={query} onChange={(e) => setQuery(e.target.value)} onFocus={() => setShow(true)} onBlur={() => setShow(false)} />
         {show && choices.length > 0 && (
           <div className="relation-choices">
             {choices.map((n) => (
@@ -51,8 +52,8 @@ export function Field({name, value, change, entity = '', notePath = '', required
     const values = rule.values || [], invalid = text !== '' && !values.includes(text)
     return (
       <select aria-label={name} required={required} className={invalid ? 'enum-invalid' : undefined} value={text} onChange={(e) => change(e.target.value)}>
-        <option value="">请选择</option>
-        {invalid && <option value={text} disabled>⚠ {text}（不在枚举中）</option>}
+        <option value="">{tr('请选择')}</option>
+        {invalid && <option value={text} disabled>{tr('⚠ {0}（不在枚举中）', text)}</option>}
         {values.map((v) => <option key={v} value={v}>{v}</option>)}
       </select>
     )
@@ -62,7 +63,7 @@ export function Field({name, value, change, entity = '', notePath = '', required
   return (
     <input aria-label={name} type={rule?.type === 'date' ? 'date' : 'text'}
       inputMode={numeric ? (rule?.type === 'integer' ? 'numeric' : 'decimal') : undefined}
-      placeholder={listField ? '用逗号分隔' : rule?.type === 'datetime' ? '2026-01-01T00:00:00Z' : ''}
+      placeholder={listField ? tr('用逗号分隔') : rule?.type === 'datetime' ? '2026-01-01T00:00:00Z' : ''}
       required={required} ref={input} defaultValue={text}
       onBlur={() => { if (numeric && input.current) input.current.value = text }}
       onChange={(e) => {
@@ -101,13 +102,13 @@ export function Properties({content, entity = '', notePath = '', change}: {
           {change && (!value || typeof value !== 'object' || (Array.isArray(value) && value.every((v) => typeof v === 'string')))
             ? <Field name={key} entity={entity} notePath={notePath} value={value} change={(v) => update(key, v)} />
             : <code>{typeof value === 'string' ? value : JSON.stringify(value)}</code>}
-          {change && <button type="button" className="icon-button" aria-label={'移除 ' + key} onClick={() => update(key, undefined)}><Icon name="close" /></button>}
+          {change && <button type="button" className="icon-button" aria-label={tr('移除 {0}', key)} onClick={() => update(key, undefined)}><Icon name="close" /></button>}
         </div>
       ))}
       {change && (
         <div className="property-row">
-          <span>添加属性</span>
-          <input aria-label="属性名称" placeholder="选择或输入名称" list={fieldList} value={name} onChange={(e) => setName(e.target.value)} />
+          <span>{tr('添加属性')}</span>
+          <input aria-label={tr('属性名称')} placeholder={tr('选择或输入名称')} list={fieldList} value={name} onChange={(e) => setName(e.target.value)} />
           <datalist id={fieldList}>{options.map((k) => <option key={k}>{k}</option>)}</datalist>
           <button type="button" disabled={!name.trim() || Object.hasOwn(fields, name.trim())} className="text-button" onClick={() => {
             const k = name.trim(), low = k.toLowerCase(), r = propertyRuleFor(schema, low, entity, notePath)

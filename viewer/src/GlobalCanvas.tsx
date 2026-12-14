@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {layoutSteps} from './globalLayout'
 import {CanvasViews, type Drawing} from './canvasViews'
@@ -374,25 +375,25 @@ export default function GlobalCanvas(props: Props) {
   const hasDockedCards = !!(walk.docked.length || props.board.terminals?.docked.length)
   return (
     <div className="global-plot" data-reading={hasVisibleCards} data-docked={hasDockedCards} data-overview={overview} data-mode={mode} data-busy={busy} aria-busy={busy}>
-      <canvas className="global-stage" tabIndex={-1} ref={canvas} role="img" aria-label={nodes.length + ' 个节点、' + edges.length + ' 条关系的图谱'} />
+      <canvas className="global-stage" tabIndex={-1} ref={canvas} role="img" aria-label={tr('{0} 个节点、{1} 条关系的图谱', nodes.length, edges.length)} />
       <OutlineHost locate={locate} cardWidth={walk.visible.find((c) => c.path === walk.active)?.w ?? 0}>
         <WalkLayer board={props.board} plane={plane} overview={overview} />
       </OutlineHost>
       {hasDockedCards && <WalkDock board={props.board} />}
-      {busy && <div className="global-progress" role={error ? 'alert' : 'status'}>{error || '正在布局…'}</div>}
-      <div className="global-camera" role="toolbar" aria-label="画布工具">
-        <button title="选择与拖动节点 (V)" aria-label="选择节点" aria-pressed={mode === 'cursor'} onClick={() => setMode('cursor')}><Icon name="cursor" /></button>
-        <button title="平移画布 (H)" aria-label="平移画布" aria-pressed={mode === 'hand'} onClick={() => setMode('hand')}><Icon name="hand" /></button>
+      {busy && <div className="global-progress" role={error ? 'alert' : 'status'}>{error || tr('正在布局…')}</div>}
+      <div className="global-camera" role="toolbar" aria-label={tr('画布工具')}>
+        <button title={tr('选择与拖动节点 (V)')} aria-label={tr('选择节点')} aria-pressed={mode === 'cursor'} onClick={() => setMode('cursor')}><Icon name="cursor" /></button>
+        <button title={tr('平移画布 (H)')} aria-label={tr('平移画布')} aria-pressed={mode === 'hand'} onClick={() => setMode('hand')}><Icon name="hand" /></button>
         <i />
-        {control('out', 'minus', '缩小画布')}
-        <button ref={zoomBtn} className="zoom-value" title={walk.visible.length ? '恢复阅读比例' : '重置缩放和节点位置'} disabled={busy} onClick={() => controller.current?.action('reset')}>100%</button>
-        {control('in', 'plus', '放大画布')}
+        {control('out', 'minus', tr('缩小画布'))}
+        <button ref={zoomBtn} className="zoom-value" title={walk.visible.length ? tr('恢复阅读比例') : tr('重置缩放和节点位置')} disabled={busy} onClick={() => controller.current?.action('reset')}>100%</button>
+        {control('in', 'plus', tr('放大画布'))}
         <i />
-        {control('fit', 'fit', walk.visible.length ? '查看所有卡片' : '适应全图')}
-        {(center || walk.active) && control('locate', 'focus', '定位选中笔记')}
+        {control('fit', 'fit', walk.visible.length ? tr('查看所有卡片') : tr('适应全图'))}
+        {(center || walk.active) && control('locate', 'focus', tr('定位选中笔记'))}
       </div>
       <div className="minimap" hidden={!minimap || busy}>
-        <canvas ref={mini} aria-label="图谱导航缩略图" title="点击或拖动，快速定位" />
+        <canvas ref={mini} aria-label={tr('图谱导航缩略图')} title={tr('点击或拖动，快速定位')} />
       </div>
     </div>
   )

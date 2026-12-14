@@ -654,9 +654,15 @@ export const Desktop = {
   consumeWorkspaceActions: bind<[], WorkspaceGroupAction[]>("Desktop.ConsumeWorkspaceActions", () => []),
   copyPath: bind<[string], void>("Desktop.CopyPath", (path: string) => [path]),
   createVault: bind<[string, string], string>("Desktop.CreateVault", (name: string, template: string) => [name, template]),
+  /**
+   * Language returns the preference, which can differ from the displayed locale
+   * when the user follows the system language.
+   */
+  language: bind<[], string>("Desktop.Language", () => []),
   mcpCommand: bind<[], string>("Desktop.MCPCommand", () => []),
   openRecent: bind<[string], string>("Desktop.OpenRecent", (root: string) => [root]),
   preferences: bind<[], Settings>("Desktop.Preferences", () => []),
+  setLanguage: bind<[string], void>("Desktop.SetLanguage", (preference: string) => [preference]),
   syncWorkspaceState: bind<[WorkspaceStateSnapshot], void>("Desktop.SyncWorkspaceState", (snap: WorkspaceStateSnapshot) => [snap]),
   tryAtlas: bind<[], string>("Desktop.TryAtlas", () => []),
 } as const;

@@ -1,3 +1,5 @@
+import {useLanguage} from './Language'
+import {tr} from './i18n.ts'
 import {useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react'
 import {copyText, errorText, native, post, readStorage, type SearchItem, type Status} from './api'
 import {quickOpen} from './quickOpen'
@@ -44,7 +46,7 @@ function useQueryResults(requestBody: QueryRequest, ready: boolean, revision: nu
 
 const QuickViewChips = ({views, activeView, onSelect, className = ''}: {views: SchemaView[]; activeView: string; onSelect: (v: SchemaView) => void; className?: string}) =>
   !views.length ? null : (
-    <div className={'quick-views-bar ' + className} role="group" aria-label="快捷视图">
+    <div className={'quick-views-bar ' + className} role="group" aria-label={tr('快捷视图')}>
       {views.map((v) => <button type="button" key={v.name} className="quick-view-chip" aria-pressed={activeView === v.name} title={v.description || v.name} onClick={() => onSelect(v)}><Icon name="funnel" /><span>{v.name}</span></button>)}
     </div>
   )
@@ -60,7 +62,7 @@ function WhereBuilder({schema, entity, where, propertyOptions, showTypes = false
         const prop = propertyRuleFor(schema, cond.key, entity), ops = operatorsForProperty(prop)
         return (
           <div className="flex-row where-row" key={idx}>
-            <select aria-label="属性名" value={cond.key} onChange={(e) => {
+            <select aria-label={tr('属性名')} value={cond.key} onChange={(e) => {
               const key = e.target.value, np = propertyRuleFor(schema, key, entity), no = operatorsForProperty(np)
               update(idx, {key, op: no.includes(cond.op) ? cond.op : 'eq', value: np?.type === 'boolean' ? 'true' : np?.values?.[0] || ''})
             }}>
@@ -69,20 +71,20 @@ function WhereBuilder({schema, entity, where, propertyOptions, showTypes = false
                 return <option key={opt.key} value={opt.key}>{meta ? `${opt.key} (${meta})` : opt.key}</option>
               })}
             </select>
-            <select aria-label="操作符" className="where-op" value={ops.includes(cond.op) ? cond.op : 'eq'} onChange={(e) => update(idx, {...cond, op: e.target.value as WhereOperator})}>
+            <select aria-label={tr('操作符')} className="where-op" value={ops.includes(cond.op) ? cond.op : 'eq'} onChange={(e) => update(idx, {...cond, op: e.target.value as WhereOperator})}>
               {ops.map((op) => <option key={op} value={op}>{operatorLabels[op]}</option>)}
             </select>
             {prop?.type === 'enum' ? (
-              <select aria-label="属性值" value={cond.value} onChange={(e) => update(idx, {...cond, value: e.target.value})}>
-                <option value="">请选择</option>{prop.values?.map((v) => <option key={v} value={v}>{v}</option>)}
+              <select aria-label={tr('属性值')} value={cond.value} onChange={(e) => update(idx, {...cond, value: e.target.value})}>
+                <option value="">{tr('请选择')}</option>{prop.values?.map((v) => <option key={v} value={v}>{v}</option>)}
               </select>
             ) : prop?.type === 'boolean' ? (
-              <select aria-label="属性值" value={cond.value} onChange={(e) => update(idx, {...cond, value: e.target.value})}><option value="true">true</option><option value="false">false</option></select>
+              <select aria-label={tr('属性值')} value={cond.value} onChange={(e) => update(idx, {...cond, value: e.target.value})}><option value="true">true</option><option value="false">false</option></select>
             ) : (
-              <input aria-label="属性值" type={prop?.type === 'date' ? 'date' : 'text'} inputMode={prop?.type === 'integer' ? 'numeric' : prop?.type === 'number' ? 'decimal' : undefined}
-                placeholder={prop?.type === 'datetime' ? '2026-01-01T00:00:00Z' : '值…'} value={cond.value} onChange={(e) => update(idx, {...cond, value: e.target.value})} />
+              <input aria-label={tr('属性值')} type={prop?.type === 'date' ? 'date' : 'text'} inputMode={prop?.type === 'integer' ? 'numeric' : prop?.type === 'number' ? 'decimal' : undefined}
+                placeholder={prop?.type === 'datetime' ? '2026-01-01T00:00:00Z' : tr('值…')} value={cond.value} onChange={(e) => update(idx, {...cond, value: e.target.value})} />
             )}
-            <button type="button" className="icon-button" aria-label="移除条件" onClick={() => onChange(where.filter((_, i) => i !== idx))}><Icon name="close" /></button>
+            <button type="button" className="icon-button" aria-label={tr('移除条件')} onClick={() => onChange(where.filter((_, i) => i !== idx))}><Icon name="close" /></button>
           </div>
         )
       })}
@@ -91,7 +93,7 @@ function WhereBuilder({schema, entity, where, propertyOptions, showTypes = false
         if (!key) return
         const prop = propertyRuleFor(schema, key, entity)
         onChange([...where, {key, op: 'eq', value: prop?.type === 'boolean' ? 'true' : prop?.values?.[0] || ''}])
-      }}>＋ 添加属性条件</button>
+      }}>{tr('＋ 添加属性条件')}</button>
     </div>
   )
 }
@@ -103,19 +105,19 @@ const ScopeMoreFields = ({state, patch, folders, tags, hasSupersession, showTree
     {showTree && (
       <>
         <div className="flex-row">
-          <select aria-label="目录范围" value={state.folder} onChange={(e) => patch({folder: e.target.value})}><option value="">全部目录</option>{folders.map((f) => <option key={f} value={f.replace(/\/+$/, '')}>{f}</option>)}</select>
-          <input placeholder="标签，空格分隔" aria-label="标签" list={tags ? 'known-tags' : undefined} value={state.tags} onChange={(e) => patch({tags: e.target.value})} />
+          <select aria-label={tr('目录范围')} value={state.folder} onChange={(e) => patch({folder: e.target.value})}><option value="">{tr('全部目录')}</option>{folders.map((f) => <option key={f} value={f.replace(/\/+$/, '')}>{f}</option>)}</select>
+          <input placeholder={tr('标签，空格分隔')} aria-label={tr('标签')} list={tags ? 'known-tags' : undefined} value={state.tags} onChange={(e) => patch({tags: e.target.value})} />
           {tags && <datalist id="known-tags">{tags.map((t) => <option key={t}>{t}</option>)}</datalist>}
         </div>
         <div className="flex-row">
-          <input placeholder="tree_scope（可选）" aria-label="树作用域" value={state.treeScope} onChange={(e) => patch({treeScope: e.target.value})} />
-          <input type="number" min={1} max={10} placeholder="最大深度" aria-label="最大深度" value={state.maxDepth} onChange={(e) => patch({maxDepth: e.target.value})} />
+          <input placeholder={tr('tree_scope（可选）')} aria-label={tr('树作用域')} value={state.treeScope} onChange={(e) => patch({treeScope: e.target.value})} />
+          <input type="number" min={1} max={10} placeholder={tr('最大深度')} aria-label={tr('最大深度')} value={state.maxDepth} onChange={(e) => patch({maxDepth: e.target.value})} />
         </div>
       </>
     )}
     <div className="flex-row query-toggles">
-      <label><input type="checkbox" checked={state.enrichAncestors} onChange={(e) => patch({enrichAncestors: e.target.checked})} />显示层级路径</label>
-      {hasSupersession && <label><input type="checkbox" checked={state.includeSuperseded} onChange={(e) => patch({includeSuperseded: e.target.checked})} />包含已替代旧笔记</label>}
+      <label><input type="checkbox" checked={state.enrichAncestors} onChange={(e) => patch({enrichAncestors: e.target.checked})} />{tr('显示层级路径')}</label>
+      {hasSupersession && <label><input type="checkbox" checked={state.includeSuperseded} onChange={(e) => patch({includeSuperseded: e.target.checked})} />{tr('包含已替代旧笔记')}</label>}
     </div>
     {children}
   </div>
@@ -128,20 +130,21 @@ export function CardRelationQuery({note, cards, revision, open}: {note: GlobalNo
   const patch = (next: Partial<QueryBuilderState>) => { setActiveView(''); setState((prev) => ({...prev, ...next})) }
   const anchorEntity = note.node_type && note.node_type !== 'note' ? note.node_type : ''
   const quickViews = useMemo(() => viewsForCard(desk.info.views, note.path), [desk.info.views, note.path])
-  const presets = useMemo(() => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, note.path, state.preset), [desk.schema, desk.info.relations, anchorEntity, note.path, state.preset])
+  const {locale} = useLanguage()
+  const presets = useMemo(() => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, note.path, state.preset), [desk.schema, desk.info.relations, anchorEntity, note.path, state.preset, locale])
   const activePreset = presets.some((p) => p.id === state.preset) ? state.preset : presets[0].id
   const nodeTypes = useMemo(() => {
     const types = new Set<string>()
     for (const e of desk.schema.entities || []) if (e.entity) types.add(e.entity)
     for (const n of cards.values()) if (n.node_type) types.add(n.node_type)
-    return [...types].sort((a, b) => nodeTypeLabel(a).localeCompare(nodeTypeLabel(b), 'zh-CN'))
-  }, [desk.schema.entities, cards])
+    return [...types].sort((a, b) => nodeTypeLabel(a).localeCompare(nodeTypeLabel(b), locale))
+  }, [desk.schema.entities, cards, locale])
   const propertyKeys = useMemo(() => allPropertyKeys(desk.schema), [desk.schema])
   const effectiveState = useMemo(() => ({...state, kind: 'relation' as const, anchor: note.path, preset: activePreset}), [state, note.path, activePreset])
   const {response, loading} = useQueryResults(useMemo(() => buildQueryRequest(effectiveState, desk.schema), [effectiveState, desk.schema]), true, revision, 120)
   const items = response?.items || [], scopeCounts = response && !response.error ? response.entity_counts || {} : undefined
   const propertyCounts = response && !response.error ? response.property_counts || {} : undefined
-  const entityOptions = useMemo(() => scopedEntityOptions(nodeTypes, scopeCounts, state.nodeType, nodeTypeLabel), [nodeTypes, scopeCounts, state.nodeType])
+  const entityOptions = useMemo(() => scopedEntityOptions(nodeTypes, scopeCounts, state.nodeType, nodeTypeLabel), [nodeTypes, scopeCounts, state.nodeType, locale])
   const propertyOptions = useMemo(() => scopedPropertyOptions(desk.schema, propertyKeys, propertyCounts, state.nodeType, state.where.map((c) => c.key)), [desk.schema, propertyKeys, propertyCounts, state.nodeType, state.where])
   const totalScoped = scopeCounts ? Object.values(scopeCounts).reduce((s, n) => s + n, 0) : undefined
   const hasFilters = !!(state.nodeType || state.q.trim() || state.folder || state.tags.trim() || state.treeScope.trim() || state.maxDepth.trim() || state.includeSuperseded || state.where.length)
@@ -150,31 +153,31 @@ export function CardRelationQuery({note, cards, revision, open}: {note: GlobalNo
     <div className="card-rel-query">
       <div className="card-rel-controls">
         <QuickViewChips views={quickViews} activeView={activeView} onSelect={(v) => { setActiveView(v.name); setState({...stateFromSchemaView(v, note.path), kind: 'relation', anchor: note.path, enrichAncestors: true}) }} />
-        <div className="query-clause"><span className="query-label">沿着</span><select aria-label="关联关系" value={activePreset} onChange={(e) => patch({preset: e.target.value, nodeType: '', where: []})}>{presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></div>
+        <div className="query-clause"><span className="query-label">{tr('沿着')}</span><select aria-label={tr('关联关系')} value={activePreset} onChange={(e) => patch({preset: e.target.value, nodeType: '', where: []})}>{presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></div>
         <div className="query-clause">
-          <span className="query-label">筛出</span>
+          <span className="query-label">{tr('筛出')}</span>
           {(entityOptions.length > 0 || scopeCounts !== undefined) && (
-            <select aria-label="目标实体" value={state.nodeType} onChange={(e) => patch({nodeType: e.target.value, where: []})}>
-              <option value="">{totalScoped !== undefined ? `全部实体 (${totalScoped})` : '全部实体'}</option>
+            <select aria-label={tr('目标实体')} value={state.nodeType} onChange={(e) => patch({nodeType: e.target.value, where: []})}>
+              <option value="">{totalScoped !== undefined ? tr('全部实体 ({0})', totalScoped) : tr('全部实体')}</option>
               {entityOptions.map((o) => <option key={o.entity} value={o.entity}>{o.count !== undefined ? `${nodeTypeLabel(o.entity)} (${o.count})` : nodeTypeLabel(o.entity)}</option>)}
             </select>
           )}
-          <input type="search" aria-label="关键词过滤" placeholder="可选关键词…" value={state.q} onChange={(e) => patch({q: e.target.value})} />
-          {hasFilters && <button type="button" className="text-button" onClick={() => patch({...emptyQueryState('', 'relation', note.path), enrichAncestors: true})}>重置</button>}
+          <input type="search" aria-label={tr('关键词过滤')} placeholder={tr('可选关键词…')} value={state.q} onChange={(e) => patch({q: e.target.value})} />
+          {hasFilters && <button type="button" className="text-button" onClick={() => patch({...emptyQueryState('', 'relation', note.path), enrichAncestors: true})}>{tr('重置')}</button>}
         </div>
         <WhereBuilder schema={desk.schema} entity={state.nodeType} where={state.where} propertyOptions={propertyOptions} onChange={(where) => patch({where})} />
         <details className="query-more">
-          <summary>更多范围（深度 / 目录 / 标签 / 树作用域）</summary>
+          <summary>{tr('更多范围（深度 / 目录 / 标签 / 树作用域）')}</summary>
           <ScopeMoreFields state={state} patch={patch} folders={desk.info.folders} hasSupersession={!!desk.schema.supersession_relation} />
         </details>
       </div>
       <div className="note-scroll card-links-scroll">
         {response?.error ? <p className="inline-error" role="alert">{response.error}</p>
-          : loading && !response ? <p className="empty-inline" role="status">正在查询…</p>
-          : !items.length ? <p className="empty-inline" role="status">当前条件下没有匹配的关联笔记。</p>
+          : loading && !response ? <p className="empty-inline" role="status">{tr('正在查询…')}</p>
+          : !items.length ? <p className="empty-inline" role="status">{tr('当前条件下没有匹配的关联笔记。')}</p>
           : (
             <section className="edge-section">
-              <h3><Icon name="search" />查询结果<small>{format(items.length)}</small></h3>
+              <h3><Icon name="search" />{tr('查询结果')}<small>{format(items.length)}</small></h3>
               <ul>
                 {items.map((item) => {
                   const linked = cards.get(item.path), title = item.title || linked?.title || item.path, type = nodeTypeLabel(linked?.node_type || 'note')
@@ -184,7 +187,7 @@ export function CardRelationQuery({note, cards, revision, open}: {note: GlobalNo
                       <button className="card-rel-result" title={type + ' · ' + item.path} aria-label={title + '，' + type + '，' + item.path} onClick={() => open(item.path)}>
                         {linked ? <i className="note-dot" aria-hidden="true" style={{backgroundColor: nodeColor(linked)}} /> : <Icon name="file" />}
                         <span className="card-rel-meta">
-                          <span className="edge-title">{title}{item.depth > 0 && <em className="card-rel-depth">第 {item.depth} 层</em>}</span>
+                          <span className="edge-title">{title}{item.depth > 0 && <em className="card-rel-depth">{tr('第 {0} 层', item.depth)}</em>}</span>
                           {(trail || item.snippet) && <small className="card-rel-sub">{trail || item.snippet}</small>}
                         </span>
                         <Icon name="right" />
@@ -200,11 +203,11 @@ export function CardRelationQuery({note, cards, revision, open}: {note: GlobalNo
   )
 }
 
-const textModes: {id: TextMode; name: string; hint: string; help: string}[] = [
-  {id: 'keyword', name: '全文', hint: '搜索标题、路径或正文', help: '输入关键词，或按实体与 Schema 属性条件筛选笔记。'},
-  {id: 'hybrid', name: '混合', hint: '输入关键词或描述要找的内容', help: '同时查找原文匹配和含义相近的笔记。'},
-  {id: 'semantic', name: '语义', hint: '用自己的话描述要找的内容', help: '输入一个问题，查找含义相近的笔记。'},
-  {id: 'grep', name: '实时', hint: '逐行查找原文，区分大小写', help: '保留空格和大小写。点按 .* 启用正则表达式。'},
+const searchModes = (): {id: TextMode; name: string; hint: string; help: string}[] => [
+  {id: 'keyword', name: tr('全文'), hint: tr('搜索标题、路径或正文'), help: tr('输入关键词，或按实体与 Schema 属性条件筛选笔记。')},
+  {id: 'hybrid', name: tr('混合'), hint: tr('输入关键词或描述要找的内容'), help: tr('同时查找原文匹配和含义相近的笔记。')},
+  {id: 'semantic', name: tr('语义'), hint: tr('用自己的话描述要找的内容'), help: tr('输入一个问题，查找含义相近的笔记。')},
+  {id: 'grep', name: tr('实时'), hint: tr('逐行查找原文，区分大小写'), help: tr('保留空格和大小写。点按 .* 启用正则表达式。')},
 ]
 
 interface SavedView { name: string; state?: Partial<QueryBuilderState>; q?: string; mode?: TextMode | 'graph_only'; regex?: boolean; nodeType?: string; tags?: string; property?: string; value?: string }
@@ -230,14 +233,15 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
   const [name, setName] = useState(''), [shareMessage, setShareMessage] = useState(''), [composing, setComposing] = useState(false), [active, setActive] = useState(0)
   const [saved, setSaved] = useState<SavedView[]>(() => { const d = readStorage<SavedView[]>(storageKey, []); return Array.isArray(d) ? d : [] })
 
-  const persist = (next: SavedView[]) => { try { localStorage.setItem(storageKey, JSON.stringify(next)); setSaved(next) } catch { desk.setIssue('无法保存筛选视图') } }
+  const persist = (next: SavedView[]) => { try { localStorage.setItem(storageKey, JSON.stringify(next)); setSaved(next) } catch { desk.setIssue(tr('无法保存筛选视图')) } }
   const patch = (next: Partial<QueryBuilderState>) => { setActiveSchemaView(''); setState((prev) => ({...prev, ...next})) }
   const {kind, q, textMode, regex, nodeType: filter, tags, folder, anchor, preset, where} = state
 
   const nodeByPath = useMemo(() => new Map(nodes.map((n) => [n.path, n])), [nodes]), rootAnchor = useMemo(() => defaultRootAnchor(nodes), [nodes])
   const effectiveAnchor = anchor.trim() || rootAnchor, anchorNode = nodeByPath.get(effectiveAnchor)
   const anchorEntity = anchorNode?.node_type && anchorNode.node_type !== 'note' ? anchorNode.node_type : ''
-  const presets = useMemo(() => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, effectiveAnchor, preset), [desk.schema, desk.info.relations, anchorEntity, effectiveAnchor, preset])
+  const {locale} = useLanguage()
+  const presets = useMemo(() => relationPresetsFor(desk.schema, desk.info.relations, anchorEntity, effectiveAnchor, preset), [desk.schema, desk.info.relations, anchorEntity, effectiveAnchor, preset, locale])
   const activePreset = presets.some((p) => p.id === preset) ? preset : presets[0].id
   const term = textMode === 'grep' ? q : q.trim(), useRegex = textMode === 'grep' && regex
   const effectiveState = useMemo(() => ({...state, preset: activePreset}), [state, activePreset]), propertyKeys = useMemo(() => allPropertyKeys(desk.schema), [desk.schema])
@@ -252,13 +256,14 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
 
   const scopeCounts = ready && response && !response.error && (kind === 'relation' || folder.trim()) ? response.entity_counts || {} : undefined
   const propertyCounts = ready && response && !response.error && (kind === 'relation' || folder.trim() || filter) ? response.property_counts || {} : undefined
-  const entityOptions = useMemo(() => scopedEntityOptions(nodeTypes, scopeCounts, filter, nodeTypeLabel), [nodeTypes, scopeCounts, filter])
+  const entityOptions = useMemo(() => scopedEntityOptions(nodeTypes, scopeCounts, filter, nodeTypeLabel), [nodeTypes, scopeCounts, filter, locale])
   const propertyOptions = useMemo(() => scopedPropertyOptions(desk.schema, propertyKeys, propertyCounts, filter, where.map((c) => c.key)), [desk.schema, propertyKeys, propertyCounts, filter, where])
   const totalScoped = scopeCounts ? Object.values(scopeCounts).reduce((s, n) => s + n, 0) : undefined, results = ready && response ? response.items : []
   const items: SearchItem[] = shortcuts.length ? [...shortcuts.map((n) => ({path: n.path, title: n.title, snippet: '', score: 0, depth: 0})), ...results.filter((r) => !shortcuts.some((n) => n.path === r.path))] : results
+  const textModes = searchModes()
   const currentTextMode = textModes.find((m) => m.id === textMode)!
-  const hint = kind === 'relation' ? '可选：在关联结果中继续按关键词过滤' : useRegex ? '输入正则表达式' : currentTextMode.hint
-  const help = kind === 'relation' ? '先选择起点笔记和关系（例如：从某项目出发 → 所有下级 → 目标实体 task + status ≠ done）。' : useRegex ? '使用 Go 正则表达式逐行匹配原文。' : fallback ? '向量索引尚未就绪，当前使用全文搜索。' : currentTextMode.help
+  const hint = kind === 'relation' ? tr('可选：在关联结果中继续按关键词过滤') : useRegex ? tr('输入正则表达式') : currentTextMode.hint
+  const help = kind === 'relation' ? tr('先选择起点笔记和关系（例如：从某项目出发 → 所有下级 → 目标实体 task + status ≠ done）。') : useRegex ? tr('使用 Go 正则表达式逐行匹配原文。') : fallback ? tr('向量索引尚未就绪，当前使用全文搜索。') : currentTextMode.help
 
   const navigate = (e: KeyboardEvent<HTMLInputElement>) => {
     if (composing || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
@@ -276,11 +281,11 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
   const savedViewsUI = (
     <>
       <div className="flex-row">
-        <input aria-label="视图名称" placeholder="保存为常用查询视图" value={name} onChange={(e) => setName(e.target.value)} />
-        <button className="plain-button" disabled={!name.trim() || !ready} onClick={() => persist([...saved.filter((v) => v.name !== name.trim()), {name: name.trim(), state: effectiveState}])}>保存到本机</button>
+        <input aria-label={tr('视图名称')} placeholder={tr('保存为常用查询视图')} value={name} onChange={(e) => setName(e.target.value)} />
+        <button className="plain-button" disabled={!name.trim() || !ready} onClick={() => persist([...saved.filter((v) => v.name !== name.trim()), {name: name.trim(), state: effectiveState}])}>{tr('保存到本机')}</button>
         {(!term || textMode === 'keyword') && (
-          <button type="button" className="plain-button" disabled={!name.trim() || !ready} title="复制 YAML，保存到知识库的 .leaf/views.yaml 即可共享"
-            onClick={async () => { try { await copyText(stringify({views: [sharedView(name, requestBody)]})); setShareMessage('已复制。请保存到 .leaf/views.yaml。已有文件时，仅追加 views 下的列表项。') } catch (err) { setShareMessage(errorText(err)) } }}>复制共享视图</button>
+          <button type="button" className="plain-button" disabled={!name.trim() || !ready} title={tr('复制 YAML，保存到知识库的 .leaf/views.yaml 即可共享')}
+            onClick={async () => { try { await copyText(stringify({views: [sharedView(name, requestBody)]})); setShareMessage(tr('已复制。请保存到 .leaf/views.yaml。已有文件时，仅追加 views 下的列表项。')) } catch (err) { setShareMessage(errorText(err)) } }}>{tr('复制共享视图')}</button>
         )}
       </div>
       {shareMessage && <p role="status" className="query-muted">{shareMessage}</p>}
@@ -288,7 +293,7 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
         {saved.map((v) => (
           <span key={v.name}>
             <button onClick={() => { const h = hydrateView(v); setActiveSchemaView(''); setName(v.name); setState(h); if (h.kind === 'entity') setExpanded(true) }}>{v.name}</button>
-            <button aria-label={'删除视图 ' + v.name} onClick={() => persist(saved.filter((item) => item !== v))}>×</button>
+            <button aria-label={tr('删除视图 {0}', v.name)} onClick={() => persist(saved.filter((item) => item !== v))}>×</button>
           </span>
         ))}
       </div>
@@ -296,26 +301,26 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
   )
 
   return (
-    <Modal title="搜索笔记" close={() => { if (!composing) close() }} className="search-modal">
+    <Modal title={tr('搜索笔记')} close={() => { if (!composing) close() }} className="search-modal">
       <div className="search-field">
         <Icon name="search" />
-        <input ref={input} autoFocus aria-label="搜索笔记" placeholder={hint} value={q} role="combobox" aria-autocomplete="list" aria-expanded={!!items.length}
+        <input ref={input} autoFocus aria-label={tr('搜索笔记')} placeholder={hint} value={q} role="combobox" aria-autocomplete="list" aria-expanded={!!items.length}
           aria-controls={items.length ? listId : undefined} aria-activedescendant={items[active] ? listId + '-' + active : undefined}
           autoComplete="off" autoCorrect="off" spellCheck={false} autoCapitalize="off" onChange={(e) => patch({q: e.currentTarget.value})} onKeyDown={navigate}
           onCompositionStart={() => setComposing(true)} onCompositionEnd={(e) => { patch({q: e.currentTarget.value}); setComposing(false) }} />
-        <button className="icon-button" onClick={close} aria-label="关闭搜索"><Icon name="close" /></button>
+        <button className="icon-button" onClick={close} aria-label={tr('关闭搜索')}><Icon name="close" /></button>
       </div>
-      <div className="search-modes" role="group" aria-label="检索类型">
-        <div className="query-kind-tabs" role="tablist" aria-label="查询方式">
-          <button role="tab" aria-selected={kind === 'entity'} onClick={() => kind !== 'entity' && patch({kind: 'entity'})}>实体检索</button>
-          <button role="tab" aria-selected={kind === 'relation'} onClick={() => kind !== 'relation' && patch({kind: 'relation', ...(!anchor && activeNote ? {anchor: activeNote} : {})})}>关联检索</button>
+      <div className="search-modes" role="group" aria-label={tr('检索类型')}>
+        <div className="query-kind-tabs" role="tablist" aria-label={tr('查询方式')}>
+          <button role="tab" aria-selected={kind === 'entity'} onClick={() => kind !== 'entity' && patch({kind: 'entity'})}>{tr('实体检索')}</button>
+          <button role="tab" aria-selected={kind === 'relation'} onClick={() => kind !== 'relation' && patch({kind: 'relation', ...(!anchor && activeNote ? {anchor: activeNote} : {})})}>{tr('关联检索')}</button>
         </div>
         <div className="mode-pills">
-          {textModes.map((m) => <button key={m.id} aria-pressed={textMode === m.id} title={m.hint} aria-label={m.name + '搜索'} onClick={() => { patch({textMode: m.id}); input.current?.focus() }}>{m.name}</button>)}
-          {textMode === 'grep' && <button className="search-regex" aria-pressed={regex} aria-label="正则表达式" title="使用正则表达式" onClick={() => { patch({regex: !regex}); input.current?.focus() }}>.*</button>}
+          {textModes.map((m) => <button key={m.id} aria-pressed={textMode === m.id} title={m.hint} aria-label={tr('{0}搜索', m.name)} onClick={() => { patch({textMode: m.id}); input.current?.focus() }}>{m.name}</button>)}
+          {textMode === 'grep' && <button className="search-regex" aria-pressed={regex} aria-label={tr('正则表达式')} title={tr('使用正则表达式')} onClick={() => { patch({regex: !regex}); input.current?.focus() }}>.*</button>}
         </div>
-        {kind === 'entity' && <button className="mode-pill-btn" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>条件{hasAdvanced ? ' ·' : ''}</button>}
-        {native && <button className="mode-pill-btn" onClick={() => { close(); desk.file('replace', q) }}>全库替换</button>}
+        {kind === 'entity' && <button className="mode-pill-btn" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>{tr('条件{0}', hasAdvanced ? ' ·' : '')}</button>}
+        {native && <button className="mode-pill-btn" onClick={() => { close(); desk.file('replace', q) }}>{tr('全库替换')}</button>}
       </div>
       <QuickViewChips views={desk.info.views} activeView={activeSchemaView} className="search-quick-views"
         onSelect={(v) => { const h = stateFromSchemaView(v, activeNote); setActiveSchemaView(v.name); setName(v.name); setState(h); if (h.kind === 'entity') setExpanded(true) }} />
@@ -323,28 +328,28 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
       {kind === 'relation' && (
         <div className="search-filters">
           <div className="query-clause">
-            <span className="query-label">从</span>
-            <input placeholder={rootAnchor ? `留空默认从根出发（${rootAnchor}），或输入起点笔记…` : '选择起点笔记（如 projects/README.md）'} aria-label="起点笔记" list="known-notes" value={anchor} onChange={(e) => patch({anchor: e.target.value, nodeType: '', where: []})} />
+            <span className="query-label">{tr('从')}</span>
+            <input placeholder={rootAnchor ? tr('留空默认从根出发（{0}），或输入起点笔记…', rootAnchor) : tr('选择起点笔记（如 projects/README.md）')} aria-label={tr('起点笔记')} list="known-notes" value={anchor} onChange={(e) => patch({anchor: e.target.value, nodeType: '', where: []})} />
             <datalist id="known-notes">{nodes.map((n) => <option key={n.path} value={n.path}>{n.title}</option>)}</datalist>
-            {!anchor.trim() && rootAnchor && <span className="query-badge">默认根</span>}
-            {anchor.trim() && rootAnchor && anchor.trim() !== rootAnchor && <button type="button" className="plain-button" onClick={() => patch({anchor: '', nodeType: '', where: []})}>回到根</button>}
-            {activeNote && effectiveAnchor !== activeNote && <button type="button" className="plain-button" onClick={() => patch({anchor: activeNote, nodeType: '', where: []})}>当前卡片</button>}
+            {!anchor.trim() && rootAnchor && <span className="query-badge">{tr('默认根')}</span>}
+            {anchor.trim() && rootAnchor && anchor.trim() !== rootAnchor && <button type="button" className="plain-button" onClick={() => patch({anchor: '', nodeType: '', where: []})}>{tr('回到根')}</button>}
+            {activeNote && effectiveAnchor !== activeNote && <button type="button" className="plain-button" onClick={() => patch({anchor: activeNote, nodeType: '', where: []})}>{tr('当前卡片')}</button>}
             {anchorEntity && <span className="query-badge">{nodeTypeLabel(anchorEntity)}</span>}
           </div>
-          <div className="query-clause"><span className="query-label">沿着</span><select aria-label="关联关系" value={activePreset} onChange={(e) => patch({preset: e.target.value, nodeType: '', where: []})}>{presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></div>
+          <div className="query-clause"><span className="query-label">{tr('沿着')}</span><select aria-label={tr('关联关系')} value={activePreset} onChange={(e) => patch({preset: e.target.value, nodeType: '', where: []})}>{presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></div>
           <div className="query-clause">
-            <span className="query-label">筛出</span>
+            <span className="query-label">{tr('筛出')}</span>
             {entityOptions.length > 0 || scopeCounts !== undefined ? (
-              <select aria-label="目标实体" value={filter} onChange={(e) => patch({nodeType: e.target.value, where: []})}>
-                <option value="">{totalScoped !== undefined ? `全部实体 (${totalScoped})` : '全部笔记'}</option>
+              <select aria-label={tr('目标实体')} value={filter} onChange={(e) => patch({nodeType: e.target.value, where: []})}>
+                <option value="">{totalScoped !== undefined ? tr('全部实体 ({0})', totalScoped) : tr('全部笔记')}</option>
                 {entityOptions.map((o) => <option value={o.entity} key={o.entity}>{o.count !== undefined ? `${nodeTypeLabel(o.entity)} (${o.count})` : nodeTypeLabel(o.entity)}</option>)}
               </select>
-            ) : <span className="query-muted">全部匹配笔记</span>}
-            <button type="button" className="text-button" onClick={() => patch(emptyQueryState('', 'relation', ''))}>重置</button>
+            ) : <span className="query-muted">{tr('全部匹配笔记')}</span>}
+            <button type="button" className="text-button" onClick={() => patch(emptyQueryState('', 'relation', ''))}>{tr('重置')}</button>
           </div>
           <WhereBuilder schema={desk.schema} entity={filter} where={where} propertyOptions={propertyOptions} showTypes onChange={(w) => patch({where: w})} />
           <details className="query-more">
-            <summary>更多范围选项与保存视图</summary>
+            <summary>{tr('更多范围选项与保存视图')}</summary>
             <ScopeMoreFields state={state} patch={patch} folders={desk.info.folders} tags={desk.info.tags} hasSupersession={!!desk.schema.supersession_relation}>{savedViewsUI}</ScopeMoreFields>
           </details>
         </div>
@@ -353,17 +358,17 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
       {kind === 'entity' && expanded && (
         <div className="search-filters">
           <div className="query-clause">
-            <span className="query-label">找</span>
+            <span className="query-label">{tr('找')}</span>
             {entityOptions.length > 0 && (
-              <select aria-label="笔记类型" value={filter} onChange={(e) => patch({nodeType: e.target.value, where: []})}>
-                <option value="">{totalScoped !== undefined ? `全部实体 (${totalScoped})` : '全部实体'}</option>
+              <select aria-label={tr('笔记类型')} value={filter} onChange={(e) => patch({nodeType: e.target.value, where: []})}>
+                <option value="">{totalScoped !== undefined ? tr('全部实体 ({0})', totalScoped) : tr('全部实体')}</option>
                 {entityOptions.map((o) => <option value={o.entity} key={o.entity}>{o.count !== undefined ? `${nodeTypeLabel(o.entity)} (${o.count})` : nodeTypeLabel(o.entity)}</option>)}
               </select>
             )}
-            <select aria-label="目录范围" value={folder} onChange={(e) => patch({folder: e.target.value})}><option value="">全部目录</option>{desk.info.folders.map((f) => <option key={f} value={f.replace(/\/+$/, '')}>{f}</option>)}</select>
-            <input placeholder="标签，用空格分隔" aria-label="标签" list="known-tags" value={tags} onChange={(e) => patch({tags: e.target.value})} />
+            <select aria-label={tr('目录范围')} value={folder} onChange={(e) => patch({folder: e.target.value})}><option value="">{tr('全部目录')}</option>{desk.info.folders.map((f) => <option key={f} value={f.replace(/\/+$/, '')}>{f}</option>)}</select>
+            <input placeholder={tr('标签，用空格分隔')} aria-label={tr('标签')} list="known-tags" value={tags} onChange={(e) => patch({tags: e.target.value})} />
             <datalist id="known-tags">{desk.info.tags.map((t) => <option key={t}>{t}</option>)}</datalist>
-            <button type="button" className="text-button" onClick={() => patch(emptyQueryState('', 'entity'))}>重置</button>
+            <button type="button" className="text-button" onClick={() => patch(emptyQueryState('', 'entity'))}>{tr('重置')}</button>
           </div>
           <WhereBuilder schema={desk.schema} entity={filter} where={where} propertyOptions={propertyOptions} showTypes onChange={(w) => patch({where: w})} />
           <ScopeMoreFields state={state} patch={patch} folders={desk.info.folders} hasSupersession={!!desk.schema.supersession_relation} showTree={false}>{savedViewsUI}</ScopeMoreFields>
@@ -371,22 +376,22 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
       )}
 
       <div className="search-body">
-        {needsIndex && term ? <div className="search-message">语义搜索需要向量索引。<button className="text-button" onClick={openIndex}>查看索引</button></div>
-          : composing ? <p className="search-message">等待输入完成…</p>
-          : tooLong ? <p className="search-message" role="alert">搜索内容最多可输入 1,000 个字符。</p>
+        {needsIndex && term ? <div className="search-message">{tr('语义搜索需要向量索引。')}<button className="text-button" onClick={openIndex}>{tr('查看索引')}</button></div>
+          : composing ? <p className="search-message">{tr('等待输入完成…')}</p>
+          : tooLong ? <p className="search-message" role="alert">{tr('搜索内容最多可输入 1,000 个字符。')}</p>
           : !ready ? <p className="search-message">{help}</p>
-          : !response && !shortcuts.length ? <p className="search-message" role="status">正在搜索…</p>
-          : response?.error ? <p className="search-message" role="alert" title={response.error}>{response.error.includes('invalid grep expression:') ? '正则表达式无效。请检查括号、转义字符和重复次数。' : response.error}</p>
-          : !items.length ? <p className="search-message" role="status">没有找到匹配的笔记。</p>
+          : !response && !shortcuts.length ? <p className="search-message" role="status">{tr('正在搜索…')}</p>
+          : response?.error ? <p className="search-message" role="alert" title={response.error}>{response.error.includes('invalid grep expression:') ? tr('正则表达式无效。请检查括号、转义字符和重复次数。') : response.error}</p>
+          : !items.length ? <p className="search-message" role="status">{tr('没有找到匹配的笔记。')}</p>
           : (
-            <div ref={list} id={listId} className="search-results" role="listbox" aria-label="搜索结果">
+            <div ref={list} id={listId} className="search-results" role="listbox" aria-label={tr('搜索结果')}>
               {items.map((item, i) => (
                 <button className="search-result" key={item.path} id={listId + '-' + i} type="button" tabIndex={-1} role="option" aria-selected={i === active}
                   onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => choose(item.path)}>
                   <Icon name="file" />
                   <span>
-                    <strong>{highlight(item.title || item.path)}{i < shortcuts.length && <em>快速打开</em>}{item.depth > 0 && <em>第 {item.depth} 层</em>}</strong>
-                    <small title={item.path}>{highlight(item.path)}{item.line ? ' · 第 ' + item.line + ' 行' : ''}{item.ancestors?.length ? ' · ' + item.ancestors.map((a) => a.title || a.path).join(' ← ') : ''}</small>
+                    <strong>{highlight(item.title || item.path)}{i < shortcuts.length && <em>{tr('快速打开')}</em>}{item.depth > 0 && <em>{tr('第 {0} 层', item.depth)}</em>}</strong>
+                    <small title={item.path}>{highlight(item.path)}{item.line ? tr(' · 第 {0} 行', item.line) : ''}{item.ancestors?.length ? ' · ' + item.ancestors.map((a) => a.title || a.path).join(' ← ') : ''}</small>
                     {item.snippet && <span className="snippet">{highlight(item.snippet)}</span>}
                   </span>
                   {i === active && <kbd className="search-return" aria-hidden="true">↩</kbd>}
@@ -396,9 +401,9 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
           )}
       </div>
       <div className="search-footer">
-        <span role="status">{items.length ? (response ? '显示 ' + items.length + ' 条结果' : '正在搜索正文…') : ''}{fallback && term ? ' 仅全文匹配' : ''}</span>
-        {partial && <button className="coverage" onClick={openIndex} title="语义检索仅覆盖已生成向量的文本块，点击查看索引">向量覆盖 {Math.min(99, Math.round((100 * vectors.indexed) / vectors.total))}%</button>}
-        <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>↩</kbd> 打开</span><span><kbd>esc</kbd> 关闭</span>
+        <span role="status">{items.length ? (response ? tr('显示 {0} 条结果', items.length) : tr('正在搜索正文…')) : ''}{fallback && term ? tr(' 仅全文匹配') : ''}</span>
+        {partial && <button className="coverage" onClick={openIndex} title={tr('语义检索仅覆盖已生成向量的文本块，点击查看索引')}>{tr('向量覆盖 {0}%', Math.min(99, Math.round((100 * vectors.indexed) / vectors.total)))}</button>}
+        <span><kbd>↑</kbd><kbd>↓</kbd>{tr(' 选择')}</span><span><kbd>↩</kbd>{tr(' 打开')}</span><span><kbd>esc</kbd>{tr(' 关闭')}</span>
       </div>
     </Modal>
   )

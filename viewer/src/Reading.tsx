@@ -1,3 +1,4 @@
+import {tr, type Message} from './i18n.ts'
 import {useMemo, useRef, useEffect, useState, type ReactNode} from 'react'
 import type {Token} from 'marked'
 import katex from 'katex'
@@ -16,7 +17,7 @@ function Formula({value, block}: {value: string; block: boolean}) {
     const html = katex.renderToString(value, {displayMode: block, throwOnError: true, trust: false, maxSize: 20, maxExpand: 500})
     return <span className="formula" dangerouslySetInnerHTML={{__html: html}} />
   } catch {
-    return <code title="公式解析失败">{value}</code>
+    return <code title={tr('公式解析失败')}>{value}</code>
   }
 }
 
@@ -51,7 +52,7 @@ function Diagram({code}: {code: string}) {
     }, 220)
     return () => { canceled = true; clearTimeout(timer) }
   }, [code, dark])
-  return image ? <img className="diagram" src={image} alt="Mermaid 图表" /> : <pre>{failed ? '图表解析失败\n' : ''}{code}</pre>
+  return image ? <img className="diagram" src={image} alt={tr('Mermaid 图表')} /> : <pre>{failed ? tr('图表解析失败\n') : ''}{code}</pre>
 }
 
 function CodeBlock({language, code}: {language: string; code: string}) {
@@ -86,7 +87,7 @@ interface Props {
   ancestors?: string[]; block?: (node: ReactNode, span: BlockSpan, index: number) => ReactNode; open: (path: string) => void
 }
 const headingTags = ['h2', 'h2', 'h3', 'h4', 'h5', 'h6', 'h6'] as const
-const unresolved = new Map([
+const unresolved = new Map<string, Message>([
   ['ambiguous', '有多篇同名笔记，无法确定链接目标'],
   ['missing', '找不到这篇笔记'],
   ['outside', '链接指向当前笔记库以外的位置'],
@@ -155,19 +156,19 @@ export function Reading({doc, open, children, change, block, ancestors = []}: Pr
       const path = ref.target, index = path === doc.path && ref.targetLine ? headings.findIndex((h) => h.line === ref.targetLine) : -1
       return (
         <button className="reading-link" key={key} title={path + (ref.fragment ? '#' + ref.fragment : '')}
-          aria-description={index >= 0 ? '跳至本文 · ' + headings[index].text : '在画布中打开 · ' + path.split('/').pop()}
+          aria-description={index >= 0 ? tr('跳至本文 · {0}', headings[index].text) : tr('在画布中打开 · {0}', path.split('/').pop())}
           onClick={() => (index >= 0 ? jumpTo(index) : open(path))}>{label}</button>
       )
     }
     if (ref) {
       if (desk && ref.status === 'missing' && (kind === 'wikilink' || kind === 'embed'))
-        return <button className="unresolved-link" key={key} title={'新建 ' + target} onClick={() => desk.missing(target, doc.path, ancestors[0])}>{label}</button>
-      return <span className="unresolved-link" key={key} title={(unresolved.get(ref.status) || '当前索引未解析此链接') + ' · ' + target}>{label}</span>
+        return <button className="unresolved-link" key={key} title={tr('新建 {0}', target)} onClick={() => desk.missing(target, doc.path, ancestors[0])}>{label}</button>
+      return <span className="unresolved-link" key={key} title={tr(unresolved.get(ref.status) || '当前索引未解析此链接') + ' · ' + target}>{label}</span>
     }
     const url = webURL(target)
     return url ? (
       <a key={key} href={url.href} target="_blank" rel="noopener noreferrer" title={url.href}
-        aria-description={(native ? '在默认浏览器中打开' : '在新标签页中打开') + ' · ' + url.host}>{label}<Icon name="outgoing" /></a>
+        aria-description={(native ? tr('在默认浏览器中打开') : tr('在新标签页中打开')) + ' · ' + url.host}>{label}<Icon name="outgoing" /></a>
     ) : <span key={key}>{label}</span>
   }
 
@@ -215,7 +216,7 @@ export function Reading({doc, open, children, change, block, ancestors = []}: Pr
             return (
               <li key={j}>
                 {item.task && (
-                  <input type="checkbox" checked={!!item.checked} disabled={!change || nested || !(at >= 0)} aria-label="切换任务状态"
+                  <input type="checkbox" checked={!!item.checked} disabled={!change || nested || !(at >= 0)} aria-label={tr('切换任务状态')}
                     onChange={() => { if (/^[ xX]$/.test(doc.content[at])) change?.(doc.content.slice(0, at) + (item.checked ? ' ' : 'x') + doc.content.slice(at + 1)) }} />
                 )}
                 {nodes(item.tokens)}
@@ -245,8 +246,8 @@ export function Reading({doc, open, children, change, block, ancestors = []}: Pr
       {!nested && headings.length > 0 && <NoteOutline article={article} headings={headings} title={doc.title || doc.path} jumpTo={jumpTo} />}
       {headings.length >= 4 && (
         <details className="reading-outline" ref={outline}>
-          <summary>本文目录（{headings.length}）</summary>
-          <ol>{headings.map((h, i) => <li key={h.line}><button className="reading-link" onClick={() => jumpTo(i)}>{h.text || '第 ' + h.line + ' 行'}</button></li>)}</ol>
+          <summary>{tr('本文目录（{0}）', headings.length)}</summary>
+          <ol>{headings.map((h, i) => <li key={h.line}><button className="reading-link" onClick={() => jumpTo(i)}>{h.text || tr('第 {0} 行', h.line)}</button></li>)}</ol>
         </details>
       )}
       {body.tokens.length ? (block ? (nodes(body.tokens) as ReactNode[]).map((n, i) => (n && body.spans[i] ? block(n, body.spans[i]!, i) : n)) : nodes(body.tokens)) : children}

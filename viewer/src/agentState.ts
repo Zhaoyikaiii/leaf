@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import type {AgentRuntime, AgentStreamEvent} from './api'
 import type {Capabilities, PermissionPolicy, PermissionRequest, ToolEvent} from './mygo'
 
@@ -60,7 +61,7 @@ export function applyAgentEvent(card: AgentCardState, ev: AgentStreamEvent): Age
     if (tail && tail.role === 'assistant' && tail.id === targetTurn && !tail.done) next.messages = [...next.messages.slice(0, -1), {...tail, ...patch}]
   }
   if (disconnected || ev.type === 'error' || ev.type === 'turn_done') {
-    const cancelled = ev.stop_reason === 'cancelled', error = ev.error || (ev.type === 'error' ? 'AI 请求失败' : '')
+    const cancelled = ev.stop_reason === 'cancelled', error = ev.error || (ev.type === 'error' ? tr('AI 请求失败') : '')
     update({done: true, error, cancelled, tools: tail?.tools?.map((t) => (cancelled && t.status !== 'completed' && t.status !== 'failed' ? {...t, status: 'cancelled'} : t))})
     next.turnId = undefined
     if (disconnected) next.sessionId = undefined

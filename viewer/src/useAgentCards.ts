@@ -1,3 +1,4 @@
+import {tr} from './i18n.ts'
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {
   agentApi, errorText, onAgentEvent, onHerdrEvent, onIndexEvent,
@@ -62,7 +63,7 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
       setConfig({default_provider: cfg?.default_provider || list?.find((p) => p.available)?.id || 'gemini', default_policy: cfg?.default_policy || 'mcp', proxy: cfg?.proxy || '', providers: cfg?.providers})
     } catch (e) {
       if (root !== prevRoot.current) return
-      setConfigError('读取 AI 设置失败，新会话将逐次确认 · ' + errorText(e)); setConfig(defaultConfig)
+      setConfigError(tr('读取 AI 设置失败，新会话将逐次确认 · {0}', errorText(e))); setConfig(defaultConfig)
     }
   }, [root])
 
@@ -159,7 +160,7 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
         terminal: fallback ? undefined : c.terminal,
         agentName: fallback ? '' : c.agentName,
         status: 'error',
-        error: '接入 Herdr 终端失败 · ' + errorText(e),
+        error: tr('接入 Herdr 终端失败 · {0}', errorText(e)),
       } : c))
     } finally { submissions.current.delete(cardId) }
   }, [root, refreshHerdr])
@@ -254,7 +255,7 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
     try {
       await submissions.current.get(id)?.catch(() => {}); await agentApi.setPolicy(id, policy)
       setCards((prev) => prev.map((c) => (c.id === id ? {...c, policy, policyPending: false, permissions: policy === 'yolo' ? c.permissions.filter((p) => !p.options.some((o) => o.kind === 'allow_once')) : c.permissions} : c)))
-    } catch (e) { setCards((prev) => prev.map((c) => (c.id === id ? {...c, policyPending: false, error: '权限更新失败 · ' + errorText(e)} : c))) }
+    } catch (e) { setCards((prev) => prev.map((c) => (c.id === id ? {...c, policyPending: false, error: tr('权限更新失败 · {0}', errorText(e))} : c))) }
   }, [])
   const saveDefaultPolicy = useCallback(async (policy: PermissionPolicy) => {
     const next: Config = {...(await agentApi.config()), default_policy: policy}
