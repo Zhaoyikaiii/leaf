@@ -6,7 +6,7 @@ import "embed"
 //go:embed Atlas Atlas/.leaf/views.yaml
 var Atlas embed.FS
 
-//go:embed Workspace Workspace/.leaf/views.yaml
+//go:embed Workspace Workspace/.leaf/views.yaml Workspace/.leaf/workflows.yaml
 var Workspace embed.FS
 
 //go:embed research research/.leaf/views.yaml

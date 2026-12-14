@@ -7,7 +7,7 @@ import {
   type IndexEvent, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
   type PromptRequest, type ProviderInfo, type ProxyInfo, type QueryRequest, type SaveResult,
   type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type ViewRequest, type Workspace,
-  type WorkspaceTerminalSnapshot,
+  type WorkspaceTerminalSnapshot, type WorkflowView, type WorkflowPlan, type WorkflowSave, type WorkflowSimulation,
 } from './mygo'
 
 declare const LEAF_API_ORIGIN: string
@@ -83,6 +83,13 @@ export const createDocument = (root: string, note: CreateRequest) => canvasRpc<E
 export const createCanvasNote = (root: string, note: CanvasNoteRequest) => canvasRpc<EditResult>('new', root, note, () => Library.createCanvasNote(root, note))
 export const workspaceInfo = (root: string, s: AbortSignal) => canvasRpc<Workspace>('workspace', root, {}, () => Library.workspace.with({signal: s})(root), s)
 export const viewPaths = (root: string, view: ViewRequest, s: AbortSignal) => canvasRpc<string[]>('view-paths', root, view, () => Library.viewPaths.with({signal: s})(root, view), s)
+export const workflowApi = {
+  load: (root: string, signal: AbortSignal) => native ? Library.workflows.with({signal})(root)
+    : request<WorkflowView>('/api/workflows?' + new URLSearchParams({root}), {signal}),
+  save: (req: WorkflowSave) => native ? Library.saveWorkflows(req)
+    : request<WorkflowView>('/api/workflows', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Leaf-Request': '1'}, body: JSON.stringify(req)}),
+  simulate: (req: WorkflowSimulation) => native ? Library.simulateWorkflow(req) : webPost<WorkflowPlan>('workflows/simulate', req),
+}
 export const inspectSchema = (root: string, s: AbortSignal) => canvasRpc<SchemaOverview>('schema', root, {}, () => Library.inspectSchema.with({signal: s})(root), s)
 export const explainNoteSchema = (root: string, path: string, s: AbortSignal) => canvasRpc<NoteSchemaExplanation>('explain', root, {path}, () => Library.explainNote.with({signal: s})(root, path), s)
 export const lintDocument = (root: string, note: LintRequest, s: AbortSignal) => canvasRpc<LintIssue[]>('lint', root, note, () => Library.lintVault.with({signal: s})(root, note), s)

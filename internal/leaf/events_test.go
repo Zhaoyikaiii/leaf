@@ -108,8 +108,8 @@ func TestWatcherGatesSchemaDriftAndRecovers(t *testing.T) {
 func TestIndexEventsAfterCommit(t *testing.T) {
 	h := testLibrary(t, map[string]string{"a.md": "# A", "b.md": "# B"}, "", false)
 	a := h.current
-	server := httptest.NewServer(h.handler("4317", ""))
-	defer server.Close()
+	server := httptest.NewTestServer(t, h.handler("4317", ""))
+	clientHTTP := server.Client()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/events", nil)
@@ -117,7 +117,7 @@ func TestIndexEventsAfterCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Host = "127.0.0.1:4317"
-	resp, err := server.Client().Do(req)
+	resp, err := clientHTTP.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

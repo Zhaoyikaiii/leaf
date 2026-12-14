@@ -46,8 +46,8 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 	t.Setenv("LEAF_TEST_HERDR_STATE", stateDir)
 	t.Setenv("LEAF_TEST_HERDR_VAULT", h.current.root)
 
-	server := httptest.NewServer(h.handler("4317", ""))
-	defer server.Close()
+	server := httptest.NewTestServer(t, h.handler("4317", ""))
+	clientHTTP := server.Client()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -56,7 +56,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	evReq.Host = "127.0.0.1:4317"
-	evResp, err := server.Client().Do(evReq)
+	evResp, err := clientHTTP.Do(evReq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 			req.Header.Set("X-Leaf-Request", "1")
 			req.Header.Set("Content-Type", "application/json")
 		}
-		res, err := server.Client().Do(req)
+		res, err := clientHTTP.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 	// Unauthorized /mcp call must return 401.
 	unauthReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/mcp", strings.NewReader(`{}`))
 	unauthReq.Host = "127.0.0.1:4317"
-	if res, err := server.Client().Do(unauthReq); err != nil || res.StatusCode != http.StatusUnauthorized {
+	if res, err := clientHTTP.Do(unauthReq); err != nil || res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on unauthenticated /mcp, got err=%v status=%v", err, res)
 	}
 
@@ -130,7 +130,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 			r2 := r.Clone(r.Context())
 			r2.Host = "127.0.0.1:4317"
 			r2.Header.Set("Authorization", "Bearer "+mcpInfo.Token)
-			return http.DefaultTransport.RoundTrip(r2)
+			return clientHTTP.Transport.RoundTrip(r2)
 		})},
 	}
 	mcpSess, err := mcpClient.Connect(ctx, transport, nil)

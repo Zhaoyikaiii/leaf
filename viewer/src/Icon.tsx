@@ -1,6 +1,10 @@
 import type {ReactNode} from 'react'
 
 const shapes: Record<string, ReactNode> = {
+  workflow: <><rect x="2" y="8.5" width="7" height="7" rx="2" /><rect x="15" y="2" width="7" height="7" rx="2" /><rect x="15" y="15" width="7" height="7" rx="2" /><path d="M9 12h3m3-6.5h-1a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1" /></>,
+  play: <path d="M6 4v16l14-8z" />,
+  bolt: <path d="M14 2 4 14h7l-1 8 10-12h-7z" />,
+  trash: <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />,
   edit: <path d="m4 16-1 5 5-1L21 7l-4-4zM14 6l4 4" />,
   groups: <><rect x="3" y="3" width="7" height="7" rx="1.8" /><rect x="14" y="3" width="7" height="7" rx="1.8" /><rect x="3" y="14" width="7" height="7" rx="1.8" /><path d="M14 17.5h7M17.5 14v7" /></>,
   more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />,

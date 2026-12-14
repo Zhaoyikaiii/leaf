@@ -56,7 +56,7 @@ CGO_ENABLED=0 go build -o bin/leaf .
 
 On Windows, build with `go build -o bin/leaf.exe .` and run `.\bin\leaf.exe -root examples\Atlas`. Replace `examples/Atlas` with your own Markdown folder when ready. The server listens on `127.0.0.1:4317` by default.
 
-After opening a vault, check `GET /api/status` for `indexing: false` and an empty or absent `error`. All POST requests require `X-Leaf-Request: 1`.
+After opening a vault, check `GET /api/status` for `indexing: false` and an empty or absent `error`. All POST and PUT requests require `X-Leaf-Request: 1`.
 
 ```sh
 curl -s http://127.0.0.1:4317/api/status
@@ -102,6 +102,34 @@ views:
 ```
 
 Once saved, an MCP client can pass `{"view":"待处理任务"}` to `query_vault`. Editing views does not require reindexing. The sidebar reports configuration errors separately. Run `leaf lint --views --strict` from the vault root to check both notes and views.
+
+## Entity workflows
+
+Open **Workflow Designer** beside the schema button in the sidebar or from View options. Try [Workspace](../examples/Workspace/.leaf/workflows.yaml), select the first rule and click **Simulate → Run test**. The highlighted branches plan a task and an agent prompt. To try the cascade in a copy of the sample, change both project tasks to `done`. The last task archives its project, which emits a review prompt.
+
+Click or drag blocks onto the canvas. Drag an output port to an input port to change the connection, or choose **Previous step** in the inspector. Drag the background to pan. Use **Auto-layout** or **Fit to view** to arrange the graph. Select a node or wire to delete it. Click the workflow name to edit its settings. **YAML** edits the whole file. **Save** validates it against the active vault and checks for concurrent changes.
+
+```yaml
+max_depth: 5
+workflows:
+  - id: finish-project
+    name: Archive completed projects
+    enabled: true
+    mode: auto
+    trigger: {type: transition, entity: task, field: status, to: done}
+    guard: {type: all_siblings, relation: belongs_to, entity: task, value: done}
+    actions:
+      - {type: set_property, via: belongs_to, target_entity: project, field: status, value: archived}
+```
+
+- Each rule has a unique `id`, optional `name` and `description`, one trigger, an optional guard and actions. Enabled defaults to true. Use `mode: preview` to record plans without applying actions. The default mode is `auto`.
+- `transition` watches a scalar property (default `status`). Omit `from` or `to` for a wildcard. Unchanged values never fire. `created` takes only an entity. Moving, renaming, or archiving a note gives it a new path and can trigger `created` workflows. The first index establishes the baseline. Subsequent accepted scans include external edits. Draft lint and rejected files produce no events.
+- Guards compare `field` (default `status`) to `value`. Use `property` for the trigger, `all_related` for outgoing links or `all_siblings` for notes sharing a single outgoing parent. Aggregates require a nonempty set. Siblings default to the trigger entity. Set `entity` to filter the related notes.
+- Actions target the trigger by default. Use `via` to follow exactly one outgoing relation and optionally require a `target_entity`. `scaffold` creates a note of `entity` with an outgoing `relation` to the target. Set optional `folder`, `title` and initial `properties`. An existing destination causes a failure. `set_property` writes a scalar `field` and `value` with the current content hash. Both use validated writes. Scalar values use strings, and Leaf converts them using the schema.
+- `agent_prompt` records a `prompt` for a person or agent. Titles and prompts expand `{{title}}`, `{{path}}`, `{{entity}}`, `{{status}}` and `{{target}}`. Treat prompts as vault content. The optional `exec` action is disabled unless the operator sets `LEAF_WORKFLOW_EXEC` to the exact absolute `command` path. Use a trusted executable outside the vault. It receives one JSON change on stdin, takes no arguments and times out after five seconds.
+- Optional `ui.positions` maps node IDs to `{x, y}`. Use `trigger`, `guard`, and action IDs (default `action-1`, `action-2`, …). Without `ui.edges`, all actions branch from the guard or trigger in list order. Explicit `{from, to}` connections form a tree with one input per action. A failed action skips its descendants. Independent branches continue. Committed writes are never rolled back by a later failure.
+- Cascades share a `causation_id`. The engine processes depths 0 through 4 by default, suppresses repeated rule/path/transitions and limits each cause to 256 actions. Set vault-wide `max_depth` between 1 and 32.
+- Recent activity keeps the last 50 complete traces in memory per open vault. Within a trace, each step has an `id` and its `parent_id` links to the step that triggered it. Select a step to find its action on the canvas. HTTP and MCP writes can return `workflow_actions`. Re-read a note before editing again if a workflow also changed it.
 
 ## Worked example
 
@@ -547,6 +575,9 @@ URL-encode query parameters such as paths. A request that encounters a SQLite lo
 | `GET /api/ancestors?path=...` | Read logical ancestors up to six levels away, farthest first. Use `scope` to select a tree. Omitting it traverses across trees. |
 | `GET /api/parent-cycle` | Find a cycle in the selected tree. `cycle` repeats the starting path at the end, or is empty. Omit `path` to check the entire tree. Omit `scope` to check unscoped edges. |
 | `GET /api/note?path=...` | Read the indexed body, `content_hash`, headings and line numbers, and link declarations. |
+| `GET /api/workflows` | Read rules, raw `yaml`, `content_hash`, configuration `error` and `recent` activity. |
+| `PUT /api/workflows` | Save JSON containing `yaml` or a `workflows` list with optional `max_depth`. Supply `expected_hash` for conflict detection. |
+| `POST /api/workflows/simulate` | Plan a single event with e.g. `{"entity":"task","from":"todo","to":"done"}`. Supply `path` to use actual relations, `properties` for mock values or `yaml` to try an unsaved configuration. Returns `matched` and `actions` without executing commands, writing notes or simulating downstream commits. |
 | `POST /api/note` | Edit an existing note guarded by `expected_hash`. |
 | `POST /api/note/create` | Create a note at an unused vault-relative path. Returns `201`. |
 | `POST /api/note/archive` | Move a note to an unused vault-relative path guarded by `expected_hash`. |

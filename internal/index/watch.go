@@ -90,7 +90,7 @@ func inWatchRoot(root, p string, rules *Schema) bool {
 		return false
 	}
 	name := watchKey(filepath.ToSlash(rel))
-	return name == ".leaf" || name == ViewsFilename || isSchemaFile(rel) || !rules.IsIgnored(filepath.ToSlash(rel))
+	return name == ".leaf" || name == ViewsFilename || name == WorkflowsFilename || isSchemaFile(rel) || !rules.IsIgnored(filepath.ToSlash(rel))
 }
 func watchTree(ctx context.Context, root string, changed func([]string), ready func()) error {
 	dir, err := os.OpenRoot(root)
@@ -204,15 +204,15 @@ func watchTree(ctx context.Context, root string, changed func([]string), ready f
 						return err
 					}
 					if watchKey(rel) == ".leaf" {
-						paths = append(paths, ViewsFilename)
+						paths = append(paths, ViewsFilename, WorkflowsFilename)
 					} else {
 						full = true
 					}
 					continue
 				}
 			}
-			if watchKey(filepath.ToSlash(rel)) == ViewsFilename {
-				paths = append(paths, ViewsFilename)
+			if name := watchKey(filepath.ToSlash(rel)); name == ViewsFilename || name == WorkflowsFilename {
+				paths = append(paths, name)
 			} else if isSchemaFile(rel) {
 				return errWatchMoved
 			} else if markdownPath(rel) {

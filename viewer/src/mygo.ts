@@ -85,6 +85,7 @@ export interface EditRequest {
 }
 
 export interface EditResult {
+  workflow_actions?: WorkflowRecord[];
   path: string;
   content_hash: string;
   updated: boolean;
@@ -383,6 +384,7 @@ export interface ReplaceResult {
 }
 
 export interface SaveResult {
+  workflow_actions?: WorkflowRecord[];
   content_hash: string;
   conflict?: EditConflict;
 }
@@ -558,6 +560,115 @@ export interface ViewRule {
   ancestors?: boolean;
 }
 
+export interface WorkflowAction {
+  id?: string;
+  type: string;
+  via?: string;
+  target_entity?: string;
+  entity?: string;
+  relation?: string;
+  title?: string;
+  folder?: string;
+  properties?: Record<string, string>;
+  field?: string;
+  value?: string;
+  prompt?: string;
+  command?: string;
+}
+
+export interface WorkflowEdge {
+  from: string;
+  to: string;
+}
+
+export interface WorkflowGuard {
+  type: string;
+  relation?: string;
+  entity?: string;
+  field?: string;
+  value: string;
+}
+
+export interface WorkflowLayout {
+  positions?: Record<string, WorkflowPoint>;
+  edges?: WorkflowEdge[];
+}
+
+export interface WorkflowPlan {
+  matched: string[];
+  actions: WorkflowRecord[];
+}
+
+export interface WorkflowPoint {
+  x: number;
+  y: number;
+}
+
+export interface WorkflowRecord {
+  id?: string;
+  parent_id?: string;
+  workflow_id: string;
+  causation_id: string;
+  depth: number;
+  path: string;
+  trigger?: string;
+  target?: string;
+  action: WorkflowAction;
+  status: string;
+  error?: string;
+  time: string;
+  duration_ms?: number;
+}
+
+export interface WorkflowRule {
+  id: string;
+  name?: string;
+  description?: string;
+  enabled?: boolean;
+  mode?: string;
+  trigger: WorkflowTrigger;
+  guard?: WorkflowGuard;
+  actions: WorkflowAction[];
+  ui?: WorkflowLayout;
+}
+
+export interface WorkflowSave {
+  root?: string;
+  expected_hash?: string;
+  yaml?: string;
+  max_depth?: number;
+  workflows?: WorkflowRule[];
+}
+
+export interface WorkflowSimulation {
+  root?: string;
+  yaml?: string;
+  path?: string;
+  entity?: string;
+  type?: string;
+  field?: string;
+  from?: string;
+  to?: string;
+  properties?: Record<string, string>;
+}
+
+export interface WorkflowTrigger {
+  type?: string;
+  entity: string;
+  field?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface WorkflowView {
+  max_depth?: number;
+  workflows: WorkflowRule[];
+  yaml: string;
+  content_hash: string;
+  error?: string;
+  recent: WorkflowRecord[];
+}
+
 export interface Workspace {
   views: ViewRule[];
   views_error?: string;
@@ -641,10 +752,13 @@ export const Library = {
   renameNote: bind<[string, ArchiveRequest], ArchiveResult>("Library.RenameNote", (root: string, req: ArchiveRequest) => [root, req]),
   replace: bind<[string, string, string, string], ReplaceResult>("Library.Replace", (root: string, find: string, replacement: string, token: string) => [root, find, replacement, token]),
   saveAsset: bind<[string, string, string, string], string>("Library.SaveAsset", (root: string, folder: string, name: string, data: string) => [root, folder, name, data]),
+  saveWorkflows: bind<[WorkflowSave], WorkflowView>("Library.SaveWorkflows", (req: WorkflowSave) => [req]),
+  simulateWorkflow: bind<[WorkflowSimulation], WorkflowPlan>("Library.SimulateWorkflow", (req: WorkflowSimulation) => [req]),
   status: bind<[], unknown>("Library.Status", () => []),
   trashNote: bind<[string, string, string], ArchiveResult>("Library.TrashNote", (root: string, path: string, hash: string) => [root, path, hash]),
   vectors: bind<[], void>("Library.Vectors", () => []),
   viewPaths: bind<[string, ViewRequest], string[]>("Library.ViewPaths", (root: string, view: ViewRequest) => [root, view]),
+  workflows: bind<[string], WorkflowView>("Library.Workflows", (root: string) => [root]),
   workspace: bind<[string], Workspace>("Library.Workspace", (root: string) => [root]),
 } as const;
 

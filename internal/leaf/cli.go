@@ -402,14 +402,41 @@ func runWorkflow(args []string, out io.Writer) error {
 		}
 		return nil
 	case "new":
-		store, err := index.Open(":memory:")
+		// With creation rules, share the default index with the watcher so
+		// either process can accept the file without delivering it twice.
+		dbPath := ":memory:"
+		if index.HasWorkflows(*root) {
+			cache, err := os.UserCacheDir()
+			if err != nil {
+				return err
+			}
+			abs, err := filepath.Abs(*root)
+			if err != nil {
+				return err
+			}
+			dbPath, err = indexLocation(abs, filepath.Join(cache, "Leaf", "indexes"))
+			if err != nil {
+				return err
+			}
+		}
+		store, err := index.Open(dbPath)
 		if err != nil {
 			return err
 		}
 		defer store.Close()
+		if dbPath != ":memory:" && store.GraphRevision() == 0 {
+			if err := store.Sync(ctx, *root); err != nil {
+				return err
+			}
+		}
 		res, err := store.Scaffold(ctx, *root, index.ScaffoldRequest{Path: flags.Arg(0), Entity: entity, Title: title, Parent: parent, Properties: properties})
 		if err != nil {
 			return err
+		}
+		if dbPath != ":memory:" {
+			if err := store.SyncPaths(ctx, *root, []string{res.Path}); err != nil {
+				return fmt.Errorf("created %s, index refresh: %w", res.Path, err)
+			}
 		}
 		_, err = fmt.Fprintln(out, res.Path)
 		return err

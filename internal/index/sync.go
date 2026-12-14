@@ -45,6 +45,17 @@ func (s *Store) Reconcile(ctx context.Context, root string, paths []string) (Syn
 func (s *Store) sync(ctx context.Context, root string, paths []string, full bool) (SyncResult, error) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
+	var batch workflowBatch
+	res, err := s.scan(ctx, root, paths, full, &batch)
+	// The transaction, checked-write lock and writer connection have all been
+	// released. Keep scans serialized so the watcher cannot steal child events.
+	if len(batch.events) > 0 {
+		s.runWorkflows(ctx, root, &batch, &res)
+	}
+	return res, err
+}
+
+func (s *Store) scan(ctx context.Context, root string, paths []string, full bool, batch *workflowBatch) (SyncResult, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return SyncResult{}, err
@@ -65,12 +76,22 @@ func (s *Store) sync(ctx context.Context, root string, paths []string, full bool
 				return SyncResult{}, err
 			}
 		}
+		before := s.snap.Load()
+		if plan.baseline.Root != "" && len(plan.changes) > 0 {
+			batch.load(plan)
+			if len(batch.config.Workflows) > 0 && before.revision != plan.baseline.GraphRevision {
+				if before, err = s.ensureFresh(ctx); err != nil {
+					return SyncResult{}, err
+				}
+			}
+		}
 		res, stale, err := s.commitWithRetry(ctx, abs, plan)
 		if errors.Is(err, errScanBaselineChanged) {
 			plan = nil
 			continue
 		}
 		if err != nil || len(stale) == 0 {
+			batch.committed(plan, before, s.snap.Load(), res.Paths)
 			return res, err
 		}
 		if err := plan.refresh(ctx, stale); err != nil {

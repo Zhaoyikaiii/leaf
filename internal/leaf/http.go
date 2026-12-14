@@ -29,6 +29,7 @@ import (
 	"leaf.local/app/internal/acp"
 	"leaf.local/app/internal/index"
 	"leaf.local/app/internal/semantic"
+	"leaf.local/app/internal/workflow"
 )
 
 var (
@@ -159,7 +160,7 @@ func (a *application) scheduleIndex(paths []string) {
 	if a.ctx.Err() != nil {
 		return
 	}
-	if len(paths) > 0 && !slices.ContainsFunc(paths, func(p string) bool { return p != index.ViewsFilename }) {
+	if len(paths) > 0 && !slices.ContainsFunc(paths, func(p string) bool { return p != index.ViewsFilename && p != index.WorkflowsFilename }) {
 		a.revision++
 		a.publishIndex("index", index.SyncResult{}, a.indexing)
 		return
@@ -658,6 +659,20 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 	for _, route := range []string{"status", "note", "diagnose", "graph", "neighbors", "ancestors", "parent-cycle"} {
 		mux.HandleFunc("GET /api/"+route, h.using((*application).read))
 	}
+	mux.HandleFunc("GET /api/workflows", h.using(func(a *application, w http.ResponseWriter, r *http.Request) {
+		if root := r.URL.Query().Get("root"); root != "" && root != a.root {
+			reportError(w, index.ErrInvalidEdit)
+			return
+		}
+		view, err := a.store.Workflows(a.root)
+		if err != nil {
+			reportError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
+	}))
+	mux.HandleFunc("PUT /api/workflows", h.using(post(saveWorkflows, noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/workflows/simulate", h.using(post(simulateWorkflow, noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/edit", h.using(post(canvasOperation(canvasEdit), noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/create", h.using(post(canvasOperation(canvasCreate), noteBody, http.StatusCreated)))
 	mux.HandleFunc("POST /api/canvas/new", h.using(post(canvasOperation(createCanvasNote), noteBody, http.StatusCreated)))
@@ -868,14 +883,14 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 				}
 				w.Header().Set("Access-Control-Allow-Origin", viewer)
 				if r.Method == http.MethodOptions {
-					w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
+					w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT")
 					w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Leaf-Request")
 					w.WriteHeader(http.StatusNoContent)
 					return
 				}
 			}
 			w.Header().Set("Cache-Control", "no-store")
-			if r.Method == http.MethodPost && r.Header.Get("X-Leaf-Request") != "1" {
+			if (r.Method == http.MethodPost || r.Method == http.MethodPut) && r.Header.Get("X-Leaf-Request") != "1" {
 				apiError(w, http.StatusForbidden, errors.New("写入请求须包含 X-Leaf-Request: 1"))
 				return
 			}
@@ -1054,8 +1069,9 @@ type lintResult struct {
 }
 
 type SaveResult struct {
-	ContentHash string              `json:"content_hash"`
-	Conflict    *index.EditConflict `json:"conflict,omitempty"`
+	WorkflowActions []workflow.WorkflowRecord `json:"workflow_actions,omitempty"`
+	ContentHash     string                    `json:"content_hash"`
+	Conflict        *index.EditConflict       `json:"conflict,omitempty"`
 }
 
 type canvasRequest[T any] struct {
@@ -1091,27 +1107,72 @@ func noteProblem(err error) (int, any) {
 	return 0, nil
 }
 
+func saveWorkflows(a *application, _ context.Context, req index.WorkflowSave) (index.WorkflowView, error) {
+	return a.store.SaveWorkflows(a.root, req)
+}
+
+func simulateWorkflow(a *application, ctx context.Context, req index.WorkflowSimulation) (workflow.WorkflowPlan, error) {
+	if _, err := a.awaitSnapshot(ctx); err != nil {
+		return workflow.WorkflowPlan{}, err
+	}
+	return a.store.SimulateWorkflow(ctx, a.root, req)
+}
+
+// Wait for the first baseline before accepting a create in a workflow vault.
+// Otherwise the first import and a newly written note can be indistinguishable.
+func (a *application) beforeWrite(ctx context.Context) (int64, error) {
+	if a.store.GraphRevision() == 0 && index.HasWorkflows(a.root) {
+		if _, err := a.awaitSnapshot(ctx); err != nil {
+			return 0, err
+		}
+	}
+	return a.store.GraphRevision(), nil
+}
+
+// Preserve asynchronous writes for vaults without rules. When rules are
+// present wait for the same indexing job as canvas saves and collect its hints.
+func (a *application) indexWrites(ctx context.Context, before int64, paths []string, wait bool, results ...*index.EditResult) {
+	if !wait && !index.HasWorkflows(a.root) {
+		a.scheduleIndex(paths)
+		return
+	}
+	a.indexCanvas(ctx, paths)
+	for _, r := range results {
+		r.WorkflowActions = a.store.WorkflowResults(before, r.Path, r.ContentHash)
+	}
+}
+
 func writeNote[Req any](write func(*index.Store, context.Context, string, Req) (index.EditResult, error)) operation[Req, index.EditResult] {
 	return func(a *application, ctx context.Context, req Req) (index.EditResult, error) {
+		before, err := a.beforeWrite(ctx)
+		if err != nil {
+			return index.EditResult{}, err
+		}
 		res, err := write(a.store, ctx, a.root, req)
 		if err == nil && res.Updated {
-			a.scheduleIndex([]string{res.Path})
+			a.indexWrites(ctx, before, []string{res.Path}, false, &res)
 		}
 		return res, err
 	}
 }
 
 func batchEdit(a *application, ctx context.Context, req index.BatchEditRequest) (index.BatchEditResult, error) {
+	before, err := a.beforeWrite(ctx)
+	if err != nil {
+		return index.BatchEditResult{}, err
+	}
 	res, err := a.store.BatchEdit(ctx, a.root, req)
 	if err == nil {
 		var updated []string
-		for _, r := range res.Results {
+		var results []*index.EditResult
+		for i, r := range res.Results {
 			if r.Updated {
 				updated = append(updated, r.Path)
+				results = append(results, &res.Results[i])
 			}
 		}
 		if len(updated) > 0 {
-			a.scheduleIndex(updated)
+			a.indexWrites(ctx, before, updated, false, results...)
 		}
 	}
 	return res, err
@@ -1152,32 +1213,44 @@ func canvasOperation[Req, Res any](run operation[Req, Res]) operation[canvasRequ
 }
 
 func canvasEdit(a *application, ctx context.Context, req index.EditRequest) (SaveResult, error) {
+	before, err := a.beforeWrite(ctx)
+	if err != nil {
+		return SaveResult{}, err
+	}
 	res, err := a.store.EditNote(ctx, a.root, req)
 	if conflict, ok := errors.AsType[*index.EditConflict](err); ok {
 		return SaveResult{Conflict: conflict}, nil
 	}
 	if err == nil && res.Updated {
-		a.indexCanvas(ctx, []string{res.Path})
+		a.indexWrites(ctx, before, []string{res.Path}, true, &res)
 	}
-	return SaveResult{ContentHash: res.ContentHash}, err
+	return SaveResult{ContentHash: res.ContentHash, WorkflowActions: res.WorkflowActions}, err
 }
 
 func canvasCreate(a *application, ctx context.Context, req index.CreateRequest) (index.EditResult, error) {
+	before, err := a.beforeWrite(ctx)
+	if err != nil {
+		return index.EditResult{}, err
+	}
 	res, err := a.store.CreateNote(ctx, a.root, req)
 	if err == nil {
-		a.indexCanvas(ctx, []string{res.Path})
+		a.indexWrites(ctx, before, []string{res.Path}, true, &res)
 	}
 	return res, err
 }
 
 func createCanvasNote(a *application, ctx context.Context, req index.CanvasNoteRequest) (index.EditResult, error) {
+	before, err := a.beforeWrite(ctx)
+	if err != nil {
+		return index.EditResult{}, err
+	}
 	res, err := a.store.CreateCanvasNote(ctx, a.root, req)
 	if err == nil {
 		paths := []string{res.Path}
 		if req.Source != "" && !req.Reverse {
 			paths = append(paths, req.Source)
 		}
-		a.indexCanvas(ctx, paths)
+		a.indexWrites(ctx, before, paths, true, &res)
 	}
 	return res, err
 }
@@ -1344,6 +1417,22 @@ func (l *Library) ViewPaths(ctx context.Context, root string, view index.ViewReq
 		return a.store.ViewPaths(ctx, a.root, view)
 	})
 }
+func (l *Library) Workflows(ctx context.Context, root string) (index.WorkflowView, error) {
+	return workspaceCall(l, ctx, root, func(a *application, _ context.Context) (index.WorkflowView, error) { return a.store.Workflows(a.root) })
+}
+
+func (l *Library) SaveWorkflows(ctx context.Context, req index.WorkflowSave) (index.WorkflowView, error) {
+	return workspaceCall(l, ctx, req.Root, func(a *application, ctx context.Context) (index.WorkflowView, error) {
+		return saveWorkflows(a, ctx, req)
+	})
+}
+
+func (l *Library) SimulateWorkflow(ctx context.Context, req index.WorkflowSimulation) (workflow.WorkflowPlan, error) {
+	return workspaceCall(l, ctx, req.Root, func(a *application, ctx context.Context) (workflow.WorkflowPlan, error) {
+		return simulateWorkflow(a, ctx, req)
+	})
+}
+
 func (l *Library) InspectSchema(ctx context.Context, root string) (index.SchemaOverview, error) {
 	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) (index.SchemaOverview, error) {
 		return a.store.InspectSchema(ctx, a.root)

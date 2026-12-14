@@ -11,6 +11,7 @@ import {api, consumeWorkspaceActions, errorText, native, onIndexEvent, onMenuCom
 import {Library} from './Library'
 import {Icon} from './Icon'
 import {Search} from './Search'
+import {WorkflowDesigner} from './WorkflowDesigner'
 import {SchemaOverview} from './SchemaOverview'
 import {Desk, useWorkspace} from './desk'
 import {HelpModal, IndexModal, VaultModal, WorkspaceDialogs} from './WorkspaceDialogs'
@@ -53,7 +54,7 @@ export default function App() {
   const hasFilter = !!(query || kind || relation || connected), command = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
-  const [dialog, setDialog] = useState<'search' | 'index' | 'library' | 'help' | null>(null)
+  const [dialog, setDialog] = useState<'search' | 'index' | 'library' | 'help' | 'workflows' | null>(null)
   const [libraryOpen, setLibraryOpen] = useState(() => window.innerWidth >= 800)
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [theme, setTheme] = useState<Theme>(() => { const v = document.documentElement.dataset.theme; return v === 'dark' || v === 'light' ? v : 'system' })
@@ -272,6 +273,7 @@ export default function App() {
                     <i data-status={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'} />
                     <span>{indexIssue ? tr('索引异常') : indexBusy ? tr('更新索引中') : !status?.root ? tr('未打开库') : tr('索引就绪')}</span>
                   </button>
+                  {!!status?.root && <button className="icon-button" title={tr('工作流设计器')} aria-label={tr('工作流设计器')} onClick={() => setDialog('workflows')}><Icon name="workflow" /></button>}
                   {!!status?.root && <button className="icon-button" title={tr('知识库结构（Schema）')} aria-label={tr('知识库结构')} onClick={() => openSchema()}><Icon name="layers" /></button>}
                   <button className="icon-button" title={tr('应用设置')} aria-label={tr('设置')} onClick={() => desk.file('settings')}><Icon name="settings" /></button>
                   <label className="theme-control" title={tr('外观 · {0}', themeNames[theme])}>
@@ -326,6 +328,7 @@ export default function App() {
                     <label>{tr('导航缩略图')}<input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} /></label>
                     <hr />
                     <button onClick={() => { setMenu(null); setDialog('index') }}><Icon name="database" />{tr('索引管理')}</button>
+                    {!!status?.root && <button onClick={() => { setMenu(null); setDialog('workflows') }}><Icon name="workflow" />{tr('工作流设计器')}</button>}
                     {!!status?.root && <button onClick={() => openSchema()}><Icon name="layers" />{tr('知识库结构')}</button>}
                     <button onClick={() => { setMenu(null); desk.file('settings') }}><Icon name="settings" />{tr('应用设置')}</button>
                     <button onClick={() => { setMenu(null); setDialog('help') }}><Icon name="help" />{tr('操作指南')}</button>
@@ -375,6 +378,7 @@ export default function App() {
             close={() => { setDialog(null); setSearchView(null) }} choose={(p) => { setDialog(null); setSearchView(null); addCard(p) }}
             vectors={vectors} nodes={data.nodes} nodeTypes={nodeTypes} revision={revision} openIndex={() => setDialog('index')} />
         )}
+        {dialog === 'workflows' && desk.root && <WorkflowDesigner key={desk.root} close={() => setDialog(null)} />}
         {schemaModal && !!status?.root && <SchemaOverview explainPath={schemaModal.explainPath} close={() => setSchemaModal(null)} filterEntity={setKind} runView={openView} />}
         {dialog === 'library' && <VaultModal choose={(pick) => void changeLibrary(pick)} submitPath={() => void changeLibrary()} path={libraryPath} setPath={setLibraryPath} busy={switchBusy} error={libraryError} close={() => setDialog(null)} />}
         {dialog === 'index' && <IndexModal status={status} data={data} submitting={submitting} indexBusy={indexBusy} issue={actionError || indexIssue} submit={(act) => void submitIndex(act)} close={() => setDialog(null)} />}

@@ -1,0 +1,39 @@
+max_depth: 5
+workflows:
+  - id: project-kickoff
+    name: 项目启动
+    description: 新建项目时生成首个任务，并提醒负责人确认范围。
+    enabled: true
+    trigger: {type: created, entity: project}
+    actions:
+      - id: kickoff
+        type: scaffold
+        entity: task
+        title: "启动 - {{title}}"
+        folder: tasks
+        relation: belongs_to
+        properties: {status: todo, priority: "3"}
+      - id: review
+        type: agent_prompt
+        prompt: "请确认 {{path}} 的交付范围并补充验收标准。"
+    ui:
+      positions:
+        trigger: {x: 36, y: 105}
+        kickoff: {x: 312, y: 40}
+        review: {x: 312, y: 170}
+      edges:
+        - {from: trigger, to: kickoff}
+        - {from: trigger, to: review}
+  - id: finish-project
+    name: 项目归档
+    description: 所有同项目任务完成后归档项目。
+    enabled: true
+    trigger: {entity: task, to: done}
+    guard: {type: all_siblings, relation: belongs_to, entity: task, field: status, value: done}
+    actions:
+      - {type: set_property, via: belongs_to, target_entity: project, field: status, value: archived}
+  - id: review-project
+    name: 项目复盘
+    trigger: {entity: project, to: archived}
+    actions:
+      - {type: agent_prompt, prompt: "请整理 {{title}} 的决策与交付记录，草拟项目复盘。"}

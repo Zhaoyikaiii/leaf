@@ -18,6 +18,7 @@ import (
 	"io"
 	"io/fs"
 	"leaf.local/app/internal/dbsql"
+	"leaf.local/app/internal/workflow"
 	"maps"
 	"net/http"
 	"net/url"
@@ -49,9 +50,10 @@ type EditRequest struct {
 	NewText      *string `json:"new_text,omitempty" jsonschema:"Replacement for old_text. An empty string deletes the matched text."`
 }
 type EditResult struct {
-	Path        string `json:"path"`
-	ContentHash string `json:"content_hash"`
-	Updated     bool   `json:"updated"`
+	WorkflowActions []workflow.WorkflowRecord `json:"workflow_actions,omitempty"`
+	Path            string                    `json:"path"`
+	ContentHash     string                    `json:"content_hash"`
+	Updated         bool                      `json:"updated"`
 }
 type LineDifference struct {
 	StartLine int    `json:"start_line"`

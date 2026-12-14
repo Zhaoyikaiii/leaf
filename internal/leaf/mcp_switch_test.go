@@ -135,15 +135,15 @@ func TestMCPWritesRequireReconnectAfterVaultSwitch(t *testing.T) {
 	h := testLibrary(t, map[string]string{"A.md": "# A"}, "", false)
 	original := h.current.root
 	const token = "switch-test-only"
-	server := httptest.NewServer(dynamicMCPHandler(h.activeApp, token))
-	defer server.Close()
+	server := httptest.NewTestServer(t, dynamicMCPHandler(h.activeApp, token))
+	clientHTTP := server.Client()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	connect := func() *mcp.ClientSession {
 		t.Helper()
 		transport := &mcp.StreamableClientTransport{
 			Endpoint:   server.URL + "/mcp",
-			HTTPClient: &http.Client{Transport: bearerRoundTripper{token: token, base: http.DefaultTransport}},
+			HTTPClient: &http.Client{Transport: bearerRoundTripper{token: token, base: clientHTTP.Transport}},
 		}
 		client, err := mcp.NewClient(&mcp.Implementation{Name: "switch-test", Version: "1"}, nil).Connect(ctx, transport, nil)
 		if err != nil {

@@ -201,8 +201,17 @@ relations:
 		t.Fatal(note)
 	}
 	body := "# 草稿\n\n待处理"
+	writeLibraryFile(t, root, index.WorkflowsFilename, `workflows:
+  - id: inbox
+    trigger: {type: created, entity: note}
+    actions: [{type: agent_prompt, prompt: "Review {{path}}"}]
+`)
 	var created index.EditResult
 	call("create_note", index.CreateRequest{Path: "inbox/draft.md", Content: &body}, false, &created)
+	if len(created.WorkflowActions) != 1 || created.WorkflowActions[0].Action.Prompt != "Review inbox/draft.md" {
+		t.Fatalf("missing workflow hint: %+v", created)
+	}
+	writeLibraryFile(t, root, index.WorkflowsFilename, "workflows: []")
 	call("create_note", index.CreateRequest{Path: "inbox/draft.md", Content: &body}, true, nil)
 	old, replacement := "待处理", "已完成"
 	patch := index.EditRequest{Path: created.Path, ExpectedHash: created.ContentHash, OldText: &old, NewText: &replacement}
@@ -433,13 +442,13 @@ func TestMCPStreamableHTTP(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(mcpHTTPHandler(a, tc.serverToken))
-			defer srv.Close()
+			srv := httptest.NewTestServer(t, mcpHTTPHandler(a, tc.serverToken))
+			clientHTTP := srv.Client()
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			transport := &mcp.StreamableClientTransport{
 				Endpoint:   srv.URL + "/mcp",
-				HTTPClient: &http.Client{Transport: bearerRoundTripper{token: tc.clientToken, base: http.DefaultTransport}},
+				HTTPClient: &http.Client{Transport: bearerRoundTripper{token: tc.clientToken, base: clientHTTP.Transport}},
 			}
 			session, err := mcp.NewClient(&mcp.Implementation{Name: "remote-test", Version: "1"}, nil).Connect(ctx, transport, nil)
 			if !tc.wantConnect {
