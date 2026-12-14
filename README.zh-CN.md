@@ -2,16 +2,29 @@
 
 [English](README.md) · [桌面版](docs/reference.zh-CN.md#桌面版) · [HTTP API](docs/reference.zh-CN.md#http-api) · [MCP](docs/reference.zh-CN.md#mcp)
 
-Leaf 是本地 Markdown 知识库。你可以搜索笔记，在画布上沿链接阅读，也可以让 AI 通过 MCP 查询共享视图。
+Leaf 是面向大型本地 Markdown 知识库的阅读与协作工作台：以 Schema 约束知识结构、主要由 AI 维护知识库，面向高频阅读与混合图/关联查询，并集成 Herdr 终端支持多工作区并行协作。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/canvas-dark.jpg">
-  <img src="docs/images/canvas-light.jpg" width="100%" alt="Leaf 画布上并排显示三篇相互关联的笔记">
-</picture>
+![Leaf 工作台：在无限画布中沿链接阅读大型知识库，并在右侧集成 Herdr Agent 终端并行协作](docs/images/workbench-canvas.jpg)
+
+## 核心理念与能力
+
+- **面向大型知识库，以 Schema 驱动 AI 维护**
+  面向成百上千篇笔记、复杂关系交织的长期知识库。通过 `schema.yaml` 声明实体类型、必填属性、层级/依赖/替代等关系语义与校验规则；AI 助手通过内置动态 HTTP MCP（随当前工作区自动切换）或 stdio MCP 按 Schema 规范创建、关联、更新并校验笔记，把繁琐的整理与一致性维护交给 AI。
+- **为高频阅读而设计**
+  人只需专注于阅读、思考与决策。无限画布支持沿双链与关系并排展开多篇笔记，配合卡片固定、目录导航、Dock 收起与缩略图定位，让高频查阅与跨文档对照保持清晰上下文。
+- **混合图查询与关联查询**
+  结合全文检索（FTS）、本地向量语义搜索、属性过滤与图谱遍历，支持按关系类型、方向、跳数、归属子树和属性条件进行混合图查询与关联查询，快速沿关系网定位上下文与证据链。
+- **基于 Schema 的 View 快捷查询（共享视图）**
+  在 Schema 之上通过 [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml) 沉淀常用筛选与分组视图（如「进行中的任务」「待核查的证据」「项目想法」等）。人机共享同一套视图定义：侧栏一键快捷筛选并支持按时间窗口浏览，AI 通过 `describe_schema` 发现视图并用 `query_vault` 复用查询、按项目目录限定范围。[查看项目查询示例](docs/reference.zh-CN.md#按项目查询共享视图)。
+- **集成 Herdr 的多工作区并行工作台**
+  原生集成跨平台 Herdr 终端与多机器能力（本机与 SSH / `--via` 远端机器），让 Leaf 成为可并行操作多个工作区与终端的工作台：
+  - 通过多个**工作区组**隔离不同任务主题，每个工作区组独立保持打开的笔记卡片与画布终端连接，切换工作区不断连；
+  - 终端既可放在画布中与笔记并排对照、隐藏到 Dock 保活，也可右键移到右侧栏专注交互或直接切到 Herdr 桌面窗口；
+  - 运行在本机或远端机器上的 Agent 可通过动态 MCP 实时读取当前画布上下文并直接联动打开或整理笔记。
 
 ## 快速开始
 
-安装 [Go](go.mod) 和 Node.js 24，在 macOS 或 Linux 上从仓库根目录运行以下命令。
+安装 [Go](go.mod) 和 Node.js 24，从仓库根目录运行以下命令启动 Web 预览版：
 
 ```sh
 go build -o bin/leaf .
@@ -19,12 +32,6 @@ npm --prefix viewer ci
 npm --prefix viewer start -- examples/Atlas
 ```
 
-打开 [Leaf](http://127.0.0.1:5173/)，按 `⌘ K` 搜索。将 `examples/Atlas` 换成自己的笔记目录即可使用本地知识库。
-
-## 共享视图
-
-把筛选条件保存在 [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml)。侧栏默认显示近 3 天更新的笔记，可切换到「近 7 天」或「全部」。
-
-AI 通过 `describe_schema` 获取视图名称，用 `query_vault` 查询。侧栏的时间筛选不影响 AI 查询。[查看项目查询示例](docs/reference.zh-CN.md#按项目查询共享视图)。
+打开 [Leaf](http://127.0.0.1:5173/)，按 `⌘ K`（Windows/Linux 为 `Ctrl K`）即可搜索。将 `examples/Atlas` 替换为自己的 Markdown 目录即可使用本地知识库；桌面端构建与运行方式见 [桌面版文档](docs/reference.zh-CN.md#桌面版)。
 
 [画布指南](viewer/README.md) · [完整参考](docs/reference.zh-CN.md)

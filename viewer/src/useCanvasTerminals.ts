@@ -1,0 +1,330 @@
+import {useCallback, useEffect, useRef, useState} from 'react'
+import {agentApi, errorText, native, type HerdrInfo, type HerdrTerminal} from './api'
+import {place, type Rect} from './boardGeometry'
+import type {Point} from './graphDrawing'
+
+export interface CanvasTerminalCard {
+  id: string
+  terminal: string
+  machine: string
+  title: string
+  program: string
+  cwd: string
+  x: number
+  y: number
+  w: number
+  h: number
+  minimized?: boolean
+  sessionId?: string
+  generation?: number
+  status: 'connecting' | 'ready' | 'disconnected' | 'error'
+  error?: string
+}
+
+interface StoredTerminalCard {
+  terminal: string
+  machine: string
+  title: string
+  program: string
+  cwd: string
+  x: number
+  y: number
+  w: number
+  h: number
+  minimized?: boolean
+}
+
+export interface CanvasTerminalsController {
+  items: CanvasTerminalCard[]
+  groups: Record<string, CanvasTerminalCard[]>
+  currentGroupId: string
+  visible: CanvasTerminalCard[]
+  docked: CanvasTerminalCard[]
+  activeId: string | null
+  place: (term: HerdrTerminal, point?: Point) => Promise<void>
+  move: (id: string, rect: Rect) => void
+  activate: (id: string) => void
+  minimize: (id: string) => void
+  restore: (id: string) => void
+  minimizeAll: () => void
+  restoreAll: () => void
+  remove: (id: string) => void
+  removeByAddress: (address: string) => void
+  hasTerminal: (address: string) => boolean
+  isMinimized: (address: string) => boolean
+  hideByAddress: (address: string) => void
+}
+
+const uid = () => `cterm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+const storage = () => (native ? localStorage : sessionStorage)
+const groupKey = (groupId: string) => groupId || 'default'
+const storageKey = (root: string, groupId: string) => `leaf.canvas-terms.v2.${root}.${groupKey(groupId)}`
+
+function loadStored(root: string, groupId: string): CanvasTerminalCard[] {
+  if (!root) return []
+  try {
+    const raw = storage().getItem(storageKey(root, groupId))
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as StoredTerminalCard[]
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item) => item && typeof item.terminal === 'string' && item.terminal.trim() !== '')
+      .map((item) => ({
+        id: uid(),
+        terminal: item.terminal,
+        machine: item.machine || '',
+        title: item.title || item.terminal,
+        program: item.program || '',
+        cwd: item.cwd || '',
+        x: Number.isFinite(item.x) ? item.x : 80,
+        y: Number.isFinite(item.y) ? item.y : 80,
+        w: Number.isFinite(item.w) ? Math.max(360, item.w) : 560,
+        h: Number.isFinite(item.h) ? Math.max(240, item.h) : 400,
+        minimized: !!item.minimized,
+        status: 'disconnected',
+      }))
+  } catch {
+    return []
+  }
+}
+
+function saveStored(root: string, groupId: string, items: CanvasTerminalCard[]) {
+  if (!root) return
+  try {
+    const compact: StoredTerminalCard[] = items.map((c) => ({
+      terminal: c.terminal,
+      machine: c.machine,
+      title: c.title,
+      program: c.program,
+      cwd: c.cwd,
+      x: c.x,
+      y: c.y,
+      w: c.w,
+      h: c.h,
+      minimized: c.minimized || undefined,
+    }))
+    storage().setItem(storageKey(root, groupId), JSON.stringify(compact))
+  } catch {}
+}
+
+export function useCanvasTerminals(
+  root: string,
+  groupId: string,
+  herdr: HerdrInfo | null,
+  herdrScope: string,
+  noteRects: () => Rect[],
+  viewportCenter: () => Point,
+): CanvasTerminalsController {
+  const gKey = groupKey(groupId)
+  const scopeKey = `${root}\0${groupId}`
+  const [byGroup, setByGroup] = useState<Record<string, CanvasTerminalCard[]>>(() => (root ? {[gKey]: loadStored(root, groupId)} : {}))
+  const [activeByGroup, setActiveByGroup] = useState<Record<string, string | null>>({})
+  const prevRoot = useRef(root)
+  const byGroupRef = useRef(byGroup)
+  byGroupRef.current = byGroup
+  const connecting = useRef(new Set<string>())
+
+  // Keep canvas terminal sessions alive when switching workspace groups inside the same vault;
+  // only tear them down when switching to a different vault root.
+  useEffect(() => {
+    if (prevRoot.current === root) return
+    for (const list of Object.values(byGroupRef.current)) {
+      for (const c of list) void agentApi.close(c.id).catch(() => {})
+    }
+    connecting.current.clear()
+    prevRoot.current = root
+    setByGroup(root ? {[gKey]: loadStored(root, groupId)} : {})
+    setActiveByGroup({})
+  }, [root, groupId, gKey])
+
+  // Lazily load a workspace group's stored terminal cards the first time it is visited.
+  useEffect(() => {
+    if (!root || prevRoot.current !== root) return
+    setByGroup((prev) => (gKey in prev ? prev : {...prev, [gKey]: loadStored(root, groupId)}))
+  }, [root, groupId, gKey])
+
+  // Close all canvas terminal sessions on unmount.
+  useEffect(() => () => {
+    for (const list of Object.values(byGroupRef.current)) {
+      for (const c of list) void agentApi.close(c.id).catch(() => {})
+    }
+  }, [])
+
+  const items = byGroup[gKey] || []
+  const activeId = activeByGroup[gKey] ?? null
+
+  const updateGroup = useCallback((targetGroup: string, updater: (prev: CanvasTerminalCard[]) => CanvasTerminalCard[]) => {
+    setByGroup((prev) => {
+      const cur = prev[targetGroup] || []
+      const next = updater(cur)
+      if (next === cur) return prev
+      if (prevRoot.current) saveStored(prevRoot.current, targetGroup, next)
+      return {...prev, [targetGroup]: next}
+    })
+  }, [])
+
+  const connectCard = useCallback(async (targetGroup: string, cardId: string, address: string) => {
+    if (!root || connecting.current.has(cardId)) return
+    connecting.current.add(cardId)
+    updateGroup(targetGroup, (prev) => prev.map((c) => (c.id === cardId ? {...c, status: 'connecting', error: ''} : c)))
+    try {
+      const info = await agentApi.start({vault_root: root, card_id: cardId, provider: 'herdr:terminal', terminal: address})
+      updateGroup(targetGroup, (prev) =>
+        prev.map((c) =>
+          c.id === cardId
+            ? {
+                ...c,
+                sessionId: info.session_id,
+                generation: info.generation,
+                title: info.agent_name || c.title,
+                status: 'ready',
+                error: '',
+              }
+            : c,
+        ),
+      )
+    } catch (e) {
+      updateGroup(targetGroup, (prev) =>
+        prev.map((c) => (c.id === cardId ? {...c, status: 'error', error: errorText(e)} : c)),
+      )
+    } finally {
+      connecting.current.delete(cardId)
+    }
+  }, [root, updateGroup])
+
+  // Auto-connect restored canvas terminals when matching scope Herdr info reports them live, and refresh metadata.
+  useEffect(() => {
+    if (!root || !herdr?.terminals || herdrScope !== scopeKey) return
+    const liveMap = new Map(herdr.terminals.map((t) => [t.address, t]))
+    const currentCards = byGroupRef.current[gKey] || []
+    if (!currentCards.length) return
+
+    const toConnect: CanvasTerminalCard[] = []
+    for (const card of currentCards) {
+      const live = liveMap.get(card.terminal)
+      if (live && card.status === 'disconnected' && !card.sessionId && !connecting.current.has(card.id)) {
+        toConnect.push(card)
+      }
+    }
+
+    updateGroup(gKey, (prev) => {
+      let changed = false
+      const next = prev.map((card) => {
+        const live = liveMap.get(card.terminal)
+        if (!live) return card
+        const nextTitle = live.title || live.name || live.program || card.title
+        const nextProg = live.program || live.agent || card.program
+        const nextCwd = live.cwd || card.cwd
+        const nextMachine = live.machine || card.machine
+        if (nextTitle !== card.title || nextProg !== card.program || nextCwd !== card.cwd || nextMachine !== card.machine) {
+          changed = true
+          return {...card, title: nextTitle, program: nextProg, cwd: nextCwd, machine: nextMachine}
+        }
+        return card
+      })
+      return changed ? next : prev
+    })
+
+    for (const card of toConnect) {
+      void connectCard(gKey, card.id, card.terminal)
+    }
+  }, [herdr, herdrScope, scopeKey, root, gKey, items.length, updateGroup, connectCard])
+
+  const placeCard = useCallback(async (term: HerdrTerminal, point?: Point) => {
+    if (!root) return
+    const currentCards = byGroupRef.current[gKey] || []
+    const existing = currentCards.find((c) => c.terminal === term.address)
+    if (existing) {
+      if (existing.minimized) {
+        updateGroup(gKey, (prev) => prev.map((c) => (c.id === existing.id ? {...c, minimized: false} : c)))
+      }
+      setActiveByGroup((prev) => ({...prev, [gKey]: existing.id}))
+      if (!existing.sessionId || existing.status !== 'ready') {
+        await connectCard(gKey, existing.id, existing.terminal)
+      }
+      return
+    }
+    const w = 560, h = 400
+    const occupied: Rect[] = [...noteRects(), ...currentCards.filter((c) => !c.minimized).map((c) => ({x: c.x, y: c.y, w: c.w, h: c.h}))]
+    const rect = point
+      ? {x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h}
+      : occupied.length
+        ? place(occupied, undefined, w, h)
+        : (() => { const pt = viewportCenter(); return {x: Math.round(pt.x - w / 2), y: Math.round(pt.y - h / 2), w, h} })()
+    const id = uid()
+    const card: CanvasTerminalCard = {
+      id,
+      terminal: term.address,
+      machine: term.machine || '',
+      title: term.title || term.name || term.program || term.address,
+      program: term.program || term.agent || '',
+      cwd: term.cwd || '',
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      w: Math.round(rect.w),
+      h: Math.round(rect.h),
+      status: 'connecting',
+    }
+    updateGroup(gKey, (prev) => [...prev, card])
+    setActiveByGroup((prev) => ({...prev, [gKey]: id}))
+    await connectCard(gKey, id, term.address)
+  }, [root, gKey, noteRects, viewportCenter, updateGroup, connectCard])
+
+  const move = useCallback((id: string, rect: Rect) => {
+    updateGroup(gKey, (prev) => prev.map((c) => (c.id === id ? {...c, x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h)} : c)))
+  }, [gKey, updateGroup])
+
+  const activate = useCallback((id: string) => {
+    setActiveByGroup((prev) => ({...prev, [gKey]: id}))
+  }, [gKey])
+
+  const minimize = useCallback((id: string) => {
+    updateGroup(gKey, (prev) => prev.map((c) => (c.id === id ? {...c, minimized: true} : c)))
+    setActiveByGroup((prev) => (prev[gKey] === id ? {...prev, [gKey]: null} : prev))
+  }, [gKey, updateGroup])
+
+  const restore = useCallback((id: string) => {
+    updateGroup(gKey, (prev) => prev.map((c) => (c.id === id ? {...c, minimized: false} : c)))
+    setActiveByGroup((prev) => ({...prev, [gKey]: id}))
+  }, [gKey, updateGroup])
+
+  const minimizeAll = useCallback(() => {
+    updateGroup(gKey, (prev) => (prev.some((c) => !c.minimized) ? prev.map((c) => ({...c, minimized: true})) : prev))
+    setActiveByGroup((prev) => ({...prev, [gKey]: null}))
+  }, [gKey, updateGroup])
+
+  const restoreAll = useCallback(() => {
+    updateGroup(gKey, (prev) => (prev.some((c) => c.minimized) ? prev.map((c) => ({...c, minimized: false})) : prev))
+  }, [gKey, updateGroup])
+
+  const remove = useCallback((id: string) => {
+    updateGroup(gKey, (prev) => prev.filter((c) => c.id !== id))
+    setActiveByGroup((prev) => (prev[gKey] === id ? {...prev, [gKey]: null} : prev))
+    void agentApi.close(id).catch(() => {})
+  }, [gKey, updateGroup])
+
+  const removeByAddress = useCallback((address: string) => {
+    const victims = (byGroupRef.current[gKey] || []).filter((c) => c.terminal === address)
+    if (!victims.length) return
+    updateGroup(gKey, (prev) => prev.filter((c) => c.terminal !== address))
+    setActiveByGroup((prev) => (victims.some((v) => v.id === prev[gKey]) ? {...prev, [gKey]: null} : prev))
+    for (const v of victims) void agentApi.close(v.id).catch(() => {})
+  }, [gKey, updateGroup])
+
+  const hideByAddress = useCallback((address: string) => {
+    const targets = (byGroupRef.current[gKey] || []).filter((c) => c.terminal === address && !c.minimized)
+    if (!targets.length) return
+    updateGroup(gKey, (prev) => prev.map((c) => (c.terminal === address ? {...c, minimized: true} : c)))
+    setActiveByGroup((prev) => (targets.some((v) => v.id === prev[gKey]) ? {...prev, [gKey]: null} : prev))
+  }, [gKey, updateGroup])
+
+  const hasTerminal = useCallback((address: string) => (byGroupRef.current[gKey] || []).some((c) => c.terminal === address), [gKey])
+  const isMinimized = useCallback((address: string) => {
+    const card = (byGroupRef.current[gKey] || []).find((c) => c.terminal === address)
+    return !!card?.minimized
+  }, [gKey])
+  const visible = items.filter((c) => !c.minimized)
+  const docked = items.filter((c) => c.minimized)
+
+  return {items, groups: byGroup, currentGroupId: gKey, visible, docked, activeId, place: placeCard, move, activate, minimize, restore, minimizeAll, restoreAll, remove, removeByAddress, hasTerminal, isMinimized, hideByAddress}
+}

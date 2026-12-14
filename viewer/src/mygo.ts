@@ -4,6 +4,14 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AddMachineRequest {
+  name?: string;
+  target?: string;
+  via?: string;
+  session?: string;
+  temporary?: boolean;
+}
+
 export interface Ancestor {
   path: string;
   title: string;
@@ -20,6 +28,12 @@ export interface ArchiveResult {
   path: string;
   source_path: string;
   content_hash: string;
+}
+
+export interface BindHerdrRequest {
+  terminal: string;
+  vault_root?: string;
+  group_id?: string;
 }
 
 export interface CanvasNoteRequest {
@@ -115,21 +129,49 @@ export interface HerdrFrame {
   can_control?: boolean;
 }
 
+export interface HerdrMachine {
+  name: string;
+  host?: string;
+  target?: string;
+  state?: string;
+  version?: string;
+  session?: string;
+  temporary?: boolean;
+  via?: boolean;
+  local?: boolean;
+}
+
 export interface HerdrStatus {
   available: boolean;
   app_available: boolean;
   core_name?: string;
+  version?: string;
   summary?: string;
+  machines?: HerdrMachine[];
+  templates?: HerdrTemplate[];
   terminals?: HerdrTerminal[];
+  mcp?: MCPInfo;
+}
+
+export interface HerdrTemplate {
+  name: string;
+  description?: string;
+  command?: string;
 }
 
 export interface HerdrTerminal {
   address: string;
+  machine?: string;
+  name?: string;
   agent?: string;
+  program?: string;
   title?: string;
   cwd?: string;
   where?: string;
+  state?: string;
   status?: string;
+  vault?: string;
+  group_id?: string;
   turn?: number;
   cols?: number;
   rows?: number;
@@ -179,6 +221,13 @@ export interface LintIssue {
 export interface LintRequest {
   path?: string;
   content?: string;
+}
+
+export interface MCPInfo {
+  url: string;
+  token?: string;
+  vault_root?: string;
+  port?: number;
 }
 
 export interface NoteSchemaExplanation {
@@ -437,6 +486,18 @@ export interface Settings {
   acp?: Config;
 }
 
+export interface SpawnHerdrRequest {
+  vault_root?: string;
+  group_id?: string;
+  card_id?: string;
+  machine?: string;
+  cwd?: string;
+  command?: string;
+  args?: string[];
+  name?: string;
+  prompt?: string;
+}
+
 export interface StartRequest {
   vault_root?: string;
   card_id: string;
@@ -529,6 +590,17 @@ export interface WorkspaceStateSnapshot {
   selected_group?: string;
   updated_at?: string;
   groups: WorkspaceGroupSnapshot[];
+  machines?: HerdrMachine[];
+  terminals?: WorkspaceTerminalSnapshot[];
+}
+
+export interface WorkspaceTerminalSnapshot {
+  address: string;
+  machine?: string;
+  title?: string;
+  program?: string;
+  cwd?: string;
+  status?: string;
 }
 
 // ---- Services ----
@@ -573,20 +645,29 @@ export const Desktop = {
 } as const;
 
 export const Agent = {
+  addHerdrMachine: bind<[AddMachineRequest], HerdrMachine>("Agent.AddHerdrMachine", (req: AddMachineRequest) => [req]),
+  bindHerdr: bind<[BindHerdrRequest], HerdrTerminal>("Agent.BindHerdr", (req: BindHerdrRequest) => [req]),
   cancel: bind<[string, string], void>("Agent.Cancel", (cardID: string, turnID: string) => [cardID, turnID]),
   close: bind<[string], void>("Agent.Close", (cardID: string) => [cardID]),
   closeAll: bind<[], void>("Agent.CloseAll", () => []),
   config: bind<[], Config>("Agent.Config", () => []),
+  connectHerdrMachine: bind<[string], HerdrMachine>("Agent.ConnectHerdrMachine", (name: string) => [name]),
+  externalHerdr: bind<[string, string], HerdrTerminal[]>("Agent.ExternalHerdr", (vaultRoot: string, groupID: string) => [vaultRoot, groupID]),
   focusHerdr: bind<[string, string], void>("Agent.FocusHerdr", (terminal: string, mode: string) => [terminal, mode]),
-  herdr: bind<[string], HerdrStatus>("Agent.Herdr", (vaultRoot: string) => [vaultRoot]),
+  herdr: bind<[string, string], HerdrStatus>("Agent.Herdr", (vaultRoot: string, groupID: string) => [vaultRoot, groupID]),
+  killHerdr: bind<[string], void>("Agent.KillHerdr", (terminal: string) => [terminal]),
+  mcpInfo: bind<[], MCPInfo | null>("Agent.MCPInfo", () => []),
   prompt: bind<[PromptRequest], void>("Agent.Prompt", (req: PromptRequest) => [req]),
   providers: bind<[], ProviderInfo[]>("Agent.Providers", () => []),
   proxy: bind<[], ProxyInfo>("Agent.Proxy", () => []),
+  removeHerdrMachine: bind<[string], void>("Agent.RemoveHerdrMachine", (name: string) => [name]),
   respondPermission: bind<[string, string], void>("Agent.RespondPermission", (reqID: string, optID: string) => [reqID, optID]),
   saveConfig: bind<[Config], void>("Agent.SaveConfig", (cfg: Config) => [cfg]),
   sendHerdrKeys: bind<[string, string[]], void>("Agent.SendHerdrKeys", (t: string, keys: string[]) => [t, keys]),
   setPolicy: bind<[string, string], void>("Agent.SetPolicy", (cardID: string, policy: string) => [cardID, policy]),
+  spawnHerdr: bind<[SpawnHerdrRequest], HerdrTerminal>("Agent.SpawnHerdr", (req: SpawnHerdrRequest) => [req]),
   start: bind<[StartRequest], SessionInfo>("Agent.Start", (req: StartRequest) => [req]),
+  unbindHerdr: bind<[string], void>("Agent.UnbindHerdr", (terminal: string) => [terminal]),
   watchHerdr: bind<[HerdrWatchRequest], HerdrFrame>("Agent.WatchHerdr", (req: HerdrWatchRequest) => [req]),
 } as const;
 
@@ -597,5 +678,6 @@ export const events = {
   leafIndex: event<IndexEvent>("leaf:index"),
   leafCommand: event<string>("leaf:command"),
   leafAgent: event<Event>("leaf:agent"),
+  leafHerdr: event<boolean>("leaf:herdr"),
   leafWorkspace: event<WorkspaceGroupAction>("leaf:workspace"),
 } as const;

@@ -13,6 +13,7 @@ import {Desk, useWorkspace} from './desk'
 import {HelpModal, IndexModal, VaultModal, WorkspaceDialogs} from './WorkspaceDialogs'
 import {AgentPanel} from './AgentPanel'
 import {useAgentCards} from './useAgentCards'
+import {useCanvasTerminals} from './useCanvasTerminals'
 import {Desktop} from './mygo'
 import type {SchemaView} from './vault'
 
@@ -139,7 +140,18 @@ export default function App() {
   useEffect(() => setSidebarView(undefined), [walk.root, group.id, center, kind, folder])
 
   const [schemaModal, setSchemaModal] = useState<{explainPath?: string} | null>(null)
-  const agents = useAgentCards(walk.root, checkStatus)
+  const agents = useAgentCards(walk.root, group.id, checkStatus)
+  const visibleRef = useRef(walk.visible); visibleRef.current = walk.visible
+  const canvasTerminals = useCanvasTerminals(walk.root, group.id, agents.herdr, agents.herdrScope, () => visibleRef.current, () => walk.viewportCenter.current)
+  useEffect(() => {
+    if (!walk.root) return
+    const liveMap = new Map((agents.herdr?.terminals || []).map((t) => [t.address, t]))
+    const activeTerms = canvasTerminals.items.map((c) => {
+      const live = liveMap.get(c.terminal)
+      return {address: c.terminal, machine: live?.machine || c.machine, title: live?.title || c.title, program: live?.program || c.program, cwd: live?.cwd || c.cwd, status: live?.status || c.status}
+    })
+    walk.syncRuntimeMeta(agents.herdr?.machines, activeTerms)
+  }, [walk.root, agents.herdr?.machines, agents.herdr?.terminals, canvasTerminals.items, walk.syncRuntimeMeta])
   const openSchema = useCallback((explainPath?: string) => { setMenu(null); setSchemaModal({explainPath}) }, [])
   const search = (tag = '') => { setSearchTag(tag); setSearchView(null); setMenu(null); setDialog('search') }
   const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setMenu(null); setDialog('search'); if (window.innerWidth < 800) setLibraryOpen(false) }
@@ -162,8 +174,9 @@ export default function App() {
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented || groupAction || desk.job) return
+      if (e.target instanceof HTMLElement && e.target.closest('.herdr-screen[data-control=true]')) return
       if (desk.root && !dialog && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); desk.file('create', folder); return }
-      if (desk.root && !dialog && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); agents.togglePanel(e.shiftKey); return }
+      if (desk.root && !dialog && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); agents.panelOpen ? agents.hide() : agents.openHub(); return }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && (!dialog || dialog === 'search')) { e.preventDefault(); dialog ? setDialog(null) : search(); return }
       if (dialog) return
       if (e.key === 'Escape') { if (menu) setMenu(null); else if (libraryOpen && window.innerWidth < 800) setLibraryOpen(false); else if (center) back(); return }
@@ -203,7 +216,7 @@ export default function App() {
     if (action === 'open') showLibrary()
     else if (action === 'search') search()
     else if (action === 'new' && desk.root && !dialog) desk.file('create', folder)
-    else if (action === 'agent' && desk.root && !dialog) agents.togglePanel()
+    else if (action === 'agent' && desk.root && !dialog) { agents.panelOpen ? agents.hide() : agents.openHub() }
   })
   useEffect(() => onMenuCommand(handleMenuCommand), [])
 
@@ -230,7 +243,7 @@ export default function App() {
   const vaultButton = <button className="vault-name" aria-label="打开文件夹" title={status?.root || '打开文件夹'} disabled={switchBusy} onClick={showLibrary}><img src="./assets/leaf.svg" alt="" className="vault-logo" /><span>{status?.name || '打开文件夹'}</span><Icon name="down" /></button>
   const title = center ? cards.get(center)?.title || '关联笔记' : folder ? folder.split('/').at(-2) : '画布'
   const showGroup = (action: GroupAction) => { setMenu(null); setGroupAction(action) }
-  const board = {walk, cards, links, revision, search: () => search(), local, create: (point?: {x: number; y: number}) => desk.newNote(folder, {point}), organize: (p: string) => showGroup({type: 'transfer', path: p}), agents, openSettings: () => desk.file('settings')}
+  const board = {walk, cards, links, revision, search: () => search(), local, create: (point?: {x: number; y: number}) => desk.newNote(folder, {point}), organize: (p: string) => showGroup({type: 'transfer', path: p}), agents, terminals: canvasTerminals, openSettings: (tab?: string) => desk.file('settings', tab || '')}
 
   return (
     <Desk value={desk}>
@@ -271,9 +284,16 @@ export default function App() {
               </div>
               {!!walk.root && <GroupBar walk={walk} cards={cards} show={showGroup} expanded={menu === 'notes'} setExpanded={(o) => setMenu(o ? 'notes' : null)} />}
               <div className="tool-menus">
-                {!!walk.root && <button className="plain-button agent-launch" aria-expanded={agents.panelOpen} aria-label="AI 助手" aria-controls={agents.cards.length ? 'agent-panel' : undefined}
-                  data-pending={agents.cards.some((c) => c.permissions.length || c.status === 'blocked')}
-                  title={'切换 AI 助手面板  ' + command + 'J（按住 Shift 新建会话）'} onClick={(e) => agents.togglePanel(e.shiftKey)}><Icon name="sparkles" /><span>AI 助手</span></button>}
+                {!!walk.root && (
+                  <button className="plain-button herdr-launch" aria-expanded={agents.panelOpen} aria-label="终端"
+                    aria-controls={agents.panelOpen ? 'agent-panel' : undefined}
+                    title={(agents.herdr?.summary || '终端与机器') + '  ' + command + 'J'}
+                    onClick={() => (agents.panelOpen ? agents.hide() : agents.openHub())}>
+                    <Icon name="terminal" />
+                    <span>终端</span>
+                    {!!agents.herdr?.terminals?.length && <small className="herdr-count">{agents.herdr.terminals.length}</small>}
+                  </button>
+                )}
                 {!!walk.root && <button className="plain-button new-note" title={'新建笔记  ' + command + 'N'} onClick={() => board.create()}>＋ 新建</button>}
                 <WalkBar board={board} showSearch={!libraryOpen} />
                 {(!!walk.items.length || !libraryOpen) && <i className="divider" />}
@@ -348,7 +368,7 @@ export default function App() {
         {schemaModal && !!status?.root && <SchemaOverview explainPath={schemaModal.explainPath} close={() => setSchemaModal(null)} filterEntity={setKind} runView={openView} />}
         {dialog === 'library' && <VaultModal choose={(pick) => void changeLibrary(pick)} submitPath={() => void changeLibrary()} path={libraryPath} setPath={setLibraryPath} busy={switchBusy} error={libraryError} close={() => setDialog(null)} />}
         {dialog === 'index' && <IndexModal status={status} data={data} submitting={submitting} indexBusy={indexBusy} issue={actionError || indexIssue} submit={(act) => void submitIndex(act)} close={() => setDialog(null)} />}
-        {desk.job && <WorkspaceDialogs moved={walk.relocate} onAgentConfigSaved={() => void agents.reloadConfig()} />}
+        {desk.job && <WorkspaceDialogs moved={walk.relocate} onAgentConfigSaved={() => { void agents.reloadConfig(); void agents.refreshHerdr() }} />}
         {desk.issue && <div className="workspace-message" role="alert">{desk.issue}<button className="icon-button" aria-label="关闭提示" onClick={() => desk.setIssue('')}><Icon name="close" /></button></div>}
       </div>
     </Desk>

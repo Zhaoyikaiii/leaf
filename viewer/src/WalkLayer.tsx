@@ -5,11 +5,15 @@ import {nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {connector, type Rect} from './boardGeometry'
 import type {Card, Group, Walk} from './useWalk'
 import type {AgentController} from './useAgentCards'
+import type {CanvasTerminalsController} from './useCanvasTerminals'
+import {agentApi} from './api'
+import {machineAccent} from './HerdrHub'
+import {TerminalCanvasCard} from './TerminalCanvasCard'
 
 export interface Board {
   walk: Walk; cards: Map<string, GlobalNode>; links: Connections; revision: number
   search: () => void; local: (path: string) => void; create: (point?: {x: number; y: number}) => void
-  organize: (path: string) => void; agents?: AgentController; openSettings?: () => void
+  organize: (path: string) => void; agents?: AgentController; terminals?: CanvasTerminalsController; openSettings?: (tab?: string) => void
 }
 
 export function readingArea(plot: Element, cardWidth: number) {
@@ -30,7 +34,7 @@ export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, 
     const el = cardRef.current, target = e.currentTarget
     target.setPointerCapture(e.pointerId)
     const scale = (el ? el.getBoundingClientRect().width / el.offsetWidth : target.getBoundingClientRect().width / target.offsetWidth) || 1
-    const base = {x: rect.x, y: rect.y, w: rect.w, h: rect.h}
+    const base = {x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h)}
     drag.current = {x: e.clientX, y: e.clientY, scale, base, current: base, resize, moved: false}
   }
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
@@ -38,21 +42,26 @@ export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, 
     if (!d || !el || !e.currentTarget.hasPointerCapture(e.pointerId)) return
     const dx = (e.clientX - d.x) / d.scale, dy = (e.clientY - d.y) / d.scale, b = d.base
     const next: Rect = d.resize
-      ? {x: b.x, y: b.y, w: Math.max(limits.minW, Math.min(limits.maxW, b.w + dx)), h: Math.max(limits.minH, Math.min(limits.maxH, b.h + dy))}
-      : {x: b.x + dx, y: b.y + dy, w: b.w, h: b.h}
+      ? {x: b.x, y: b.y, w: Math.round(Math.max(limits.minW, Math.min(limits.maxW, b.w + dx))), h: Math.round(Math.max(limits.minH, Math.min(limits.maxH, b.h + dy)))}
+      : {x: Math.round(b.x + dx), y: Math.round(b.y + dy), w: b.w, h: b.h}
     d.current = next; d.moved = true
+    el.dataset.dragging = 'true'
     el.style.transform = `translate3d(${next.x}px,${next.y}px,0)`
     if (d.resize) { el.style.width = next.w + 'px'; el.style.height = next.h + 'px' }
     onLive?.(next)
   }
   function finish() {
-    const d = drag.current
+    const d = drag.current, el = cardRef.current
     if (!d) return
     drag.current = null; onLive?.(null)
+    if (el) {
+      delete el.dataset.dragging
+      el.style.transform = `translate(${d.current.x}px,${d.current.y}px)`
+    }
     if (d.moved) onCommit(d.current)
   }
   const r = drag.current?.current ?? rect
-  return {down, bind: {onPointerMove, onPointerUp: finish, onLostPointerCapture: finish}, style: {width: r.w, height: r.h, transform: `translate3d(${r.x}px,${r.y}px,0)`}}
+  return {down, bind: {onPointerMove, onPointerUp: finish, onLostPointerCapture: finish}, style: {width: Math.round(r.w), height: Math.round(r.h), transform: `translate(${Math.round(r.x)}px,${Math.round(r.y)}px)`}}
 }
 
 const Content = memo(CardContent)
@@ -64,7 +73,7 @@ export function CardPin({walk, card, title}: {walk: Walk; card: Card; title: str
 
 function Sheet({board, card, active, onLive}: {board: Board; card: Card; active: boolean; onLive: (id: string, rect: Rect | null) => void}) {
   const {walk, links, revision, cards} = board, {path} = card, note = cards.get(path)
-  const sheetRef = useRef<HTMLElement>(null), selection = useRef('')
+  const sheetRef = useRef<HTMLElement>(null)
   const open = useCallback((to: string) => walk.open(to, path), [walk.open, path])
   const frame = useCardDrag(sheetRef, card, {minW: 276, maxW: 1440, minH: 224, maxH: 1600}, (next) => walk.change(path, next), (next) => onLive('note:' + path, next))
 
@@ -86,19 +95,6 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
       <div className="card-handle" onPointerDown={(e) => frame.down(e)} {...frame.bind} onDoubleClick={(e) => { if (!(e.target as Element).closest('button')) toggleSize(e.currentTarget) }}>
         <i className="note-dot" style={{background: note ? nodeColor(note) : 'var(--muted)'}} />
         <h2 title={(note?.node_type ? nodeTypeLabel(note.node_type) + ' · ' : '') + path}>{note?.title || path}</h2>
-        {board.agents && note && (
-          <button className="icon-button card-ai-btn" aria-label="在 AI 面板中提问" title="在 AI 面板中提问，可先选中正文"
-            aria-pressed={board.agents.panelOpen && board.agents.cards.some((c) => c.id === board.agents!.activeId && c.sourcePath === path)}
-            onPointerDown={() => {
-              const sel = window.getSelection(), body = sheetRef.current?.querySelector('.card-content')
-              selection.current = sel?.rangeCount && body?.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.toString().trim() : ''
-            }}
-            onClick={() => {
-              if (!active) walk.activate(path)
-              board.agents?.askAboutNote(path, selection.current)
-              selection.current = ''
-            }}><Icon name="sparkles" /></button>
-        )}
         <CardPin walk={walk} card={card} title={note?.title || path} />
         <button className="icon-button" aria-label="移到工作组" title="移动或复制到工作组" onClick={() => board.organize(path)}><Icon name="groups" /></button>
         <button className="icon-button" disabled={!note} aria-label="查看局部关系" title="收起卡片，查看这篇笔记的局部关系" onClick={() => board.local(path)}><Icon name="network" /></button>
@@ -122,9 +118,10 @@ const GroupSheets = memo(
   (prev, next) => prev.group === next.group && prev.board.walk.group.id !== prev.group.id && next.board.walk.group.id !== next.group.id
 )
 
-export function WalkLayer({board, plane}: {board: Board; plane: RefObject<HTMLDivElement | null>}) {
+export function WalkLayer({board, plane, overview = false}: {board: Board; plane: RefObject<HTMLDivElement | null>; overview?: boolean}) {
   const {groups, visible, hops, active} = board.walk
   const byPath = useMemo(() => new Map(visible.map((c) => [c.path, c])), [visible])
+  const liveTerminals = useMemo(() => new Map((board.agents?.herdr?.terminals || []).map((t) => [t.address, t])), [board.agents?.herdr?.terminals])
   const liveRects = useRef(new Map<string, Rect>()), wireEls = useRef(new Map<string, {el: SVGPathElement; aKey: string; bKey: string}>()), baseRects = useRef(new Map<string, Rect>())
   baseRects.current.clear()
   for (const c of visible) baseRects.current.set('note:' + c.path, c)
@@ -161,12 +158,53 @@ export function WalkLayer({board, plane}: {board: Board; plane: RefObject<HTMLDi
         })}
       </svg>
       {groups.map((group) => <GroupSheets key={group.id} board={board} group={group} onLive={onLive} />)}
+      {board.terminals && Object.entries(board.terminals.groups).map(([gid, cards]) => {
+        const isCurrent = gid === board.terminals!.currentGroupId
+        return (
+          <div key={gid} hidden={!isCurrent}>
+            {cards.map((card) => {
+              const live = liveTerminals.get(card.terminal)
+              return (
+                <TerminalCanvasCard
+                  key={card.id}
+                  card={card}
+                  liveTerm={live}
+                  active={isCurrent && board.terminals!.activeId === card.id}
+                  overview={overview}
+                  onMove={(rect) => board.terminals!.move(card.id, rect)}
+                  onActivate={() => board.terminals!.activate(card.id)}
+                  onMinimize={() => board.terminals!.minimize(card.id)}
+                  onRemove={() => board.terminals!.remove(card.id)}
+                  onOpenPanel={() => {
+                    if (board.agents) {
+                      void board.agents.openTerminalInPanel(live || {address: card.terminal, machine: card.machine, title: card.title, program: card.program, cwd: card.cwd})
+                    }
+                  }}
+                  onMoveToPanel={() => {
+                    if (board.agents) {
+                      void board.agents.openTerminalInPanel(live || {address: card.terminal, machine: card.machine, title: card.title, program: card.program, cwd: card.cwd})
+                    }
+                    board.terminals!.remove(card.id)
+                  }}
+                  onOpenHerdr={board.agents?.herdr?.app_available === false ? undefined : () => {
+                    void agentApi.focusHerdr(card.terminal, 'focus').catch(() => {})
+                  }}
+                  onReconnect={() => {
+                    void board.terminals!.place(live || {address: card.terminal, machine: card.machine, title: card.title, program: card.program, cwd: card.cwd})
+                  }}
+                />
+              )
+            })}
+          </div>
+        )
+      })}
     </div>
   )
 }
 
 export function WalkBar({board, showSearch}: {board: Board; showSearch: boolean}) {
-  const {walk, search} = board, {visible, history, index} = walk
+  const {walk, search, terminals} = board, {visible, history, index} = walk
+  const visibleCount = visible.length + (terminals?.visible.length || 0)
   return (
     <>
       {showSearch && <button className="icon-button" onClick={search} title="搜索笔记" aria-label="搜索笔记"><Icon name="search" /></button>}
@@ -176,16 +214,19 @@ export function WalkBar({board, showSearch}: {board: Board; showSearch: boolean}
           <button className="icon-button" aria-label="下一个访问的笔记" title="前进  ⌥ →" disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
         </div>
       )}
-      {visible.length > 0 && <button className="dock-all" title={'将 ' + visible.length + ' 篇笔记收进 Dock'} aria-label="全部收起到 Dock" onClick={walk.minimizeAll}><Icon name="dock" /><span>全部收起</span></button>}
+      {visibleCount > 0 && <button className="dock-all" title={'将 ' + visibleCount + ' 张卡片收进 Dock'} aria-label="全部收起到 Dock"
+        onClick={() => { walk.minimizeAll(); terminals?.minimizeAll() }}><Icon name="dock" /><span>全部收起</span></button>}
     </>
   )
 }
 
 export function WalkDock({board}: {board: Board}) {
-  const {walk, cards} = board, collapsed = walk.group.dockCollapsed, count = walk.docked.length, label = collapsed ? '展开 Dock' : '折叠 Dock'
+  const {walk, cards, terminals} = board, collapsed = walk.group.dockCollapsed
+  const dockedTerminals = terminals?.docked || []
+  const count = walk.docked.length + dockedTerminals.length, label = collapsed ? '展开 Dock' : '折叠 Dock'
   return (
     <div className="dock-space">
-      <nav className="walk-dock" aria-label={'Dock，已收起 ' + count + ' 篇笔记'}>
+      <nav className="walk-dock" aria-label={'Dock，已收起 ' + count + ' 张卡片'}>
         <button className="dock-toggle" title={label} aria-label={label} aria-expanded={!collapsed} onClick={() => walk.setDockCollapsed(!collapsed)}><Icon name="layers" /><span>{count}</span><Icon name="down" /></button>
         <div className="dock-items" hidden={collapsed} onWheel={(e) => { if (!e.deltaX && !e.ctrlKey && !e.metaKey) e.currentTarget.scrollLeft += e.deltaY }}>
           {walk.docked.map(({path, pinned}) => {
@@ -199,8 +240,22 @@ export function WalkDock({board}: {board: Board}) {
               </div>
             )
           })}
+          {dockedTerminals.map((card) => {
+            const title = card.title || card.terminal
+            const color = machineAccent(card.machine, !card.machine)
+            return (
+              <div className="dock-item" key={card.id}>
+                <button className="dock-note" title={`展开终端 · ${card.machine || '本机'} · ${card.terminal}`} aria-label={'展开终端 ' + title}
+                  onClick={() => terminals!.restore(card.id)}>
+                  <i style={{color}}><Icon name="terminal" /></i><span>{card.machine ? `${card.machine} · ` : ''}{title}</span>
+                </button>
+                <button className="dock-close" title="移出画布（保留后台终端）" aria-label={'移出终端 ' + title} onClick={() => terminals!.remove(card.id)}><Icon name="close" /></button>
+              </div>
+            )
+          })}
         </div>
-        {!collapsed && count > 1 && <button className="dock-restore" aria-label="全部展开" title="全部展开并查看所有卡片" onClick={walk.restoreAll}><Icon name="expand" /><span>全部展开</span></button>}
+        {!collapsed && count > 1 && <button className="dock-restore" aria-label="全部展开" title="全部展开并查看所有卡片"
+          onClick={() => { walk.restoreAll(); terminals?.restoreAll() }}><Icon name="expand" /><span>全部展开</span></button>}
       </nav>
     </div>
   )

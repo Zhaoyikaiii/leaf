@@ -2,16 +2,29 @@
 
 [简体中文](README.zh-CN.md) · [Desktop app](docs/reference.md#desktop-app) · [HTTP API](docs/reference.md#http-api) · [MCP](docs/reference.md#mcp)
 
-Leaf is a local Markdown workspace. Search your notes, follow links on a canvas, and share saved queries with AI assistants over MCP.
+Leaf is a local Markdown reading and collaboration workbench built for large knowledge bases: maintained primarily by AI through explicit schemas, optimized for frequent reading and hybrid graph/relational queries, and integrated with Herdr for parallel multi-workspace workflows.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/canvas-dark.jpg">
-  <img src="docs/images/canvas-light.jpg" width="100%" alt="Three linked notes open side by side on the Leaf canvas">
-</picture>
+![Leaf workbench showing linked notes on an infinite canvas alongside an integrated Herdr agent terminal panel](docs/images/workbench-canvas.jpg)
+
+## Core Concepts & Capabilities
+
+- **Schema-Driven Maintenance for Large Knowledge Bases**
+  Designed for long-lived vaults with thousands of notes and dense links. Define entity types, required properties, hierarchy/dependency/supersession relations, and lint rules in `schema.yaml`. AI assistants connect via built-in dynamic HTTP MCP (which follows the active workspace automatically) or stdio MCP to scaffold, link, update, and validate notes against the schema.
+- **Built for Frequent Reading**
+  While AI handles structured maintenance, humans stay focused on reading and decisions. Open linked notes side by side on an infinite canvas with pinned cards, outline navigation, dock hiding, and minimap framing for effortless multi-note comparison.
+- **Hybrid Graph & Relational Queries**
+  Combine full-text search (FTS), local vector semantic search, property filters, and multi-hop graph traversal. Query by relation type, direction, hop depth, hierarchy subtree, and structured properties to trace context and evidence chains quickly.
+- **Schema-Backed Shared Views**
+  Build reusable quick queries on top of your schema in [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml) (such as active tasks, unverified evidence, or sprint boards). Humans and AI share the same definitions: filter in one click from the sidebar with local date windows, while AI discovers views via `describe_schema` and queries them with `query_vault` scoped by project or folder. [See a project query](docs/reference.md#query-a-shared-view-by-project).
+- **Herdr-Integrated Multi-Workspace Workbench**
+  Integrates cross-platform Herdr terminals and multi-machine management (local plus SSH / `--via` remote hosts) directly into the client so you can operate multiple workspaces in parallel:
+  - Isolate tasks across **workspace groups**, each preserving its own note layout and live canvas terminal sessions without disconnecting when switching groups.
+  - Place terminals directly on the canvas next to notes, hide them into the Dock while keeping sessions alive, move them to the right sidebar panel via right-click, or jump straight to the Herdr desktop window.
+  - Agents running on local or remote machines can inspect live canvas state and open or organize notes through dynamic MCP.
 
 ## Quick start
 
-With [Go](go.mod) and Node.js 24 installed, run these commands from the repository root on macOS or Linux.
+With [Go](go.mod) and Node.js 24 installed, run these commands from the repository root to start the local web viewer:
 
 ```sh
 go build -o bin/leaf .
@@ -19,12 +32,6 @@ npm --prefix viewer ci
 npm --prefix viewer start -- examples/Atlas
 ```
 
-Open [Leaf](http://127.0.0.1:5173/) and press `⌘ K` to search. Replace `examples/Atlas` with your Markdown folder to use your own notes.
-
-## Shared views
-
-Save filters in [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml). The sidebar shows the last 3 days by default. Choose 7 days or all dates to see older notes.
-
-An AI assistant can discover views with `describe_schema` and run them with `query_vault`. The sidebar date filter stays local. [See a project query](docs/reference.md#query-a-shared-view-by-project).
+Open [Leaf](http://127.0.0.1:5173/) and press `⌘ K` (`Ctrl K` on Windows/Linux) to search. Replace `examples/Atlas` with your own Markdown folder to use your vault; see the [Desktop app guide](docs/reference.md#desktop-app) to build and run the desktop client.
 
 [Viewer guide](viewer/README.md) · [Full reference](docs/reference.md)

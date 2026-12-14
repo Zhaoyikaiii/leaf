@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {native, syncWorkspaceState} from './api'
+import {native, syncWorkspaceState, type HerdrMachine, type WorkspaceTerminalSnapshot} from './api'
 import {place, type Rect} from './boardGeometry'
 import type {Point} from './graphDrawing'
 import * as groups from './groupState'
@@ -23,14 +23,20 @@ export function useWalk(root: string) {
   const cards = useMemo(() => splitCards(items), [items])
   const active = cards.visible.length ? history[index] : null
   const pending = useRef<GroupState | null>(null), syncNow = useRef(false), viewportCenter = useRef<Point>({x: 0, y: 0})
+  const runtimeMeta = useRef<{machines?: HerdrMachine[]; terminals?: WorkspaceTerminalSnapshot[]}>({})
 
   const flush = useCallback(() => {
     const v = pending.current
     if (!v) return
     pending.current = null
     try { store().setItem(keyOf(v.root), groups.saveGroups(v)) } catch {}
-    if (native && v.root) void syncWorkspaceState(groups.snapshotGroups(v)).catch(() => {})
+    if (v.root) void syncWorkspaceState({...groups.snapshotGroups(v), ...runtimeMeta.current}).catch(() => {})
   }, [])
+  const syncRuntimeMeta = useCallback((machines?: HerdrMachine[], terminals?: WorkspaceTerminalSnapshot[]) => {
+    runtimeMeta.current = {machines, terminals}
+    if (!state.root) return
+    void syncWorkspaceState({...groups.snapshotGroups(state), machines, terminals}).catch(() => {})
+  }, [state])
   useEffect(() => {
     if (!state.root) return
     window.addEventListener('pagehide', flush)
@@ -85,6 +91,6 @@ export function useWalk(root: string) {
     }
   }, [root, selected])
 
-  return useMemo(() => ({...group.walk, ...cards, active, group, groups: state.groups, ...commands}), [group, state.groups, cards, active, commands])
+  return useMemo(() => ({...group.walk, ...cards, active, group, groups: state.groups, syncRuntimeMeta, ...commands}), [group, state.groups, cards, active, syncRuntimeMeta, commands])
 }
 export type Walk = ReturnType<typeof useWalk>

@@ -25,6 +25,7 @@ var (
 	indexEvents      = mygo.NewEvent[leaf.IndexEvent]("leaf:index")
 	commands         = mygo.NewEvent[string]("leaf:command")
 	agentEvents      = mygo.NewEvent[acp.Event]("leaf:agent")
+	herdrEvents      = mygo.NewEvent[bool]("leaf:herdr")
 	workspaceActions = mygo.NewEvent[leaf.WorkspaceGroupAction]("leaf:workspace")
 )
 
@@ -38,12 +39,13 @@ type settings struct {
 type Agent struct {
 	desktop *Desktop
 	manager *acp.Manager
+	mcpInfo *acp.MCPInfo
 	winMu   sync.RWMutex
 	window  *mygo.Window
 }
 
-func newAgent(d *Desktop) *Agent {
-	a := &Agent{desktop: d}
+func newAgent(d *Desktop, mcpInfo *acp.MCPInfo) *Agent {
+	a := &Agent{desktop: d, mcpInfo: mcpInfo}
 	a.manager = acp.NewManager(acp.Options{
 		MCPTarget: func() (string, string, string, error) {
 			exe, err := os.Executable()
@@ -53,6 +55,14 @@ func newAgent(d *Desktop) *Agent {
 			p := d.Preferences()
 			return exe, p.Root, p.Model, nil
 		},
+		MCPInfo: func() *acp.MCPInfo {
+			if a.mcpInfo == nil {
+				return nil
+			}
+			cp := *a.mcpInfo
+			cp.VaultRoot = d.Preferences().Root
+			return &cp
+		},
 		Config: func() acp.Config { return d.Preferences().ACP },
 		Emit: func(ev acp.Event) {
 			a.winMu.RLock()
@@ -60,6 +70,14 @@ func newAgent(d *Desktop) *Agent {
 			a.winMu.RUnlock()
 			if w != nil {
 				_ = agentEvents.Emit(w, ev)
+			}
+		},
+		OnHerdrChange: func() {
+			a.winMu.RLock()
+			w := a.window
+			a.winMu.RUnlock()
+			if w != nil {
+				_ = herdrEvents.Emit(w, true)
 			}
 		},
 	})
@@ -72,8 +90,46 @@ func (a *Agent) Config() acp.Config            { return acp.CleanConfig(a.deskto
 func (a *Agent) SaveConfig(cfg acp.Config) error {
 	return a.desktop.saveACPConfig(acp.CleanConfig(cfg))
 }
-func (a *Agent) Herdr(vaultRoot string) acp.HerdrStatus {
-	return a.manager.Herdr(cmp.Or(strings.TrimSpace(vaultRoot), a.desktop.Preferences().Root))
+func (a *Agent) Herdr(vaultRoot, groupID string) acp.HerdrStatus {
+	return a.manager.Herdr(cmp.Or(strings.TrimSpace(vaultRoot), a.desktop.Preferences().Root), groupID)
+}
+func (a *Agent) ExternalHerdr(vaultRoot, groupID string) ([]acp.HerdrTerminal, error) {
+	return a.manager.ExternalHerdr(cmp.Or(strings.TrimSpace(vaultRoot), a.desktop.Preferences().Root), groupID)
+}
+func (a *Agent) BindHerdr(ctx context.Context, req acp.BindHerdrRequest) (acp.HerdrTerminal, error) {
+	if req.VaultRoot == "" {
+		req.VaultRoot = a.desktop.Preferences().Root
+	}
+	return a.manager.BindHerdr(ctx, req)
+}
+func (a *Agent) UnbindHerdr(ctx context.Context, terminal string) error {
+	return a.manager.UnbindHerdr(ctx, terminal)
+}
+func (a *Agent) MCPInfo() *acp.MCPInfo {
+	if a.mcpInfo == nil {
+		return nil
+	}
+	cp := *a.mcpInfo
+	cp.VaultRoot = a.desktop.Preferences().Root
+	return &cp
+}
+func (a *Agent) SpawnHerdr(ctx context.Context, req acp.SpawnHerdrRequest) (acp.HerdrTerminal, error) {
+	if req.VaultRoot == "" {
+		req.VaultRoot = a.desktop.Preferences().Root
+	}
+	return a.manager.SpawnHerdr(ctx, req)
+}
+func (a *Agent) KillHerdr(ctx context.Context, terminal string) error {
+	return a.manager.KillHerdr(ctx, terminal)
+}
+func (a *Agent) AddHerdrMachine(ctx context.Context, req acp.AddMachineRequest) (acp.HerdrMachine, error) {
+	return a.manager.AddHerdrMachine(ctx, req)
+}
+func (a *Agent) ConnectHerdrMachine(ctx context.Context, name string) (acp.HerdrMachine, error) {
+	return a.manager.ConnectHerdrMachine(ctx, name)
+}
+func (a *Agent) RemoveHerdrMachine(ctx context.Context, name string) error {
+	return a.manager.RemoveHerdrMachine(ctx, name)
 }
 func (a *Agent) WatchHerdr(ctx context.Context, req acp.HerdrWatchRequest) (acp.HerdrFrame, error) {
 	return a.manager.WatchHerdr(ctx, req)
@@ -377,7 +433,11 @@ func run() error {
 	flag.Parse()
 	appCtx, cancelApp := context.WithCancel(context.Background())
 	d.library = leaf.NewLibrary(appCtx, dataDir, d.config.Model)
-	d.agent = newAgent(d)
+	mcpInfo, mcpErr := leaf.StartDynamicMCP(appCtx, d.library)
+	if mcpErr != nil {
+		log.Printf("Leaf: 无法启动内置 HTTP MCP: %v", mcpErr)
+	}
+	d.agent = newAgent(d, mcpInfo)
 	mygo.Bind(d.library, d, d.agent)
 	app.OnQuit(func() { cancelApp(); d.agent.CloseAll(); leaf.CloseLibrary(d.library) })
 	_ = leaf.WatchWorkspaceActions(appCtx, dataDir, d.flushWorkspaceActions)

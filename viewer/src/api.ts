@@ -1,18 +1,20 @@
 import {isMyGo} from 'mygo-runtime'
 import {
   Agent, Desktop, Library, events,
-  type CanvasNoteRequest, type Config, type CreateRequest, type EditRequest, type EditResult,
-  type Event, type HerdrFrame, type HerdrTerminal, type HerdrWatchRequest, type IndexEvent, type LintIssue, type LintRequest, type NoteSchemaExplanation,
+  type AddMachineRequest, type BindHerdrRequest, type CanvasNoteRequest, type Config, type CreateRequest, type EditRequest, type EditResult,
+  type Event, type HerdrFrame, type HerdrMachine, type HerdrStatus, type HerdrTemplate, type HerdrTerminal, type HerdrWatchRequest,
+  type IndexEvent, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
   type PromptRequest, type ProviderInfo, type ProxyInfo, type QueryRequest, type SaveResult,
-  type SchemaOverview, type SessionInfo, type StartRequest, type ViewRequest, type Workspace,
+  type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type ViewRequest, type Workspace,
+  type WorkspaceTerminalSnapshot,
 } from './mygo'
 
 declare const LEAF_API_ORIGIN: string
 export const native = isMyGo()
 
 export type AgentRuntime = 'acp' | 'herdr' | (string & {})
-export type {HerdrTerminal}
-export interface HerdrInfo { available: boolean; app_available: boolean; core_name?: string; summary?: string; terminals?: HerdrTerminal[] }
+export type {AddMachineRequest, BindHerdrRequest, HerdrMachine, HerdrTemplate, HerdrTerminal, MCPInfo, SpawnHerdrRequest, WorkspaceTerminalSnapshot}
+export type HerdrInfo = HerdrStatus
 export type AgentProvider = Omit<ProviderInfo, 'runtime'> & {runtime?: AgentRuntime}
 export type AgentStartRequest = Omit<StartRequest, 'terminal'> & {terminal?: string}
 export type AgentPromptRequest = Omit<PromptRequest, 'terminal'> & {terminal?: string}
@@ -86,39 +88,54 @@ export const lintDocument = (root: string, note: LintRequest, s: AbortSignal) =>
 export const uploadAsset = (root: string, folder: string, name: string, data: string) => canvasRpc<string>('upload', root, {folder, name, data}, () => Library.saveAsset(root, folder, name, data))
 export const readAsset = (root: string, origin: string, target: string, wiki: boolean, s: AbortSignal) => canvasRpc<string>('asset', root, {origin, target, wiki}, () => Library.readAsset.with({signal: s})(root, origin, target, wiki), s)
 
-const extAgent = Agent as unknown as Record<string, ((...args: unknown[]) => Promise<unknown>) | undefined>
-const callExt = <T>(name: string, args: unknown[], fallback?: T): Promise<T> =>
-  extAgent[name] ? (extAgent[name]!(...args) as Promise<T>) : fallback !== undefined ? Promise.resolve(fallback) : Promise.reject(Error('当前环境不支持 ' + name))
-
 export const agentApi = {
   providers: () => (native ? (Agent.providers() as Promise<AgentProvider[]>) : request<AgentProvider[]>('/api/agent/providers')),
   proxy: () => (native ? Agent.proxy() : request<ProxyInfo>('/api/agent/proxy')),
   config: () => (native ? Agent.config() : request<Config>('/api/agent/config')),
   saveConfig: (cfg: Config) => (native ? Agent.saveConfig(cfg) : webPost<void>('agent/config', cfg)),
+  mcpInfo: () => (native ? Agent.mcpInfo() : request<MCPInfo | null>('/api/mcp')),
   start: (req: AgentStartRequest) => (native ? (Agent.start(req as StartRequest) as Promise<AgentSessionInfo>) : webPost<AgentSessionInfo>('agent/start', req)),
   prompt: (req: AgentPromptRequest) => (native ? Agent.prompt(req as PromptRequest) : webPost<void>('agent/prompt', req)),
   cancel: (card_id: string, turn_id: string) => (native ? Agent.cancel(card_id, turn_id) : webPost<void>('agent/cancel', {card_id, turn_id})),
   setPolicy: (card_id: string, policy: string) => (native ? Agent.setPolicy(card_id, policy) : webPost<void>('agent/policy', {card_id, policy})),
   respondPermission: (request_id: string, option_id: string) => (native ? Agent.respondPermission(request_id, option_id) : webPost<void>('agent/permission', {request_id, option_id})),
   close: (card_id: string) => (native ? Agent.close(card_id) : webPost<void>('agent/close', {card_id})),
-  herdr: (root: string) => (native ? callExt<HerdrInfo>('herdr', [root], {available: false, app_available: false}) : request<HerdrInfo>('/api/agent/herdr?' + new URLSearchParams({root}))),
-  watchHerdr: (req: HerdrWatchRequest, signal?: AbortSignal) => native ? Agent.watchHerdr.with({signal})(req) : webPost<HerdrFrame>('agent/herdr/watch', req, signal),
-  focusHerdr: (terminal: string, mode: 'focus' | 'peek') => (native ? callExt<void>('focusHerdr', [terminal, mode]) : webPost<void>('agent/herdr/focus', {terminal, mode})),
-  sendHerdrKeys: (terminal: string, keys: string[]) => (native ? callExt<void>('sendHerdrKeys', [terminal, keys]) : webPost<void>('agent/herdr/keys', {terminal, keys})),
+  herdr: (root: string, group = '') => (native ? Agent.herdr(root, group) : request<HerdrInfo>('/api/agent/herdr?' + new URLSearchParams({root, group}))),
+  externalHerdr: (root: string, group = '') => (native ? Agent.externalHerdr(root, group) : request<HerdrTerminal[]>('/api/agent/herdr/external?' + new URLSearchParams({root, group}))),
+  bindHerdr: (req: BindHerdrRequest) => (native ? Agent.bindHerdr(req) : webPost<HerdrTerminal>('agent/herdr/bind', req)),
+  unbindHerdr: (terminal: string) => (native ? Agent.unbindHerdr(terminal) : webPost<void>('agent/herdr/unbind', {terminal})),
+  watchHerdr: (req: HerdrWatchRequest, signal?: AbortSignal) => (native ? Agent.watchHerdr.with({signal})(req) : webPost<HerdrFrame>('agent/herdr/watch', req, signal)),
+  spawnHerdr: (req: SpawnHerdrRequest) => (native ? Agent.spawnHerdr(req) : webPost<HerdrTerminal>('agent/herdr/spawn', req)),
+  killHerdr: (terminal: string) => (native ? Agent.killHerdr(terminal) : webPost<void>('agent/herdr/kill', {terminal})),
+  addHerdrMachine: (req: AddMachineRequest) => (native ? Agent.addHerdrMachine(req) : webPost<HerdrMachine>('agent/herdr/machine/add', req)),
+  connectHerdrMachine: (name: string) => (native ? Agent.connectHerdrMachine(name) : webPost<HerdrMachine>('agent/herdr/machine/connect', {name})),
+  removeHerdrMachine: (name: string) => (native ? Agent.removeHerdrMachine(name) : webPost<void>('agent/herdr/machine/remove', {name})),
+  focusHerdr: (terminal: string, mode: 'focus' | 'peek') => (native ? Agent.focusHerdr(terminal, mode) : webPost<void>('agent/herdr/focus', {terminal, mode})),
+  sendHerdrKeys: (terminal: string, keys: string[]) => (native ? Agent.sendHerdrKeys(terminal, keys) : webPost<void>('agent/herdr/keys', {terminal, keys})),
 }
 
 let sharedES: EventSource | null = null
-const agentSubs = new Set<(ev: AgentStreamEvent) => void>(), indexSubs = new Set<(ev: IndexEvent) => void>()
+const agentSubs = new Set<(ev: AgentStreamEvent) => void>()
+const indexSubs = new Set<(ev: IndexEvent) => void>()
+const herdrSubs = new Set<() => void>()
+const workspaceSubs = new Set<(ev: WorkspaceGroupEvent) => void>()
+
 function ensureWebSSE() {
   if (sharedES || typeof EventSource === 'undefined') return
   const es = (sharedES = new EventSource(LEAF_API_ORIGIN + '/api/events'))
   es.addEventListener('agent', (e) => { try { const d = JSON.parse((e as MessageEvent).data); agentSubs.forEach((fn) => fn(d)) } catch {} })
   es.addEventListener('index', (e) => { try { const d = JSON.parse((e as MessageEvent).data); indexSubs.forEach((fn) => fn(d)) } catch {} })
+  es.addEventListener('herdr', () => { herdrSubs.forEach((fn) => fn()) })
+  es.addEventListener('workspace', (e) => { try { const d = JSON.parse((e as MessageEvent).data); workspaceSubs.forEach((fn) => fn(d)) } catch {} })
   es.onmessage = (e) => {
     try { const d = JSON.parse(e.data); if (d?.card_id) agentSubs.forEach((fn) => fn(d)); else if (d?.root !== undefined) indexSubs.forEach((fn) => fn(d)) } catch {}
   }
 }
-const releaseWebSSE = () => { if (!agentSubs.size && !indexSubs.size && sharedES) { sharedES.close(); sharedES = null } }
+const releaseWebSSE = () => {
+  if (!agentSubs.size && !indexSubs.size && !herdrSubs.size && !workspaceSubs.size && sharedES) {
+    sharedES.close(); sharedES = null
+  }
+}
 
 export interface WorkspaceGroupEvent {
   root: string
@@ -145,25 +162,27 @@ export interface WorkspaceStateSync {
     active_note: string
     cards: {path: string; pinned: boolean; minimized: boolean}[]
   }[]
+  machines?: HerdrMachine[]
+  terminals?: WorkspaceTerminalSnapshot[]
 }
-
-const extDesktop = Desktop as unknown as {
-  consumeWorkspaceActions?: () => Promise<WorkspaceGroupEvent[]>
-  syncWorkspaceState?: (snap: WorkspaceStateSync) => Promise<void>
-}
-const extEvents = events as unknown as {leafWorkspace?: {on: (fn: (ev: WorkspaceGroupEvent) => void) => () => void}}
 
 export const syncWorkspaceState = (snap: WorkspaceStateSync): Promise<void> =>
-  native && extDesktop.syncWorkspaceState ? extDesktop.syncWorkspaceState(snap) : Promise.resolve()
+  native ? Desktop.syncWorkspaceState(snap) : webPost<void>('workspace/state', snap).catch(() => {})
 export const consumeWorkspaceActions = (): Promise<WorkspaceGroupEvent[]> =>
-  native && extDesktop.consumeWorkspaceActions ? extDesktop.consumeWorkspaceActions() : Promise.resolve([])
-export const onWorkspaceAction = (fn: (ev: WorkspaceGroupEvent) => void) =>
-  native && extEvents.leafWorkspace ? extEvents.leafWorkspace.on(fn) : undefined
+  native ? Desktop.consumeWorkspaceActions() : request<WorkspaceGroupEvent[]>('/api/workspace/actions').catch(() => [])
+export function onWorkspaceAction(fn: (ev: WorkspaceGroupEvent) => void) {
+  if (native) return events.leafWorkspace.on(fn)
+  workspaceSubs.add(fn); ensureWebSSE(); return () => { workspaceSubs.delete(fn); releaseWebSSE() }
+}
 
 export const onMenuCommand = (fn: (cmd: string) => void) => (native ? events.leafCommand.on(fn) : undefined)
 export function onAgentEvent(fn: (ev: AgentStreamEvent) => void) {
   if (native) return events.leafAgent.on(fn as (ev: Event) => void)
   agentSubs.add(fn); ensureWebSSE(); return () => { agentSubs.delete(fn); releaseWebSSE() }
+}
+export function onHerdrEvent(fn: () => void) {
+  if (native) return events.leafHerdr.on(() => fn())
+  herdrSubs.add(fn); ensureWebSSE(); return () => { herdrSubs.delete(fn); releaseWebSSE() }
 }
 export function onIndexEvent(fn: (ev: IndexEvent) => void) {
   if (native) return events.leafIndex.on(fn)

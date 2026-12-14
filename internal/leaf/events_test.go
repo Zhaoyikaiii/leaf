@@ -38,7 +38,7 @@ func testLibrary(t *testing.T, notes map[string]string, model string, auto bool)
 		model = filepath.Join(data, "absent-model")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	a := &application{ctx: ctx, cancel: cancel, root: root, store: store, vectors: semantic.New(reader, writer, model), autoVectors: auto}
+	a := &application{ctx: ctx, cancel: cancel, root: root, dataDir: data, store: store, vectors: semantic.New(reader, writer, model), autoVectors: auto}
 	h := &libraryHost{ctx: t.Context(), data: data, modelDir: model, current: a}
 	t.Cleanup(h.close)
 	a.startIndex()

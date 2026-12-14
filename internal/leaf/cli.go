@@ -3,14 +3,17 @@ package leaf
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"io"
+	"leaf.local/app/internal/acp"
 	"leaf.local/app/internal/dbsql"
 	"leaf.local/app/internal/index"
 	"leaf.local/app/internal/mcptools"
@@ -170,9 +173,24 @@ func serveHTTP(ctx context.Context, cancel context.CancelFunc, listener net.List
 	}
 	return err
 }
-func mcpHTTPHandler(a *application, token string) http.Handler {
+func generateMCPToken() string {
+	if tok := strings.TrimSpace(os.Getenv("LEAF_MCP_TOKEN")); tok != "" {
+		return tok
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func dynamicMCPHandler(resolve func() (*application, error), token string) http.Handler {
 	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return newMCPServer(a)
+		root := ""
+		if a, err := resolve(); err == nil && a != nil {
+			root = a.root
+		}
+		return newDynamicMCPServer(resolve, root)
 	}, &mcp.StreamableHTTPOptions{SessionTimeout: 2 * time.Hour})
 	var h http.Handler = streamable
 	if token != "" {
@@ -186,9 +204,50 @@ func mcpHTTPHandler(a *application, token string) http.Handler {
 			streamable.ServeHTTP(w, r)
 		})
 	}
+	return h
+}
+
+func mcpHTTPHandler(a *application, token string) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", h)
+	mux.Handle("/mcp", dynamicMCPHandler(func() (*application, error) { return a, nil }, token))
 	return mux
+}
+
+func StartDynamicMCP(ctx context.Context, l *Library) (*acp.MCPInfo, error) {
+	port := 4318
+	if raw := strings.TrimSpace(os.Getenv("LEAF_MCP_PORT")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 65535 {
+			port = n
+		}
+	}
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		listener, err = net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+	}
+	actualPort := listener.Addr().(*net.TCPAddr).Port
+	token := generateMCPToken()
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", dynamicMCPHandler(l.host.activeApp, token))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sh, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		_ = srv.Shutdown(sh)
+	}()
+	go func() {
+		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("Leaf dynamic MCP: %v", err)
+		}
+	}()
+	return &acp.MCPInfo{
+		URL:   fmt.Sprintf("http://127.0.0.1:%d/mcp", actualPort),
+		Token: token,
+		Port:  actualPort,
+	}, nil
 }
 func commandContext() (context.Context, context.CancelFunc) {
 	signals := []os.Signal{os.Interrupt}
@@ -386,21 +445,25 @@ type schemaResult struct {
 	Prompt string `json:"prompt"`
 }
 type toolSet struct {
-	app         *application
+	resolve     func() (*application, error)
 	server      *mcp.Server
 	annotations *mcp.ToolAnnotations
-	ready       func(context.Context) error
+	ready       func(*application, context.Context) error
 }
 
 func addTool[Req, Res any](set toolSet, name, desc string, run operation[Req, Res]) {
 	mcp.AddTool(set.server, &mcp.Tool{Name: name, Description: desc, Annotations: set.annotations}, func(ctx context.Context, _ *mcp.CallToolRequest, req Req) (*mcp.CallToolResult, Res, error) {
 		var zero Res
+		app, err := set.resolve()
+		if err != nil {
+			return nil, zero, err
+		}
 		if set.ready != nil {
-			if err := set.ready(ctx); err != nil {
+			if err := set.ready(app, ctx); err != nil {
 				return nil, zero, err
 			}
 		}
-		res, err := run(set.app, ctx, req)
+		res, err := run(app, ctx, req)
 		if err == nil || set.annotations.ReadOnlyHint {
 			return nil, res, err
 		}
@@ -415,15 +478,20 @@ func addTool[Req, Res any](set toolSet, name, desc string, run operation[Req, Re
 	})
 }
 func newMCPServer(a *application) *mcp.Server {
+	return newDynamicMCPServer(func() (*application, error) { return a, nil }, a.root)
+}
+func newDynamicMCPServer(resolve func() (*application, error), initialRoot string) *mcp.Server {
 	inst := "Call describe_schema before your first query or write. Leaf binds schema.yaml to each note's Markdown AST (frontmatter properties, headings, nested outline lists, inline relations, wikilinks, and protected blocks). Use scaffold_note for entity notes, create_related_note for linked notes, edit_note/move_note for guarded updates, and lint_vault to validate drafts."
-	if summary, err := index.SchemaSummary(a.root); err == nil {
-		inst += "\n\n" + summary
+	if initialRoot != "" {
+		if summary, err := index.SchemaSummary(initialRoot); err == nil {
+			inst += "\n\n" + summary
+		}
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: mcptools.Server, Version: "0.1.0"}, &mcp.ServerOptions{Instructions: inst})
-	read := toolSet{a, srv, &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}, nil}
-	indexed := toolSet{a, srv, read.annotations, a.awaitIndex}
-	create := toolSet{a, srv, &mcp.ToolAnnotations{DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)}, nil}
-	edit := toolSet{a, srv, &mcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)}, func(ctx context.Context) error { _, err := a.awaitSnapshot(ctx); return err }}
+	read := toolSet{resolve, srv, &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}, nil}
+	indexed := toolSet{resolve, srv, read.annotations, (*application).awaitIndex}
+	create := toolSet{resolve, srv, &mcp.ToolAnnotations{DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)}, nil}
+	edit := toolSet{resolve, srv, &mcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)}, func(a *application, ctx context.Context) error { _, err := a.awaitSnapshot(ctx); return err }}
 	addTool(indexed, "query_vault", "Search by text, vector similarity, graph scope, or a shared view. Call describe_schema with no filters to discover saved view names. Pass view with optional scope, limit and enrich to run one.", query)
 	addTool(indexed, "pack_context", "Pack ranked notes, hierarchy and link evidence within a Unicode character budget.", packContext)
 	addTool(indexed, "diagnose_vault", "Report link problems, hierarchy cycles, cycles in acyclic relations, isolated notes and references to superseded notes.",

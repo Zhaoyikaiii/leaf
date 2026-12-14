@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/fsnotify/fsnotify"
+	"leaf.local/app/internal/acp"
 	"leaf.local/app/internal/index"
 )
 
@@ -58,12 +59,23 @@ type WorkspaceGroupSnapshot struct {
 	Cards      []WorkspaceCardSnapshot `json:"cards"`
 }
 
+type WorkspaceTerminalSnapshot struct {
+	Address string `json:"address"`
+	Machine string `json:"machine,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Program string `json:"program,omitempty"`
+	Cwd     string `json:"cwd,omitempty"`
+	Status  string `json:"status,omitempty"`
+}
+
 type WorkspaceStateSnapshot struct {
-	Available     bool                     `json:"available"`
-	Root          string                   `json:"root"`
-	SelectedGroup string                   `json:"selected_group,omitempty"`
-	UpdatedAt     string                   `json:"updated_at,omitempty"`
-	Groups        []WorkspaceGroupSnapshot `json:"groups"`
+	Available     bool                        `json:"available"`
+	Root          string                      `json:"root"`
+	SelectedGroup string                      `json:"selected_group,omitempty"`
+	UpdatedAt     string                      `json:"updated_at,omitempty"`
+	Groups        []WorkspaceGroupSnapshot    `json:"groups"`
+	Machines      []acp.HerdrMachine          `json:"machines,omitempty"`
+	Terminals     []WorkspaceTerminalSnapshot `json:"terminals,omitempty"`
 }
 
 type inspectWorkspaceInput struct{}

@@ -24,7 +24,12 @@ export function terminalScroll(t: Terminal, box: HTMLElement, grid: HTMLElement,
     const start = Math.min(b.baseY, Math.floor(top / row))
     if (b.viewportY !== start) t.scrollToLine(start)
     const y = t.rows * row <= box.clientHeight ? top : start * row
-    grid.style.transform = 'translateY(' + y + 'px) scale(' + scale + ')'
+    if (scale === 1) {
+      const snapped = Math.round(y)
+      grid.style.transform = snapped ? 'translateY(' + snapped + 'px)' : ''
+    } else {
+      grid.style.transform = 'translateY(' + y + 'px) scale(' + scale + ')'
+    }
   }
   function scroll() {
     if (!row || box.scrollTop === top) return

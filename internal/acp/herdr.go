@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -41,7 +42,15 @@ func findHerdrApp(pathEnv string) (string, bool) {
 }
 
 func herdrProviders(hcBin string, cfg Config, pathEnv string) []ProviderInfo {
-	out := make([]ProviderInfo, 0, len(herdrAgentSpecs))
+	out := make([]ProviderInfo, 0, len(herdrAgentSpecs)+1)
+	out = append(out, ProviderInfo{
+		ID:        "herdr:shell",
+		Name:      "Herdr · 终端 Shell",
+		Runtime:   "herdr",
+		Available: true,
+		Args:      []string{},
+		Detail:    fmt.Sprintf("通过 %s 启动交互式 Shell", filepath.Base(hcBin)),
+	})
 	for _, sp := range herdrAgentSpecs {
 		custom := cfg.Providers[sp.id]
 		p := ProviderInfo{ID: sp.id, Name: sp.name, Runtime: "herdr", InstallHint: sp.hint, CustomCommand: strings.TrimSpace(custom.Command), CustomArgs: slices.Clone(custom.Args), Args: []string{}}
@@ -79,75 +88,677 @@ func parseHerdrStatusField(raw json.RawMessage) (state, msg string) {
 	if json.Unmarshal(raw, &state) == nil {
 		return strings.TrimSpace(state), ""
 	}
-	var obj struct{ State, Msg, Title string }
+	var obj struct {
+		State string `json:"state"`
+		Word  string `json:"word"`
+		Msg   string `json:"msg"`
+		Text  string `json:"text"`
+		Title string `json:"title"`
+	}
 	if json.Unmarshal(raw, &obj) == nil {
-		return strings.TrimSpace(obj.State), firstNonEmpty(obj.Msg, obj.Title)
+		return firstNonEmpty(obj.State, obj.Word), firstNonEmpty(obj.Msg, obj.Text, obj.Title)
 	}
 	return "", ""
 }
 
-func (m *Manager) runHC(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
+type herdrForeground struct {
+	PID  int      `json:"pid"`
+	Name string   `json:"name"`
+	Argv []string `json:"argv"`
+	Cwd  string   `json:"cwd"`
+}
+
+type herdrTermSnap struct {
+	Address    string            `json:"address"`
+	Name       string            `json:"name"`
+	Agent      string            `json:"agent"`
+	Template   string            `json:"template"`
+	Title      string            `json:"title"`
+	Cwd        string            `json:"cwd"`
+	Where      string            `json:"where"`
+	State      string            `json:"state"`
+	Argv       []string          `json:"argv"`
+	Labels     map[string]string `json:"labels"`
+	Foreground *herdrForeground  `json:"foreground"`
+	Turn       int               `json:"turn"`
+	Cols       int               `json:"cols"`
+	Rows       int               `json:"rows"`
+	ExitCode   *int              `json:"exit_code"`
+	Status     json.RawMessage   `json:"status"`
+}
+
+func terminalMachine(addr string) string {
+	if m, _, ok := strings.Cut(addr, "/"); ok {
+		return m
+	}
+	return ""
+}
+
+func terminalProgram(t herdrTermSnap) string {
+	if t.Agent != "" {
+		return t.Agent
+	}
+	if t.Template != "" {
+		return t.Template
+	}
+	if t.Foreground != nil && t.Foreground.Name != "" {
+		return t.Foreground.Name
+	}
+	if len(t.Argv) > 0 && t.Argv[0] != "" {
+		return filepath.Base(t.Argv[0])
+	}
+	return ""
+}
+
+func terminalCwd(t herdrTermSnap) string {
+	if t.Foreground != nil && strings.TrimSpace(t.Foreground.Cwd) != "" {
+		return t.Foreground.Cwd
+	}
+	return t.Cwd
+}
+
+func isPathInVault(cwd, normVault string) bool {
+	if normVault == "" || cwd == "" {
+		return false
+	}
+	nc := cleanEvalPath(cwd)
+	prefix := normVault + string(os.PathSeparator)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(nc, normVault) || (len(nc) >= len(prefix) && strings.EqualFold(nc[:len(prefix)], prefix))
+	}
+	return nc == normVault || strings.HasPrefix(nc, prefix)
+}
+
+func sameVaultPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ca, cb := cleanEvalPath(a), cleanEvalPath(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
+func matchesWorkspace(t herdrTermSnap, vaultRoot, groupID string) bool {
+	if strings.TrimSpace(vaultRoot) == "" {
+		return true
+	}
+	boundVault := strings.TrimSpace(t.Labels["leaf_vault"])
+	if !sameVaultPath(boundVault, vaultRoot) {
+		return false
+	}
+	if groupID == "" {
+		return true
+	}
+	boundGroup := strings.TrimSpace(t.Labels["leaf_group"])
+	return boundGroup == "" || boundGroup == groupID
+}
+
+func toHerdrTerminal(t herdrTermSnap, normVault string) HerdrTerminal {
+	sName, _ := parseHerdrStatusField(t.Status)
+	machine := terminalMachine(t.Address)
+	cwd := terminalCwd(t)
+	inVault := machine == "" && isPathInVault(cwd, normVault)
+	prog := terminalProgram(t)
+	return HerdrTerminal{
+		Address: t.Address,
+		Machine: machine,
+		Name:    t.Name,
+		Agent:   firstNonEmpty(t.Agent, t.Template),
+		Program: prog,
+		Title:   firstNonEmpty(t.Title, t.Name),
+		Cwd:     cwd,
+		Where:   t.Where,
+		State:   t.State,
+		Status:  sName,
+		Vault:   strings.TrimSpace(t.Labels["leaf_vault"]),
+		GroupID: strings.TrimSpace(t.Labels["leaf_group"]),
+		Turn:    t.Turn,
+		Cols:    t.Cols,
+		Rows:    t.Rows,
+		InVault: inVault,
+	}
+}
+
+func (m *Manager) herdrClient(ctx context.Context) (*herdrRPC, error) {
 	pathEnv := enrichedPath(os.Getenv("PATH"))
 	hcBin, ok := findHerdr(pathEnv)
 	if !ok {
 		return nil, errors.New("未检测到 Herdr (hc)")
 	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, hcBin, args...)
-	cmd.Env = applyProxy(withPath(os.Environ(), pathEnv), resolveProxy(os.Environ(), m.config().Proxy))
-	out, err := cmd.Output()
-	if ee, ok := errors.AsType[*exec.ExitError](err); ok && len(ee.Stderr) > 0 {
-		return nil, fmt.Errorf("hc %s: %s", args[0], strings.TrimSpace(string(ee.Stderr)))
-	}
-	return out, err
-}
-
-type herdrTermSnap struct {
-	Address, Agent, Title, Cwd, Where, State string
-	Turn, Cols, Rows                         int
-	ExitCode                                 *int            `json:"exit_code"`
-	Status                                   json.RawMessage `json:"status"`
-}
-
-func (m *Manager) Herdr(vaultRoot string) HerdrStatus {
-	pathEnv := enrichedPath(os.Getenv("PATH"))
-	_, hcOK := findHerdr(pathEnv)
-	_, appOK := findHerdrApp(pathEnv)
-	if !hcOK {
-		return HerdrStatus{AppAvailable: appOK, Summary: "未检测到 Herdr (hc)"}
-	}
-	st, normVault := HerdrStatus{Available: true, AppAvailable: appOK}, cleanEvalPath(vaultRoot)
-	if raw, err := m.runHC(context.Background(), 3*time.Second, "ls", "--json"); err == nil {
-		var ls struct {
-			Terminals []herdrTermSnap `json:"terminals"`
+	m.herdrMu.Lock()
+	if m.herdrConn != nil {
+		select {
+		case <-m.herdrConn.Done():
+			m.herdrConn = nil
+		default:
+			if m.herdrBin == hcBin {
+				c := m.herdrConn
+				m.herdrMu.Unlock()
+				return c, nil
+			}
+			m.herdrConn.Close()
+			m.herdrConn = nil
 		}
-		if json.Unmarshal(raw, &ls) == nil {
-			for _, t := range ls.Terminals {
-				if t.Address == "" || (t.State != "" && t.State != "live") {
+	}
+	m.herdrMu.Unlock()
+
+	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	env := applyProxy(withPath(os.Environ(), pathEnv), resolveProxy(os.Environ(), m.config().Proxy))
+	c, err := dialHerdr(dialCtx, hcBin, env)
+	if err != nil {
+		return nil, err
+	}
+
+	m.herdrMu.Lock()
+	if m.herdrConn != nil {
+		select {
+		case <-m.herdrConn.Done():
+			m.herdrConn = nil
+		default:
+			if m.herdrBin == hcBin {
+				existing := m.herdrConn
+				m.herdrMu.Unlock()
+				c.Close()
+				return existing, nil
+			}
+			m.herdrConn.Close()
+			m.herdrConn = nil
+		}
+	}
+	m.herdrConn = c
+	m.herdrBin = hcBin
+	if m.herdrWatchCancel != nil {
+		m.herdrWatchCancel()
+		m.herdrWatchCancel = nil
+	}
+	if m.opts.OnHerdrChange != nil {
+		wctx, wcancel := context.WithCancel(context.Background())
+		m.herdrWatchCancel = wcancel
+		go m.watchHerdrEvents(wctx, c)
+	}
+	m.herdrMu.Unlock()
+	return c, nil
+}
+
+func (m *Manager) closeHerdrClient() {
+	m.herdrMu.Lock()
+	c := m.herdrConn
+	cancel := m.herdrWatchCancel
+	m.herdrConn = nil
+	m.herdrWatchCancel = nil
+	m.herdrMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if c != nil {
+		c.Close()
+	}
+}
+
+func (m *Manager) watchHerdrEvents(ctx context.Context, c *herdrRPC) {
+	subCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	stream, _, err := c.subscribeEvents(subCtx)
+	cancel()
+	if err != nil {
+		return
+	}
+	defer stream.Close()
+
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.Done():
+			return
+		case ev, ok := <-stream.Events():
+			if !ok || ev.Closed {
+				return
+			}
+			if len(ev.Data) > 0 {
+				stream.AckCredit(len(ev.Data))
+				if strings.Contains(string(ev.Data), `"heartbeat"`) {
 					continue
 				}
-				sName, _ := parseHerdrStatusField(t.Status)
-				nc := cleanEvalPath(t.Cwd)
-				inVault := normVault != "" && nc != "" && (nc == normVault || strings.HasPrefix(nc, normVault+string(os.PathSeparator)))
-				st.Terminals = append(st.Terminals, HerdrTerminal{Address: t.Address, Agent: t.Agent, Title: t.Title, Cwd: t.Cwd, Where: t.Where, Status: sName, Turn: t.Turn, Cols: t.Cols, Rows: t.Rows, InVault: inVault})
+			}
+			if timer == nil {
+				timer = time.NewTimer(120 * time.Millisecond)
+				timerC = timer.C
+			} else {
+				timer.Reset(120 * time.Millisecond)
+			}
+		case <-timerC:
+			timer = nil
+			timerC = nil
+			if m.opts.OnHerdrChange != nil {
+				m.opts.OnHerdrChange()
 			}
 		}
 	}
-	if raw, err := m.runHC(context.Background(), 2*time.Second, "server", "status", "--json"); err == nil {
-		var srv struct {
-			Core struct{ Name string } `json:"core"`
+}
+
+func (m *Manager) Herdr(vaultRoot, groupID string) HerdrStatus {
+	pathEnv := enrichedPath(os.Getenv("PATH"))
+	_, hcOK := findHerdr(pathEnv)
+	_, appOK := findHerdrApp(pathEnv)
+	var mcpInfo *MCPInfo
+	if m.opts.MCPInfo != nil {
+		mcpInfo = m.opts.MCPInfo()
+	}
+	if !hcOK {
+		return HerdrStatus{AppAvailable: appOK, Summary: "未检测到 Herdr (hc)", MCP: mcpInfo}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	st := HerdrStatus{Available: true, AppAvailable: appOK, MCP: mcpInfo}
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		st.Summary = err.Error()
+		return st
+	}
+	st.CoreName = c.coreName
+	st.Version = c.version
+
+	localName := firstNonEmpty(c.coreName, "本机")
+	machines := []HerdrMachine{{
+		Name:    localName,
+		Host:    c.coreName,
+		State:   "connected",
+		Version: c.version,
+		Local:   true,
+	}}
+	machineByName := map[string]int{localName: 0}
+
+	addMachine := func(w herdrMachineWire) {
+		if w.Name == "" {
+			return
 		}
-		if json.Unmarshal(raw, &srv) == nil {
-			st.CoreName = srv.Core.Name
-		} else {
-			st.Summary = strings.TrimSpace(string(raw))
+		if idx, ok := machineByName[w.Name]; ok {
+			if w.Host != "" {
+				machines[idx].Host = w.Host
+			}
+			if w.Target != "" {
+				machines[idx].Target = w.Target
+			}
+			if w.State != "" {
+				machines[idx].State = w.State
+			}
+			if w.Version != "" {
+				machines[idx].Version = w.Version
+			}
+			if w.Session != "" {
+				machines[idx].Session = w.Session
+			}
+			machines[idx].Temporary = machines[idx].Temporary || w.Temporary
+			machines[idx].Via = machines[idx].Via || w.Via
+			return
+		}
+		machineByName[w.Name] = len(machines)
+		machines = append(machines, HerdrMachine{
+			Name:      w.Name,
+			Host:      w.Host,
+			Target:    w.Target,
+			State:     w.State,
+			Version:   w.Version,
+			Session:   w.Session,
+			Temporary: w.Temporary,
+			Via:       w.Via,
+		})
+	}
+
+	if list, err := c.listMachines(ctx); err == nil {
+		for _, w := range list {
+			addMachine(w)
 		}
 	}
-	if st.Summary == "" {
-		st.Summary = fmt.Sprintf("%s · %d 个活跃终端", firstNonEmpty(st.CoreName, "Herdr"), len(st.Terminals))
+	normVault := cleanEvalPath(vaultRoot)
+	groupID = strings.TrimSpace(groupID)
+	if list, err := c.listTerminals(ctx); err == nil {
+		for _, w := range list.Machines {
+			addMachine(w)
+		}
+		for _, t := range list.Terminals {
+			if t.Address == "" || (t.State != "" && t.State != "live") {
+				continue
+			}
+			if !matchesWorkspace(t, vaultRoot, groupID) {
+				continue
+			}
+			st.Terminals = append(st.Terminals, toHerdrTerminal(t, normVault))
+		}
 	}
+	if tpls, err := c.listTemplates(ctx); err == nil {
+		for _, tpl := range tpls {
+			if tpl.Name != "" {
+				st.Templates = append(st.Templates, HerdrTemplate{Name: tpl.Name, Description: tpl.Description, Command: tpl.Command})
+			}
+		}
+	}
+	st.Machines = machines
+	st.Summary = fmt.Sprintf("%s · %d 台机器 · 当前工作区 %d 个会话", firstNonEmpty(st.CoreName, "Herdr"), len(st.Machines), len(st.Terminals))
 	return st
+}
+
+func (m *Manager) ExternalHerdr(vaultRoot, groupID string) ([]HerdrTerminal, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := c.listTerminals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	normVault := cleanEvalPath(vaultRoot)
+	groupID = strings.TrimSpace(groupID)
+	out := make([]HerdrTerminal, 0, len(list.Terminals))
+	for _, t := range list.Terminals {
+		if t.Address == "" || (t.State != "" && t.State != "live") {
+			continue
+		}
+		if matchesWorkspace(t, vaultRoot, groupID) {
+			continue
+		}
+		out = append(out, toHerdrTerminal(t, normVault))
+	}
+	return out, nil
+}
+
+func (m *Manager) BindHerdr(ctx context.Context, req BindHerdrRequest) (HerdrTerminal, error) {
+	terminal := strings.TrimSpace(req.Terminal)
+	vaultRoot := strings.TrimSpace(req.VaultRoot)
+	if terminal == "" || vaultRoot == "" {
+		return HerdrTerminal{}, errors.New("缺少终端地址或当前知识库路径")
+	}
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return HerdrTerminal{}, err
+	}
+	labels := map[string]string{"leaf_vault": cleanEvalPath(vaultRoot)}
+	if g := strings.TrimSpace(req.GroupID); g != "" {
+		labels["leaf_group"] = g
+	}
+	bctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	snap, err := c.labelTerminal(bctx, terminal, labels)
+	if err != nil {
+		return HerdrTerminal{}, err
+	}
+	return toHerdrTerminal(snap, cleanEvalPath(vaultRoot)), nil
+}
+
+func (m *Manager) UnbindHerdr(ctx context.Context, terminal string) error {
+	if terminal = strings.TrimSpace(terminal); terminal == "" {
+		return errors.New("缺少 Herdr 终端地址")
+	}
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return err
+	}
+	uctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err = c.labelTerminal(uctx, terminal, map[string]string{"leaf_vault": "", "leaf_group": "", "leaf_card": ""})
+	return err
+}
+
+func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrTerminal, error) {
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return HerdrTerminal{}, err
+	}
+	params := map[string]any{
+		"keep":           true,
+		"no_parent":      true,
+		"outlive_parent": true,
+	}
+	machine := strings.TrimSpace(req.Machine)
+	isLocal := machine == "" || machine == c.coreName || machine == "local" || machine == "本机"
+	if !isLocal {
+		params["on"] = machine
+	}
+	cwd := strings.TrimSpace(req.Cwd)
+	if cwd == "" && isLocal && strings.TrimSpace(req.VaultRoot) != "" {
+		cwd = strings.TrimSpace(req.VaultRoot)
+	}
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
+	if name := strings.TrimSpace(req.Name); name != "" {
+		params["name"] = name
+	}
+	labels := map[string]string{}
+	if root := strings.TrimSpace(req.VaultRoot); root != "" {
+		labels["leaf_vault"] = cleanEvalPath(root)
+	}
+	if groupID := strings.TrimSpace(req.GroupID); groupID != "" {
+		labels["leaf_group"] = groupID
+	}
+	if cardID := strings.TrimSpace(req.CardID); cardID != "" {
+		labels["leaf_card"] = cardID
+	}
+	if len(labels) > 0 {
+		params["labels"] = labels
+	}
+
+	env := map[string]string{}
+	if m.opts.MCPInfo != nil {
+		if info := m.opts.MCPInfo(); info != nil && info.URL != "" {
+			env["LEAF_MCP_URL"] = info.URL
+			if info.Token != "" {
+				env["LEAF_MCP_TOKEN"] = info.Token
+			}
+		}
+	}
+	if isLocal && strings.TrimSpace(req.VaultRoot) != "" {
+		env["LEAF_VAULT_ROOT"] = strings.TrimSpace(req.VaultRoot)
+	}
+	if len(env) > 0 {
+		params["env"] = env
+	}
+
+	cmdText := strings.TrimSpace(req.Command)
+	prompt := strings.TrimSpace(req.Prompt)
+	if cmdText != "" {
+		if len(req.Args) > 0 {
+			argv := append([]string{cmdText}, req.Args...)
+			if prompt != "" {
+				argv = append(argv, prompt)
+			}
+			params["argv"] = argv
+		} else if prompt == "" && strings.ContainsAny(cmdText, " \t\"'|&;<>") {
+			params["line"] = cmdText
+		} else {
+			argv := []string{cmdText}
+			if prompt != "" {
+				argv = append(argv, prompt)
+			}
+			params["argv"] = argv
+		}
+	}
+
+	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	snap, err := c.runTerminal(rctx, params)
+	if err != nil {
+		return HerdrTerminal{}, fmt.Errorf("启动 Herdr 终端失败: %w", err)
+	}
+	if snap.Address == "" {
+		return HerdrTerminal{}, errors.New("启动 Herdr 终端未返回地址")
+	}
+	return toHerdrTerminal(snap, cleanEvalPath(req.VaultRoot)), nil
+}
+
+func (m *Manager) KillHerdr(ctx context.Context, terminal string) error {
+	if terminal = strings.TrimSpace(terminal); terminal == "" {
+		return errors.New("缺少 Herdr 终端地址")
+	}
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return err
+	}
+	kctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return c.killTerminal(kctx, terminal)
+}
+
+func (m *Manager) AddHerdrMachine(ctx context.Context, req AddMachineRequest) (HerdrMachine, error) {
+	target := strings.TrimSpace(req.Target)
+	via := strings.TrimSpace(req.Via)
+	name := strings.TrimSpace(req.Name)
+	if target == "" && via == "" {
+		return HerdrMachine{}, errors.New("请填写 SSH 目标地址或自定义连接命令")
+	}
+	if via != "" && name == "" {
+		return HerdrMachine{}, errors.New("使用自定义连接命令时必须指定机器名称")
+	}
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return HerdrMachine{}, err
+	}
+	params := map[string]any{}
+	if name != "" {
+		params["name"] = name
+	}
+	if target != "" {
+		params["target"] = target
+	}
+	if via != "" {
+		params["via"] = via
+	}
+	if s := strings.TrimSpace(req.Session); s != "" {
+		params["session"] = s
+	}
+	if req.Temporary {
+		params["temporary"] = true
+	}
+	actx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	w, err := c.addMachine(actx, params)
+	if err != nil {
+		return HerdrMachine{}, err
+	}
+	return HerdrMachine{
+		Name:      w.Name,
+		Host:      w.Host,
+		Target:    w.Target,
+		State:     firstNonEmpty(w.State, "connected"),
+		Version:   w.Version,
+		Session:   w.Session,
+		Temporary: w.Temporary,
+		Via:       w.Via,
+	}, nil
+}
+
+func (m *Manager) ConnectHerdrMachine(ctx context.Context, name string) (HerdrMachine, error) {
+	if name = strings.TrimSpace(name); name == "" {
+		return HerdrMachine{}, errors.New("缺少机器名称")
+	}
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return HerdrMachine{}, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	w, err := c.connectMachine(cctx, name)
+	if err != nil {
+		return HerdrMachine{}, err
+	}
+	return HerdrMachine{
+		Name:      firstNonEmpty(w.Name, name),
+		Host:      w.Host,
+		Target:    w.Target,
+		State:     w.State,
+		Version:   w.Version,
+		Session:   w.Session,
+		Temporary: w.Temporary,
+		Via:       w.Via,
+	}, nil
+}
+
+func (m *Manager) RemoveHerdrMachine(ctx context.Context, name string) error {
+	if name = strings.TrimSpace(name); name == "" {
+		return errors.New("缺少机器名称")
+	}
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return err
+	}
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return c.removeMachine(rctx, name)
+}
+
+func herdrAppHasTerminal(ctx context.Context, appBin string, env []string, terminal string) (running bool, hasPane bool) {
+	cmd := exec.CommandContext(ctx, appBin, "ls")
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		return false, false
+	}
+	var payload struct {
+		Spaces []struct {
+			Tabs []struct {
+				Terminals []struct {
+					Terminal  string `json:"terminal"`
+					SubAgents []struct {
+						Terminal string `json:"terminal"`
+					} `json:"sub_agents"`
+				} `json:"terminals"`
+			} `json:"tabs"`
+		} `json:"spaces"`
+	}
+	if err := json.Unmarshal(out, &payload); err != nil {
+		return true, false
+	}
+	for _, sp := range payload.Spaces {
+		for _, tab := range sp.Tabs {
+			for _, t := range tab.Terminals {
+				if t.Terminal == terminal {
+					return true, true
+				}
+				for _, sub := range t.SubAgents {
+					if sub.Terminal == terminal {
+						return true, true
+					}
+				}
+			}
+		}
+	}
+	return true, false
+}
+
+func runHerdrAppDo(ctx context.Context, appBin string, env []string, action, terminal string) error {
+	cmd := exec.CommandContext(ctx, appBin, "do", action, "--terminal", terminal)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("%s: %s", action, msg)
+		}
+		return err
+	}
+	return nil
+}
+
+func raiseHerdrAppWindow(appBin string, env []string) error {
+	cmd := exec.Command(appBin)
+	cmd.Env = env
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 func (m *Manager) FocusHerdr(terminal, mode string) error {
@@ -159,24 +770,46 @@ func (m *Manager) FocusHerdr(terminal, mode string) error {
 	if !ok {
 		return errors.New("未检测到 herdr-app")
 	}
-	action := "agent.focus"
-	if mode == "peek" {
-		action = "terminal.peek"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	env := withPath(os.Environ(), pathEnv)
-	cmd := exec.CommandContext(ctx, appBin, "do", action, "--terminal", terminal)
-	cmd.Env = env
-	if err := cmd.Run(); err != nil {
-		if mode != "peek" {
-			fb := exec.CommandContext(ctx, appBin)
-			fb.Env = env
-			if fb.Run() == nil {
-				return nil
+
+	running, hasPane := herdrAppHasTerminal(ctx, appBin, env, terminal)
+	if !running {
+		_ = raiseHerdrAppWindow(appBin, env)
+		// Wait briefly for a freshly launched window to accept `do` commands.
+		for range 6 {
+			time.Sleep(180 * time.Millisecond)
+			if r, hp := herdrAppHasTerminal(ctx, appBin, env, terminal); r {
+				running, hasPane = r, hp
+				break
 			}
 		}
-		return err
+	}
+
+	var actionErr error
+	if mode == "peek" {
+		actionErr = runHerdrAppDo(ctx, appBin, env, "terminal.peek", terminal)
+	} else if hasPane {
+		actionErr = runHerdrAppDo(ctx, appBin, env, "agent.focus", terminal)
+	} else {
+		// Background terminals started outside Herdr App (e.g. via Leaf) have no pane yet;
+		// `terminal.keep` gives them a tab/pane and focuses it, falling back to peek/focus.
+		if err := runHerdrAppDo(ctx, appBin, env, "terminal.keep", terminal); err != nil {
+			if perr := runHerdrAppDo(ctx, appBin, env, "terminal.peek", terminal); perr != nil {
+				actionErr = runHerdrAppDo(ctx, appBin, env, "agent.focus", terminal)
+			}
+		}
+	}
+
+	// `herdr-app do ...` updates the window in the background without bringing it to the front;
+	// launching bare `herdr-app` raises the existing window (or opens it if not running).
+	raiseErr := raiseHerdrAppWindow(appBin, env)
+	if actionErr != nil && raiseErr != nil {
+		return actionErr
+	}
+	if mode == "peek" && actionErr != nil {
+		return actionErr
 	}
 	return nil
 }
@@ -195,25 +828,52 @@ func (m *Manager) SendHerdrKeys(terminal string, keys []string) error {
 	if terminal == "" || len(norm) == 0 {
 		return errors.New("缺少终端地址或按键序列")
 	}
-	_, err := m.runHC(context.Background(), 5*time.Second, append([]string{"keys", terminal}, norm...)...)
-	return err
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return err
+	}
+	return c.sendKeys(ctx, terminal, norm)
 }
 
 func (m *Manager) interruptHerdr(terminal string) {
-	if terminal != "" {
-		_, _ = m.runHC(context.Background(), 3*time.Second, "interrupt", terminal)
+	if terminal == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if c, err := m.herdrClient(ctx); err == nil {
+		_ = c.interruptTerminal(ctx, terminal)
 	}
 }
 
 func (m *Manager) getHerdrTerm(ctx context.Context, term string) (snap herdrTermSnap, err error) {
-	raw, err := m.runHC(ctx, 3*time.Second, "get", "--json", term)
-	if err == nil {
-		err = json.Unmarshal(raw, &snap)
+	gctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	c, err := m.herdrClient(gctx)
+	if err != nil {
+		return herdrTermSnap{Address: term}, err
 	}
-	if snap.Address == "" {
-		snap.Address = term
+	return c.getTerminal(gctx, term)
+}
+
+func (m *Manager) herdrMCPHintFor(s *cardSession) string {
+	var parts []string
+	if m.opts.MCPInfo != nil {
+		if info := m.opts.MCPInfo(); info != nil && info.URL != "" {
+			httpCfg := map[string]any{"url": info.URL}
+			if info.Token != "" {
+				httpCfg["headers"] = map[string]string{"Authorization": "Bearer " + info.Token}
+			}
+			if raw, err := json.Marshal(httpCfg); err == nil {
+				parts = append(parts, "Leaf Streamable HTTP MCP endpoint "+string(raw))
+			}
+		}
 	}
-	return snap, err
+	config, _ := json.Marshal(s.mcpServer())
+	parts = append(parts, "Leaf MCP stdio server configuration "+string(config))
+	return strings.Join(parts, "\n")
 }
 
 func (s *cardSession) herdrMCPHint() string {
@@ -239,7 +899,8 @@ func (m *Manager) connectHerdr(ctx context.Context, s *cardSession, cfg Config, 
 		if err != nil || snap.State == "finished" {
 			return SessionInfo{}, fmt.Errorf("无法连接 Herdr 终端 %s: %v", s.terminal, err)
 		}
-		agentName, startTurn = firstNonEmpty(snap.Title, snap.Agent, "Herdr · "+s.terminal), snap.Turn
+		agentName = firstNonEmpty(snap.Title, snap.Name, terminalProgram(snap), "Herdr · "+s.terminal)
+		startTurn = snap.Turn
 	} else {
 		var p ProviderInfo
 		for _, cand := range herdrProviders(hcBin, cfg, pathEnv) {
@@ -248,24 +909,32 @@ func (m *Manager) connectHerdr(ctx context.Context, s *cardSession, cfg Config, 
 			}
 		}
 		if p.ID == "" {
-			if bin, ok := lookPathIn(strings.TrimPrefix(s.provider, "herdr:"), pathEnv); ok {
+			target := strings.TrimPrefix(s.provider, "herdr:")
+			if bin, ok := lookPathIn(target, pathEnv); ok {
 				p = ProviderInfo{ID: s.provider, Name: "Herdr · " + filepath.Base(bin), Available: true, Command: bin}
+			} else if target != "" && target != "terminal" {
+				// Allow launching Herdr templates or remote commands without local PATH check.
+				p = ProviderInfo{ID: s.provider, Name: "Herdr · " + target, Available: true, Command: target}
 			}
 		}
 		if !p.Available {
 			return SessionInfo{}, fmt.Errorf("%s 不可用（%s）", firstNonEmpty(p.Name, s.provider), firstNonEmpty(p.Detail, "未检测到命令"))
 		}
-		runArgs := append([]string{"run", "--json", "--bg", "--keep", "--cwd", s.vaultRoot, "--label", "leaf_vault=" + s.vaultRoot, "--label", "leaf_card=" + s.cardID, p.Command}, p.Args...)
-		if firstReq != nil {
-			runArgs = append(runArgs, buildPromptText(firstReq.Text, s.vaultRoot, s.herdrMCPHint(), true, firstReq.SendContext, firstReq.ActiveNote, firstReq.OpenNotes))
+		spawnReq := SpawnHerdrRequest{
+			VaultRoot: s.vaultRoot,
+			CardID:    s.cardID,
+			Command:   p.Command,
+			Args:      p.Args,
+		}
+		if firstReq != nil && p.Command != "" {
+			spawnReq.Prompt = buildPromptText(firstReq.Text, s.vaultRoot, m.herdrMCPHintFor(s), true, firstReq.SendContext, firstReq.ActiveNote, firstReq.OpenNotes)
 			spawnedPrompt = true
 		}
-		raw, err := m.runHC(ctx, 15*time.Second, runArgs...)
-		var snap herdrTermSnap
-		if err != nil || json.Unmarshal(raw, &snap) != nil || snap.Address == "" {
-			return SessionInfo{}, fmt.Errorf("启动 Herdr 终端失败: %v", err)
+		term, err := m.SpawnHerdr(ctx, spawnReq)
+		if err != nil {
+			return SessionInfo{}, err
 		}
-		terminal, startTurn, agentName = snap.Address, snap.Turn, p.Name
+		terminal, startTurn, agentName = term.Address, term.Turn, firstNonEmpty(term.Title, p.Name)
 	}
 	m.mu.Lock()
 	if m.sessions[s.cardID] != s || ctx.Err() != nil {
@@ -313,8 +982,14 @@ func (m *Manager) runHerdrTurn(s *cardSession, t *promptTurn, req PromptRequest)
 		if snap, err := m.getHerdrTerm(s.ctx, term); err == nil {
 			startTurn = snap.Turn
 		}
-		prompt := buildPromptText(req.Text, s.vaultRoot, s.herdrMCPHint(), first, req.SendContext, req.ActiveNote, req.OpenNotes)
-		if _, err := m.runHC(s.ctx, 10*time.Second, "send", term, prompt); err != nil {
+		prompt := buildPromptText(req.Text, s.vaultRoot, m.herdrMCPHintFor(s), first, req.SendContext, req.ActiveNote, req.OpenNotes)
+		sctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+		c, err := m.herdrClient(sctx)
+		if err == nil {
+			err = c.sendTerminal(sctx, term, prompt)
+		}
+		cancel()
+		if err != nil {
 			m.finishHerdrTurn(s, t, "", err.Error(), startTurn)
 			return
 		}

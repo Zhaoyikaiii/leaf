@@ -187,13 +187,44 @@ type PermissionRequest struct {
 	Options    []PermissionOption `json:"options"`
 }
 
+type HerdrMachine struct {
+	Name      string `json:"name"`
+	Host      string `json:"host,omitempty"`
+	Target    string `json:"target,omitempty"`
+	State     string `json:"state,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Session   string `json:"session,omitempty"`
+	Temporary bool   `json:"temporary,omitempty"`
+	Via       bool   `json:"via,omitempty"`
+	Local     bool   `json:"local,omitempty"`
+}
+
+type HerdrTemplate struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Command     string `json:"command,omitempty"`
+}
+
+type MCPInfo struct {
+	URL       string `json:"url"`
+	Token     string `json:"token,omitempty"`
+	VaultRoot string `json:"vault_root,omitempty"`
+	Port      int    `json:"port,omitempty"`
+}
+
 type HerdrTerminal struct {
 	Address string `json:"address"`
+	Machine string `json:"machine,omitempty"`
+	Name    string `json:"name,omitempty"`
 	Agent   string `json:"agent,omitempty"`
+	Program string `json:"program,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Cwd     string `json:"cwd,omitempty"`
 	Where   string `json:"where,omitempty"`
+	State   string `json:"state,omitempty"`
 	Status  string `json:"status,omitempty"`
+	Vault   string `json:"vault,omitempty"`
+	GroupID string `json:"group_id,omitempty"`
 	Turn    int    `json:"turn,omitempty"`
 	Cols    int    `json:"cols,omitempty"`
 	Rows    int    `json:"rows,omitempty"`
@@ -204,8 +235,38 @@ type HerdrStatus struct {
 	Available    bool            `json:"available"`
 	AppAvailable bool            `json:"app_available"`
 	CoreName     string          `json:"core_name,omitempty"`
+	Version      string          `json:"version,omitempty"`
 	Summary      string          `json:"summary,omitempty"`
+	Machines     []HerdrMachine  `json:"machines,omitempty"`
+	Templates    []HerdrTemplate `json:"templates,omitempty"`
 	Terminals    []HerdrTerminal `json:"terminals,omitempty"`
+	MCP          *MCPInfo        `json:"mcp,omitempty"`
+}
+
+type SpawnHerdrRequest struct {
+	VaultRoot string   `json:"vault_root,omitempty"`
+	GroupID   string   `json:"group_id,omitempty"`
+	CardID    string   `json:"card_id,omitempty"`
+	Machine   string   `json:"machine,omitempty"`
+	Cwd       string   `json:"cwd,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Prompt    string   `json:"prompt,omitempty"`
+}
+
+type BindHerdrRequest struct {
+	Terminal  string `json:"terminal"`
+	VaultRoot string `json:"vault_root,omitempty"`
+	GroupID   string `json:"group_id,omitempty"`
+}
+
+type AddMachineRequest struct {
+	Name      string `json:"name,omitempty"`
+	Target    string `json:"target,omitempty"`
+	Via       string `json:"via,omitempty"`
+	Session   string `json:"session,omitempty"`
+	Temporary bool   `json:"temporary,omitempty"`
 }
 
 type rpcMessage struct {

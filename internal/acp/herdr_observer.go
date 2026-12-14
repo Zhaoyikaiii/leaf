@@ -4,17 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"io"
-	"os"
-	"os/exec"
-	"runtime"
 	"sync"
 	"time"
-
-	"github.com/creack/pty"
 )
 
-const canControlHerdr = runtime.GOOS == "darwin" || runtime.GOOS == "linux"
+const canControlHerdr = true
 
 // The terminal belongs to the current session. Never take an arbitrary
 // terminal address from a viewer or broadcast screen data on the event bus.
@@ -37,41 +31,38 @@ type HerdrFrame struct {
 	CanControl bool   `json:"can_control,omitempty"`
 }
 
+type herdrSize struct {
+	Cols uint16
+	Rows uint16
+}
+
 type herdrObserver struct {
-	id     string
-	ctx    context.Context
-	cancel context.CancelFunc
-	expiry *time.Timer
-	frames chan HerdrFrame
-	err    error // read only after frames closes
-	mu     sync.Mutex
-	tty    *os.File // only set for an explicit interactive attach
+	id      string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	expiry  *time.Timer
+	frames  chan HerdrFrame
+	err     error // read only after frames closes
+	mu      sync.Mutex
+	stream  *herdrStream
+	control bool
 }
 
-// Preserve arbitrary UTF-8 and escape sequences split across pipe reads.
-// Backpressure is intentional. Dropping bytes corrupts the terminal state.
-func (w *herdrObserver) Write(p []byte) (int, error) {
-	select {
-	case w.frames <- HerdrFrame{Data: base64.StdEncoding.EncodeToString(p)}:
-		return len(p), nil
-	case <-w.ctx.Done():
-		return 0, w.ctx.Err()
-	}
-}
-
-func (r HerdrWatchRequest) windowSize() (*pty.Winsize, error) {
+func (r HerdrWatchRequest) windowSize() (herdrSize, error) {
 	if r.Cols < 2 || r.Cols > 1000 || r.Rows < 1 || r.Rows > 1000 {
-		return nil, errors.New("Herdr 终端尺寸超出范围")
+		return herdrSize{}, errors.New("Herdr 终端尺寸超出范围")
 	}
-	return &pty.Winsize{Cols: uint16(r.Cols), Rows: uint16(r.Rows)}, nil
+	return herdrSize{Cols: uint16(r.Cols), Rows: uint16(r.Rows)}, nil
 }
 
-// Keep the manager lock out of PTY writes. A slow reader must never block a
+// Keep the manager lock out of stream writes. A slow reader must never block a
 // close, cancellation or another session's output.
-func (w *herdrObserver) control(req HerdrWatchRequest) error {
+func (w *herdrObserver) handleControl(req HerdrWatchRequest) error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tty == nil || w.ctx.Err() != nil {
+	st := w.stream
+	ctl := w.control
+	w.mu.Unlock()
+	if !ctl || st == nil || w.ctx.Err() != nil {
 		return errors.New("当前未接管 Herdr 终端")
 	}
 	if req.Action == "resize" {
@@ -79,75 +70,80 @@ func (w *herdrObserver) control(req HerdrWatchRequest) error {
 		if err != nil {
 			return err
 		}
-		return pty.Setsize(w.tty, size)
+		return st.Resize(size.Cols, size.Rows)
 	}
 	data, err := base64.StdEncoding.DecodeString(req.Data)
 	if err != nil || len(data) == 0 || len(data) > 32768 {
 		return errors.New("Herdr 输入数据无效")
 	}
-	_, err = w.tty.Write(data)
-	return err
+	return st.WriteData(data)
 }
 
-// Only the local attach client belongs to Leaf. Closing the PTY detaches it
-// without interrupting the persistent process managed by Herdr.
-func (w *herdrObserver) attach(cmd *exec.Cmd, size *pty.Winsize) error {
-	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
-	tty, err := pty.StartWithSize(cmd, size)
-	if err != nil {
-		return err
-	}
-	w.mu.Lock()
-	w.tty = tty
-	w.mu.Unlock()
-	w.frames <- HerdrFrame{Cols: int(size.Cols), Rows: int(size.Rows), CanControl: true}
-	// A closed slave reports EOF on macOS and EIO on Linux. Use the exit
-	// status of hc to distinguish a normal detach from a failed attach.
-	_, _ = io.Copy(w, tty)
-	w.mu.Lock()
-	w.tty = nil
-	_ = tty.Close()
-	w.mu.Unlock()
-	return cmd.Wait()
-}
-
-func (m *Manager) observeHerdr(w *herdrObserver, terminal string, size *pty.Winsize) {
+func (m *Manager) observeHerdr(w *herdrObserver, terminal string, size *herdrSize) {
 	defer close(w.frames)
-	pathEnv := enrichedPath(os.Getenv("PATH"))
-	bin, ok := findHerdr(pathEnv)
-	if !ok {
-		w.err = errors.New("未检测到 Herdr (hc)")
-		return
-	}
-	args := []string{"attach"}
-	if size == nil {
-		args = append(args, "--observe")
-	}
-	cmd := exec.CommandContext(w.ctx, bin, append(args, "--history", "300", "--", terminal)...)
-	cmd.Env = withPath(os.Environ(), pathEnv)
-	if size != nil {
-		w.err = w.attach(cmd, size)
-		return
-	}
-	snap, err := m.getHerdrTerm(w.ctx, terminal)
+	c, err := m.herdrClient(w.ctx)
 	if err != nil {
 		w.err = err
 		return
 	}
-	if snap.Cols <= 0 || snap.Rows <= 0 || snap.Cols > 1000 || snap.Rows > 1000 {
+	observe := size == nil
+	cols, rows := 0, 0
+	if size != nil {
+		cols, rows = int(size.Cols), int(size.Rows)
+	}
+	st, err := c.attachTerminal(w.ctx, terminal, cols, rows, 300, observe)
+	if err != nil {
+		w.err = err
+		return
+	}
+	defer st.Close()
+
+	w.mu.Lock()
+	w.stream = st
+	w.control = !observe
+	w.mu.Unlock()
+
+	term := st.Terminal()
+	initCols, initRows := term.Cols, term.Rows
+	if size != nil {
+		initCols, initRows = int(size.Cols), int(size.Rows)
+		_ = st.Focus(true)
+	}
+	if initCols <= 0 || initRows <= 0 || initCols > 1000 || initRows > 1000 {
 		w.err = errors.New("Herdr 返回的终端尺寸不可用")
 		return
 	}
-	w.frames <- HerdrFrame{Cols: snap.Cols, Rows: snap.Rows, CanControl: canControlHerdr}
-	cmd.Stdout, cmd.WaitDelay = w, time.Second
-	// Keep stdin open for the lifetime of attach, without ever writing to it.
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		w.err = err
+	select {
+	case w.frames <- HerdrFrame{Cols: initCols, Rows: initRows, CanControl: canControlHerdr}:
+	case <-w.ctx.Done():
 		return
 	}
-	defer in.Close()
-	w.err = cmd.Run()
+
+	for {
+		select {
+		case <-w.ctx.Done():
+			return
+		case ev, ok := <-st.Events():
+			if !ok || ev.Closed {
+				return
+			}
+			if ev.Cols > 0 && ev.Rows > 0 {
+				select {
+				case w.frames <- HerdrFrame{Cols: ev.Cols, Rows: ev.Rows, CanControl: canControlHerdr}:
+				case <-w.ctx.Done():
+					return
+				}
+			}
+			if len(ev.Data) > 0 {
+				st.AckCredit(len(ev.Data))
+				select {
+				case w.frames <- HerdrFrame{Data: base64.StdEncoding.EncodeToString(ev.Data)}:
+				case <-w.ctx.Done():
+					return
+				}
+			}
+		}
+	}
 }
 
 func (m *Manager) WatchHerdr(ctx context.Context, req HerdrWatchRequest) (HerdrFrame, error) {
@@ -161,25 +157,21 @@ func (m *Manager) WatchHerdr(ctx context.Context, req HerdrWatchRequest) (HerdrF
 	w := s.observer
 	switch req.Action {
 	case "open":
-		var size *pty.Winsize
+		var size *herdrSize
 		if req.Control {
-			if !canControlHerdr {
-				m.mu.Unlock()
-				return HerdrFrame{}, errors.New("当前平台不支持接管 Herdr 终端")
-			}
-			var err error
-			size, err = req.windowSize()
+			sz, err := req.windowSize()
 			if err != nil {
 				m.mu.Unlock()
 				return HerdrFrame{}, err
 			}
+			size = &sz
 		}
 		if w != nil {
 			w.expiry.Stop()
 			w.cancel()
 		}
 		viewCtx, cancel := context.WithCancel(s.ctx)
-		w = &herdrObserver{id: req.WatchID, ctx: viewCtx, cancel: cancel, frames: make(chan HerdrFrame, 8)}
+		w = &herdrObserver{id: req.WatchID, ctx: viewCtx, cancel: cancel, frames: make(chan HerdrFrame, 16)}
 		w.expiry = time.AfterFunc(idle, cancel)
 		s.observer = w
 		go m.observeHerdr(w, s.terminal, size)
@@ -198,7 +190,7 @@ func (m *Manager) WatchHerdr(ctx context.Context, req HerdrWatchRequest) (HerdrF
 		}
 		if req.Action != "read" {
 			m.mu.Unlock()
-			return HerdrFrame{}, w.control(req)
+			return HerdrFrame{}, w.handleControl(req)
 		}
 		w.expiry.Reset(idle)
 	default:

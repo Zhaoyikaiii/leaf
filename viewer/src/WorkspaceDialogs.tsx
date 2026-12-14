@@ -35,9 +35,22 @@ function Dialog({title, children, submit, label, wide = false, disabled = false}
   )
 }
 
+export type SettingsTab = 'writing' | 'machines' | 'agent' | 'mcp'
+
+const SETTINGS_TABS: {id: SettingsTab; label: string; icon: string}[] = [
+  {id: 'writing', label: '写作与搜索', icon: 'edit'},
+  {id: 'machines', label: '机器与终端', icon: 'terminal'},
+  {id: 'agent', label: 'Agent 与代理', icon: 'sparkles'},
+  {id: 'mcp', label: 'MCP 接入', icon: 'link'},
+]
+
+function isSettingsTab(v: string | undefined): v is SettingsTab {
+  return v === 'writing' || v === 'machines' || v === 'agent' || v === 'mcp'
+}
+
 export function WorkspaceDialogs({moved, onAgentConfigSaved}: {moved: (from: string, to: string) => void; onAgentConfigSaved?: () => void}) {
   const {job} = useDesk()
-  return !job ? null : job.action === 'settings' ? <SettingsPanel onAgentConfigSaved={onAgentConfigSaved} />
+  return !job ? null : job.action === 'settings' ? <SettingsPanel initialTab={isSettingsTab(job.path) ? job.path : 'writing'} onAgentConfigSaved={onAgentConfigSaved} />
     : job.action === 'replace' ? <ReplacePanel find={job.path} /> : <FileDialog job={job} moved={moved} />
 }
 
@@ -218,11 +231,22 @@ function ReplacePanel({find}: {find: string}) {
   )
 }
 
-function SettingsPanel({onAgentConfigSaved}: {onAgentConfigSaved?: () => void}) {
-  const desk = useDesk(), [prefs, setPrefs] = useState(desk.prefs), [model, setModel] = useState(''), [message, setMessage] = useState(''), [cli, setCli] = useState('leaf')
+function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab?: SettingsTab; onAgentConfigSaved?: () => void}) {
+  const desk = useDesk(), [tab, setTab] = useState<SettingsTab>(initialTab)
+  const [prefs, setPrefs] = useState(desk.prefs), [model, setModel] = useState(''), [message, setMessage] = useState(''), [cli, setCli] = useState('leaf')
   const [acpConfig, setAcpConfig] = useState<Config | null>(null), [acpError, setAcpError] = useState('')
   const [providers, setProviders] = useState<AgentProvider[]>([]), [proxyInfo, setProxyInfo] = useState<ProxyInfo | null>(null), [herdrInfo, setHerdrInfo] = useState<HerdrInfo | null>(null)
   const [customCmd, setCustomCmd] = useState<Record<string, {command: string; args: string}>>({gemini: {command: '', args: ''}, codex: {command: '', args: ''}})
+  const [mTarget, setMTarget] = useState(''), [mName, setMName] = useState(''), [mVia, setMVia] = useState(''), [mBusy, setMBusy] = useState(false)
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+
+  useEffect(() => { setTab(initialTab) }, [initialTab])
+
+  const refreshHerdrSettings = async () => {
+    const hd = await agentApi.herdr(desk.root || '').catch(() => null)
+    setHerdrInfo(hd)
+    onAgentConfigSaved?.()
+  }
 
   useEffect(() => {
     if (!native) return
@@ -244,9 +268,16 @@ function SettingsPanel({onAgentConfigSaved}: {onAgentConfigSaved?: () => void}) 
     try { await copyText(payload); setMessage('已复制 ' + client + ' 配置') } catch (e) { setMessage(errorText(e)) }
   }
 
-  return (
-    <Dialog title="设置" label="保存设置" wide submit={async () => {
-      if (prefs.folder.split('/').some((p) => !p || p === '.' || p === '..') || /[\[\]|#\\]/.test(prefs.folder)) throw Error('请使用有效的库内附件目录')
+  const close = () => { if (!busy) desk.dismiss() }
+  const submit = async () => {
+    if (busy) return
+    setBusy(true); setError('')
+    try {
+      const folder = prefs.folder.trim()
+      if (!folder || folder.split('/').some((p) => !p || p === '.' || p === '..') || /[\[\]|#\\]/.test(folder)) {
+        setTab('writing')
+        throw Error('请使用有效的库内附件目录')
+      }
       if (acpConfig) {
         const nextProviders: NonNullable<Config['providers']> = {}
         for (const id of ['gemini', 'codex']) {
@@ -256,70 +287,209 @@ function SettingsPanel({onAgentConfigSaved}: {onAgentConfigSaved?: () => void}) 
         await agentApi.saveConfig({default_provider: acpConfig.default_provider || 'gemini', default_policy: acpConfig.default_policy || 'mcp', proxy: acpConfig.proxy?.trim() || '', providers: nextProviders})
         onAgentConfigSaved?.()
       }
-      desk.savePrefs(sanitizePrefs(prefs)); desk.dismiss()
-    }}>
-      <h3>写作与阅读</h3>
-      <label>附件目录<input required value={prefs.folder} onChange={(e) => setPrefs({...prefs, folder: e.target.value})} /></label>
-      <div className="settings-grid">
-        {([['font', '字号 · px', 12, 32], ['width', '行宽 · px', 360, 1600], ['delay', '自动保存 · ms', 250, 30000]] as const).map(([k, l, min, max]) => (
-          <label key={k}>{l}<input type="number" min={min} max={max} required value={prefs[k]} onChange={(e) => setPrefs({...prefs, [k]: Number(e.target.value)})} /></label>
-        ))}
-      </div>
-      {native && (
-        <>
-          <hr /><h3>本地语义搜索</h3>
-          <p>从 <a href="https://huggingface.co/BAAI/bge-small-zh-v1.5/tree/main" target="_blank" rel="noopener noreferrer">BGE 中文模型</a> 下载 tokenizer.json 和 onnx/model.onnx。选好目录后在索引管理中建立向量。</p>
-          <p className="index-root">{model || '使用默认模型目录'}</p>
-          <button className="plain-button" type="button" onClick={async () => { try { const p = await Desktop.chooseModel(); if (p) setModel(p) } catch (e) { setMessage(errorText(e)) } }}>选择模型目录</button>
-        </>
-      )}
-      <hr /><h3>AI 助手（Herdr 持久终端 + ACP + Leaf MCP）</h3>
-      {herdrInfo && (
-        <div className="agent-provider-note" data-ok={herdrInfo.available}>
-          <Icon name="terminal" />
-          <span>{herdrInfo.summary || (herdrInfo.available ? `Herdr 已就绪${herdrInfo.terminals?.length ? ` · ${herdrInfo.terminals.length} 个活动终端` : ''}` : '未检测到 Herdr (hc)，当前使用 ACP 直连')}</span>
+      desk.savePrefs(sanitizePrefs({...prefs, folder}))
+      desk.dismiss()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title="设置" close={close} className="vault-modal wide settings-modal">
+      <form className="settings-form" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+        <div className="modal-head">
+          <h2>设置</h2>
+          <button type="button" className="icon-button" aria-label="关闭" onClick={close}><Icon name="close" /></button>
         </div>
-      )}
-      {!acpConfig ? <p role="status">{acpError ? '读取 AI 设置失败 · ' + acpError : '正在读取 AI 设置…'}</p> : (
-        <>
-          <div className="settings-grid two">
-            <label>默认 Agent
-              <select value={acpConfig.default_provider || 'gemini'} onChange={(e) => setAcpConfig({...acpConfig, default_provider: e.target.value})}>
-                {(providers.length ? providers : [{id: 'gemini', name: 'Gemini CLI'}, {id: 'codex', name: 'Codex'}]).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </label>
-            <label>新会话默认权限策略
-              <select value={acpConfig.default_policy || 'mcp'} onChange={(e) => setAcpConfig({...acpConfig, default_policy: e.target.value as PermissionPolicy})}>
-                {(Object.entries(POLICY_LABELS) as [PermissionPolicy, {label: string}][]).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
-              </select>
-            </label>
-          </div>
-          <label>网络代理（留空自动识别系统代理{proxyInfo ? ' · 当前：' + proxyInfo.summary : ''}）
-            <input placeholder="例如 http://127.0.0.1:7897" value={acpConfig.proxy || ''} onChange={(e) => setAcpConfig({...acpConfig, proxy: e.target.value})} />
-          </label>
-          {(['gemini', 'codex'] as const).map((id) => {
-            const info = providers.find((p) => p.id === id), entry = customCmd[id] || {command: '', args: ''}
-            return (
-              <div className="acp-provider-card" key={id}>
-                <div className="acp-provider-head"><strong>{id === 'gemini' ? 'Gemini CLI (ACP)' : 'Codex (codex-acp)'}</strong><small>{info ? info.detail : '默认配置'}</small></div>
-                <div className="acp-provider-grid">
-                  <label>自定义命令<input placeholder={id === 'gemini' ? 'gemini' : 'codex-acp'} value={entry.command} onChange={(e) => setCustomCmd({...customCmd, [id]: {...entry, command: e.target.value}})} /></label>
-                  <label>启动参数<input placeholder={id === 'gemini' ? '--acp' : '(留空)'} value={entry.args} onChange={(e) => setCustomCmd({...customCmd, [id]: {...entry, args: e.target.value}})} /></label>
+        <div className="settings-tabs" role="tablist" aria-label="设置分组">
+          {SETTINGS_TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              className="settings-tab"
+              onClick={() => { setTab(item.id); setMessage('') }}
+            >
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+              {item.id === 'machines' && herdrInfo?.machines?.length ? <small>{herdrInfo.machines.length}</small> : null}
+            </button>
+          ))}
+        </div>
+        <fieldset className="settings-body" disabled={busy}>
+          {tab === 'writing' && (
+            <div className="settings-pane" role="tabpanel" aria-label="写作与搜索">
+              <section className="settings-section">
+                <h3>写作与阅读</h3>
+                <label>附件目录<input required value={prefs.folder} onChange={(e) => setPrefs({...prefs, folder: e.target.value})} /></label>
+                <div className="settings-grid">
+                  {([['font', '字号 · px', 12, 32], ['width', '行宽 · px', 360, 1600], ['delay', '自动保存 · ms', 250, 30000]] as const).map(([k, l, min, max]) => (
+                    <label key={k}>{l}<input type="number" min={min} max={max} required value={prefs[k]} onChange={(e) => setPrefs({...prefs, [k]: Number(e.target.value)})} /></label>
+                  ))}
                 </div>
-              </div>
-            )
-          })}
-        </>
-      )}
-      {desk.root && (
-        <>
-          <hr /><h3>MCP 接入</h3>
-          <label>Leaf 可执行文件<input value={cli} onChange={(e) => setCli(e.target.value)} /></label>
-          <div className="flex-row">{['Claude', 'Cursor', 'Codex'].map((c) => <button type="button" key={c} className="plain-button" disabled={!cli} onClick={() => void copyMcp(c)}>复制 {c} 配置</button>)}</div>
-        </>
-      )}
-      {message && <p role="status">{message}</p>}
-    </Dialog>
+              </section>
+              {native && (
+                <section className="settings-section">
+                  <h3>本地语义搜索</h3>
+                  <p>从 <a href="https://huggingface.co/BAAI/bge-small-zh-v1.5/tree/main" target="_blank" rel="noopener noreferrer">BGE 中文模型</a> 下载 tokenizer.json 和 onnx/model.onnx。选好目录后在索引管理中建立向量。</p>
+                  <p className="index-root">{model || '使用默认模型目录'}</p>
+                  <button className="plain-button" type="button" onClick={async () => { try { const p = await Desktop.chooseModel(); if (p) setModel(p) } catch (e) { setMessage(errorText(e)) } }}>选择模型目录</button>
+                </section>
+              )}
+            </div>
+          )}
+
+          {tab === 'machines' && (
+            <div className="settings-pane" role="tabpanel" aria-label="机器与终端">
+              <section className="settings-section">
+                <h3>远端机器与 Herdr 终端</h3>
+                {herdrInfo && (
+                  <div className="agent-provider-note" data-ok={herdrInfo.available}>
+                    <Icon name="terminal" />
+                    <span>{herdrInfo.summary || (herdrInfo.available ? 'Herdr 已就绪' : '未检测到 Herdr (hc)')}</span>
+                  </div>
+                )}
+                {herdrInfo?.available ? (
+                  <div className="settings-machines">
+                    <div className="settings-machine-list">
+                      {(herdrInfo.machines || []).map((m) => (
+                        <div className="settings-machine-row" key={m.local ? '__local__' : m.name}>
+                          <div className="settings-machine-info">
+                            <strong>{m.local ? `本机 · ${m.name}` : m.name}</strong>
+                            <small>{[m.host && m.host !== m.name ? m.host : '', m.target, m.state || 'connected', m.version && 'hc ' + m.version].filter(Boolean).join(' · ')}</small>
+                          </div>
+                          {!m.local && (
+                            <div className="settings-machine-ops">
+                              <button type="button" className="plain-button" disabled={mBusy} onClick={async () => {
+                                setMBusy(true); setMessage('')
+                                try { await agentApi.connectHerdrMachine(m.name); await refreshHerdrSettings(); setMessage(`已重新连接 ${m.name}`) }
+                                catch (e) { setMessage(errorText(e)) }
+                                finally { setMBusy(false) }
+                              }}>重连</button>
+                              <button type="button" className="plain-button" disabled={mBusy} onClick={async () => {
+                                setMBusy(true); setMessage('')
+                                try { await agentApi.removeHerdrMachine(m.name); await refreshHerdrSettings(); setMessage(`已移除 ${m.name}`) }
+                                catch (e) { setMessage(errorText(e)) }
+                                finally { setMBusy(false) }
+                              }}>移除</button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="settings-grid two">
+                      <label>SSH 目标<input placeholder="如 workspace 或 user@10.0.0.7" value={mTarget} onChange={(e) => setMTarget(e.target.value)} /></label>
+                      <label>显示名称（可选）<input placeholder="留空默认主机名" value={mName} onChange={(e) => setMName(e.target.value)} /></label>
+                    </div>
+                    <div className="flex-row">
+                      <input placeholder="--via 自定义连接命令（可选，如 wsl.exe -d Ubuntu -e sh -c）" value={mVia} onChange={(e) => setMVia(e.target.value)} />
+                      <button type="button" className="plain-button" disabled={mBusy || (!mTarget.trim() && !mVia.trim())} onClick={async () => {
+                        setMBusy(true); setMessage('')
+                        try {
+                          const added = await agentApi.addHerdrMachine({target: mTarget.trim() || undefined, name: mName.trim() || undefined, via: mVia.trim() || undefined})
+                          setMTarget(''); setMName(''); setMVia('')
+                          await refreshHerdrSettings()
+                          setMessage(`已接入机器 ${added.name}`)
+                        } catch (e) { setMessage(errorText(e)) }
+                        finally { setMBusy(false) }
+                      }}>添加机器</button>
+                    </div>
+                  </div>
+                ) : (
+                  <p>安装并启动 Herdr（<code>hc</code>）后，可在此管理本机与远端 SSH 机器并在画布中并排操作终端。</p>
+                )}
+              </section>
+            </div>
+          )}
+
+          {tab === 'agent' && (
+            <div className="settings-pane" role="tabpanel" aria-label="Agent 与代理">
+              <section className="settings-section">
+                <h3>代理与兼容配置</h3>
+                {!acpConfig ? <p role="status">{acpError ? '读取设置失败 · ' + acpError : '正在读取设置…'}</p> : (
+                  <>
+                    <div className="settings-grid two">
+                      <label>默认 Agent
+                        <select value={acpConfig.default_provider || 'gemini'} onChange={(e) => setAcpConfig({...acpConfig, default_provider: e.target.value})}>
+                          {(providers.length ? providers : [{id: 'gemini', name: 'Gemini CLI'}, {id: 'codex', name: 'Codex'}]).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        </select>
+                      </label>
+                      <label>新会话默认权限策略
+                        <select value={acpConfig.default_policy || 'mcp'} onChange={(e) => setAcpConfig({...acpConfig, default_policy: e.target.value as PermissionPolicy})}>
+                          {(Object.entries(POLICY_LABELS) as [PermissionPolicy, {label: string}][]).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    <label>网络代理（留空自动识别系统代理{proxyInfo ? ' · 当前：' + proxyInfo.summary : ''}）
+                      <input placeholder="例如 http://127.0.0.1:7897" value={acpConfig.proxy || ''} onChange={(e) => setAcpConfig({...acpConfig, proxy: e.target.value})} />
+                    </label>
+                    {(['gemini', 'codex'] as const).map((id) => {
+                      const info = providers.find((p) => p.id === id), entry = customCmd[id] || {command: '', args: ''}
+                      return (
+                        <div className="acp-provider-card" key={id}>
+                          <div className="acp-provider-head"><strong>{id === 'gemini' ? 'Gemini CLI (ACP)' : 'Codex (codex-acp)'}</strong><small>{info ? info.detail : '默认配置'}</small></div>
+                          <div className="acp-provider-grid">
+                            <label>自定义命令<input placeholder={id === 'gemini' ? 'gemini' : 'codex-acp'} value={entry.command} onChange={(e) => setCustomCmd({...customCmd, [id]: {...entry, command: e.target.value}})} /></label>
+                            <label>启动参数<input placeholder={id === 'gemini' ? '--acp' : '(留空)'} value={entry.args} onChange={(e) => setCustomCmd({...customCmd, [id]: {...entry, args: e.target.value}})} /></label>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </>
+                )}
+              </section>
+            </div>
+          )}
+
+          {tab === 'mcp' && (
+            <div className="settings-pane" role="tabpanel" aria-label="MCP 接入">
+              <section className="settings-section">
+                <h3>MCP 接入</h3>
+                {desk.root ? (
+                  <>
+                    {herdrInfo?.mcp?.url && (
+                      <div className="herdr-mcp-box">
+                        <div className="herdr-mcp-head">
+                          <span><strong>动态 HTTP MCP</strong> · 随当前工作区自动切换</span>
+                          <code>{herdrInfo.mcp.url}</code>
+                        </div>
+                        <div className="herdr-mcp-actions">
+                          <button type="button" className="plain-button" onClick={async () => {
+                            const cfg: Record<string, unknown> = {url: herdrInfo.mcp!.url}
+                            if (herdrInfo.mcp!.token) cfg.headers = {Authorization: 'Bearer ' + herdrInfo.mcp!.token}
+                            try { await copyText(JSON.stringify({leaf: cfg}, null, 2)); setMessage('已复制动态 HTTP MCP 配置') } catch (e) { setMessage(errorText(e)) }
+                          }}>复制 HTTP MCP 配置</button>
+                          {(herdrInfo.machines || []).filter((m) => !m.local && herdrInfo.mcp?.port).map((m) => {
+                            const target = m.target || m.name
+                            const cmd = `ssh -N -R ${herdrInfo.mcp!.port}:127.0.0.1:${herdrInfo.mcp!.port} ${target}`
+                            return <button type="button" key={m.name} className="plain-button" title={cmd} onClick={async () => {
+                              try { await copyText(cmd); setMessage(`已复制 ${m.name} 的 SSH 反向隧道命令`) } catch (e) { setMessage(errorText(e)) }
+                            }}>复制 {m.name} 反向隧道</button>
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <label>Leaf 可执行文件<input value={cli} onChange={(e) => setCli(e.target.value)} /></label>
+                    <div className="flex-row">{['Claude', 'Cursor', 'Codex'].map((c) => <button type="button" key={c} className="plain-button" disabled={!cli} onClick={() => void copyMcp(c)}>复制 {c} stdio 配置</button>)}</div>
+                  </>
+                ) : (
+                  <p>请先打开一个知识库，随后即可在此复制动态 HTTP MCP 或各客户端 stdio 接入配置。</p>
+                )}
+              </section>
+            </div>
+          )}
+        </fieldset>
+        {error && <p className="inline-error" role="alert">{error}</p>}
+        <div className="modal-actions settings-footer">
+          {message && <span className="settings-status" role="status">{message}</span>}
+          <button type="button" className="plain-button" disabled={busy} onClick={close}>取消</button>
+          <button className="primary-button" disabled={busy}>{busy ? '处理中…' : '保存设置'}</button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

@@ -17,17 +17,23 @@ import (
 )
 
 type Options struct {
-	MCPTarget func() (command, vaultRoot, modelDir string, err error)
-	Config    func() Config
-	Emit      func(Event)
+	MCPTarget     func() (command, vaultRoot, modelDir string, err error)
+	MCPInfo       func() *MCPInfo
+	Config        func() Config
+	Emit          func(Event)
+	OnHerdrChange func()
 }
 
 type Manager struct {
-	opts        Options
-	mu          sync.Mutex
-	sessions    map[string]*cardSession
-	permissions map[string]*pendingPermission
-	epoch, seq  uint64
+	opts             Options
+	mu               sync.Mutex
+	sessions         map[string]*cardSession
+	permissions      map[string]*pendingPermission
+	epoch, seq       uint64
+	herdrMu          sync.Mutex
+	herdrConn        *herdrRPC
+	herdrBin         string
+	herdrWatchCancel context.CancelFunc
 }
 
 type cardSession struct {
@@ -490,6 +496,7 @@ func (m *Manager) CloseAll() {
 		}
 	}
 	m.mu.Unlock()
+	m.closeHerdrClient()
 	for _, ev := range events {
 		m.emit(ev)
 	}

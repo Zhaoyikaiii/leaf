@@ -233,6 +233,9 @@ type libraryHost struct {
 	agentMu        sync.Mutex
 	agent          *acp.Manager
 	acpCfg         *acp.Config
+	mcpPort        int
+	mcpToken       string
+	watchOnce      sync.Once
 }
 
 func (h *libraryHost) getAgentConfig() acp.Config {
@@ -273,6 +276,43 @@ func (h *libraryHost) activeRoot() string {
 	return h.current.root
 }
 
+func (h *libraryHost) activeApp() (*application, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.current == nil {
+		return nil, errNoLibrary
+	}
+	return h.current, nil
+}
+
+func (h *libraryHost) broadcastSSE(name string, v any) {
+	h.mu.RLock()
+	a := h.current
+	h.mu.RUnlock()
+	if a == nil {
+		return
+	}
+	frame := sseFrame(name, v)
+	a.mu.Lock()
+	a.broadcastLocked(frame)
+	a.mu.Unlock()
+}
+
+func (h *libraryHost) mcpInfo() *acp.MCPInfo {
+	h.agentMu.Lock()
+	port, token := h.mcpPort, h.mcpToken
+	h.agentMu.Unlock()
+	if port <= 0 {
+		return nil
+	}
+	return &acp.MCPInfo{
+		URL:       fmt.Sprintf("http://127.0.0.1:%d/mcp", port),
+		Token:     token,
+		VaultRoot: h.activeRoot(),
+		Port:      port,
+	}
+}
+
 func (h *libraryHost) ensureAgent() *acp.Manager {
 	h.agentMu.Lock()
 	defer h.agentMu.Unlock()
@@ -292,17 +332,13 @@ func (h *libraryHost) ensureAgent() *acp.Manager {
 				h.mu.RUnlock()
 				return exe, root, model, nil
 			},
-			Config: h.getAgentConfig,
+			MCPInfo: h.mcpInfo,
+			Config:  h.getAgentConfig,
 			Emit: func(ev acp.Event) {
-				h.mu.RLock()
-				a := h.current
-				h.mu.RUnlock()
-				if a != nil {
-					frame := sseFrame("agent", ev)
-					a.mu.Lock()
-					a.broadcastLocked(frame)
-					a.mu.Unlock()
-				}
+				h.broadcastSSE("agent", ev)
+			},
+			OnHerdrChange: func() {
+				h.broadcastSSE("herdr", map[string]bool{"changed": true})
 			},
 		})
 	}
@@ -583,16 +619,114 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 	}))
 
+	if p, err := strconv.Atoi(port); err == nil && p > 0 {
+		h.agentMu.Lock()
+		h.mcpPort = p
+		if h.mcpToken == "" {
+			h.mcpToken = generateMCPToken()
+		}
+		tok := h.mcpToken
+		h.agentMu.Unlock()
+		mux.Handle("/mcp", dynamicMCPHandler(h.activeApp, tok))
+	}
+	if h.data != "" && h.ctx != nil {
+		h.watchOnce.Do(func() {
+			_ = WatchWorkspaceActions(h.ctx, h.data, func() {
+				root := h.activeRoot()
+				if root == "" {
+					return
+				}
+				if actions, err := DrainWorkspaceActions(h.data, root); err == nil {
+					for _, act := range actions {
+						h.broadcastSSE("workspace", act)
+					}
+				}
+			})
+		})
+	}
+
 	okMap := map[string]bool{"ok": true}
+	mux.HandleFunc("GET /api/mcp", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, h.mcpInfo())
+	})
+	mux.HandleFunc("POST /api/workspace/state", func(w http.ResponseWriter, r *http.Request) {
+		var snap WorkspaceStateSnapshot
+		if !agentBody.decode(w, r, &snap) {
+			return
+		}
+		if err := SaveWorkspaceState(h.data, snap); err != nil {
+			apiError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, okMap)
+	})
+	mux.HandleFunc("GET /api/workspace/actions", func(w http.ResponseWriter, _ *http.Request) {
+		actions, err := DrainWorkspaceActions(h.data, h.activeRoot())
+		if err != nil {
+			apiError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if actions == nil {
+			actions = []WorkspaceGroupAction{}
+		}
+		writeJSON(w, http.StatusOK, actions)
+	})
 	mux.HandleFunc("GET /api/agent/providers", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.ensureAgent().Providers()) })
 	mux.HandleFunc("GET /api/agent/proxy", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.ensureAgent().Proxy()) })
 	mux.HandleFunc("GET /api/agent/config", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.getAgentConfig()) })
 	mux.HandleFunc("POST /api/agent/config", agentPost(h, http.StatusOK, func(_ context.Context, _ *acp.Manager, req acp.Config) (any, error) { return h.setAgentConfig(req) }))
 	mux.HandleFunc("GET /api/agent/herdr", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, h.ensureAgent().Herdr(cmp.Or(strings.TrimSpace(r.URL.Query().Get("root")), h.activeRoot())))
+		root := cmp.Or(strings.TrimSpace(r.URL.Query().Get("root")), h.activeRoot())
+		groupID := strings.TrimSpace(r.URL.Query().Get("group"))
+		writeJSON(w, http.StatusOK, h.ensureAgent().Herdr(root, groupID))
 	})
+	mux.HandleFunc("GET /api/agent/herdr/external", func(w http.ResponseWriter, r *http.Request) {
+		root := cmp.Or(strings.TrimSpace(r.URL.Query().Get("root")), h.activeRoot())
+		groupID := strings.TrimSpace(r.URL.Query().Get("group"))
+		list, err := h.ensureAgent().ExternalHerdr(root, groupID)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+	})
+	mux.HandleFunc("POST /api/agent/herdr/bind", agentPost(h, http.StatusOK, func(ctx context.Context, m *acp.Manager, req acp.BindHerdrRequest) (any, error) {
+		if req.VaultRoot == "" {
+			req.VaultRoot = h.activeRoot()
+		}
+		return m.BindHerdr(ctx, req)
+	}))
+	mux.HandleFunc("POST /api/agent/herdr/unbind", agentPost(h, http.StatusOK, func(ctx context.Context, m *acp.Manager, req struct {
+		Terminal string `json:"terminal"`
+	}) (any, error) {
+		return okMap, m.UnbindHerdr(ctx, req.Terminal)
+	}))
 	mux.HandleFunc("POST /api/agent/herdr/watch", agentPost(h, http.StatusOK, func(ctx context.Context, m *acp.Manager, req acp.HerdrWatchRequest) (any, error) {
 		return m.WatchHerdr(ctx, req)
+	}))
+	mux.HandleFunc("POST /api/agent/herdr/spawn", agentPost(h, http.StatusCreated, func(ctx context.Context, m *acp.Manager, req acp.SpawnHerdrRequest) (any, error) {
+		if req.VaultRoot == "" {
+			req.VaultRoot = h.activeRoot()
+		}
+		return m.SpawnHerdr(ctx, req)
+	}))
+	mux.HandleFunc("POST /api/agent/herdr/kill", agentPost(h, http.StatusOK, func(ctx context.Context, m *acp.Manager, req struct {
+		Terminal string `json:"terminal"`
+	}) (any, error) {
+		return okMap, m.KillHerdr(ctx, req.Terminal)
+	}))
+	mux.HandleFunc("POST /api/agent/herdr/machine/add", agentPost(h, http.StatusCreated, func(ctx context.Context, m *acp.Manager, req acp.AddMachineRequest) (any, error) {
+		return m.AddHerdrMachine(ctx, req)
+	}))
+	mux.HandleFunc("POST /api/agent/herdr/machine/connect", agentPost(h, http.StatusOK, func(ctx context.Context, m *acp.Manager, req struct {
+		Name string `json:"name"`
+	}) (any, error) {
+		return m.ConnectHerdrMachine(ctx, req.Name)
+	}))
+	mux.HandleFunc("POST /api/agent/herdr/machine/remove", agentPost(h, http.StatusOK, func(ctx context.Context, m *acp.Manager, req struct {
+		Name string `json:"name"`
+	}) (any, error) {
+		return okMap, m.RemoveHerdrMachine(ctx, req.Name)
 	}))
 	mux.HandleFunc("POST /api/agent/herdr/focus", agentPost(h, http.StatusOK, func(_ context.Context, m *acp.Manager, req struct{ Terminal, Mode string }) (any, error) {
 		return okMap, m.FocusHerdr(req.Terminal, req.Mode)
