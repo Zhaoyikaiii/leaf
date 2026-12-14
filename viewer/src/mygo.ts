@@ -490,6 +490,47 @@ export interface Workspace {
   aliases: Record<string, string[]>;
 }
 
+export interface WorkspaceCardSnapshot {
+  path: string;
+  pinned?: boolean;
+  minimized?: boolean;
+}
+
+export interface WorkspaceGroupAction {
+  root: string;
+  action: string;
+  name?: string;
+  new_name?: string;
+  color?: number;
+  focus?: string;
+  paths?: string[];
+  hops?: WorkspaceHop[];
+  replace?: boolean;
+  include_pinned?: boolean;
+}
+
+export interface WorkspaceGroupSnapshot {
+  id: string;
+  name: string;
+  color: number;
+  selected: boolean;
+  active_note?: string;
+  cards: WorkspaceCardSnapshot[];
+}
+
+export interface WorkspaceHop {
+  from: string;
+  to: string;
+}
+
+export interface WorkspaceStateSnapshot {
+  available: boolean;
+  root: string;
+  selected_group?: string;
+  updated_at?: string;
+  groups: WorkspaceGroupSnapshot[];
+}
+
 // ---- Services ----
 
 export const Library = {
@@ -521,11 +562,13 @@ export const Library = {
 export const Desktop = {
   chooseFolder: bind<[], string>("Desktop.ChooseFolder", () => []),
   chooseModel: bind<[], string>("Desktop.ChooseModel", () => []),
+  consumeWorkspaceActions: bind<[], WorkspaceGroupAction[]>("Desktop.ConsumeWorkspaceActions", () => []),
   copyPath: bind<[string], void>("Desktop.CopyPath", (path: string) => [path]),
   createVault: bind<[string, string], string>("Desktop.CreateVault", (name: string, template: string) => [name, template]),
   mcpCommand: bind<[], string>("Desktop.MCPCommand", () => []),
   openRecent: bind<[string], string>("Desktop.OpenRecent", (root: string) => [root]),
   preferences: bind<[], Settings>("Desktop.Preferences", () => []),
+  syncWorkspaceState: bind<[WorkspaceStateSnapshot], void>("Desktop.SyncWorkspaceState", (snap: WorkspaceStateSnapshot) => [snap]),
   tryAtlas: bind<[], string>("Desktop.TryAtlas", () => []),
 } as const;
 
@@ -554,4 +597,5 @@ export const events = {
   leafIndex: event<IndexEvent>("leaf:index"),
   leafCommand: event<string>("leaf:command"),
   leafAgent: event<Event>("leaf:agent"),
+  leafWorkspace: event<WorkspaceGroupAction>("leaf:workspace"),
 } as const;

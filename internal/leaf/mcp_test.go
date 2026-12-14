@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -391,5 +393,216 @@ func TestMCPRepairAfterExternalLintRejection(t *testing.T) {
 	call("read_note", noteInput{"Index.md"}, &repaired, false)
 	if repaired.Content != *req.Content || repaired.IndexWarning != "" || saved.ContentHash != repaired.ContentHash {
 		t.Fatal(repaired)
+	}
+}
+
+type bearerRoundTripper struct {
+	token string
+	base  http.RoundTripper
+}
+
+func (b bearerRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	clone := r.Clone(r.Context())
+	if b.token != "" {
+		clone.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	return b.base.RoundTrip(clone)
+}
+
+func TestMCPStreamableHTTP(t *testing.T) {
+	// 验证 Streamable HTTP /mcp 的鉴权与读写闭环，供远端机器经 SSH 反向隧道写入本机主库。
+	root, data := t.TempDir(), t.TempDir()
+	writeLibraryFile(t, root, "note.md", "# Remote\n\ninitial")
+	host := &libraryHost{ctx: t.Context(), data: data, modelDir: filepath.Join(data, "absent")}
+	t.Cleanup(host.close)
+	if _, err := host.open(root); err != nil {
+		t.Fatal(err)
+	}
+	a := host.current
+	cases := []struct {
+		name        string
+		serverToken string
+		clientToken string
+		wantConnect bool
+		notePath    string
+	}{
+		{name: "缺少令牌时拒绝连接", serverToken: "secret-token", clientToken: "", wantConnect: false},
+		{name: "错误令牌时拒绝连接", serverToken: "secret-token", clientToken: "wrong-token", wantConnect: false},
+		{name: "正确令牌允许读取并写入笔记", serverToken: "secret-token", clientToken: "secret-token", wantConnect: true, notePath: "remote-auth.md"},
+		{name: "未配置令牌时允许本地无鉴权访问", serverToken: "", clientToken: "", wantConnect: true, notePath: "remote-open.md"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(mcpHTTPHandler(a, tc.serverToken))
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			transport := &mcp.StreamableClientTransport{
+				Endpoint:   srv.URL + "/mcp",
+				HTTPClient: &http.Client{Transport: bearerRoundTripper{token: tc.clientToken, base: http.DefaultTransport}},
+			}
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "remote-test", Version: "1"}, nil).Connect(ctx, transport, nil)
+			if !tc.wantConnect {
+				if err == nil {
+					_ = session.Close()
+					t.Fatal("expected unauthorized error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "create_note",
+				Arguments: map[string]any{"path": tc.notePath, "content": "# Created via HTTP MCP\n"},
+			})
+			if err != nil || res.IsError {
+				t.Fatalf("create_note failed: %v %+v", err, res)
+			}
+			got, err := os.ReadFile(filepath.Join(root, tc.notePath))
+			if err != nil || string(got) != "# Created via HTTP MCP\n" {
+				t.Fatalf("unexpected written file: %q err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestManageAndInspectWorkspace(t *testing.T) {
+	// 验证 inspect_workspace 状态快照与 manage_workspace_group 的 6 种工作区动作及错误处理。
+	root, data := t.TempDir(), t.TempDir()
+	writeLibraryFile(t, root, "project.md", "# Project\n\n[[far]]\n")
+	writeLibraryFile(t, root, "task.md", "---\nparent: \"[[project]]\"\n---\n# Task\n\nSee [[design]]\n")
+	writeLibraryFile(t, root, "design.md", "# Design\n")
+	writeLibraryFile(t, root, "far.md", "# Far\n")
+	host := &libraryHost{ctx: t.Context(), data: data, modelDir: filepath.Join(data, "absent")}
+	t.Cleanup(host.close)
+	if _, err := host.open(root); err != nil {
+		t.Fatal(err)
+	}
+	a := host.current
+
+	// 桌面端尚未同步前应返回 available=false 且 groups 为空。
+	snap, err := inspectWorkspace(a, t.Context(), inspectWorkspaceInput{})
+	if err != nil || snap.Available || len(snap.Groups) != 0 {
+		t.Fatalf("expected unavailable empty snapshot, got %+v err=%v", snap, err)
+	}
+	// 写入状态快照后，inspect_workspace 应按当前知识库精确返回。
+	if err := SaveWorkspaceState(data, WorkspaceStateSnapshot{
+		Root:          root,
+		SelectedGroup: "默认",
+		Groups: []WorkspaceGroupSnapshot{{
+			ID: "default", Name: "默认", Color: 0, Selected: true, ActiveNote: "task.md",
+			Cards: []WorkspaceCardSnapshot{{Path: "task.md", Pinned: true}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = inspectWorkspace(a, t.Context(), inspectWorkspaceInput{})
+	if err != nil || !snap.Available || snap.SelectedGroup != "默认" || len(snap.Groups) != 1 || !snap.Groups[0].Cards[0].Pinned {
+		t.Fatalf("unexpected workspace snapshot: %+v err=%v", snap, err)
+	}
+
+	cases := []struct {
+		name       string
+		req        manageWorkspaceGroupInput
+		wantErr    bool
+		wantAction string
+		wantPaths  []string
+		wantHops   int
+	}{
+		{
+			name:       "默认 open 展开 1 跳关联笔记并保留连线",
+			req:        manageWorkspaceGroupInput{Name: "新事项A", Focus: "task.md"},
+			wantAction: "open",
+			wantPaths:  []string{"task.md", "project.md", "design.md"},
+			wantHops:   2,
+		},
+		{
+			name:       "expand_hops 为 0 时仅打开显式传入路径",
+			req:        manageWorkspaceGroupInput{Action: "open", Name: "仅显式", Focus: "task.md", Paths: []string{"design.md"}, ExpandHops: new(0)},
+			wantAction: "open",
+			wantPaths:  []string{"task.md", "design.md"},
+			wantHops:   1,
+		},
+		{
+			name:       "受 max_notes 上限约束",
+			req:        manageWorkspaceGroupInput{Action: "open", Name: "限流组", Focus: "task.md", MaxNotes: 2},
+			wantAction: "open",
+			wantPaths:  []string{"task.md", "project.md"},
+			wantHops:   1,
+		},
+		{
+			name:       "支持 select 切换工作组",
+			req:        manageWorkspaceGroupInput{Action: "select", Name: "新事项A"},
+			wantAction: "select",
+		},
+		{
+			name:       "支持 close_notes 关闭指定笔记",
+			req:        manageWorkspaceGroupInput{Action: "close_notes", Name: "新事项A", Paths: []string{"/design.md", "design.md"}},
+			wantAction: "close_notes",
+			wantPaths:  []string{"design.md"},
+		},
+		{
+			name:       "支持 close_unpinned 清理当前组未固定卡片",
+			req:        manageWorkspaceGroupInput{Action: "close_unpinned"},
+			wantAction: "close_unpinned",
+		},
+		{
+			name:       "支持 rename 重命名工作组",
+			req:        manageWorkspaceGroupInput{Action: "rename", Name: "新事项A", NewName: "新事项B", Color: new(3)},
+			wantAction: "rename",
+		},
+		{
+			name:       "支持 delete 删除工作组",
+			req:        manageWorkspaceGroupInput{Action: "delete", Name: "新事项B"},
+			wantAction: "delete",
+		},
+		{
+			name:    "未知 action 报错且不入队",
+			req:     manageWorkspaceGroupInput{Action: "unknown", Name: "新事项A"},
+			wantErr: true,
+		},
+		{
+			name:    "close_notes 缺少路径报错且不入队",
+			req:     manageWorkspaceGroupInput{Action: "close_notes", Name: "新事项A"},
+			wantErr: true,
+		},
+		{
+			name:    "不存在的笔记路径报错且不入队",
+			req:     manageWorkspaceGroupInput{Action: "open", Name: "缺文件", Focus: "missing.md"},
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			act, err := manageWorkspaceGroup(a, ctx, tc.req)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got %+v", act)
+				}
+				drained, derr := DrainWorkspaceActions(data, root)
+				if derr != nil || len(drained) != 0 {
+					t.Fatalf("expected empty queue on error, got %+v err=%v", drained, derr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if act.Action != tc.wantAction || !slices.Equal(act.Paths, tc.wantPaths) || len(act.Hops) != tc.wantHops {
+				t.Fatalf("got action=%q paths=%v hops=%v, want action=%q paths=%v hops=%d", act.Action, act.Paths, act.Hops, tc.wantAction, tc.wantPaths, tc.wantHops)
+			}
+			drained, err := DrainWorkspaceActions(data, root)
+			if err != nil || len(drained) != 1 || drained[0].Action != tc.wantAction {
+				t.Fatalf("unexpected drained actions: %+v err=%v", drained, err)
+			}
+			again, err := DrainWorkspaceActions(data, root)
+			if err != nil || len(again) != 0 {
+				t.Fatalf("expected drained queue to be empty, got %+v err=%v", again, err)
+			}
+		})
 	}
 }

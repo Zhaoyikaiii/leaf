@@ -65,6 +65,7 @@ type application struct {
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	root                   string
+	dataDir                string
 	store                  *index.Store
 	vectors                *semantic.Service
 	autoVectors            bool
@@ -341,7 +342,7 @@ func (h *libraryHost) open(root string) (string, error) {
 	}
 	reader, writer := store.Databases()
 	ctx, cancel := context.WithCancel(h.ctx)
-	next := &application{ctx: ctx, cancel: cancel, root: dir, store: store, vectors: semantic.New(reader, writer, h.modelDir), autoVectors: h.autoVectors, graphRevision: store.GraphRevision()}
+	next := &application{ctx: ctx, cancel: cancel, root: dir, dataDir: h.data, store: store, vectors: semantic.New(reader, writer, h.modelDir), autoVectors: h.autoVectors, graphRevision: store.GraphRevision()}
 	if next.watchDone, err = index.Watch(ctx, dir, next.scheduleIndex, next.watchStatus); err != nil {
 		next.watchStatus(err)
 	}

@@ -120,6 +120,46 @@ function ensureWebSSE() {
 }
 const releaseWebSSE = () => { if (!agentSubs.size && !indexSubs.size && sharedES) { sharedES.close(); sharedES = null } }
 
+export interface WorkspaceGroupEvent {
+  root: string
+  action?: string
+  name?: string
+  new_name?: string
+  color?: number
+  focus?: string
+  paths?: string[]
+  hops?: {from: string; to: string}[]
+  replace?: boolean
+  include_pinned?: boolean
+}
+
+export interface WorkspaceStateSync {
+  available: boolean
+  root: string
+  selected_group: string
+  groups: {
+    id: string
+    name: string
+    color: number
+    selected: boolean
+    active_note: string
+    cards: {path: string; pinned: boolean; minimized: boolean}[]
+  }[]
+}
+
+const extDesktop = Desktop as unknown as {
+  consumeWorkspaceActions?: () => Promise<WorkspaceGroupEvent[]>
+  syncWorkspaceState?: (snap: WorkspaceStateSync) => Promise<void>
+}
+const extEvents = events as unknown as {leafWorkspace?: {on: (fn: (ev: WorkspaceGroupEvent) => void) => () => void}}
+
+export const syncWorkspaceState = (snap: WorkspaceStateSync): Promise<void> =>
+  native && extDesktop.syncWorkspaceState ? extDesktop.syncWorkspaceState(snap) : Promise.resolve()
+export const consumeWorkspaceActions = (): Promise<WorkspaceGroupEvent[]> =>
+  native && extDesktop.consumeWorkspaceActions ? extDesktop.consumeWorkspaceActions() : Promise.resolve([])
+export const onWorkspaceAction = (fn: (ev: WorkspaceGroupEvent) => void) =>
+  native && extEvents.leafWorkspace ? extEvents.leafWorkspace.on(fn) : undefined
+
 export const onMenuCommand = (fn: (cmd: string) => void) => (native ? events.leafCommand.on(fn) : undefined)
 export function onAgentEvent(fn: (ev: AgentStreamEvent) => void) {
   if (native) return events.leafAgent.on(fn as (ev: Event) => void)

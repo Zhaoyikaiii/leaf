@@ -28,6 +28,9 @@ const {
   saveGroups,
   current,
   createGroup,
+  openGroup,
+  applyWorkspaceAction,
+  snapshotGroups,
   editGroup,
   selectGroup,
   removeGroup,
@@ -239,4 +242,58 @@ test('relocate deduplicates cards and hops when destination path is already open
   assert.deepEqual(paths(walk), ['A', 'C', 'D'])
   assert.deepEqual(walk.hops, [{from: 'A', to: 'C'}, {from: 'C', to: 'D'}])
   assert.ok(walk.index >= 0 && walk.index < walk.history.length)
+})
+
+test('applyWorkspaceAction manages groups, protects pinned cards on replace/close_unpinned, and exports snapshots', () => {
+  const size = {w: 310, h: 245}
+  const start = initial()
+  let state = applyWorkspaceAction(
+    start,
+    'g-task',
+    {
+      action: 'open',
+      name: '新事项A',
+      focus: 'task.md',
+      paths: ['task.md', 'project.md', 'design.md'],
+      hops: [
+        {from: 'task.md', to: 'project.md'},
+        {from: 'task.md', to: 'design.md'},
+      ],
+    },
+    size,
+  )
+  assert.equal(state.selected, 'g-task')
+  assert.equal(current(state).name, '新事项A')
+  assert.equal(current(state).color, 1)
+  assert.deepEqual(paths(current(state).walk), ['task.md', 'project.md', 'design.md'])
+
+  // 固定 project.md 后，默认 replace 保留已固定卡片
+  state = updateWalk(state, (w) => togglePin(w, 'project.md'))
+  const snap = snapshotGroups(state)
+  assert.equal(snap.selected_group, '新事项A')
+  assert.equal(snap.groups.find((g) => g.name === '新事项A').cards.find((c) => c.path === 'project.md').pinned, true)
+
+  state = applyWorkspaceAction(
+    state,
+    'g-ignored',
+    {action: 'open', name: '新事项A', focus: 'next.md', paths: ['next.md'], replace: true},
+    size,
+  )
+  assert.deepEqual(paths(current(state).walk), ['project.md', 'next.md'])
+
+  // close_notes 关闭指定笔记，close_unpinned 仅保留已固定卡片
+  state = applyWorkspaceAction(state, 'g-1', {action: 'close_notes', name: '新事项A', paths: ['next.md']}, size)
+  assert.deepEqual(paths(current(state).walk), ['project.md'])
+  state = applyWorkspaceAction(state, 'g-2', {action: 'open', name: '新事项A', focus: 'temp.md', paths: ['temp.md']}, size)
+  state = applyWorkspaceAction(state, 'g-3', {action: 'close_unpinned'}, size)
+  assert.deepEqual(paths(current(state).walk), ['project.md'])
+
+  // rename / select / delete
+  state = applyWorkspaceAction(state, 'g-4', {action: 'rename', name: '新事项A', new_name: '新事项B', color: 4}, size)
+  assert.equal(current(state).name, '新事项B')
+  assert.equal(current(state).color, 4)
+  state = applyWorkspaceAction(state, 'g-5', {action: 'select', name: '默认'}, size)
+  assert.equal(current(state).name, '默认')
+  state = applyWorkspaceAction(state, 'g-6', {action: 'delete', name: '新事项B'}, size)
+  assert.equal(state.groups.length, 1)
 })

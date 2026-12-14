@@ -22,9 +22,10 @@ import (
 )
 
 var (
-	indexEvents = mygo.NewEvent[leaf.IndexEvent]("leaf:index")
-	commands    = mygo.NewEvent[string]("leaf:command")
-	agentEvents = mygo.NewEvent[acp.Event]("leaf:agent")
+	indexEvents      = mygo.NewEvent[leaf.IndexEvent]("leaf:index")
+	commands         = mygo.NewEvent[string]("leaf:command")
+	agentEvents      = mygo.NewEvent[acp.Event]("leaf:agent")
+	workspaceActions = mygo.NewEvent[leaf.WorkspaceGroupAction]("leaf:workspace")
 )
 
 type settings struct {
@@ -102,11 +103,48 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) error {
 }
 
 type Desktop struct {
-	library    *leaf.Library
-	agent      *Agent
-	configPath string
-	config     settings
-	opening    sync.Mutex
+	library        *leaf.Library
+	agent          *Agent
+	dataDir        string
+	configPath     string
+	config         settings
+	opening        sync.Mutex
+	uiMu           sync.Mutex
+	window         *mygo.Window
+	workspaceReady bool
+}
+
+func (d *Desktop) SyncWorkspaceState(snap leaf.WorkspaceStateSnapshot) error {
+	return leaf.SaveWorkspaceState(d.dataDir, snap)
+}
+
+func (d *Desktop) ConsumeWorkspaceActions() []leaf.WorkspaceGroupAction {
+	d.uiMu.Lock()
+	d.workspaceReady = true
+	d.uiMu.Unlock()
+	root := d.Preferences().Root
+	actions, err := leaf.DrainWorkspaceActions(d.dataDir, root)
+	if err != nil {
+		return nil
+	}
+	return actions
+}
+
+func (d *Desktop) flushWorkspaceActions() {
+	d.uiMu.Lock()
+	ready, w := d.workspaceReady, d.window
+	d.uiMu.Unlock()
+	if !ready || w == nil {
+		return
+	}
+	root := d.Preferences().Root
+	actions, err := leaf.DrainWorkspaceActions(d.dataDir, root)
+	if err != nil {
+		return
+	}
+	for _, act := range actions {
+		_ = workspaceActions.Emit(w, act)
+	}
 }
 
 func (d *Desktop) CopyPath(path string) error  { return mygo.Clipboard.Write(transfer.TextData(path)) }
@@ -329,17 +367,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	d := &Desktop{configPath: filepath.Join(config, "Leaf", "desktop.json")}
+	dataDir := filepath.Join(cache, "Leaf", "desktop")
+	d := &Desktop{dataDir: dataDir, configPath: filepath.Join(config, "Leaf", "desktop.json")}
 	if data, err := os.ReadFile(d.configPath); err == nil && json.Unmarshal(data, &d.config) != nil {
 		d.config = settings{}
 	}
 	flag.StringVar(&d.config.Root, "root", d.config.Root, "Markdown folder to open")
 	flag.StringVar(&d.config.Model, "model", d.config.Model, "Local BGE model directory")
 	flag.Parse()
-	d.library = leaf.NewLibrary(context.Background(), filepath.Join(cache, "Leaf", "desktop"), d.config.Model)
+	appCtx, cancelApp := context.WithCancel(context.Background())
+	d.library = leaf.NewLibrary(appCtx, dataDir, d.config.Model)
 	d.agent = newAgent(d)
 	mygo.Bind(d.library, d, d.agent)
-	app.OnQuit(func() { d.agent.CloseAll(); leaf.CloseLibrary(d.library) })
+	app.OnQuit(func() { cancelApp(); d.agent.CloseAll(); leaf.CloseLibrary(d.library) })
+	_ = leaf.WatchWorkspaceActions(appCtx, dataDir, d.flushWorkspaceActions)
 	var window *mygo.Window
 	app.OnSecondInstance(func(_ []string, _ string) {
 		if window != nil {
@@ -378,6 +419,9 @@ func run() error {
 			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 60, TrafficLightPosition: &mygo.Point{X: 18, Y: 24},
 			BackgroundColor: "light-dark(#fbfcfd, #16191e)",
 		})
+		d.uiMu.Lock()
+		d.window = window
+		d.uiMu.Unlock()
 		d.agent.winMu.Lock()
 		d.agent.window = window
 		d.agent.winMu.Unlock()

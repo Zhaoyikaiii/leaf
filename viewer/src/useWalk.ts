@@ -1,9 +1,9 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {native} from './api'
+import {native, syncWorkspaceState} from './api'
 import {place, type Rect} from './boardGeometry'
 import type {Point} from './graphDrawing'
 import * as groups from './groupState'
-import type {GroupState, Scope} from './groupState'
+import type {GroupState, Scope, WorkspaceActionRequest} from './groupState'
 import {activate, change, closeCard, closeUnpinned, minimize, openCard, restoreAll, splitCards, step, togglePin, toggleSize, type Placement, type WalkState} from './walkState'
 
 export type {Card} from './walkState'
@@ -22,13 +22,14 @@ export function useWalk(root: string) {
   const group = groups.current(state), {items, history, index} = group.walk
   const cards = useMemo(() => splitCards(items), [items])
   const active = cards.visible.length ? history[index] : null
-  const pending = useRef<GroupState | null>(null), viewportCenter = useRef<Point>({x: 0, y: 0})
+  const pending = useRef<GroupState | null>(null), syncNow = useRef(false), viewportCenter = useRef<Point>({x: 0, y: 0})
 
   const flush = useCallback(() => {
     const v = pending.current
     if (!v) return
     pending.current = null
     try { store().setItem(keyOf(v.root), groups.saveGroups(v)) } catch {}
+    if (native && v.root) void syncWorkspaceState(groups.snapshotGroups(v)).catch(() => {})
   }, [])
   useEffect(() => {
     if (!state.root) return
@@ -38,6 +39,7 @@ export function useWalk(root: string) {
   useEffect(() => {
     if (!state.root) return
     pending.current = state
+    if (syncNow.current) { syncNow.current = false; flush(); return }
     const t = setTimeout(flush, 120)
     return () => clearTimeout(t)
   }, [state, flush])
@@ -71,6 +73,12 @@ export function useWalk(root: string) {
       selectGroup: (id: string) => update((p) => groups.selectGroup(p, id)),
       createGroup: (name: string, color: number, paths?: string[], copy?: boolean) =>
         update((p) => groups.createGroup(p, crypto.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), name, color, paths, copy)),
+      applyWorkspaceAction: (req: WorkspaceActionRequest) => {
+        const w = Math.max(282, Math.min(396, window.innerWidth - 32)), h = Math.max(270, Math.min(470, window.innerHeight - 190))
+        const id = crypto.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
+        syncNow.current = true
+        setState((prev) => (prev.root === root ? groups.applyWorkspaceAction(prev, id, req, {w, h}) : prev))
+      },
       editGroup: (id: string, name: string, color: number) => update((p) => groups.editGroup(p, id, name, color)),
       removeGroup: (id: string) => update((p) => groups.removeGroup(p, id)),
       transfer: (paths: string[], targetId: string, copy: boolean) => update((p) => groups.transfer(p, paths, targetId, copy)),

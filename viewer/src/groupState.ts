@@ -1,5 +1,5 @@
 import {bounds, place} from './boardGeometry'
-import {closeCards, openCard, restoreLayout, restoreWalk, show, walkFields, type Card, type WalkState} from './walkState'
+import {closeCards, closeUnpinned, openCard, restoreLayout, restoreWalk, show, walkFields, type Card, type WalkState} from './walkState'
 
 interface Filters { folder: string; query: string; kind: string; relation: string; connected: boolean }
 export interface Scope extends Filters { trail: (Filters & {path: string})[] }
@@ -114,6 +114,169 @@ export function createGroup(state: GroupState, id: string, name: string, color: 
   if (!paths.length) return {...next, selected: id}
   const moved = transfer(next, paths, id, copy)
   return moved === next ? state : moved
+}
+
+export interface GroupOpenRequest {
+  name: string
+  color?: number
+  focus?: string
+  paths: string[]
+  hops?: {from: string; to: string}[]
+  replace?: boolean
+  include_pinned?: boolean
+}
+
+export interface WorkspaceActionRequest {
+  action?: string
+  name?: string
+  new_name?: string
+  color?: number
+  focus?: string
+  paths?: string[]
+  hops?: {from: string; to: string}[]
+  replace?: boolean
+  include_pinned?: boolean
+}
+
+export interface WorkspaceSnapshot {
+  available: boolean
+  root: string
+  selected_group: string
+  groups: {
+    id: string
+    name: string
+    color: number
+    selected: boolean
+    active_note: string
+    cards: {path: string; pinned: boolean; minimized: boolean}[]
+  }[]
+}
+
+export function snapshotGroups(state: GroupState): WorkspaceSnapshot {
+  const activeGroup = current(state)
+  return {
+    available: true,
+    root: state.root,
+    selected_group: activeGroup.name,
+    groups: state.groups.map((g) => {
+      const hasVisible = g.walk.items.some((c) => !c.minimized)
+      const activeNote = hasVisible ? (g.walk.history[g.walk.index] ?? '') : ''
+      return {
+        id: g.id,
+        name: g.name,
+        color: g.color,
+        selected: g.id === state.selected,
+        active_note: activeNote,
+        cards: g.walk.items.map((c) => ({path: c.path, pinned: !!c.pinned, minimized: !!c.minimized})),
+      }
+    }),
+  }
+}
+
+function pickColor(groups: Group[], requested?: number) {
+  if (requested !== undefined && Number.isInteger(requested) && requested >= 0 && requested < 6) return requested
+  const used = new Set(groups.map((g) => g.color))
+  for (let i = 0; i < 6; i++) if (!used.has(i)) return i
+  return groups.length % 6
+}
+
+export function openGroup(state: GroupState, id: string, req: GroupOpenRequest, size: {w: number; h: number}): GroupState {
+  const name = req.name.trim()
+  const unique: string[] = []
+  const seen = new Set<string>()
+  const push = (p?: string) => { if (p && !seen.has(p)) { seen.add(p); unique.push(p) } }
+  push(req.focus)
+  for (const p of req.paths) push(p)
+  if (!name || [...name].length > 32 || !unique.length) return state
+  const focus = unique[0]
+
+  let target = state.groups.find((g) => g.name === name)
+  let nextState = state
+  if (target) {
+    const color = req.color !== undefined && valid(name, req.color) ? req.color : target.color
+    if (color !== target.color) {
+      target = {...target, color}
+      nextState = replace(nextState, target)
+    }
+  } else {
+    if (!id || state.groups.some((g) => g.id === id)) return state
+    target = emptyGroup(state.root, id, name, pickColor(state.groups, req.color))
+    nextState = {...nextState, groups: [...nextState.groups, target]}
+  }
+
+  let walk = req.replace ? (req.include_pinned ? restoreWalk(state.root) : closeUnpinned(target.walk)) : target.walk
+  const incomingHops = req.hops ?? []
+  const placed = new Set(walk.items.map((c) => c.path))
+
+  for (const p of unique) {
+    let from: string | undefined
+    let reverse = false
+    for (const h of incomingHops) {
+      if (h.to === p && placed.has(h.from)) { from = h.from; reverse = false; break }
+      if (h.from === p && placed.has(h.to)) { from = h.to; reverse = true; break }
+    }
+    if (!from && p !== focus && placed.has(focus)) from = focus
+    walk = openCard(walk, p, from, (items, src) => place(items, src, size.w, size.h), reverse)
+    placed.add(p)
+  }
+
+  const hopKey = (e: WalkState['hops'][number]) => JSON.stringify([e.from, e.to])
+  const hopSeen = new Set(walk.hops.map(hopKey))
+  const hops = walk.hops.slice()
+  for (const h of incomingHops) {
+    if (h.from === h.to || !placed.has(h.from) || !placed.has(h.to)) continue
+    const k = hopKey(h)
+    if (!hopSeen.has(k)) { hopSeen.add(k); hops.push(h) }
+  }
+
+  const history = walk.history.slice(0, walk.index + 1)
+  if (history.at(-1) !== focus) history.push(focus)
+  const recent = history.slice(-200)
+  walk = {...walk, hops, history: recent, index: recent.length - 1, jump: {to: focus, fit: true}}
+  return {...replace(nextState, {...target, walk}), selected: target.id}
+}
+
+export function applyWorkspaceAction(state: GroupState, id: string, act: WorkspaceActionRequest, size: {w: number; h: number}): GroupState {
+  const action = (act.action || 'open').trim()
+  const name = (act.name || '').trim()
+  const findTarget = () => (name ? state.groups.find((g) => g.name === name) : current(state))
+
+  switch (action) {
+    case 'open':
+      return openGroup(state, id, {
+        name, color: act.color, focus: act.focus, paths: act.paths ?? [],
+        hops: act.hops, replace: act.replace, include_pinned: act.include_pinned,
+      }, size)
+    case 'select': {
+      const target = name ? state.groups.find((g) => g.name === name) : undefined
+      return target ? selectGroup(state, target.id) : state
+    }
+    case 'close_notes': {
+      const target = findTarget()
+      const drop = new Set(act.paths ?? [])
+      if (!target || !drop.size) return state
+      const walk = closeCards(target.walk, drop)
+      return walk === target.walk ? state : replace(state, {...target, walk})
+    }
+    case 'close_unpinned': {
+      const target = findTarget()
+      if (!target) return state
+      const walk = closeUnpinned(target.walk)
+      return walk === target.walk ? state : replace(state, {...target, walk})
+    }
+    case 'rename': {
+      const target = name ? state.groups.find((g) => g.name === name) : undefined
+      const nextName = (act.new_name || '').trim()
+      if (!target || !nextName) return state
+      return editGroup(state, target.id, nextName, act.color ?? target.color)
+    }
+    case 'delete': {
+      const target = name ? state.groups.find((g) => g.name === name) : undefined
+      return target ? removeGroup(state, target.id) : state
+    }
+    default:
+      return state
+  }
 }
 
 export function relocate(state: GroupState, from: string, to: string): GroupState {

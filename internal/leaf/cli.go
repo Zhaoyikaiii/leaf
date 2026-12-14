@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -49,20 +50,22 @@ func Run(args []string) error {
 			return runWorkflow(args, os.Stdout)
 		}
 	}
-	stdio := len(args) > 0 && args[0] == "mcp"
+	mcpMode := len(args) > 0 && args[0] == "mcp"
 	command := "leaf"
-	if stdio {
+	if mcpMode {
 		args, command = args[1:], "leaf mcp"
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	var port int
-	var root, viewer string
+	var root, viewer, token string
 	libraries := &libraryHost{}
 	flags.StringVar(&libraries.data, "data", "", "Index cache directory (default: per-user cache)")
 	flags.StringVar(&libraries.modelDir, "model", "", "Optional local BGE model directory")
 	flags.BoolVar(&libraries.autoVectors, "auto-vectors", false, "Build missing vectors in the background after indexing")
-	if stdio {
+	if mcpMode {
 		flags.StringVar(&root, "root", "", "Markdown directory to expose via MCP (required)")
+		flags.IntVar(&port, "port", 0, "Serve Streamable HTTP MCP on 127.0.0.1:<port>/mcp instead of stdio")
+		flags.StringVar(&token, "token", "", "Optional Bearer token for HTTP MCP (defaults to LEAF_MCP_TOKEN)")
 	} else {
 		flags.Usage = func() {
 			fmt.Fprintln(flags.Output(), "Usage: leaf [server flags] | leaf <mcp|schema|new|lint|doctor|version> [flags]")
@@ -81,8 +84,16 @@ func Run(args []string) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	if stdio && root == "" {
-		return errors.New("leaf mcp requires -root")
+	if mcpMode {
+		if root == "" {
+			return errors.New("leaf mcp requires -root")
+		}
+		if port < 0 || port > 65535 {
+			return errors.New("port must be between 0 and 65535")
+		}
+		if port == 0 && token != "" {
+			return errors.New("-token requires -port")
+		}
 	}
 	if root != "" {
 		var err error
@@ -101,15 +112,25 @@ func Run(args []string) error {
 	defer cancel()
 	libraries.ctx = ctx
 	defer libraries.close()
-	if stdio {
+	if mcpMode {
 		if _, err := libraries.open(root); err != nil {
 			return err
 		}
-		err := newMCPServer(libraries.current).Run(ctx, &mcp.StdioTransport{})
-		if errors.Is(err, context.Canceled) {
-			return nil
+		if port == 0 {
+			err := newMCPServer(libraries.current).Run(ctx, &mcp.StdioTransport{})
+			if errors.Is(err, context.Canceled) {
+				return nil
+			}
+			return err
 		}
-		return err
+		token = cmp.Or(strings.TrimSpace(token), strings.TrimSpace(os.Getenv("LEAF_MCP_TOKEN")))
+		listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		log.Printf("Leaf MCP  http://%s/mcp", listener.Addr())
+		return serveHTTP(ctx, cancel, listener, mcpHTTPHandler(libraries.current, token), 0)
 	}
 	trustedOrigin, err := viewerOrigin(viewer)
 	if err != nil {
@@ -128,8 +149,11 @@ func Run(args []string) error {
 			return err
 		}
 	}
-	server := &http.Server{Handler: libraries.handler(strconv.Itoa(port), trustedOrigin), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
 	log.Printf("Leaf  http://%s", listener.Addr())
+	return serveHTTP(ctx, cancel, listener, libraries.handler(strconv.Itoa(port), trustedOrigin), 90*time.Second)
+}
+func serveHTTP(ctx context.Context, cancel context.CancelFunc, listener net.Listener, handler http.Handler, idleTimeout time.Duration) error {
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: idleTimeout}
 	stopped := make(chan struct{})
 	go func() {
 		<-ctx.Done()
@@ -138,13 +162,33 @@ func Run(args []string) error {
 		_ = server.Shutdown(sh)
 		close(stopped)
 	}()
-	err = server.Serve(listener)
+	err := server.Serve(listener)
 	cancel()
 	<-stopped
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
+}
+func mcpHTTPHandler(a *application, token string) http.Handler {
+	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return newMCPServer(a)
+	}, &mcp.StreamableHTTPOptions{SessionTimeout: 2 * time.Hour})
+	var h http.Handler = streamable
+	if token != "" {
+		want := []byte("Bearer " + token)
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			streamable.ServeHTTP(w, r)
+		})
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", h)
+	return mux
 }
 func commandContext() (context.Context, context.CancelFunc) {
 	signals := []os.Signal{os.Interrupt}
@@ -427,6 +471,8 @@ func newMCPServer(a *application) *mcp.Server {
 	addTool(edit, "edit_note", "Edit an existing note with content or a unique old_text/new_text patch guarded by expected_hash. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).EditNote))
 	addTool(edit, "move_note", "Rename or move a note if expected_hash matches, automatically updating wikilinks, relation properties, and relative Markdown links across the vault.", moveNote)
 	addTool(edit, "archive_note", "Move a note if expected_hash matches without rewriting incoming links. Strict vaults reject moves that would violate lint, including broken wikilinks.", archiveNote)
+	addTool(read, "inspect_workspace", "Inspect the current workspace groups, selected group, and open/pinned note cards in Leaf Desktop.", inspectWorkspace)
+	addTool(create, "manage_workspace_group", "Manage Leaf Desktop workspace groups and open note cards: open (create/reuse group and lay out linked notes), select, close_notes, close_unpinned, rename, or delete. Call inspect_workspace first to see existing groups and pinned cards.", manageWorkspaceGroup)
 	return srv
 }
 func (a *application) awaitIndex(ctx context.Context) error {

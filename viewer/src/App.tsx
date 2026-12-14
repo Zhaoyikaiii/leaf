@@ -4,7 +4,7 @@ import {useWalk} from './useWalk'
 import {WalkBar} from './WalkLayer'
 import {GroupBar, GroupDialog, type GroupAction} from './Groups'
 import {format, nodeTypeLabel, normalizeGraph, type GlobalData} from './globalTypes'
-import {api, errorText, native, onIndexEvent, onMenuCommand, openFolder, post, type Status} from './api'
+import {api, consumeWorkspaceActions, errorText, native, onIndexEvent, onMenuCommand, onWorkspaceAction, openFolder, post, type Status, type WorkspaceGroupEvent} from './api'
 import {Library} from './Library'
 import {Icon} from './Icon'
 import {Search} from './Search'
@@ -206,6 +206,23 @@ export default function App() {
     else if (action === 'agent' && desk.root && !dialog) agents.togglePanel()
   })
   useEffect(() => onMenuCommand(handleMenuCommand), [])
+
+  const handleWorkspaceAction = useEffectEvent((act: WorkspaceGroupEvent) => {
+    if (!walk.root) return
+    setMenu(null); setDialog(null)
+    walk.applyWorkspaceAction(act)
+    if (!act.action || act.action === 'open') void checkStatus()
+  })
+  useEffect(() => onWorkspaceAction(handleWorkspaceAction), [])
+  useEffect(() => {
+    if (!walk.root) return
+    let active = true
+    void consumeWorkspaceActions().then((actions) => {
+      if (!active || !actions?.length) return
+      for (const act of actions) handleWorkspaceAction(act)
+    })
+    return () => { active = false }
+  }, [walk.root])
 
   const vectors = status?.vectors, indexBusy = !!(status?.indexing || vectors?.busy), themeIcon = theme === 'system' ? 'system' : theme === 'light' ? 'sun' : 'moon'
   const indexIssue = statusError || status?.error || status?.watchError || vectors?.error
