@@ -8,6 +8,7 @@ import {Icon} from './Icon'
 import {WalkLayer, WalkDock, readingArea, type Board} from './WalkLayer'
 import {OutlineHost} from './NoteOutline'
 import {bounds, canvasPoint, type Rect} from './boardGeometry'
+import {stepCameraZoom, wheelZoom, zoomAround} from './cameraZoom'
 
 interface Props extends GlobalData {
   board: Board; center: string | null; labels: boolean; minimap: boolean; grid?: boolean; motion: boolean
@@ -102,13 +103,13 @@ export default function GlobalCanvas(props: Props) {
     let lastJump = restored?.lastJump ?? null, home = restored?.home ?? null, docked = saved?.docked ?? walk.docked.length
     const sheets = () => live.current.board.walk.visible
     const pin = () => graph.index.get(live.current.board.walk.active || live.current.center || '') ?? -1
-    let pinned = saved?.pinned ?? (restored ? pin() : -1), space = false, destination: Camera | null = null
+    let pinned = saved?.pinned ?? (restored ? pin() : -1), space = false, destination: Camera | null = null, wheelZooming = false
     let timer: ReturnType<typeof setTimeout>, drag: {start: Point; id: number; moved: boolean} | null = null, pinchScale = 1
     const points = new Map<number, Point>(), moved = saved?.moved ?? new Set<number>()
 
     const persist = () => { clearTimeout(timer); views.remember(id, destination ?? cam, home); save() }
     const schedule = () => { clearTimeout(timer); timer = setTimeout(persist, 350) }
-    const stop = () => { cancelAnimationFrame(animation); destination = null }
+    const stop = () => { cancelAnimationFrame(animation); animation = 0; destination = null; wheelZooming = false }
     const local = (e: MouseEvent): Point => { const b = el.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top} }
     const cursor = () => { el.style.cursor = drag?.moved ? 'grabbing' : space || live.current.mode === 'hand' ? 'grab' : hover >= 0 ? 'pointer' : 'default' }
 
@@ -135,14 +136,37 @@ export default function GlobalCanvas(props: Props) {
         cam = {zoom: from.zoom + (next.zoom - from.zoom) * v, x: from.x + (next.x - from.x) * v, y: from.y + (next.y - from.y) * v}
         draw()
         if (v < 1) animation = requestAnimationFrame(tick)
-        else { cam = next; destination = null }
+        else { cam = next; animation = 0; destination = null }
       }
       animation = requestAnimationFrame(tick)
     }
+    const zoomLimits = () => (sheets().length ? {min: 0.015, max: 3} : {min: 0.18, max: 24})
     function scale(factor: number, pt: Point, animate = false) {
-      const zoom = Math.min(sheets().length ? 3 : 24, Math.max(sheets().length ? 0.015 : 0.18, cam.zoom * factor))
-      const x = pt.x - p.width / 2, y = pt.y - p.height / 2
-      move({zoom, x: x - ((x - cam.x) * zoom) / cam.zoom, y: y - ((y - cam.y) * zoom) / cam.zoom}, animate)
+      move(zoomAround(cam, factor, pt, p, zoomLimits()), animate)
+    }
+    function smoothScale(factor: number, pt: Point) {
+      const base = wheelZooming && destination ? destination : cam
+      const next = zoomAround(base, factor, pt, p, zoomLimits())
+      if (!live.current.motion) { move(next, false); return }
+      if (!wheelZooming && next.zoom === base.zoom && next.x === base.x && next.y === base.y) return
+      if (!wheelZooming) stop()
+      schedule()
+      destination = next
+      wheelZooming = true
+      if (animation) return
+      let last = 0
+      const tick = (now: number) => {
+        if (!destination || !wheelZooming) { animation = 0; return }
+        const dt = last ? now - last : 16
+        last = now
+        const step = stepCameraZoom(cam, destination, dt)
+        cam = step.cam
+        if (frame) { cancelAnimationFrame(frame); frame = 0 }
+        render()
+        if (step.done) { animation = 0; destination = null; wheelZooming = false }
+        else animation = requestAnimationFrame(tick)
+      }
+      animation = requestAnimationFrame(tick)
     }
     function frameCards(rect: Rect, minZoom = 0) {
       const area = readingArea(plot, rect.w), zoom = Math.max(0.015, Math.min(1, (p.width - 32) / rect.w, area.height / rect.h))
@@ -253,8 +277,10 @@ export default function GlobalCanvas(props: Props) {
       if (e.target !== el && !e.ctrlKey && !e.metaKey) return
       e.preventDefault(); hover = -1; cursor()
       if (!e.ctrlKey && !e.metaKey && (e.deltaX || e.shiftKey)) return move({...cam, x: cam.x - (e.deltaX || e.deltaY), y: cam.y - (e.deltaX ? e.deltaY : 0)}, false)
-      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1)
-      scale(Math.exp(-Math.max(-0.6, Math.min(0.6, dy * (e.ctrlKey ? 0.009 : 0.002)))), local(e))
+      const {factor, smooth} = wheelZoom(e)
+      if (factor === 1) return
+      if (smooth) smoothScale(factor, local(e))
+      else scale(factor, local(e))
     }, {...opt, passive: false})
     for (const kind of ['gesturestart', 'gesturechange']) plot.addEventListener(kind, (ev) => {
       const g = ev as MouseEvent & {scale: number}
