@@ -124,7 +124,9 @@ function ensureWebSSE() {
   if (sharedES || typeof EventSource === 'undefined') return
   const es = (sharedES = new EventSource(LEAF_API_ORIGIN + '/api/events'))
   es.addEventListener('agent', (e) => { try { const d = JSON.parse((e as MessageEvent).data); agentSubs.forEach((fn) => fn(d)) } catch {} })
-  es.addEventListener('index', (e) => { try { const d = JSON.parse((e as MessageEvent).data); indexSubs.forEach((fn) => fn(d)) } catch {} })
+  const onIndex = (e: MessageEvent) => { try { const d = JSON.parse(e.data); indexSubs.forEach((fn) => fn(d)) } catch {} }
+  es.addEventListener('index', onIndex)
+  es.addEventListener('index_error', onIndex)
   es.addEventListener('herdr', () => { herdrSubs.forEach((fn) => fn()) })
   es.addEventListener('workspace', (e) => { try { const d = JSON.parse((e as MessageEvent).data); workspaceSubs.forEach((fn) => fn(d)) } catch {} })
   es.onmessage = (e) => {

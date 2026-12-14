@@ -37,6 +37,8 @@ type SyncResult struct {
 	ExternalChanges bool
 }
 
+// Reconcile may return both updated paths and a LintError when validated
+// writes advanced the snapshot but other files on disk remain rejected.
 func (s *Store) Reconcile(ctx context.Context, root string, paths []string) (SyncResult, error) {
 	return s.sync(ctx, root, paths, paths == nil)
 }
@@ -122,13 +124,26 @@ func (s *Store) commitScan(ctx context.Context, root string, plan *scanPlan, beg
 			return SyncResult{}, nil, err
 		}
 	}
+	s.checkedMu.Lock()
+	defer s.checkedMu.Unlock()
+	// A create during a directory scan need not appear in staleNotes.
+	// Re-scan before consuming the hashes for such a write.
+	if plan.checkedVersion != s.checkedVersion {
+		return SyncResult{}, nil, errScanBaselineChanged
+	}
+	var rejected error
 	if plan.rules.Lint.Enforce {
-		if err := lintErrors(plan.lintIssues); err != nil {
-			return SyncResult{}, nil, err
+		plan, rejected = s.validatedScan(ctx, tx, plan)
+		if plan == nil {
+			return SyncResult{}, nil, rejected
 		}
 	}
 	res, err := s.applyScan(ctx, tx, plan)
-	return res, nil, err
+	if err != nil {
+		return SyncResult{}, nil, err
+	}
+	clear(s.checked)
+	return res, nil, rejected
 }
 func (s *Store) applyScan(ctx context.Context, tx *sql.Tx, plan *scanPlan) (SyncResult, error) {
 	q := dbsql.New(tx)
@@ -196,15 +211,16 @@ type noteChange struct {
 	note    parsed
 }
 type scanPlan struct {
-	absRoot    string
-	dir        *os.Root
-	rules      *Schema
-	schemaHash string
-	baseline   dbsql.BoundVaultRow
-	full       bool
-	changes    map[string]noteChange
-	lintNotes  map[string]parsed
-	lintIssues []LintIssue
+	absRoot        string
+	dir            *os.Root
+	rules          *Schema
+	schemaHash     string
+	baseline       dbsql.BoundVaultRow
+	full           bool
+	changes        map[string]noteChange
+	lintNotes      map[string]parsed
+	lintIssues     []LintIssue
+	checkedVersion uint64
 }
 
 func readBoundVault(ctx context.Context, q *dbsql.Queries, root string) (dbsql.BoundVaultRow, error) {
@@ -226,6 +242,9 @@ func (s *Store) prepareScan(ctx context.Context, root string, dir *os.Root, path
 		return nil, err
 	}
 	plan := &scanPlan{absRoot: root, dir: dir, rules: rules, schemaHash: schemaHash, changes: make(map[string]noteChange)}
+	s.checkedMu.Lock()
+	plan.checkedVersion = s.checkedVersion
+	s.checkedMu.Unlock()
 	if rules.Lint.Enforce {
 		plan.lintNotes = make(map[string]parsed)
 	}

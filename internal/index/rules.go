@@ -34,12 +34,20 @@ const (
 //go:embed default.yaml
 var defaults []byte
 
+type ConditionalConstraint struct {
+	When    map[string]string `yaml:"when" json:"when"`
+	Require []string          `yaml:"require,omitempty" json:"require,omitempty"`
+	Forbid  []string          `yaml:"forbid,omitempty" json:"forbid,omitempty"`
+	Message string            `yaml:"message,omitempty" json:"message,omitempty"`
+}
+
 type Schema struct {
 	Ignore               struct{ Paths []string } `yaml:"ignore"`
 	Properties           map[string]PropertyRule  `yaml:"properties" json:"properties,omitempty"`
 	Entities             []EntityRule             `yaml:"entities" json:"entities,omitempty"`
 	Relations            []RelationRule           `yaml:"relations" json:"relations,omitempty"`
 	Hierarchies          []HierarchyRule          `yaml:"hierarchies" json:"-"`
+	Constraints          []ConditionalConstraint  `yaml:"constraints,omitempty" json:"constraints,omitempty"`
 	Keys                 []string                 `yaml:"keys" json:"keys,omitempty"`
 	Guidelines           string                   `yaml:"guidelines" json:"-"`
 	SupersessionRelation string                   `yaml:"supersession_relation" json:"supersession_relation,omitempty"`
@@ -47,6 +55,8 @@ type Schema struct {
 	relations            map[string]RelationRule
 	queryProperties      map[string]PropertyRule
 	scopedProperties     []scopedPropertyMap
+	scopedConstraints    []scopedConstraintSet
+	hasTransitions       bool
 	localGuidelines      []scopedGuideline
 	localFiles           []string
 	allowedKeys          map[string]bool
@@ -62,6 +72,11 @@ type scopedPropertyMap struct {
 	Dir        string                  `yaml:"scope_dir"`
 	Properties map[string]PropertyRule `yaml:"properties"`
 }
+type scopedConstraintSet struct {
+	Dir         string                  `yaml:"scope_dir"`
+	Constraints []ConditionalConstraint `yaml:"constraints"`
+	allowedKeys map[string]bool
+}
 type scopedGuideline struct{ dir, text string }
 type localSchemaFile struct {
 	dir string
@@ -76,6 +91,7 @@ type EntityRule struct {
 	RequiredHeadings []string                `yaml:"required_headings,omitempty"`
 	Properties       map[string]PropertyRule `yaml:"properties,omitempty"`
 	ProtectedBlocks  map[string]string       `yaml:"protected_blocks,omitempty"`
+	Constraints      []ConditionalConstraint `yaml:"constraints,omitempty"`
 	Match            struct {
 		Path          string            `yaml:"path,omitempty"`
 		FilenameRegex string            `yaml:"filename_regex,omitempty"`
@@ -124,22 +140,26 @@ type HierarchyRule struct {
 	Enabled        *bool
 }
 type PropertyRule struct {
-	Type        string    `yaml:"type" json:"type"`
-	Values      []string  `yaml:"values,omitempty" json:"values,omitempty"`
-	Min         *float64  `yaml:"min,omitempty" json:"min,omitempty"`
-	Max         *float64  `yaml:"max,omitempty" json:"max,omitempty"`
-	DefaultNode yaml.Node `yaml:"default,omitempty" json:"-"`
-	Default     any       `yaml:"-" json:"-"`
+	Type        string              `yaml:"type" json:"type"`
+	Values      []string            `yaml:"values,omitempty" json:"values,omitempty"`
+	Min         *float64            `yaml:"min,omitempty" json:"min,omitempty"`
+	Max         *float64            `yaml:"max,omitempty" json:"max,omitempty"`
+	Unique      bool                `yaml:"unique,omitempty" json:"unique,omitempty"`
+	Transitions map[string][]string `yaml:"transitions,omitempty" json:"transitions,omitempty"`
+	DefaultNode yaml.Node           `yaml:"default,omitempty" json:"-"`
+	Default     any                 `yaml:"-" json:"-"`
 }
 
 func (r PropertyRule) MarshalYAML() (any, error) {
 	return struct {
-		Type    string   `yaml:"type"`
-		Values  []string `yaml:"values,omitempty"`
-		Min     *float64 `yaml:"min,omitempty"`
-		Max     *float64 `yaml:"max,omitempty"`
-		Default any      `yaml:"default,omitempty"`
-	}{r.Type, r.Values, r.Min, r.Max, r.Default}, nil
+		Type        string              `yaml:"type"`
+		Values      []string            `yaml:"values,omitempty"`
+		Min         *float64            `yaml:"min,omitempty"`
+		Max         *float64            `yaml:"max,omitempty"`
+		Unique      bool                `yaml:"unique,omitempty"`
+		Transitions map[string][]string `yaml:"transitions,omitempty"`
+		Default     any                 `yaml:"default,omitempty"`
+	}{r.Type, r.Values, r.Min, r.Max, r.Unique, r.Transitions, r.Default}, nil
 }
 
 type dirStamp struct {
@@ -465,6 +485,13 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 		if len(sub.Properties) > 0 {
 			s.scopedProperties = append(s.scopedProperties, scopedPropertyMap{l.dir, sub.Properties})
 		}
+		if len(sub.Constraints) > 0 {
+			scope := scopedConstraintSet{Dir: l.dir, Constraints: sub.Constraints, allowedKeys: make(map[string]bool)}
+			if err := compileConstraints(scope.Constraints, scope.allowedKeys, fp+" "); err != nil {
+				return nil, err
+			}
+			s.scopedConstraints = append(s.scopedConstraints, scope)
+		}
 		s.Relations, s.Hierarchies, s.Keys = append(s.Relations, sub.Relations...), append(s.Hierarchies, sub.Hierarchies...), append(s.Keys, sub.Keys...)
 		if g := strings.TrimSpace(sub.Guidelines); g != "" {
 			s.localGuidelines = append(s.localGuidelines, scopedGuideline{l.dir, g})
@@ -522,6 +549,12 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 				return nil, fmt.Errorf("invalid protected block %q in entity %q", blk, r.Entity)
 			}
 		}
+		if err := compileConstraints(r.Constraints, s.allowedKeys, fmt.Sprintf("entity %q ", r.Entity)); err != nil {
+			return nil, err
+		}
+	}
+	if err := compileConstraints(s.Constraints, s.allowedKeys, ""); err != nil {
+		return nil, err
 	}
 	s.entityNames = slices.Sorted(maps.Keys(entities))
 	for i := range s.Relations {
@@ -663,6 +696,7 @@ func (s *Schema) compilePropertyMap(raw map[string]PropertyRule, owner string) (
 			}
 			r.Default, r.DefaultNode = v, yaml.Node{}
 		}
+		s.hasTransitions = s.hasTransitions || len(r.Transitions) > 0
 		rules[key], s.allowedKeys[key] = r, true
 	}
 	return rules, nil
@@ -723,20 +757,24 @@ func (s *Schema) compileProperties() error {
 	return nil
 }
 func (s *Schema) propertyRule(entityRule *EntityRule, notePath, key string) (PropertyRule, bool) {
+	r, _, ok := s.propertyRuleWithSource(entityRule, notePath, key)
+	return r, ok
+}
+func (s *Schema) propertyRuleWithSource(entityRule *EntityRule, notePath, key string) (PropertyRule, string, bool) {
 	if entityRule != nil {
 		if r, ok := entityRule.Properties[key]; ok {
-			return r, true
+			return r, sourceFileForDir(entityRule.ScopeDir), true
 		}
 	}
 	for _, sp := range s.scopedProperties {
 		if pathInDir(notePath, sp.Dir) {
 			if r, ok := sp.Properties[key]; ok {
-				return r, true
+				return r, sourceFileForDir(sp.Dir), true
 			}
 		}
 	}
 	r, ok := s.Properties[key]
-	return r, ok
+	return r, schemaFilename, ok
 }
 func (r PropertyRule) validate() error {
 	switch r.Type {
@@ -765,6 +803,59 @@ func (r PropertyRule) validate() error {
 	}
 	if r.Min != nil && r.Max != nil && *r.Min > *r.Max {
 		return errors.New("min exceeds max")
+	}
+	if len(r.Transitions) > 0 {
+		if r.Type != "enum" {
+			return errors.New("transitions requires type enum")
+		}
+		for from, targets := range r.Transitions {
+			if !slices.Contains(r.Values, from) {
+				return fmt.Errorf("transition source %q is not in enum values", from)
+			}
+			for _, to := range targets {
+				if !slices.Contains(r.Values, to) {
+					return fmt.Errorf("transition target %q from %q is not in enum values", to, from)
+				}
+			}
+		}
+	}
+	return nil
+}
+func compileConstraints(constraints []ConditionalConstraint, allowedKeys map[string]bool, pfx string) error {
+	for i := range constraints {
+		c := &constraints[i]
+		if len(c.When) == 0 {
+			return fmt.Errorf("%sconstraints[%d] requires a nonempty when map", pfx, i)
+		}
+		if len(c.Require) == 0 && len(c.Forbid) == 0 {
+			return fmt.Errorf("%sconstraints[%d] requires at least one require or forbid key", pfx, i)
+		}
+		normWhen := make(map[string]string, len(c.When))
+		for k, v := range c.When {
+			nk := normalizeKey(k)
+			if nk == "" {
+				return fmt.Errorf("%sconstraints[%d] has empty when key", pfx, i)
+			}
+			normWhen[nk] = v
+			allowedKeys[nk] = true
+		}
+		c.When = normWhen
+		for j, k := range c.Require {
+			nk := normalizeKey(k)
+			if nk == "" {
+				return fmt.Errorf("%sconstraints[%d] has empty require key", pfx, i)
+			}
+			c.Require[j] = nk
+			allowedKeys[nk] = true
+		}
+		for j, k := range c.Forbid {
+			nk := normalizeKey(k)
+			if nk == "" {
+				return fmt.Errorf("%sconstraints[%d] has empty forbid key", pfx, i)
+			}
+			c.Forbid[j] = nk
+			allowedKeys[nk] = true
+		}
 	}
 	return nil
 }
@@ -842,6 +933,67 @@ func (r PropertyRule) scaffoldValue(text string) any {
 	}
 	return text
 }
+func (r PropertyRule) expectedSpec() any {
+	switch r.Type {
+	case "enum":
+		return slices.Clone(r.Values)
+	case "integer", "number":
+		if r.Min != nil || r.Max != nil {
+			spec := map[string]any{"type": r.Type}
+			if r.Min != nil {
+				spec["min"] = *r.Min
+			}
+			if r.Max != nil {
+				spec["max"] = *r.Max
+			}
+			return spec
+		}
+		return r.Type
+	case "date":
+		return "YYYY-MM-DD"
+	case "datetime":
+		return "RFC3339 datetime"
+	default:
+		return r.Type
+	}
+}
+func (r PropertyRule) suggestionsFor(key string, actual any) []LintSuggestion {
+	switch r.Type {
+	case "enum":
+		var out []LintSuggestion
+		if s, ok := actual.(string); ok && s != "" {
+			closest, dist := "", 4
+			for _, v := range r.Values {
+				if d := editDistance(strings.ToLower(s), strings.ToLower(v)); d < dist {
+					closest, dist = v, d
+				}
+			}
+			if closest != "" {
+				out = append(out, LintSuggestion{Action: "replace", Field: key, Value: closest, Description: fmt.Sprintf("replace %q with %q", s, closest)})
+			}
+		}
+		if len(out) == 0 && len(r.Values) > 0 {
+			for _, v := range r.Values {
+				out = append(out, LintSuggestion{Action: "replace", Field: key, Value: v})
+			}
+		}
+		return out
+	case "integer", "number":
+		if n, ok := toFloat(actual); ok && !math.IsInf(n, 0) && !math.IsNaN(n) {
+			if r.Min != nil && n < *r.Min {
+				val := iff[any](r.Type == "integer", int64(*r.Min), *r.Min)
+				return []LintSuggestion{{Action: "replace", Field: key, Value: val, Description: fmt.Sprintf("clamp to minimum %v", val)}}
+			}
+			if r.Max != nil && n > *r.Max {
+				val := iff[any](r.Type == "integer", int64(*r.Max), *r.Max)
+				return []LintSuggestion{{Action: "replace", Field: key, Value: val, Description: fmt.Sprintf("clamp to maximum %v", val)}}
+			}
+		}
+		return []LintSuggestion{{Action: "replace", Field: key, Value: r.scaffoldValue(r.example())}}
+	default:
+		return []LintSuggestion{{Action: "replace", Field: key, Value: r.scaffoldValue(r.example())}}
+	}
+}
 func (r PropertyRule) example() string {
 	if r.Default != nil {
 		return fmt.Sprint(r.Default)
@@ -873,19 +1025,52 @@ func formatPropertySpec(k string, r PropertyRule) string {
 	if r.Max != nil {
 		fmt.Fprintf(&b, " max=%g", *r.Max)
 	}
+	if r.Unique {
+		b.WriteString(" unique")
+	}
+	if len(r.Transitions) > 0 {
+		parts := make([]string, 0, len(r.Transitions))
+		for _, from := range slices.Sorted(maps.Keys(r.Transitions)) {
+			parts = append(parts, fmt.Sprintf("%s->[%s]", from, strings.Join(r.Transitions[from], ",")))
+		}
+		fmt.Fprintf(&b, " transitions={%s}", strings.Join(parts, "; "))
+	}
 	putIf(&b, r.Default != nil, " default=%v", r.Default)
 	return b.String()
+}
+func formatConstraintSpec(c ConditionalConstraint) string {
+	var whenParts []string
+	for _, k := range slices.Sorted(maps.Keys(c.When)) {
+		whenParts = append(whenParts, fmt.Sprintf("%s=%s", k, c.When[k]))
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "when {%s}", strings.Join(whenParts, ", "))
+	if len(c.Require) > 0 {
+		fmt.Fprintf(&out, " require [%s]", strings.Join(c.Require, ", "))
+	}
+	if len(c.Forbid) > 0 {
+		fmt.Fprintf(&out, " forbid [%s]", strings.Join(c.Forbid, ", "))
+	}
+	return out.String()
 }
 func (s *Schema) MergedYAML() (string, error) {
 	out := struct {
 		Properties           map[string]PropertyRule `yaml:"properties,omitempty"`
 		ScopedProperties     []scopedPropertyMap     `yaml:"scoped_properties,omitempty"`
+		Constraints          []ConditionalConstraint `yaml:"constraints,omitempty"`
+		ScopedConstraints    []scopedConstraintSet   `yaml:"scoped_constraints,omitempty"`
 		Entities             []EntityRule            `yaml:"entities,omitempty"`
 		Relations            []RelationRule          `yaml:"relations,omitempty"`
 		Keys                 []string                `yaml:"keys,omitempty"`
 		SupersessionRelation string                  `yaml:"supersession_relation,omitempty"`
 		Lint                 any                     `yaml:"lint,omitempty"`
-	}{s.Properties, s.scopedProperties, s.Entities, s.Relations, s.Keys, s.SupersessionRelation, iff[any](s.Lint.Enforce, map[string]bool{"enforce": true}, nil)}
+	}{
+		Properties: s.Properties, ScopedProperties: s.scopedProperties,
+		Constraints: s.Constraints, ScopedConstraints: s.scopedConstraints,
+		Entities: s.Entities, Relations: s.Relations, Keys: s.Keys,
+		SupersessionRelation: s.SupersessionRelation,
+		Lint:                 iff[any](s.Lint.Enforce, map[string]bool{"enforce": true}, nil),
+	}
 	data, err := yaml.Marshal(out)
 	return string(data), err
 }
@@ -1185,6 +1370,16 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 			fmt.Fprintf(&out, " | properties: [%s]", strings.Join(specs, "; "))
 		}
 		putIf(&out, len(e.ProtectedBlocks) > 0, " | protected blocks: [%s] (generate with leaf new --entity %s)", strings.Join(slices.Sorted(maps.Keys(e.ProtectedBlocks)), ", "), e.Entity)
+		if len(e.Constraints) > 0 {
+			out.WriteString(" | constraints: [")
+			for idx, c := range e.Constraints {
+				if idx > 0 {
+					out.WriteString("; ")
+				}
+				out.WriteString(formatConstraintSpec(c))
+			}
+			out.WriteByte(']')
+		}
 		out.WriteByte('\n')
 	}
 	out.WriteString("The first entity rule whose conditions all match determines the entity. Fill required keys in YAML frontmatter.\n")
@@ -1195,6 +1390,21 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 		for _, k := range slices.Sorted(maps.Keys(s.Properties)) {
 			fmt.Fprintf(&out, "- %s\n", formatPropertySpec(k, s.Properties[k]))
 		}
+	}
+	writeConstraints := func(title string, constraints []ConditionalConstraint) {
+		if len(constraints) == 0 {
+			return
+		}
+		fmt.Fprintf(&out, "\n## %s\n", title)
+		for _, c := range constraints {
+			fmt.Fprintf(&out, "- %s", formatConstraintSpec(c))
+			putIf(&out, c.Message != "", " (%s)", c.Message)
+			out.WriteByte('\n')
+		}
+	}
+	writeConstraints("Constraints", s.Constraints)
+	for _, scope := range s.scopedConstraints {
+		writeConstraints("Constraints under "+scope.Dir+"/", scope.Constraints)
 	}
 	out.WriteString("\n## Relations\n" + iff(len(s.Relations) == 0, "No relations declared. Ordinary wikilinks use links_to.\n",
 		"Use the relation name as a frontmatter key with a quoted wikilink value such as \"[[/path/to/Target.md]]\" or a list of quoted wikilinks. Inline properties use key:: [[/path/to/Target.md]].\nThe arrow runs from the declaring note to the linked note. * allows any entity. Hierarchy edges must not form cycles within a tree scope. Explicit acyclic relations must not form cycles across the vault. An exclusive group allows at most one outgoing property link per note.\n"))
@@ -1520,7 +1730,7 @@ func (s *Store) scaffoldWithBody(ctx context.Context, root string, req ScaffoldR
 	}
 	content = appendBody(content, body)
 	if !rules.Lint.Enforce {
-		if err := cmp.Or(requireUnused(dir, req.Path), rules.checkDraft(ctx, dir, req.Path, content)); err != nil {
+		if err := cmp.Or(requireUnused(dir, req.Path), s.checkDrafts(ctx, dir, rules, map[string]string{req.Path: content})); err != nil {
 			return EditResult{}, err
 		}
 	}

@@ -78,6 +78,20 @@ type CreateRequest struct {
 	Path    string  `json:"path" jsonschema:"New vault-relative Markdown path"`
 	Content *string `json:"content" jsonschema:"UTF-8 Markdown content, which may be empty"`
 }
+type BatchEditOp struct {
+	Action       string  `json:"action" jsonschema:"Operation kind: 'create' for a new note or 'edit' for an existing note"`
+	Path         string  `json:"path" jsonschema:"Vault-relative Markdown path"`
+	ExpectedHash string  `json:"expected_hash,omitempty" jsonschema:"Required for action='edit': current SHA-256 content_hash returned by read_note"`
+	Content      *string `json:"content,omitempty" jsonschema:"Full UTF-8 Markdown content. For edit, omit when using old_text and new_text."`
+	OldText      *string `json:"old_text,omitempty" jsonschema:"For edit: exact nonempty text occurring once in the note"`
+	NewText      *string `json:"new_text,omitempty" jsonschema:"For edit: replacement for old_text. An empty string deletes the matched text."`
+}
+type BatchEditRequest struct {
+	Operations []BatchEditOp `json:"operations" jsonschema:"Note creates and edits staged together with guarded rollback"`
+}
+type BatchEditResult struct {
+	Results []EditResult `json:"results"`
+}
 type ArchiveRequest struct {
 	Path         string `json:"path" jsonschema:"Vault-relative path of the note to move"`
 	Destination  string `json:"destination" jsonschema:"Unused vault-relative Markdown path for the archived note"`
@@ -251,7 +265,7 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 		return EditResult{}, err
 	}
 	if rules.Lint.Enforce {
-		if err := rules.checkDraft(ctx, dir, req.Path, proposed); err != nil {
+		if err := s.checkDrafts(ctx, dir, rules, map[string]string{req.Path: proposed}); err != nil {
 			return EditResult{}, err
 		}
 	}
@@ -269,6 +283,7 @@ func (s *Store) EditNote(ctx context.Context, root string, req EditRequest) (Edi
 		return EditResult{}, err
 	}
 	res.Updated = true
+	s.recordCheckedWrite(rules, req.Path, expected, res.ContentHash)
 	return res, nil
 }
 func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) (EditResult, error) {
@@ -288,12 +303,142 @@ func (s *Store) CreateNote(ctx context.Context, root string, req CreateRequest) 
 				return EditResult{}, err
 			}
 			defer tx.Rollback()
-			if err := cmp.Or(requireUnused(dir, filepath.FromSlash(req.Path)), rules.checkDraft(ctx, dir, req.Path, *req.Content)); err != nil {
+			if err := cmp.Or(requireUnused(dir, filepath.FromSlash(req.Path)), s.checkDrafts(ctx, dir, rules, map[string]string{req.Path: *req.Content})); err != nil {
 				return EditResult{}, err
 			}
 		}
-		return s.publishNote(ctx, dir, req.Path, *req.Content, rules.Lint.Enforce)
+		res, err := s.publishNote(ctx, dir, req.Path, *req.Content, rules.Lint.Enforce)
+		if err == nil {
+			s.recordCheckedWrite(rules, req.Path, "", res.ContentHash)
+		}
+		return res, err
 	})
+}
+func (s *Store) BatchEdit(ctx context.Context, root string, req BatchEditRequest) (BatchEditResult, error) {
+	if len(req.Operations) == 0 {
+		return BatchEditResult{}, fmt.Errorf("%w: operations must not be empty", ErrInvalidEdit)
+	}
+	type preparedOp struct {
+		op       BatchEditOp
+		local    string
+		expected string
+		proposed string
+		hash     string
+		changed  bool
+	}
+	seen := make(map[string]bool, len(req.Operations))
+	ops := make([]preparedOp, len(req.Operations))
+	for i, op := range req.Operations {
+		if err := validateNotePath(op.Path); err != nil {
+			return BatchEditResult{}, err
+		}
+		if seen[op.Path] {
+			return BatchEditResult{}, fmt.Errorf("%w: duplicate path %q in batch", ErrInvalidEdit, op.Path)
+		}
+		seen[op.Path] = true
+		p := preparedOp{op: op, local: filepath.FromSlash(op.Path)}
+		switch op.Action {
+		case "create":
+			if op.Content == nil || !utf8.ValidString(*op.Content) || op.OldText != nil || op.NewText != nil || op.ExpectedHash != "" {
+				return BatchEditResult{}, fmt.Errorf("%w: create operation for %q requires UTF-8 content without patch or expected_hash", ErrInvalidEdit, op.Path)
+			}
+			p.proposed = *op.Content
+			p.hash = digest([]byte(p.proposed))
+			p.changed = true
+		case "edit":
+			h, err := validateNoteHash(op.ExpectedHash)
+			if err != nil {
+				return BatchEditResult{}, err
+			}
+			p.expected = h
+			if op.Content != nil {
+				if op.OldText != nil || op.NewText != nil || !utf8.ValidString(*op.Content) {
+					return BatchEditResult{}, fmt.Errorf("%w: edit content for %q must be UTF-8 Markdown and cannot be combined with a patch", ErrInvalidEdit, op.Path)
+				}
+			} else if op.OldText == nil || op.NewText == nil || *op.OldText == "" || !utf8.ValidString(*op.OldText) || !utf8.ValidString(*op.NewText) {
+				return BatchEditResult{}, fmt.Errorf("%w: edit patch for %q requires nonempty old_text and UTF-8 new_text", ErrInvalidEdit, op.Path)
+			}
+		default:
+			return BatchEditResult{}, fmt.Errorf("%w: unsupported batch action %q (expected 'create' or 'edit')", ErrInvalidEdit, op.Action)
+		}
+		ops[i] = p
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return BatchEditResult{}, err
+	}
+	defer dir.Close()
+	rules, _, err := loadSchema(dir)
+	if err != nil {
+		return BatchEditResult{}, err
+	}
+	for _, p := range ops {
+		if err := checkDestination(rules, p.op.Path); err != nil {
+			return BatchEditResult{}, err
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return BatchEditResult{}, err
+	}
+	defer tx.Rollback()
+	drafts := make(map[string]string, len(ops))
+	for i := range ops {
+		p := &ops[i]
+		if p.op.Action == "create" {
+			if err := requireUnused(dir, p.local); err != nil {
+				return BatchEditResult{}, err
+			}
+			drafts[p.op.Path] = p.proposed
+			continue
+		}
+		if _, err := dbsql.New(tx).RequirePath(ctx, p.op.Path); err != nil {
+			return BatchEditResult{}, err
+		}
+		current, _, err := readEditableNote(dir, p.op.Path, p.expected, p.op.Content)
+		if err != nil {
+			return BatchEditResult{}, err
+		}
+		if p.op.Content != nil {
+			p.proposed = *p.op.Content
+		} else {
+			txt := string(current)
+			at := strings.Index(txt, *p.op.OldText)
+			if at < 0 || strings.Contains(txt[at+1:], *p.op.OldText) {
+				return BatchEditResult{}, fmt.Errorf("%w: old_text in %q must occur exactly once", ErrInvalidEdit, p.op.Path)
+			}
+			if p.proposed = txt[:at] + *p.op.NewText + txt[at+len(*p.op.OldText):]; !utf8.ValidString(p.proposed) {
+				return BatchEditResult{}, fmt.Errorf("%w: note %q must be UTF-8 Markdown", ErrInvalidEdit, p.op.Path)
+			}
+		}
+		p.hash = digest([]byte(p.proposed))
+		p.changed = p.hash != p.expected
+		if p.changed {
+			drafts[p.op.Path] = p.proposed
+		}
+	}
+	if len(drafts) > 0 && rules.Lint.Enforce {
+		if err := s.checkDrafts(ctx, dir, rules, drafts); err != nil {
+			return BatchEditResult{}, err
+		}
+	}
+	writes := make([]noteWrite, 0, len(drafts))
+	results := make([]EditResult, len(ops))
+	for i, p := range ops {
+		results[i] = EditResult{Path: p.op.Path, ContentHash: p.hash, Updated: p.changed}
+		if p.changed {
+			writes = append(writes, noteWrite{path: p.op.Path, expected: p.expected, content: p.proposed, proposed: p.op.Content})
+		}
+	}
+	if err := publishWrites(ctx, dir, writes, ctx.Err); err != nil {
+		return BatchEditResult{}, err
+	}
+	for _, p := range ops {
+		if p.changed {
+			s.recordCheckedWrite(rules, p.op.Path, p.expected, p.hash)
+		}
+	}
+	return BatchEditResult{Results: results}, nil
 }
 func (s *Store) publishNote(ctx context.Context, dir *os.Root, name, content string, locked bool) (EditResult, error) {
 	local := filepath.FromSlash(name)
@@ -333,29 +478,33 @@ func (s *Store) createOnLinkError(ctx context.Context, dir *os.Root, local, cont
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	_, err := createExclusive(dir, local, content)
+	return err
+}
+func createExclusive(dir *os.Root, local, content string) (fs.FileInfo, error) {
 	f, err := dir.OpenFile(local, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return iff(errors.Is(err, fs.ErrExist), ErrNoteExists, err)
+		return nil, iff(errors.Is(err, fs.ErrExist), ErrNoteExists, err)
 	}
 	created, infoErr := f.Stat()
 	_, wErr := f.WriteString(content)
 	if err := errors.Join(wErr, f.Sync(), f.Close()); err != nil {
 		if infoErr != nil {
-			return errors.Join(err, infoErr)
+			return nil, errors.Join(err, infoErr)
 		}
 		cur, statErr := dir.Lstat(local)
 		if errors.Is(statErr, fs.ErrNotExist) {
-			return err
+			return nil, err
 		}
 		if statErr != nil {
-			return errors.Join(err, statErr)
+			return nil, errors.Join(err, statErr)
 		}
 		if os.SameFile(created, cur) {
-			return errors.Join(err, dir.Remove(local))
+			return nil, errors.Join(err, dir.Remove(local))
 		}
-		return err
+		return nil, err
 	}
-	return nil
+	return created, nil
 }
 func CreateFolder(root, name string) error {
 	_, err := withVault(root, func(dir *os.Root, rules *Schema) (bool, error) {
@@ -605,63 +754,125 @@ func (s *Schema) validateChanges(ctx context.Context, notes map[string]parsed) e
 	issues, err := s.lintNotes(ctx, notes)
 	return cmp.Or(err, lintErrors(issues))
 }
-func publishChanges(ctx context.Context, dir *os.Root, notes map[string]parsed, changes map[string]string, finish func() error) (err error) {
-	type staged struct {
-		path, temp, backup, hash string
-		published                bool
+func publishChanges(ctx context.Context, dir *os.Root, notes map[string]parsed, changes map[string]string, finish func() error) error {
+	writes := make([]noteWrite, 0, len(changes))
+	for _, p := range slices.Sorted(maps.Keys(changes)) {
+		writes = append(writes, noteWrite{path: p, expected: digest([]byte(notes[p].note.Content)), content: changes[p]})
 	}
-	var files []*staged
+	return publishWrites(ctx, dir, writes, finish)
+}
+
+type noteWrite struct {
+	path, expected, content string  // An empty expected hash denotes an exclusive create.
+	proposed                *string // Complete replacement for a conflict diff, if supplied.
+}
+
+// Stage the entire set before publishing. The caller holds the database writer
+// lock, but external editors can still replace a path or save it in place.
+func publishWrites(ctx context.Context, dir *os.Root, writes []noteWrite, finish func() error) (err error) {
+	type staged struct {
+		noteWrite
+		local, temp, backup string
+		identity            fs.FileInfo
+		published           bool
+	}
+	files := make([]staged, len(writes))
 	defer func() {
-		for _, f := range files {
-			_ = dir.Remove(f.temp)
-			if f.backup == "" {
+		for i := len(files) - 1; i >= 0; i-- {
+			f := &files[i]
+			if f.temp != "" {
+				_ = dir.Remove(f.temp)
+			}
+			if err == nil || !f.published {
+				if f.backup != "" {
+					_ = dir.Remove(f.backup)
+				}
 				continue
 			}
-			if err != nil && f.published {
-				_, _, check := readEditableNote(dir, f.path, digest([]byte(changes[f.path])), nil)
-				if check == nil {
-					check = dir.Rename(f.backup, filepath.FromSlash(f.path))
+			// Check both the file identity and its content before undoing this write.
+			cur, check := dir.Lstat(f.local)
+			if check == nil && (f.identity == nil || !os.SameFile(cur, f.identity)) {
+				check = errors.New("file was replaced")
+			}
+			if check == nil {
+				_, _, check = readEditableNote(dir, f.path, digest([]byte(f.content)), nil)
+			}
+			if check == nil {
+				if f.backup == "" {
+					check = dir.Remove(f.local)
+				} else {
+					check = dir.Rename(f.backup, f.local)
 				}
-				if check != nil {
-					err = errors.Join(err, fmt.Errorf("原文件保留在 %s: %w", f.backup, check))
+			}
+			if check != nil {
+				detail := fmt.Sprintf("rollback %q failed: %v", f.path, check)
+				if f.backup != "" {
+					detail += "; original saved at " + f.backup
 				}
-			} else {
-				_ = dir.Remove(f.backup)
+				err = errors.Join(err, errors.New(detail))
 			}
 		}
 	}()
-	for _, p := range slices.Sorted(maps.Keys(changes)) {
-		origContent := notes[p].note.Content
-		hash := digest([]byte(origContent))
-		_, mode, rErr := readEditableNote(dir, p, hash, nil)
-		if err := cmp.Or(ctx.Err(), rErr); err != nil {
+	for i, w := range writes {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		local := filepath.FromSlash(p)
-		temp, err := stageNote(dir, local, changes[p], mode)
-		if err != nil {
+		f := &files[i]
+		f.noteWrite, f.local = w, filepath.FromSlash(w.path)
+		mode := fs.FileMode(0600)
+		if w.expected == "" {
+			if err := prepareNoteParent(dir, w.path); err != nil {
+				return err
+			}
+			if err := requireUnused(dir, f.local); err != nil {
+				return err
+			}
+		} else {
+			var raw []byte
+			raw, mode, err = readEditableNote(dir, w.path, w.expected, w.proposed)
+			if err != nil {
+				return err
+			}
+			backup := filepath.Join(filepath.Dir(f.local), ".leaf-backup-"+rand.Text()+".tmp")
+			if err := dir.Link(f.local, backup); err != nil {
+				if !isLinkFallbackErr(err) {
+					return err
+				}
+				if backup, err = stageNote(dir, f.local, string(raw), mode); err != nil {
+					return err
+				}
+			}
+			f.backup = backup
+		}
+		if f.temp, err = stageNote(dir, f.local, w.content, mode); err != nil {
 			return err
 		}
-		f := &staged{path: p, temp: temp, hash: hash}
-		files = append(files, f)
-		backup := filepath.Join(filepath.Dir(local), ".leaf-backup-"+rand.Text()+".tmp")
-		if err := dir.Link(local, backup); err != nil {
-			if !isLinkFallbackErr(err) {
-				return err
-			}
-			if backup, err = stageNote(dir, local, origContent, mode); err != nil {
-				return err
-			}
+		if f.identity, err = dir.Lstat(f.temp); err != nil {
+			return err
 		}
-		f.backup = backup
 	}
-	for _, f := range files {
-		_, _, rErr := readEditableNote(dir, f.path, f.hash, nil)
-		if err := cmp.Or(ctx.Err(), rErr); err != nil {
+	for i := range files {
+		f := &files[i]
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := dir.Rename(f.temp, filepath.FromSlash(f.path)); err != nil {
-			return err
+		if f.expected == "" {
+			if err := linkNote(dir, f.temp, f.local); err != nil {
+				if !isLinkFallbackErr(err) {
+					return err
+				}
+				if f.identity, err = createExclusive(dir, f.local, f.content); err != nil {
+					return err
+				}
+			}
+		} else {
+			if _, _, err := readEditableNote(dir, f.path, f.expected, f.proposed); err != nil {
+				return err
+			}
+			if err := dir.Rename(f.temp, f.local); err != nil {
+				return err
+			}
+			f.temp = ""
 		}
 		f.published = true
 	}
@@ -982,8 +1193,17 @@ func (s *Store) Replace(ctx context.Context, root, find, replacement, token stri
 			if err := rules.validateChanges(ctx, next); err != nil {
 				return res, err
 			}
+			if err := lintErrors(rules.lintTransitions(notes, next)); err != nil {
+				return res, err
+			}
 		}
-		return res, publishChanges(ctx, dir, notes, changes, ctx.Err)
+		err = publishChanges(ctx, dir, notes, changes, ctx.Err)
+		if err == nil {
+			for p, content := range changes {
+				s.recordCheckedWrite(rules, p, hashes[p], digest([]byte(content)))
+			}
+		}
+		return res, err
 	})
 }
 func SaveAsset(root, folder, name, data string) (string, error) {

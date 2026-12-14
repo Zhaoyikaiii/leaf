@@ -862,13 +862,13 @@ func (m *Manager) herdrMCPHintFor(s *cardSession) string {
 	var parts []string
 	if m.opts.MCPInfo != nil {
 		if info := m.opts.MCPInfo(); info != nil && info.URL != "" {
-			httpCfg := map[string]any{"url": info.URL}
+			// The first turn is visible to the model, terminal history and sometimes argv.
+			// Only the MCP client should resolve the credential from its environment.
+			hint := "Leaf Streamable HTTP MCP endpoint " + info.URL
 			if info.Token != "" {
-				httpCfg["headers"] = map[string]string{"Authorization": "Bearer " + info.Token}
+				hint += " (use the client's LEAF_MCP_TOKEN environment variable for Bearer authentication without printing its value)."
 			}
-			if raw, err := json.Marshal(httpCfg); err == nil {
-				parts = append(parts, "Leaf Streamable HTTP MCP endpoint "+string(raw))
-			}
+			parts = append(parts, hint)
 		}
 	}
 	config, _ := json.Marshal(s.mcpServer())

@@ -163,6 +163,9 @@ type Store struct {
 	db, readDB       *sql.DB
 	shm              *dbsql.SHM
 	syncMu, reloadMu sync.Mutex
+	checkedMu        sync.Mutex
+	checkedVersion   uint64
+	checked          map[string]checkedWrite
 	grepMu           sync.Mutex
 	snap             atomic.Pointer[graphSnap]
 	qcache           [4096]atomic.Pointer[qCacheEntry]

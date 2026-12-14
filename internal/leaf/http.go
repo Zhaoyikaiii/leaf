@@ -46,14 +46,22 @@ func emptyStatus() map[string]any {
 func emptyGraph() index.Graph { return index.Graph{Nodes: []index.Node{}, Edges: []index.Edge{}} }
 
 type IndexEvent struct {
-	Root            string   `json:"root"`
-	Revision        uint64   `json:"revision"`
-	GraphRevision   int64    `json:"graph_revision"`
-	Indexing        bool     `json:"indexing"`
-	Paths           []string `json:"paths"`
-	PathsIncomplete bool     `json:"paths_incomplete,omitempty"`
-	TopologyChanged bool     `json:"topology_changed"`
-	Error           string   `json:"error,omitempty"`
+	Root            string            `json:"root"`
+	Revision        uint64            `json:"revision"`
+	GraphRevision   int64             `json:"graph_revision"`
+	Indexing        bool              `json:"indexing"`
+	Paths           []string          `json:"paths"`
+	PathsIncomplete bool              `json:"paths_incomplete,omitempty"`
+	TopologyChanged bool              `json:"topology_changed"`
+	Error           string            `json:"error,omitempty"`
+	Issues          []index.LintIssue `json:"issues,omitempty"`
+}
+
+type DiagnosticsEvent struct {
+	Root     string            `json:"root"`
+	Revision uint64            `json:"revision"`
+	Issues   []index.LintIssue `json:"issues"`
+	Error    string            `json:"error,omitempty"`
 }
 
 func sseFrame(name string, v any) string {
@@ -79,7 +87,59 @@ type application struct {
 	graphRevision          int64
 	subscribers            map[chan string]struct{}
 	desktopEvents          chan IndexEvent
+	diagIssues             []index.LintIssue
+	diagnostics            *diagnosticSubscriptions
 	jobs                   sync.WaitGroup
+}
+
+// The current vault changes over the lifetime of a desktop MCP connection.
+// Subscribers follow the host, while each notification uses the live vault's context.
+type diagnosticSubscriptions struct {
+	mu        sync.Mutex
+	next      uint64
+	listeners map[uint64]func(context.Context)
+}
+
+func (a *application) subscriptions() *diagnosticSubscriptions {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.diagnostics == nil {
+		a.diagnostics = &diagnosticSubscriptions{listeners: make(map[uint64]func(context.Context))}
+	}
+	return a.diagnostics
+}
+
+func (d *diagnosticSubscriptions) listen(fn func(context.Context)) func() {
+	d.mu.Lock()
+	id := d.next
+	d.next++
+	d.listeners[id] = fn
+	d.mu.Unlock()
+	return func() {
+		d.mu.Lock()
+		delete(d.listeners, id)
+		d.mu.Unlock()
+	}
+}
+
+func (a *application) notifyDiagnosticsLocked() {
+	d := a.diagnostics
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	listeners := slices.Collect(maps.Values(d.listeners))
+	d.mu.Unlock()
+	if len(listeners) != 0 {
+		a.jobs.Go(func() {
+			for _, fn := range listeners {
+				if a.ctx.Err() != nil {
+					return
+				}
+				fn(a.ctx)
+			}
+		})
+	}
 }
 
 func (a *application) startIndex() { a.scheduleIndex(nil) }
@@ -128,7 +188,7 @@ func (a *application) runIndex() {
 		a.pending = nil
 		a.mu.Unlock()
 		res, err := a.store.Reconcile(a.ctx, a.root, slices.Collect(maps.Keys(pending)))
-		if err == nil && a.autoVectors && (res.ChunksChanged || res.ExternalChanges || initial) {
+		if (err == nil || len(res.Paths) > 0) && a.autoVectors && (res.ChunksChanged || res.ExternalChanges || initial) {
 			if verr := a.vectors.Start(a.ctx); verr != nil && !errors.Is(verr, semantic.ErrUnavailable) && a.ctx.Err() == nil {
 				log.Printf("auto-vectors: %v", verr)
 			}
@@ -140,11 +200,27 @@ func (a *application) runIndex() {
 			}
 			log.Printf("index: %v", err)
 			a.indexErr = err.Error()
-			_, a.lintRejected = errors.AsType[*index.LintError](err)
+			lintErr, isLint := errors.AsType[*index.LintError](err)
+			a.lintRejected = isLint
+			if isLint {
+				a.diagIssues = slices.Clone(lintErr.Issues)
+			} else {
+				a.diagIssues = nil
+			}
+			if len(res.Paths) > 0 {
+				// Checked writes advanced the snapshot while other files remain rejected.
+				a.graphRevision = res.GraphRevision
+				a.revision++
+				a.publishIndex("index", res, a.pending != nil)
+				a.notifyDiagnosticsLocked()
+				retry = true
+				continue
+			}
 			arrived := a.pending != nil
 			a.pending = map[string]struct{}{}
 			if !retry && !arrived {
 				a.publishIndex("index_error", index.SyncResult{}, false)
+				a.notifyDiagnosticsLocked()
 				break
 			}
 			retry = false
@@ -155,15 +231,16 @@ func (a *application) runIndex() {
 			}
 			a.mu.Lock()
 		} else {
-			a.indexErr, a.lintRejected, a.graphRevision, retry = "", false, res.GraphRevision, true
+			a.indexErr, a.lintRejected, a.diagIssues, a.graphRevision, retry = "", false, nil, res.GraphRevision, true
 			a.revision++
 			a.publishIndex("index", res, a.pending != nil)
+			a.notifyDiagnosticsLocked()
 		}
 	}
 }
 
 func (a *application) indexEvent(indexing bool) IndexEvent {
-	return IndexEvent{Root: a.root, Revision: a.revision, GraphRevision: a.graphRevision, Indexing: indexing, Paths: []string{}, Error: a.indexErr}
+	return IndexEvent{Root: a.root, Revision: a.revision, GraphRevision: a.graphRevision, Indexing: indexing, Paths: []string{}, Error: a.indexErr, Issues: slices.Clone(a.diagIssues)}
 }
 
 func (a *application) broadcastLocked(frame string) {
@@ -379,6 +456,9 @@ func (h *libraryHost) open(root string) (string, error) {
 	reader, writer := store.Databases()
 	ctx, cancel := context.WithCancel(h.ctx)
 	next := &application{ctx: ctx, cancel: cancel, root: dir, dataDir: h.data, store: store, vectors: semantic.New(reader, writer, h.modelDir), autoVectors: h.autoVectors, graphRevision: store.GraphRevision()}
+	if old != nil {
+		next.diagnostics = old.subscriptions()
+	}
 	if next.watchDone, err = index.Watch(ctx, dir, next.scheduleIndex, next.watchStatus); err != nil {
 		next.watchStatus(err)
 	}
@@ -1021,6 +1101,22 @@ func writeNote[Req any](write func(*index.Store, context.Context, string, Req) (
 	}
 }
 
+func batchEdit(a *application, ctx context.Context, req index.BatchEditRequest) (index.BatchEditResult, error) {
+	res, err := a.store.BatchEdit(ctx, a.root, req)
+	if err == nil {
+		var updated []string
+		for _, r := range res.Results {
+			if r.Updated {
+				updated = append(updated, r.Path)
+			}
+		}
+		if len(updated) > 0 {
+			a.scheduleIndex(updated)
+		}
+	}
+	return res, err
+}
+
 func archiveNote(a *application, ctx context.Context, req index.ArchiveRequest) (index.ArchiveResult, error) {
 	res, err := a.store.ArchiveNote(ctx, a.root, req)
 	if res.Path != "" {
@@ -1087,7 +1183,7 @@ func createCanvasNote(a *application, ctx context.Context, req index.CanvasNoteR
 }
 
 func canvasLint(a *application, ctx context.Context, req index.LintRequest) ([]index.LintIssue, error) {
-	issues, err := index.LintVault(ctx, a.root, req)
+	issues, err := a.store.LintVault(ctx, a.root, req)
 	if issues == nil {
 		issues = []index.LintIssue{}
 	}

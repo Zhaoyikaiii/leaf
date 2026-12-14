@@ -182,6 +182,7 @@ Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Lea
 | `relations` | `name` 直接用作 Frontmatter 或行内属性键。边从声明笔记指向被链接的笔记。 |
 | `guidelines` | 可选纯文本，用于记录如何更新状态边、查询时如何过滤实体等约定。用实体和关系的 `description` 说明各自的使用边界。 |
 | `properties` | 定义可校验、可查询的 Frontmatter 标量属性，属性名自动加入允许列表。 |
+| `constraints` | 用 `when` 匹配字段值，满足条件时用 `require` 要求字段非空或用 `forbid` 禁止字段。可写在根目录、子目录或实体规则中。子目录规则与父级规则叠加，作用于该目录及其后代。 |
 | `keys` | 在 `entity`、`title`、`aliases`、`tags`、`tree_scope`、`created_at`、`archived_at` 的基础上增加属性键。匹配键、必填键和关系名自动加入。 |
 | `ignore.paths` | 添加库内路径 glob，索引、监听和实时 grep 会跳过这些路径。 |
 | `hierarchies` | 默认启用 `folder_tree`，来源为 `filesystem_path`。每条 `indented_list` 规则可用 `only_in_entities` 限定实体。空列表关闭大纲提取和目录范围查询。 |
@@ -242,13 +243,15 @@ leaf version
 ```
 
 在 Git 库中，`--since` 比较指定提交和当前磁盘的全库诊断，包含新增笔记和未修改页面的断链。
-按路径、问题代码、消息、警告级别和出现次数比较，忽略行号变化。自动提交环境应使用修改前记录的提交号。
+按路径、字段、规则来源、问题代码、消息、警告级别和出现次数比较，忽略行号变化。自动提交环境应使用修改前记录的提交号。
 `--strict` 让警告也返回失败。`--views` 额外校验当前共享视图，视图错误直接返回失败。
 诊断只统计笔记链接，附件和目录应另行核对。`leaf version` 显示当前构建及可用的 Git 版本信息。
 
 命令默认以当前目录为库根，也可以用 `--root DIR` 指定目录。提示包含匹配条件、描述、协作约定和最多两组通过 lint 的示例笔记。创建脚手架时用可重复的 `--set KEY=VALUE` 填写字段。该实体只有一种适用的出向层级关系时，可以使用 `--parent`。有多种时直接设置对应的关系属性。
 
-`leaf lint` 校验属性、必填字段、必填标题（`required_headings`）、受保护区块、断链（含库内 Markdown 链接）、标题 `#锚点`、关系端点、互斥组、环路以及指向已替代笔记的过时链接，并给出文件与行号。`leaf doctor` 列出孤立笔记。可通过 MCP 的 `lint_vault` 预检草稿。开启校验时，API 会即时返回拒绝写入的结构化问题。在外部编辑器产生的变更仍会经过索引校验，修好前会保留上一份已接受的索引。
+`leaf lint` 校验属性、必填字段、必填标题（`required_headings`）、受保护区块、断链（含库内 Markdown 链接）、标题 `#锚点`、关系端点、互斥组、环路以及指向已替代笔记的过时链接，并给出文件与行号。`leaf doctor` 列出孤立笔记。可通过 MCP 的 `lint_vault` 预检草稿。开启校验时，API 会即时返回拒绝写入的结构化问题。外部变更也要通过索引校验。未通过校验的文件在索引中保留上次通过的版本。
+
+属性可设置 `unique: true` 要求同名字段的值唯一。枚举属性可以声明 `transitions`。例如 `{draft: [active], active: [done], done: []}` 要求从草稿进入进行中，完成后不能再切换状态。未列出的起始状态不限制下一步。开启严格校验后，外部编辑也会与上次通过校验的状态比较。首次建索引没有可比较的历史状态。
 
 ### 从 Markdown 到图边
 
@@ -597,6 +600,7 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 | `create_related_note` | 校验源笔记的哈希，创建新笔记并按指定方向写入关联。 |
 | `create_note` | 使用与 `POST /api/note/create` 相同的字段创建笔记。 |
 | `edit_note` | 使用与 `POST /api/note` 相同的字段编辑笔记。 |
+| `batch_edit` | 在 `operations` 中组合 `create` 和 `edit`。每个路径只能出现一次，编辑需要 `expected_hash`。严格模式先校验整组草稿。 |
 | `move_note` | 用 `expected_hash` 校验后重命名或移动笔记，并自动更新全库的双链、关系属性与相对 Markdown 链接。 |
 | `archive_note` | 使用与 `POST /api/note/archive` 相同的字段归档笔记，不改写指向它的链接。 |
 | `pack_context` | 使用与 `POST /api/context` 相同的字段打包上下文。 |
@@ -611,6 +615,12 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 严格模式会在内存中模拟归档，校验移动后的全库，并拦截会使原本已解析的笔记链接失效或指向其他文件的移动，包括 Markdown 链接和嵌入。归档不会自动改写引用。可先将路径引用改为移动后仍能唯一解析的文件名链接，再尝试归档。
 
 如果外部修改未通过 lint，MCP `read_note` 可读取上次已索引的笔记，并用 `index_warning` 标明当前问题。用 `lint_vault` 检查磁盘版本，`edit_note` 仍会校验磁盘哈希和修复后的全库。全文编辑冲突时，先核对 `current_content` 和 `content_hash`，再合并修改。首次建索引就失败且没有可用快照时，需要先修复磁盘文件。
+
+用 `lint_vault` 的 `drafts` 一次预检多篇笔记。键是库内相对路径，值是完整 Markdown。设 `incremental: true` 后只返回修改文件的问题及新引入的跨文件问题。诊断可包含 `field`、`actual`、`expected`、`rule_source` 和 `suggestions`。订阅 `leaf://diagnostics` 或 `leaf://diagnostics/Plan.md`，收到更新通知后重新读取资源。
+
+严格模式下，如果无关的外部修改仍有错误，Leaf 会将已校验的写入与上次通过的快照合并，再校验整个候选快照。只有规则版本一致且校验通过才发布这些写入，`read_note` 仍会带上 `index_warning`。批量写入失败时，Leaf 会尝试回滚。若某个文件已被外部保存或替换，Leaf 会保留该文件，并在有备份时报告备份路径。
+
+桌面版的动态 HTTP MCP 会话在切库后可继续读取和订阅当前库。写入前需要重新连接并调用 `describe_schema`，切回原库也一样。Herdr 启动的客户端可从环境变量 `LEAF_MCP_TOKEN` 读取凭证。首轮提示只包含连接说明，不包含令牌值。
 
 ## 索引运行与开发
 

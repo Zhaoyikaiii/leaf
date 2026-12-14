@@ -13,6 +13,7 @@ import (
 	"go.abhg.dev/goldmark/wikilink"
 	"gopkg.in/yaml.v3"
 	"html"
+	"math"
 	"net/url"
 	"path"
 	"regexp"
@@ -104,6 +105,7 @@ type parsed struct {
 type noteField struct {
 	key       string
 	line      int
+	col       int
 	value     *yaml.Node
 	hasTarget bool // Set only for a wikilink inside this inline declaration.
 }
@@ -206,7 +208,7 @@ func (s *Schema) parseFrontmatter(name, content string, tags []string) (parsed, 
 					continue
 				}
 				key := normalizeKey(k.Value)
-				p.fields = append(p.fields, noteField{key: k.Value, line: k.Line + 1, value: v})
+				p.fields = append(p.fields, noteField{key: k.Value, line: k.Line + 1, col: v.Column, value: v})
 				if v.Kind == yaml.ScalarNode {
 					props[key] = v.Value
 					if key == "tree_scope" {
@@ -261,6 +263,23 @@ func (s *Schema) finalizeFrontmatter(p *parsed) {
 	p.fmProps = nil
 	s.evalTypedProperties(p)
 }
+func yamlNodeActual(node *yaml.Node) any {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.ScalarNode {
+		var v any
+		if err := node.Decode(&v); err == nil {
+			// JSON has no representation for YAML's non-finite numbers.
+			if f, ok := v.(float64); ok && (math.IsNaN(f) || math.IsInf(f, 0)) {
+				return node.Value
+			}
+			return v
+		}
+		return node.Value
+	}
+	return node.ShortTag()
+}
 func (s *Schema) evalTypedProperties(p *parsed) {
 	p.propertyIssues = nil
 	p.note.Properties = nil
@@ -269,7 +288,7 @@ func (s *Schema) evalTypedProperties(p *parsed) {
 			continue
 		}
 		key := normalizeKey(field.key)
-		rule, ok := s.propertyRule(p.entityRule, p.note.Path, key)
+		rule, src, ok := s.propertyRuleWithSource(p.entityRule, p.note.Path, key)
 		if !ok {
 			continue
 		}
@@ -281,7 +300,20 @@ func (s *Schema) evalTypedProperties(p *parsed) {
 					msg = fmt.Sprintf("property %q (entity %q): %v", key, p.entityRule.Entity, err)
 				}
 			}
-			p.propertyIssues = append(p.propertyIssues, LintIssue{Path: p.note.Path, Line: field.line, Code: "property_value", Message: msg})
+			actual := yamlNodeActual(field.value)
+			p.propertyIssues = append(p.propertyIssues, LintIssue{
+				Path:        p.note.Path,
+				Line:        field.line,
+				Column:      field.col,
+				Code:        "property_value",
+				Severity:    "error",
+				Message:     msg,
+				Field:       key,
+				Actual:      actual,
+				Expected:    rule.expectedSpec(),
+				Suggestions: rule.suggestionsFor(key, actual),
+				RuleSource:  src,
+			})
 		} else {
 			if p.note.Properties == nil {
 				p.note.Properties = make(map[string]any)

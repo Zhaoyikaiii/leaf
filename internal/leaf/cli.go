@@ -18,8 +18,10 @@ import (
 	"leaf.local/app/internal/index"
 	"leaf.local/app/internal/mcptools"
 	"log"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,6 +29,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -480,18 +483,166 @@ func addTool[Req, Res any](set toolSet, name, desc string, run operation[Req, Re
 func newMCPServer(a *application) *mcp.Server {
 	return newDynamicMCPServer(func() (*application, error) { return a, nil }, a.root)
 }
+
+const (
+	diagnosticsResourceURI      = "leaf://diagnostics"
+	diagnosticsResourceTemplate = "leaf://diagnostics/{path}"
+)
+
 func newDynamicMCPServer(resolve func() (*application, error), initialRoot string) *mcp.Server {
-	inst := "Call describe_schema before your first query or write. Leaf binds schema.yaml to each note's Markdown AST (frontmatter properties, headings, nested outline lists, inline relations, wikilinks, and protected blocks). Use scaffold_note for entity notes, create_related_note for linked notes, edit_note/move_note for guarded updates, and lint_vault to validate drafts."
+	inst := "Call describe_schema before your first query or write. Leaf binds schema.yaml to each note's Markdown AST (frontmatter properties, headings, nested outline lists, inline relations, wikilinks, and protected blocks). Use scaffold_note for entity notes, create_related_note for linked notes, edit_note/batch_edit/move_note for guarded updates, and lint_vault to validate single or multi-file drafts. Subscribe to the leaf://diagnostics resource to receive live diagnostic updates when files change. Reads follow vault switches. Reconnect after a switch before writing."
 	if initialRoot != "" {
 		if summary, err := index.SchemaSummary(initialRoot); err == nil {
 			inst += "\n\n" + summary
 		}
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: mcptools.Server, Version: "0.1.0"}, &mcp.ServerOptions{Instructions: inst})
+	// Reads and diagnostic subscriptions follow the active vault. Keep writes bound
+	// to the vault instance from initialization, even across an A -> B -> A switch.
+	var initialDone <-chan struct{}
+	if a, err := resolve(); err == nil && a != nil && a.root == initialRoot {
+		initialDone = a.ctx.Done()
+	}
+	resolveWrite := func() (*application, error) {
+		a, err := resolve()
+		if err != nil {
+			return nil, err
+		}
+		if initialRoot == "" || a.root != initialRoot || a.ctx.Done() != initialDone || a.ctx.Err() != nil {
+			return nil, errors.New("active vault changed; reconnect to Leaf MCP and call describe_schema before writing")
+		}
+		return a, nil
+	}
+	var (
+		subMu      sync.Mutex
+		subscribed = map[*mcp.ServerSession]map[string]bool{}
+		stopListen func()
+		srv        *mcp.Server
+	)
+	dropSubscription := func(session *mcp.ServerSession, uri string) {
+		subMu.Lock()
+		defer subMu.Unlock()
+		if uri == "" {
+			delete(subscribed, session)
+		} else {
+			delete(subscribed[session], uri)
+		}
+		for _, uris := range subscribed {
+			if len(uris) > 0 {
+				return
+			}
+		}
+		if stopListen != nil {
+			stopListen()
+			stopListen = nil
+		}
+	}
+	notify := func(ctx context.Context) {
+		subMu.Lock()
+		uris := make(map[string]bool)
+		for _, set := range subscribed {
+			maps.Copy(uris, set)
+		}
+		subMu.Unlock()
+		for u := range uris {
+			_ = srv.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: u})
+		}
+	}
+	validDiagURI := func(uri string) bool {
+		return uri == diagnosticsResourceURI || strings.HasPrefix(uri, diagnosticsResourceURI+"/")
+	}
+	opts := &mcp.ServerOptions{
+		Instructions: inst,
+		SubscribeHandler: func(_ context.Context, req *mcp.SubscribeRequest) error {
+			if !validDiagURI(req.Params.URI) {
+				return mcp.ResourceNotFoundError(req.Params.URI)
+			}
+			a, err := resolve()
+			if err != nil {
+				return err
+			}
+			d := a.subscriptions()
+			subMu.Lock()
+			if stopListen == nil {
+				stopListen = d.listen(notify)
+			}
+			session := req.Session
+			if subscribed[session] == nil {
+				subscribed[session] = make(map[string]bool)
+				// Disconnect does not invoke the SDK unsubscribe callback.
+				go func() {
+					_ = session.Wait()
+					dropSubscription(session, "")
+				}()
+			}
+			subscribed[session][req.Params.URI] = true
+			subMu.Unlock()
+			return nil
+		},
+		UnsubscribeHandler: func(_ context.Context, req *mcp.UnsubscribeRequest) error {
+			dropSubscription(req.Session, req.Params.URI)
+			return nil
+		},
+	}
+	srv = mcp.NewServer(&mcp.Implementation{Name: mcptools.Server, Version: "0.1.0"}, opts)
+	readDiagResource := func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		uri := req.Params.URI
+		if !validDiagURI(uri) {
+			return nil, mcp.ResourceNotFoundError(uri)
+		}
+		a, err := resolve()
+		if err != nil {
+			return nil, err
+		}
+		_, _ = a.awaitSnapshot(ctx)
+		lintReq := index.LintRequest{}
+		if rawPath, ok := strings.CutPrefix(uri, diagnosticsResourceURI+"/"); ok && rawPath != "" {
+			notePath, err := url.PathUnescape(rawPath)
+			if err != nil {
+				return nil, fmt.Errorf("invalid diagnostic path %q: %w", rawPath, err)
+			}
+			lintReq.Path = notePath
+		}
+		issues, err := canvasLint(a, ctx, lintReq)
+		if err != nil {
+			return nil, err
+		}
+		if issues == nil {
+			issues = []index.LintIssue{}
+		}
+		a.mu.RLock()
+		rev, idxErr := a.revision, a.indexErr
+		a.mu.RUnlock()
+		payload := DiagnosticsEvent{Root: a.root, Revision: rev, Issues: issues, Error: idxErr}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{{
+				URI:      uri,
+				MIMEType: "application/json",
+				Text:     string(body),
+			}},
+		}, nil
+	}
+	srv.AddResource(&mcp.Resource{
+		URI:         diagnosticsResourceURI,
+		Name:        "vault_diagnostics",
+		Title:       "Vault Diagnostics",
+		Description: "Live structured schema and graph diagnostics for the vault. Subscribe to receive notifications when files change.",
+		MIMEType:    "application/json",
+	}, readDiagResource)
+	srv.AddResourceTemplate(&mcp.ResourceTemplate{
+		URITemplate: diagnosticsResourceTemplate,
+		Name:        "note_diagnostics",
+		Title:       "Note Diagnostics",
+		Description: "Live structured diagnostics for a specific vault-relative Markdown path.",
+		MIMEType:    "application/json",
+	}, readDiagResource)
 	read := toolSet{resolve, srv, &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}, nil}
 	indexed := toolSet{resolve, srv, read.annotations, (*application).awaitIndex}
-	create := toolSet{resolve, srv, &mcp.ToolAnnotations{DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)}, nil}
-	edit := toolSet{resolve, srv, &mcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)}, func(a *application, ctx context.Context) error { _, err := a.awaitSnapshot(ctx); return err }}
+	create := toolSet{resolveWrite, srv, &mcp.ToolAnnotations{DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)}, nil}
+	edit := toolSet{resolveWrite, srv, &mcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)}, func(a *application, ctx context.Context) error { _, err := a.awaitSnapshot(ctx); return err }}
 	addTool(indexed, "query_vault", "Search by text, vector similarity, graph scope, or a shared view. Call describe_schema with no filters to discover saved view names. Pass view with optional scope, limit and enrich to run one.", query)
 	addTool(indexed, "pack_context", "Pack ranked notes, hierarchy and link evidence within a Unicode character budget.", packContext)
 	addTool(indexed, "diagnose_vault", "Report link problems, hierarchy cycles, cycles in acyclic relations, isolated notes and references to superseded notes.",
@@ -537,6 +688,7 @@ func newDynamicMCPServer(resolve func() (*application, error), initialRoot strin
 			return createCanvasNote(a, ctx, index.CanvasNoteRequest{Path: req.Path, Source: req.Source, ExpectedHash: req.ExpectedHash, Relation: req.Relation, Reverse: req.Reverse, Entity: req.Entity, Properties: req.Properties, Body: req.Body})
 		})
 	addTool(edit, "edit_note", "Edit an existing note with content or a unique old_text/new_text patch guarded by expected_hash. Call describe_schema before your first write. With lint.enforce enabled, lint errors reject the draft before writing.", writeNote((*index.Store).EditNote))
+	addTool(edit, "batch_edit", "Stage multiple creates and edits together. Strict vaults validate the combined draft. On failure, rollback preserves intervening external saves. Use this when renaming headings or refactoring definitions and their references simultaneously.", batchEdit)
 	addTool(edit, "move_note", "Rename or move a note if expected_hash matches, automatically updating wikilinks, relation properties, and relative Markdown links across the vault.", moveNote)
 	addTool(edit, "archive_note", "Move a note if expected_hash matches without rewriting incoming links. Strict vaults reject moves that would violate lint, including broken wikilinks.", archiveNote)
 	addTool(read, "inspect_workspace", "Inspect the current workspace groups, selected group, and open/pinned note cards in Leaf Desktop.", inspectWorkspace)

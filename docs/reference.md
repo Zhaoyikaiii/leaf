@@ -182,6 +182,7 @@ Subdirectories can also contain local `schema.yaml` files that add or override `
 | `relations` | Each `name` is also the frontmatter or inline property key. The declaring note points to the linked note. |
 | `guidelines` | Optional text for conventions such as updating a state edge or including an entity filter in queries. Use `description` on an entity or relation to explain when to use it. |
 | `properties` | Declares typed, queryable scalar frontmatter fields and automatically allows their names. |
+| `constraints` | Match field values with `when`, then use `require` for nonempty fields or `forbid` for prohibited fields. Root, directory and entity rules can declare constraints. Local constraints apply alongside parent rules in that directory and its descendants. |
 | `keys` | Adds allowed property keys to `entity`, `title`, `aliases`, `tags`, `tree_scope`, `created_at`, and `archived_at`. Match keys, required keys, and relation names are allowed automatically. |
 | `ignore.paths` | Adds vault-relative globs. Leaf skips these paths during indexing, watching, and live grep. |
 | `hierarchies` | Defaults to `folder_tree` with `source: filesystem_path`. Each `indented_list` rule can specify `only_in_entities`. An empty list disables folder scopes and outline extraction. |
@@ -241,11 +242,13 @@ leaf lint --since HEAD
 leaf version
 ```
 
-In Git repositories, `--since` compares vault-wide diagnostics at a commit with the current files, including new notes and broken references from unchanged notes. It compares occurrence counts by path, code, message, and severity, ignoring line shifts. Record the base commit before editing when auto-commit is enabled. `--strict` fails on warnings too. `--views` also validates the current shared views and fails on invalid configuration. Check assets and directories separately from note links. `leaf version` prints build information and the Git revision when available.
+In Git repositories, `--since` compares vault-wide diagnostics at a commit with the current files, including new notes and broken references from unchanged notes. It compares occurrence counts by path, field, rule source, code, message, and severity, ignoring line shifts. Record the base commit before editing when auto-commit is enabled. `--strict` fails on warnings too. `--views` also validates the current shared views and fails on invalid configuration. Check assets and directories separately from note links. `leaf version` prints build information and the Git revision when available.
 
 Commands use the current directory as the vault root. Pass `--root DIR` to use another vault. The prompt includes match conditions, descriptions, guidelines, and up to two generated examples that pass lint as sample notes. Use `--set KEY=VALUE` to supply fields when scaffolding. `--parent` applies when the entity has one outgoing hierarchy relation. Use the relation property directly when several can apply.
 
-`leaf lint` checks properties, required fields, required headings and protected blocks, unresolved wikilinks and local Markdown links, heading `#fragment` anchors, endpoints, exclusive groups, cycles, and stale links to superseded notes. Each issue includes its file and line. `leaf doctor` lists isolated notes. Use `lint_vault` to preview drafts through MCP. When enforcement is enabled, rejected API writes return structured issues immediately. Changes made in external editors still go through the indexing gate, which retains the last accepted index revision until the files are fixed.
+`leaf lint` checks properties, required fields, required headings and protected blocks, unresolved wikilinks and local Markdown links, heading `#fragment` anchors, endpoints, exclusive groups, cycles, and stale links to superseded notes. Each issue includes its file and line. `leaf doctor` lists isolated notes. Use `lint_vault` to preview drafts through MCP. When enforcement is enabled, rejected API writes return structured issues immediately. External changes also pass through indexing checks. Rejected files retain their last accepted versions in the index.
+
+Set `unique: true` to enforce uniqueness for a property. Enum properties can declare `transitions`. For example, `{draft: [active], active: [done], done: []}` requires an active step before completion and makes done a terminal state. Unlisted starting states allow any next value. With enforcement enabled, Leaf checks external changes against the last accepted state. Initial indexing has no previous state to compare.
 
 ### From Markdown to graph edges
 
@@ -594,6 +597,7 @@ Add the following to a client that supports stdio MCP. Substitute the executable
 | `create_related_note` | Check the source hash and create a note linked in either direction. |
 | `create_note` | Create a note using the same fields as `POST /api/note/create`. |
 | `edit_note` | Edit a note using the same fields as `POST /api/note`. |
+| `batch_edit` | Combine `create` and `edit` in `operations`. Each path may appear once. Edits require `expected_hash`. Strict vaults validate the combined draft before publishing files. |
 | `move_note` | Rename or move a note guarded by `expected_hash`, updating wikilinks, relation properties, and relative Markdown links across the vault. |
 | `archive_note` | Move a note using the same fields as `POST /api/note/archive` without rewriting incoming links. |
 | `pack_context` | Pack context using the same fields as `POST /api/context`. |
@@ -608,6 +612,12 @@ Call `lint_vault` with `{}` for the whole vault or with `path` for diagnostics a
 Strict mode simulates each archive in memory and validates the resulting vault. A move that breaks or redirects a previously resolved note reference, including a Markdown link or embed, is rejected. Leaf leaves references untouched. Where possible, switch to a unique filename link that resolves before and after the move.
 
 If an external edit fails lint, MCP `read_note` can return the last indexed note with an `index_warning`. Check live files with `lint_vault`. Repair through `edit_note` with the usual disk hash and whole-vault validation. For a full replacement conflict, review `current_content` and `content_hash` and merge the changes before retrying. If initial indexing failed with no accepted snapshot, fix the files on disk first.
+
+For a multi-note preview, pass `drafts` to `lint_vault` as a map from vault-relative paths to complete Markdown strings. Set `incremental: true` to see findings in modified notes and new cross-file regressions. Diagnostics can include `field`, `actual`, `expected`, `rule_source`, and `suggestions`. Subscribe to `leaf://diagnostics` or `leaf://diagnostics/Plan.md` and read the resource again after each notification.
+
+In strict mode, unrelated rejected disk changes can remain while Leaf validates checked writes against the last accepted snapshot. Leaf publishes those writes only if the schema is unchanged and the combined snapshot passes validation. `read_note` continues to report an `index_warning`. If a batch fails, Leaf attempts rollback. It preserves files saved or replaced by another editor and reports the backup path when available.
+
+Desktop sessions using dynamic HTTP MCP continue reading and subscribing to the active vault after a switch. Reconnect and call `describe_schema` before writing, even after switching back. Clients launched through Herdr can read the credential from `LEAF_MCP_TOKEN`. The initial prompt includes connection instructions and omits the token value.
 
 ## Index operation and development
 

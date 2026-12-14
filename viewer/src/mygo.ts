@@ -202,6 +202,7 @@ export interface IndexEvent {
   paths_incomplete?: boolean;
   topology_changed: boolean;
   error?: string;
+  issues?: LintIssue[];
 }
 
 export interface LineDifference {
@@ -213,14 +214,30 @@ export interface LineDifference {
 export interface LintIssue {
   path: string;
   line: number;
+  column?: number;
   code: string;
+  severity: string;
   message: string;
   warning: boolean;
+  field?: string;
+  actual?: unknown;
+  expected?: unknown;
+  suggestions?: LintSuggestion[];
+  rule_source?: string;
 }
 
 export interface LintRequest {
   path?: string;
   content?: string;
+  drafts?: Record<string, string>;
+  incremental?: boolean;
+}
+
+export interface LintSuggestion {
+  action: string;
+  field?: string;
+  value?: unknown;
+  description?: string;
 }
 
 export interface MCPInfo {
