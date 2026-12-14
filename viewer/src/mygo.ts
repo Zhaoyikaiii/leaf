@@ -255,6 +255,7 @@ export interface NoteSchemaExplanation {
   rule_index?: number;
   description?: string;
   matched_conditions: string[];
+  path_rules?: string[];
   required_keys?: string[];
   required_headings?: string[];
   effective_properties: SchemaPropertyInfo[];
@@ -398,6 +399,7 @@ export interface SchemaEntityInfo {
   properties?: SchemaPropertyInfo[];
   protected_blocks?: string[];
   note_count: number;
+  path_rules?: string[];
 }
 
 export interface SchemaFileInfo {

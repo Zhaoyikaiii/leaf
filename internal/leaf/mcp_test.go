@@ -131,6 +131,16 @@ relations:
 	if err := os.Mkdir(filepath.Join(root, ".leaf"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	writeLibraryFile(t, root, ".leaf/schema.yaml", `entities:
+  - entity: package
+    match: {path: "packages/*/README.md"}
+    naming: {filename: README.md, parent_dir_regex: '^[a-z]+$'}
+    layout: {directories: "packages/*", optional_files: [notes.md]}
+`)
+	call("describe_schema", schemaInput{Entity: "package"}, false, &schema)
+	if !strings.Contains(schema.Prompt, "layout.directories=packages/*") {
+		t.Fatal(schema)
+	}
 	for _, tc := range []struct{ config, path string }{
 		{"views: [{name: 速查, q: whales}]", "a.md"},
 		{"views: [{name: 速查, anchor: a.md, relation: links_to}]", "b.md"},
@@ -226,6 +236,19 @@ relations:
 	}
 	task := "---\nnext_step: '[[task]]'\n---\n# Task"
 	var lint lintResult
+	// 通过真实 stdio 会话验证组合草稿和严格写入使用同一目录规则。
+	packageDraft := map[string]string{"packages/one/README.md": "# One", "packages/one/typo.md": "# Notes"}
+	call("lint_vault", index.LintRequest{Drafts: packageDraft}, false, &lint)
+	if len(lint.Issues) != 1 || lint.Issues[0].Code != "layout_file" || lint.Issues[0].RuleSource != ".leaf/schema.yaml" {
+		t.Fatal(lint)
+	}
+	call("create_note", index.CreateRequest{Path: "packages/Bad/README.md", Content: new("# Bad")}, true, &lint)
+	if len(lint.Issues) != 1 || lint.Issues[0].Code != "parent_dir" {
+		t.Fatal(lint)
+	}
+	if _, err := os.Stat(filepath.Join(root, "packages")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
 	call("lint_vault", index.LintRequest{Path: "task.md", Content: &task}, false, &lint)
 	if len(lint.Issues) != 1 || lint.Issues[0].Code != "cycle" || !strings.Contains(lint.Issues[0].Message, "next_step cycle") {
 		t.Fatal(lint)

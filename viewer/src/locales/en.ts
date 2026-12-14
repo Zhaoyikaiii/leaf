@@ -454,6 +454,7 @@ export const english = {
   "命中 ": "Matched ",
   "（全库第 {0} 条规则）": " (rule {0} in the vault)",
   "必填字段：": "Required fields: ",
+  "命名与目录": "Naming and layout",
   "此笔记生效的强类型属性（{0}）": "Typed properties for this note ({0})",
   "适用的协作约定（{0}）": "Applicable guidelines ({0})",
   "配置文件": "Schema files",

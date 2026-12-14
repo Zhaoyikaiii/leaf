@@ -441,7 +441,11 @@ func isNoteLink(kind, raw string) bool {
 	}
 }
 func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx lookup) ([]LintIssue, error) {
-	var issues []LintIssue
+	names := slices.Sorted(maps.Keys(notes))
+	issues, err := s.lintPaths(notes, names)
+	if err != nil {
+		return nil, err
+	}
 	checks := make(cycleChecks)
 	superseded := map[string]string{}
 	if s.SupersessionRelation != "" {
@@ -464,7 +468,7 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 		val       any
 	}
 	uniqueSeen := make(map[[2]string][]uniqueEntry)
-	for _, name := range slices.Sorted(maps.Keys(notes)) {
+	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -616,7 +620,7 @@ func (s *Schema) lintResolved(ctx context.Context, notes map[string]parsed, idx 
 			}
 		}
 	}
-	err := checks.visit(ctx, func(key cycleKey, g *diagnosticGraph, comp []string) error {
+	err = checks.visit(ctx, func(key cycleKey, g *diagnosticGraph, comp []string) error {
 		cycle, err := g.cyclePath(ctx, comp)
 		if err != nil {
 			return err
@@ -741,7 +745,7 @@ func (s *Schema) lintFields(p parsed) []LintIssue {
 		}
 	}
 	if r := p.entityRule; r != nil {
-		ruleSrc := sourceFileForDir(r.ScopeDir)
+		ruleSrc := r.source
 		for _, k := range r.RequiredKeys {
 			if !hasNonEmptyField(fields, k) {
 				var sugVal any = ""
@@ -993,7 +997,7 @@ func NewFindings(ctx context.Context, root, revision string, current []LintIssue
 	}
 	var locals []localSchemaFile
 	for name, data := range files {
-		if name != schemaFilename && path.Base(name) == schemaFilename && !filter.IsIgnored(name) {
+		if name == ".leaf/schema.yaml" || (name != schemaFilename && path.Base(name) == schemaFilename && !filter.IsIgnored(name)) {
 			locals = append(locals, localSchemaFile{dir: path.Dir(name), raw: data})
 		}
 	}
@@ -1002,6 +1006,7 @@ func NewFindings(ctx context.Context, root, revision string, current []LintIssue
 	if err != nil {
 		return nil, fmt.Errorf("schema at %s: %w", revision, err)
 	}
+	rules.bindPathBaselines(root)
 	notes := make(map[string]parsed)
 	for name, data := range files {
 		if markdownPath(name) && !rules.IsIgnored(name) && utf8.Valid(data) {

@@ -197,6 +197,35 @@ Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Lea
 
 修改 Schema 后，Leaf 在下一次扫描中重新分类并更新链接。第 6 版缓存会从 Markdown 重建到新的 SQLite 文件，旧缓存保留。需要语义检索时请重新生成向量。
 
+### 实体命名和目录
+
+`match` 负责识别实体。希望文件名写错时也能报告问题，可用 `kind` 识别实体，再用 `naming` 校验名称。
+例如，下面的规则允许同一迭代中的每个任务按需创建阶段笔记。
+
+```yaml
+entities:
+  - entity: task
+    match: {path: "sprints/**", frontmatter: {key: kind, equals: task}}
+    naming:
+      filename: README.md
+      parent_dir_regex: '^[0-9]{2}\.[a-z][a-zA-Z0-9]*$'
+      unique_parent_prefix_regex: '^[0-9]{2}\.'
+    layout:
+      directories: "sprints/*/*"
+      optional_files: [00.问题.md, 01.根因.md]
+      allowed_directories: [evidence]
+      allow_extra_files: false
+```
+
+- `naming.filename` 指定入口文件全名。也可以单独使用 `naming.filename_regex` 检查普通笔记的文件名，包含扩展名。正则使用 Go 语法。父目录正则只检查直接上级名称，前缀正则匹配到的非空开头在同级目录内须唯一。
+- `layout` 需要固定的 `naming.filename`。可选的 `directories` 是相对当前配置目录的 glob。只要匹配的目录下有可见的 Markdown 笔记，即使只有嵌套笔记，也会检查入口是否存在并命中本规则。省略 glob 时只检查已识别入口所在的目录。
+- `optional_files` 列出入口旁允许的其他笔记。默认禁止额外文件，设置 `allow_extra_files: true` 可放开同级文件名。子目录始终按 `allowed_directories` 匹配第一层名称。Leaf 检查纳入索引范围的 Markdown 路径，忽略空目录和非笔记附件。
+- 可选的实体字段 `paths_since` 接受本地可用的完整 Git 提交号。该提交中已有的相同路径可沿用原名，旧序号仍占用。入口、属性、链接照常检查。新路径也在旧目录中受检。未配置该字段时，无需 Git 历史。
+
+可将规则放入根配置、子目录配置，或只含 `entities` 的 `.leaf/schema.yaml`。后者从库根匹配，优先于根配置，优先级低于子目录配置。每篇笔记仍采用首条命中的完整规则。旧客户端会跳过该补充文件。
+
+用 `leaf schema prompt --entity task` 查看规则，`leaf lint` 或 `lint_vault` 查看诊断。启用 `lint.enforce` 时，通过 `batch_edit` 一起创建入口和阶段笔记可以校验整组结果。
+
 ### 属性类型与查询
 
 用 `properties` 声明 YAML Frontmatter 中的标量字段。下面截取了[科研示例库](../examples/research/schema.yaml)中的三个字段。

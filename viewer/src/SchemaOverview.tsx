@@ -8,6 +8,12 @@ import {Modal} from './Search'
 import type {NoteSchemaExplanation, SchemaOverview as OverviewData, SchemaPropertyInfo} from './mygo'
 import type {SchemaView} from './vault'
 
+const PathRules = ({rules}: {rules?: string[]}) => rules?.length ? (
+  <div className="schema-meta-line"><strong>{tr('命名与目录')}</strong>
+    {rules.map(rule => <code key={rule} style={{overflowWrap: 'anywhere'}}>{rule}</code>)}
+  </div>
+) : null
+
 const PropertySpec = ({prop}: {prop: SchemaPropertyInfo}) => (
   <div className="schema-prop-row">
     <div className="schema-prop-main">
@@ -66,6 +72,7 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
                 </p>
                 {!!explain.matched_conditions?.length && <div className="schema-cond-list">{explain.matched_conditions.map((c, i) => <span className="schema-chip" key={i}>{c}</span>)}</div>}
                 {!!explain.required_keys?.length && <p className="schema-meta-line"><strong>{tr('必填字段：')}</strong>{explain.required_keys.map((k) => <code key={k}>{k}</code>)}</p>}
+                <PathRules rules={explain.path_rules}/>
                 {!!explain.effective_properties?.length && (
                   <details className="schema-explain-details" open>
                     <summary>{tr('此笔记生效的强类型属性（{0}）', explain.effective_properties.length)}</summary>
@@ -116,6 +123,7 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
                                       {e.description && <p className="schema-entity-desc">{e.description}</p>}
                                       <div className="schema-cond-list">{e.conditions.map((c, ci) => <span className="schema-chip" key={ci}>{c}</span>)}</div>
                                       {!!e.required_keys?.length && <p className="schema-meta-line"><span>{tr('必填字段：')}</span>{e.required_keys.map((k) => <code key={k}>{k}</code>)}</p>}
+                                      <PathRules rules={e.path_rules}/>
                                       {!!e.properties?.length && <div className="schema-sub-props">{e.properties.map((p) => <PropertySpec key={p.name} prop={{...p, source: ''}} />)}</div>}
                                     </div>
                                   )

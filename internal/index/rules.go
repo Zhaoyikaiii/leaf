@@ -67,6 +67,8 @@ type Schema struct {
 	ignoreGlobs          []string
 	digest               string
 	hasTagEntity         bool
+	pathRules            []*EntityRule
+	baselineRoot         string
 }
 type scopedPropertyMap struct {
 	Dir        string                  `yaml:"scope_dir"`
@@ -89,6 +91,9 @@ type EntityRule struct {
 	ScopeDir         string                  `yaml:"scope_dir,omitempty"`
 	RequiredKeys     []string                `yaml:"required_keys,omitempty"`
 	RequiredHeadings []string                `yaml:"required_headings,omitempty"`
+	Naming           *EntityNaming           `yaml:"naming,omitempty"`
+	Layout           *EntityLayout           `yaml:"layout,omitempty"`
+	PathsSince       string                  `yaml:"paths_since,omitempty"`
 	Properties       map[string]PropertyRule `yaml:"properties,omitempty"`
 	ProtectedBlocks  map[string]string       `yaml:"protected_blocks,omitempty"`
 	Constraints      []ConditionalConstraint `yaml:"constraints,omitempty"`
@@ -98,7 +103,9 @@ type EntityRule struct {
 		TagPrefix     string            `yaml:"tag_prefix,omitempty"`
 		Frontmatter   *frontmatterMatch `yaml:"frontmatter,omitempty"`
 	} `yaml:"match"`
-	re *regexp.Regexp
+	re          *regexp.Regexp
+	source      string
+	legacyPaths func() (map[string]bool, error)
 }
 type StringOrSlice []string
 
@@ -269,15 +276,16 @@ func openVault(root string) (*os.Root, *Schema, error) {
 	}
 	return dir, rules, nil
 }
-func compileOrReuseSchema(raw []byte, locals []localSchemaFile) (*Schema, string, error) {
+func compileOrReuseSchema(root string, raw []byte, locals []localSchemaFile) (*Schema, string, error) {
 	hash := schemasDigest(raw, locals)
-	if s := lastSchema.Load(); s != nil && s.digest == hash {
+	if s := lastSchema.Load(); s != nil && s.digest == hash && (s.baselineRoot == "" || s.baselineRoot == root) {
 		return s, hash, nil
 	}
 	s, err := compileSchemas(raw, locals)
 	if err != nil {
 		return nil, "", iff(strings.Contains(err.Error(), schemaFilename), err, fmt.Errorf("%s: %w", schemaFilename, err))
 	}
+	s.bindPathBaselines(root)
 	s.digest = hash
 	lastSchema.Store(s)
 	return s, hash, nil
@@ -309,7 +317,7 @@ func loadSchema(root *os.Root) (*Schema, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	rules, hash, err := compileOrReuseSchema(raw, locals)
+	rules, hash, err := compileOrReuseSchema(abs, raw, locals)
 	if err != nil {
 		return nil, "", err
 	}
@@ -392,7 +400,7 @@ func scanLocalSchemas(root *os.Root, raw []byte, stamp fileStamp, v fileVersion)
 			if p == "." {
 				return nil
 			}
-			if p == ".leaf" || filter.IsIgnored(p) {
+			if p != ".leaf" && filter.IsIgnored(p) {
 				return fs.SkipDir
 			}
 			if v.ctimeNsec != 0 {
@@ -404,7 +412,7 @@ func scanLocalSchemas(root *os.Root, raw []byte, stamp fileStamp, v fileVersion)
 			}
 			return nil
 		}
-		if p == schemaFilename || path.Base(p) != schemaFilename || filter.IsIgnored(p) {
+		if p == schemaFilename || path.Base(p) != schemaFilename || (p != ".leaf/schema.yaml" && filter.IsIgnored(p)) {
 			return nil
 		}
 		info, err := root.Lstat(p)
@@ -423,6 +431,10 @@ func scanLocalSchemas(root *os.Root, raw []byte, stamp fileStamp, v fileVersion)
 }
 func sortSchemas(locals []localSchemaFile) {
 	slices.SortFunc(locals, func(a, b localSchemaFile) int {
+		// .leaf/schema.yaml adds vault-wide entities after directory-specific rules.
+		if a.dir != b.dir && (a.dir == ".leaf" || b.dir == ".leaf") {
+			return iff(a.dir == ".leaf", 1, -1)
+		}
 		return cmp.Or(cmp.Compare(strings.Count(b.dir, "/"), strings.Count(a.dir, "/")), strings.Compare(a.dir, b.dir))
 	})
 }
@@ -470,16 +482,26 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 			continue
 		}
 		fp, sub := path.Join(l.dir, schemaFilename), Schema{}
-		if err := decodeSingleYAML(fp, l.raw, &sub); err != nil {
+		if l.dir == ".leaf" {
+			var extra struct {
+				Entities []EntityRule `yaml:"entities"`
+			}
+			if err := decodeSingleYAML(fp, l.raw, &extra); err != nil {
+				return nil, err
+			}
+			sub.Entities = extra.Entities
+		} else if err := decodeSingleYAML(fp, l.raw, &sub); err != nil {
 			return nil, err
 		}
 		s.localFiles = append(s.localFiles, fp)
 		for _, e := range sub.Entities {
-			e.ScopeDir = l.dir
+			e.source, e.ScopeDir = fp, iff(l.dir == ".leaf", "", l.dir)
 			if e.Match.Path != "" && (strings.HasPrefix(e.Match.Path, "/") || strings.Contains(e.Match.Path, "..")) {
 				return nil, fmt.Errorf("%s: entity %q path %q must be relative to %s/", fp, e.Entity, e.Match.Path, l.dir)
 			}
-			e.Match.Path = iff(e.Match.Path != "", path.Join(l.dir, e.Match.Path), l.dir+"/**")
+			if l.dir != ".leaf" {
+				e.Match.Path = iff(e.Match.Path != "", path.Join(l.dir, e.Match.Path), l.dir+"/**")
+			}
 			localEnts = append(localEnts, e)
 		}
 		if len(sub.Properties) > 0 {
@@ -510,6 +532,7 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 	entities := map[string]bool{"note": true}
 	for i := range s.Entities {
 		r := &s.Entities[i]
+		r.source = cmp.Or(r.source, sourceFileForDir(r.ScopeDir))
 		if r.Entity = normalizeKey(r.Entity); r.Entity == "" {
 			return nil, fmt.Errorf("entities[%d] requires an entity", i)
 		}
@@ -531,6 +554,12 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 			if r.re, err = regexp.Compile(r.Match.FilenameRegex); err != nil {
 				return nil, err
 			}
+		}
+		if r.Naming != nil || r.Layout != nil || r.PathsSince != "" {
+			if err := r.compilePaths(); err != nil {
+				return nil, fmt.Errorf("%s: entity %q: %w", r.source, r.Entity, err)
+			}
+			s.pathRules = append(s.pathRules, r)
 		}
 		for j, k := range r.RequiredKeys {
 			if k = normalizeKey(k); k == "" {
@@ -763,7 +792,7 @@ func (s *Schema) propertyRule(entityRule *EntityRule, notePath, key string) (Pro
 func (s *Schema) propertyRuleWithSource(entityRule *EntityRule, notePath, key string) (PropertyRule, string, bool) {
 	if entityRule != nil {
 		if r, ok := entityRule.Properties[key]; ok {
-			return r, sourceFileForDir(entityRule.ScopeDir), true
+			return r, entityRule.source, true
 		}
 	}
 	for _, sp := range s.scopedProperties {
@@ -1103,6 +1132,7 @@ type SchemaEntityInfo struct {
 	Properties       []SchemaPropertyInfo `json:"properties,omitempty"`
 	ProtectedBlocks  []string             `json:"protected_blocks,omitempty"`
 	NoteCount        int                  `json:"note_count"`
+	PathRules        []string             `json:"path_rules,omitempty"`
 }
 type SchemaRelationInfo struct {
 	Name           string   `json:"name"`
@@ -1152,6 +1182,7 @@ type NoteSchemaExplanation struct {
 	RuleIndex           int                   `json:"rule_index,omitempty"`
 	Description         string                `json:"description,omitempty"`
 	MatchedConditions   []string              `json:"matched_conditions"`
+	PathRules           []string              `json:"path_rules,omitempty"`
 	RequiredKeys        []string              `json:"required_keys,omitempty"`
 	RequiredHeadings    []string              `json:"required_headings,omitempty"`
 	EffectiveProperties []SchemaPropertyInfo  `json:"effective_properties"`
@@ -1228,15 +1259,15 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 		addFile(schemaFilename, "", rawRoot)
 	}
 	for _, l := range locals {
-		addFile(path.Join(l.dir, schemaFilename), l.dir, l.raw)
+		addFile(path.Join(l.dir, schemaFilename), iff(l.dir == ".leaf", "", l.dir), l.raw)
 	}
 	for i, e := range rules.Entities {
-		src, props := sourceFileForDir(e.ScopeDir), make([]SchemaPropertyInfo, 0, len(e.Properties))
+		src, props := e.source, make([]SchemaPropertyInfo, 0, len(e.Properties))
 		for _, k := range slices.Sorted(maps.Keys(e.Properties)) {
 			props = append(props, toSchemaPropInfo(k, e.Properties[k], src+" · "+e.Entity))
 		}
 		out.Entities = append(out.Entities, SchemaEntityInfo{e.Entity, e.Description, e.ScopeDir, src, formatRuleConditions(e),
-			slices.Clone(e.RequiredKeys), slices.Clone(e.RequiredHeadings), props, slices.Sorted(maps.Keys(e.ProtectedBlocks)), hits[&rules.Entities[i]]})
+			slices.Clone(e.RequiredKeys), slices.Clone(e.RequiredHeadings), props, slices.Sorted(maps.Keys(e.ProtectedBlocks)), hits[&rules.Entities[i]], e.pathSpecs()})
 	}
 	for _, k := range slices.Sorted(maps.Keys(rules.Properties)) {
 		out.Properties = append(out.Properties, toSchemaPropInfo(k, rules.Properties[k], schemaFilename))
@@ -1285,8 +1316,9 @@ func (s *Store) ExplainNote(_ context.Context, root, notePath string) (NoteSchem
 		out.Fallback, out.Description = true, "未命中任何自定义实体规则，默认归为通用笔记（note）。"
 	} else {
 		r := *p.entityRule
-		out.SourceFile, out.Description, out.MatchedConditions = sourceFileForDir(r.ScopeDir), r.Description, formatRuleConditions(r)
+		out.SourceFile, out.Description, out.MatchedConditions = r.source, r.Description, formatRuleConditions(r)
 		out.RequiredKeys, out.RequiredHeadings = slices.Clone(r.RequiredKeys), slices.Clone(r.RequiredHeadings)
+		out.PathRules = r.pathSpecs()
 		for i := range rules.Entities {
 			if &rules.Entities[i] == p.entityRule {
 				out.RuleIndex = i + 1
@@ -1302,7 +1334,7 @@ func (s *Store) ExplainNote(_ context.Context, root, notePath string) (NoteSchem
 		}
 	}
 	if p.entityRule != nil {
-		addProps(p.entityRule.Properties, sourceFileForDir(p.entityRule.ScopeDir)+" · 实体 "+p.entityRule.Entity)
+		addProps(p.entityRule.Properties, p.entityRule.source+" · 实体 "+p.entityRule.Entity)
 	}
 	for _, sp := range rules.scopedProperties {
 		if pathInDir(notePath, sp.Dir) {
@@ -1353,9 +1385,13 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 		}
 		fmt.Fprintf(&out, "- %s", e.Entity)
 		putIf(&out, e.ScopeDir != "", " (in %s/)", e.ScopeDir)
+		putIf(&out, e.source == ".leaf/schema.yaml", " (from .leaf/schema.yaml)")
 		putIf(&out, e.Description != "", " | %s", e.Description)
 		putIf(&out, len(e.RequiredKeys) > 0, " | required: [%s]", strings.Join(e.RequiredKeys, ", "))
 		putIf(&out, len(e.RequiredHeadings) > 0, " | required headings: [%s]", strings.Join(e.RequiredHeadings, ", "))
+		for _, spec := range e.pathSpecs() {
+			fmt.Fprintf(&out, " | %s", spec)
+		}
 		putIf(&out, e.Match.Path != "", " | path matches %q", e.Match.Path)
 		putIf(&out, e.Match.FilenameRegex != "", " | filename matches %q", e.Match.FilenameRegex)
 		putIf(&out, e.Match.TagPrefix != "", " | tag starts with %q", e.Match.TagPrefix)

@@ -197,6 +197,34 @@ A relation's `from` and `to` each accept one entity or a list. Omit a side to al
 
 Leaf reclassifies notes and updates links on the next scan after a schema change. Cache version 6 rebuilds from Markdown in a new SQLite file and leaves older caches in place. Rebuild vectors for semantic retrieval.
 
+### Entity naming and directory layout
+
+Use `match` to identify an entity and `naming` to validate its name. Matching on `kind` keeps a misspelled entry file subject to the rule.
+
+```yaml
+entities:
+  - entity: task
+    match: {path: "sprints/**", frontmatter: {key: kind, equals: task}}
+    naming:
+      filename: README.md
+      parent_dir_regex: '^[0-9]{2}\.[a-z][a-zA-Z0-9]*$'
+      unique_parent_prefix_regex: '^[0-9]{2}\.'
+    layout:
+      directories: "sprints/*/*"
+      optional_files: [00.problem.md, 01.cause.md]
+      allowed_directories: [evidence]
+      allow_extra_files: false
+```
+
+- Choose an exact `naming.filename` or a Go `naming.filename_regex` including the extension. The parent expression tests the immediate directory name. Nonempty prefixes matched at the start must be unique among sibling directories.
+- A `layout` requires a fixed `naming.filename`. The optional `directories` glob is relative to the schema directory. Every matching directory containing visible Markdown, even in a descendant, needs an entry classified by this rule. Without the glob, only folders with a matched entry are checked.
+- `optional_files` lists other permitted note names beside the entry. Additional files are forbidden by default. Set `allow_extra_files: true` to allow other filenames. The first subdirectory must still appear in `allowed_directories`. Leaf checks visible Markdown paths and skips empty folders and non-note assets.
+- Optionally set the entity's `paths_since` to a full Git commit ID available locally. Paths already present at that commit keep their names and reserve their prefixes. Entry, property and link checks still apply. New paths are checked even in old directories. Without this option no Git history is required.
+
+Declare rules in the root or directory schema. An optional `.leaf/schema.yaml` may contain only `entities`. It matches from the vault root, after directory rules and before root rules. The first matching rule defines the entire entity. Older clients skip this supplementary file.
+
+Inspect rules with `leaf schema prompt --entity task`. Use `leaf lint` or `lint_vault` for diagnostics. With `lint.enforce` enabled, create the entry and its stage notes together in `batch_edit` to validate the combined result.
+
 ### Typed properties and queries
 
 Use `properties` for scalar YAML frontmatter fields. The following excerpt comes from the [research vault](../examples/research/schema.yaml).
