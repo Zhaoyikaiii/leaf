@@ -3,7 +3,9 @@ import type {AgentRuntime, AgentStreamEvent} from './api'
 import type {Capabilities, PermissionPolicy, PermissionRequest, ToolEvent} from './mygo'
 
 export interface AgentMessage {
+  model?: string
   id: string; role: 'user' | 'assistant'; text: string; thought?: string; tools?: ToolEvent[]
+  requestedPermission?: boolean
   done?: boolean; error?: string; savedPath?: string; sourcePath?: string; cancelled?: boolean
 }
 
@@ -40,6 +42,32 @@ export const beginAgentTurn = (card: AgentCardState, turnId: string, text: strin
   messages: [...card.messages, {id: turnId + '-user', role: 'user', text, done: true, sourcePath}, {id: turnId, role: 'assistant', text: '', done: false, sourcePath}],
 })
 
+// Some Herdr clients stream an API error as an answer followed by end_turn.
+// Only accept a complete error envelope, never a JSON example embedded in prose.
+export function providerDiagnostic(text: string) {
+  const line = text.trim().replace(/^⚠\uFE0F?\s*/u, '')
+  const body = line.replace(/^Warning: Model metadata for [^\r\n]+ not found\. Defaulting to fallback metadata; this can degrade performance and cause issues\.\s*/, '')
+  if (body.startsWith('{') && body.endsWith('}')) {
+    try {
+      const {type, status, error} = JSON.parse(body)
+      if (type !== 'error' || !Number.isInteger(status) || status < 400 || status > 599 ||
+          typeof error?.message !== 'string' || !error.message.trim()) return ''
+      const code = typeof error.code === 'string' && /^\w+$/.test(error.code) ? error.code + ' · ' : ''
+      return 'HTTP ' + status + ' · ' + code + error.message.trim()
+    } catch { return '' }
+  }
+  return /^(?:FAILED_PRECONDITION|RESOURCE_EXHAUSTED|UNAUTHENTICATED|PERMISSION_DENIED|UNAVAILABLE|INTERNAL|NOT_FOUND) \(code [45]\d\d\): [^\r\n]+$/.test(line) ? line : ''
+}
+
+export function canFailOver(reply: AgentMessage) {
+  if (!reply.done || reply.cancelled || !reply.error || reply.text.trim() || reply.tools?.length || reply.requestedPermission) return false
+  const message = providerDiagnostic(reply.error) || reply.error.trim()
+  return /^FAILED_PRECONDITION \(code 400\): User location is not supported for the API use\.?$/i.test(message) ||
+    /^HTTP (?:400|404) · model_not_found · /.test(message) ||
+    /^(?:RESOURCE_EXHAUSTED|UNAVAILABLE) \(code (?:429|503)\): .+$/i.test(message) ||
+    /^(?:HTTP(?: error)? |status(?: code)? )?(?:429|503)\b.*$/i.test(message)
+}
+
 // Events never create assistant messages. Only a user submission opens a turn.
 export function applyAgentEvent(card: AgentCardState, ev: AgentStreamEvent): AgentCardState {
   if (card.id !== ev.card_id || ev.generation < (card.generation ?? 0)) return card
@@ -60,9 +88,13 @@ export function applyAgentEvent(card: AgentCardState, ev: AgentStreamEvent): Age
   const update = (patch: Partial<AgentMessage>) => {
     if (tail && tail.role === 'assistant' && tail.id === targetTurn && !tail.done) next.messages = [...next.messages.slice(0, -1), {...tail, ...patch}]
   }
+  if (ev.model && ev.type === 'status') update({model: ev.model})
   if (disconnected || ev.type === 'error' || ev.type === 'turn_done') {
-    const cancelled = ev.stop_reason === 'cancelled', error = ev.error || (ev.type === 'error' ? tr('AI 请求失败') : '')
-    update({done: true, error, cancelled, tools: tail?.tools?.map((t) => (cancelled && t.status !== 'completed' && t.status !== 'failed' ? {...t, status: 'cancelled'} : t))})
+    const cancelled = ev.stop_reason === 'cancelled'
+    const diagnostic = !cancelled && !next.terminal && providerDiagnostic(tail?.text || '')
+    const error = (ev.error && providerDiagnostic(ev.error)) || ev.error || diagnostic || (ev.type === 'error' ? tr('AI 请求失败') : '')
+    update({done: true, error, cancelled, model: ev.model || tail?.model, text: diagnostic && !ev.error ? '' : tail?.text || '',
+      tools: tail?.tools?.map((t) => (cancelled && t.status !== 'completed' && t.status !== 'failed' ? {...t, status: 'cancelled'} : t))})
     next.turnId = undefined
     if (disconnected) next.sessionId = undefined
     next.permissions = []; next.error = error
@@ -81,6 +113,7 @@ export function applyAgentEvent(card: AgentCardState, ev: AgentStreamEvent): Age
       if (ev.tool.is_leaf_mcp && ev.tool.status === 'completed') next.mcpVerified = true
       return next
     case 'permission':
+      if (ev.permission) update({requestedPermission: true})
       return !ev.permission || card.permissions.some((p) => p.request_id === ev.permission?.request_id) ? card : {...next, permissions: [...card.permissions, ev.permission]}
     default: return card
   }

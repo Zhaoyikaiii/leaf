@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react'
 import {createPortal} from 'react-dom'
-import {agentApi} from './api'
+import {WorkflowApprovalButtons} from './WorkflowControls'
 import {Icon} from './Icon'
 import {tr} from './i18n.ts'
 import type {WorkflowRecord} from './mygo'
@@ -9,7 +9,7 @@ import {extractTraceOutcome, formatDuration, parseApprovalPrompt} from './workfl
 export function WorkflowCompletionToast({records, workflowNames, onInspect, onDismiss}: {
   records: WorkflowRecord[]
   workflowNames: Map<string, string>
-  onInspect: (workflowId: string) => void
+  onInspect: (workflowId: string, runId: string) => void
   onDismiss: (key: string) => void
 }) {
   useEffect(() => {
@@ -56,7 +56,7 @@ export function WorkflowCompletionToast({records, workflowNames, onInspect, onDi
             )}
             <footer className="wf-toast-actions">
               <button type="button" className="plain-button"
-                onClick={() => { onDismiss(key); onInspect(record.workflow_id) }}>
+                onClick={() => { onDismiss(key); onInspect(record.workflow_id, record.causation_id) }}>
                 <Icon name="eye" /><span>{tr('查看执行 Trace')}</span>
               </button>
             </footer>
@@ -71,11 +71,10 @@ export function WorkflowCompletionToast({records, workflowNames, onInspect, onDi
 export function WorkflowApprovalToast({records, workflowNames, onInspect, onRefresh}: {
   records: WorkflowRecord[]
   workflowNames: Map<string, string>
-  onInspect: (workflowId: string) => void
+  onInspect: (workflowId: string, runId: string) => void
   onRefresh: () => void
 }) {
   const [dismissed, setDismissed] = useState<Record<string, string>>({})
-  const [busyKey, setBusyKey] = useState<string | null>(null)
 
   const items = records
     .filter(r => r.status === 'blocked' && !!r.terminal && !r.finished_at)
@@ -88,22 +87,10 @@ export function WorkflowApprovalToast({records, workflowNames, onInspect, onRefr
 
   if (!items.length) return null
 
-  async function sendDecision(key: string, terminal: string, kind: 'approve' | 'reject') {
-    if (busyKey) return
-    setBusyKey(`${key}:${kind}`)
-    try {
-      await agentApi.sendHerdrKeys(terminal, [kind === 'approve' ? 'enter' : 'esc'])
-      window.setTimeout(() => onRefresh(), 450)
-    } catch {}
-    finally { setBusyKey(null) }
-  }
-
   return createPortal(
     <div className="wf-toast-stack" role="region" aria-label={tr('工作流待审批提醒')}>
       {items.map(({record, info, key}) => {
         const wfName = workflowNames.get(record.workflow_id) || record.workflow_id
-        const isApproving = busyKey === `${key}:approve`
-        const isRejecting = busyKey === `${key}:reject`
         return (
           <article key={key} className="wf-approval-toast" role="alert">
             <header className="wf-toast-head">
@@ -130,16 +117,10 @@ export function WorkflowApprovalToast({records, workflowNames, onInspect, onRefr
             </p>
 
             <footer className="wf-toast-actions">
-              <button type="button" className="primary-button" disabled={!!busyKey}
-                onClick={() => void sendDecision(key, record.terminal!, 'approve')}>
-                <Icon name="check" /><span>{isApproving ? tr('放行中…') : tr('批准放行')}</span>
-              </button>
-              <button type="button" className="plain-button" disabled={!!busyKey}
-                onClick={() => void sendDecision(key, record.terminal!, 'reject')}>
-                <Icon name="close" /><span>{isRejecting ? tr('取消中…') : tr('拒绝')}</span>
-              </button>
+              <WorkflowApprovalButtons terminal={record.terminal!} signature={info.signature}
+                onSent={() => window.setTimeout(onRefresh, 450)} />
               <button type="button" className="plain-button"
-                onClick={() => { setDismissed(prev => ({...prev, [key]: info.signature})); onInspect(record.workflow_id) }}>
+                onClick={() => { setDismissed(prev => ({...prev, [key]: info.signature})); onInspect(record.workflow_id, record.causation_id) }}>
                 <Icon name="eye" /><span>{tr('查看详情')}</span>
               </button>
             </footer>

@@ -260,7 +260,7 @@ func buildScheduledJobs(rules []workflow.WorkflowRule, recent []workflow.Workflo
 			Mode:       cmp.Or(r.Mode, "auto"),
 			Target:     strings.Join(targets, ", "),
 		}
-		if sched, err := workflow.ParseCron(r.Trigger.Cron); err == nil {
+		if sched, err := workflow.ParseCron(r.Trigger.Cron); enabled && err == nil {
 			if next := sched.Next(now); !next.IsZero() {
 				if skipAt, ok := skipped[r.ID]; ok && next.Truncate(time.Minute).Equal(skipAt.Truncate(time.Minute)) {
 					job.SkippedRun = skipAt.Format(time.RFC3339)

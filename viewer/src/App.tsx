@@ -12,6 +12,8 @@ import {Library} from './Library'
 import {Icon} from './Icon'
 import {Search} from './Search'
 import {WorkflowDesigner} from './WorkflowDesigner'
+import {createWorkflowGuard} from './workflowGuard'
+import type {OpenDesignerTarget, WorkflowFocusRequest} from './workflows'
 import {WorkflowStatusMenu} from './WorkflowStatusMenu'
 import {SchemaOverview} from './SchemaOverview'
 import {Desk, useWorkspace} from './desk'
@@ -59,7 +61,8 @@ export default function App() {
   const [workflowsOpen, setWorkflowsOpen] = useState(false)
   const [workflowsFocused, setWorkflowsFocused] = useState(false)
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
-  const [workflowFocusReq, setWorkflowFocusReq] = useState<{workflowId?: string; panel?: 'inspect' | 'activity'; seq: number} | undefined>()
+  const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
+  const workflowGuard = useMemo(() => createWorkflowGuard(), [])
   const [libraryOpen, setLibraryOpen] = useState(() => window.innerWidth >= 800)
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [theme, setTheme] = useState<Theme>(() => { const v = document.documentElement.dataset.theme; return v === 'dark' || v === 'light' ? v : 'system' })
@@ -86,15 +89,17 @@ export default function App() {
   }, [])
   useEffect(() => () => { statusReq.current?.abort(); actionReq.current?.abort(); switching.current?.abort() }, [])
 
-  const checkStatus = useCallback(async (force = false) => {
+  const checkStatus = useCallback(async (force = false, approvedRevision?: number) => {
     if (switching.current && !force) return
     statusReq.current?.abort()
     const ctl = (statusReq.current = new AbortController())
     try {
       const next = await api<Status>('/api/status', ctl.signal)
       if (ctl.signal.aborted) return
-      const old = statusSnap.current; statusSnap.current = next; setStatus(next); setStatusError('')
+      const old = statusSnap.current
       const changed = !!old && old.root !== next.root
+      if (changed && !workflowGuard.allowRootChange(next.root, approvedRevision)) return
+      statusSnap.current = next; setStatus(next); setStatusError('')
       if (changed) {
         storeGen.current++; actionReq.current?.abort(); pending.current = null
         setData(empty); setLoading(true); setLoadError(''); setActionError(''); setGroupAction(null); setMenu(null); setDialog(null)
@@ -104,7 +109,7 @@ export default function App() {
       if (completedScan || (!next.vectors.busy && pending.current === 'vectors')) pending.current = null
     } catch (e) { if (!ctl.signal.aborted) setStatusError(errorText(e)) }
     finally { if (statusReq.current === ctl) statusReq.current = null; if (!ctl.signal.aborted) setStatusReady(true) }
-  }, [])
+  }, [workflowGuard])
 
   useEffect(() => onIndexEvent(() => { void checkStatus() }), [checkStatus])
   useEffect(() => {
@@ -184,12 +189,15 @@ export default function App() {
     if (!sidebarView && !visible.nodes.length) chooseFolder('')
     setMenu(null); setWorkflowsFocused(false); open(path); if (window.innerWidth < 800) setLibraryOpen(false)
   }, [sidebarView, visible.nodes.length, chooseFolder, open])
+  const closeWorkflows = useCallback(() => {
+    setWorkflowsOpen(false); setWorkflowsFocused(false); setWorkflowsMinimized(false)
+  }, [])
   const toggleWorkflows = useCallback(() => {
     if (!workflowsOpen) { setWorkflowsOpen(true); setWorkflowsMinimized(false); setWorkflowsFocused(true) }
     else if (workflowsMinimized || !workflowsFocused) { setWorkflowsMinimized(false); setWorkflowsFocused(true) }
-    else { setWorkflowsOpen(false); setWorkflowsFocused(false); setWorkflowsMinimized(false) }
-  }, [workflowsOpen, workflowsMinimized, workflowsFocused])
-  const openWorkflowDesigner = useCallback((target?: {workflowId?: string; panel?: 'inspect' | 'activity'}) => {
+    else if (workflowGuard.canDiscard()) closeWorkflows()
+  }, [workflowsOpen, workflowsMinimized, workflowsFocused, workflowGuard, closeWorkflows])
+  const openWorkflowDesigner = useCallback((target?: OpenDesignerTarget) => {
     setWorkflowsOpen(true); setWorkflowsMinimized(false); setWorkflowsFocused(true)
     if (target) setWorkflowFocusReq(prev => ({...target, seq: (prev?.seq || 0) + 1}))
   }, [])
@@ -228,10 +236,15 @@ export default function App() {
   const showLibrary = () => { setMenu(null); if (desk.clean()) { setLibraryPath(status?.root || ''); setLibraryError(''); setDialog('library') } }
   async function changeLibrary(pick?: () => Promise<string>) {
     if (switching.current || (!native && !libraryPath.trim())) return
+    if (!desk.clean() || !workflowGuard.canDiscard()) return
+    const approvedRevision = workflowGuard.revision
+    statusReq.current?.abort()
     const ctl = (switching.current = new AbortController())
     setSwitchBusy(true); setLibraryError('')
-    try { const root = pick ? await pick() : await openFolder(libraryPath.trim(), ctl.signal); if (!ctl.signal.aborted && root) { await checkStatus(true); setDialog(null) } }
-    catch (e) { if (!ctl.signal.aborted) { setLibraryError(errorText(e)); setDialog('library') } }
+    try {
+      const root = pick ? await pick() : await openFolder(libraryPath.trim(), ctl.signal)
+      if (!ctl.signal.aborted && root) { await checkStatus(true, approvedRevision); setDialog(null) }
+    } catch (e) { if (!ctl.signal.aborted) { setLibraryError(errorText(e)); setDialog('library') } }
     finally { switching.current = null; setSwitchBusy(false) }
   }
 
@@ -310,8 +323,8 @@ export default function App() {
               {!!walk.root && <GroupBar walk={walk} cards={cards} show={showGroup} expanded={menu === 'notes'} setExpanded={(o) => setMenu(o ? 'notes' : null)} />}
               <div className="tool-menus">
                 {!!walk.root && (
-                  <WorkflowStatusMenu
-                    root={walk.root}
+                  <WorkflowStatusMenu key={desk.root}
+                    root={desk.root}
                     revision={revision}
                     open={menu === 'workflows'}
                     setOpen={(o) => setMenu(o ? 'workflows' : null)}
@@ -398,7 +411,8 @@ export default function App() {
                   onFocus={() => { setWorkflowsMinimized(false); setWorkflowsFocused(true) }}
                   onMinimize={() => { setWorkflowsMinimized(true); setWorkflowsFocused(false) }}
                   onOpenNote={addCard}
-                  close={() => { setWorkflowsOpen(false); setWorkflowsFocused(false); setWorkflowsMinimized(false) }} />
+                  onDirtyChange={workflowGuard.onDirtyChange}
+                  close={closeWorkflows} />
               )}
             </section>
             <AgentPanel key={walk.root} board={board} controller={agents} />

@@ -1,12 +1,65 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {applyAgentEvent, beginAgentTurn, promptContext} from '../src/agentState.ts'
+import {applyAgentEvent, beginAgentTurn, promptContext, canFailOver} from '../src/agentState.ts'
 import {defaultAIProperties} from '../src/queryBuilder.ts'
 
 const card = {id: 'card', provider: 'gemini', policy: 'ask', status: 'idle', messages: [], permissions: []}
 const first = beginAgentTurn(card, 't1', 'explain', 'A.md')
 const event = {card_id: 'card', generation: 1, session_id: 's', turn_id: 't1'}
 const emit = (s, type, extra = {}) => applyAgentEvent(s, {...event, type, ...extra})
+
+test('the actual model belongs to the response, even if the next turn switches models', () => {
+  const running = emit(first,'status',{status:'running',model:'fast'})
+  const done = emit(emit(running,'message_chunk',{text:'ok'}),'turn_done')
+  assert.equal(done.messages.at(-1).model,'fast')
+  const next = beginAgentTurn(done, 't2','continue')
+  const switched = applyAgentEvent(next, {...event, turn_id:'t2', type:'turn_done', model:'pro'})
+  assert.deepEqual(switched.messages.filter(m=>m.role==='assistant').map(m=>m.model),['fast','pro'])
+})
+
+test('ACP can report a provider rejection as a streamed answer with end_turn', () => {
+  const message = 'FAILED_PRECONDITION (code 400): User location is not supported for the API use.'
+  const partial = emit(first, 'message_chunk', {text:'\n⚠️ FAILED_'})
+  const stream = emit(partial, 'message_chunk', {text:message.slice(7) + '\n'})
+  assert.equal(stream.turnId, 't1')
+  const done = emit(stream, 'turn_done', {stop_reason:'end_turn'})
+  assert.equal(done.status,'error')
+  assert.equal(done.error,message)
+  assert.equal(done.messages.at(-1).text,'')
+  assert.ok(canFailOver(done.messages.at(-1)))
+  for (const text of ['诊断结果\n'+message, message+'\n可以换智能体', '示例 '+message]) {
+    const answer = emit(emit(first,'message_chunk',{text}), 'turn_done')
+    assert.equal(answer.status,'ready')
+    assert.equal(answer.messages.at(-1).text,text)
+  }
+})
+
+test('Codex websocket model errors are failures, including with the metadata warning', () => {
+  const envelope = JSON.stringify({type:'error',status:400,headers:{test:'private'},
+    error:{type:'invalid_request_error',code:'model_not_found',message:'Unsupported model'}})
+  for (const prefix of ['', 'Warning: Model metadata for `test` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\n\n']) {
+    const streamed = emit(first,'message_chunk',{text:prefix + envelope + '\n'})
+    const message = emit(streamed,'turn_done',{stop_reason:'end_turn'}).messages.at(-1)
+    assert.equal(message.error,'HTTP 400 · model_not_found · Unsupported model')
+    assert.equal(message.text,'')
+    assert.ok(canFailOver(message))
+  }
+  for (const text of ['Here is an example\n'+envelope, '{"error":"example"}', envelope + '\nSome other result']) {
+    assert.equal(emit(emit(first,'message_chunk',{text}),'turn_done').status,'ready')
+  }
+})
+
+test('only a clean provider rejection can be retried automatically', () => {
+  const fail = (state, error = 'HTTP 429 Too Many Requests') => emit(state,'error',{error}).messages.at(-1)
+  assert.ok(canFailOver(fail(first)))
+  assert.ok(canFailOver(fail(first,'UNAVAILABLE (code 503): Try later')))
+  assert.ok(!canFailOver(fail(first,'FAILED_PRECONDITION (code 400): Bad request')))
+  assert.ok(!canFailOver(fail(first,'connection lost')))
+  assert.ok(!canFailOver(fail(emit(first,'message_chunk',{text:'partial'}))))
+  assert.ok(!canFailOver(fail(emit(first,'tool_call',{tool:{id:'x',status:'completed'}}))))
+  assert.ok(!canFailOver(fail(emit(first,'permission',{permission:{request_id:'p'}}))))
+  assert.ok(!canFailOver({...fail(first),cancelled:true}))
+})
 
 test('note tabs stay scoped to their source and quote the selection once', () => {
   const tab = {...card, sendContext: true, sourcePath: 'Study.md', selection: '一\n二'}

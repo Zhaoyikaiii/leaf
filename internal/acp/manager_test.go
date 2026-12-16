@@ -5,11 +5,62 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestCodexAdapterOverrides(t *testing.T) {
+	cfg := CleanConfig(Config{Providers: map[string]ProviderConfig{
+		ProviderCodex:  {SystemCodex: true, ModelProvider: " local "},
+		ProviderGemini: {SystemCodex: true, ModelProvider: "other"},
+	}})
+	if len(cfg.Providers) != 1 || cfg.Providers[ProviderCodex].ModelProvider != "local" {
+		t.Fatalf("unexpected adapter settings: %#v", cfg)
+	}
+	dir := t.TempDir()
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name += ".cmd"
+	}
+	bin := filepath.Join(dir, name)
+	if err := os.WriteFile(bin, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	base := []string{"PATH=" + dir}
+	env, err := codexEnvironment(base, cfg.Providers[ProviderCodex], dir)
+	if err != nil || !slices.Contains(env, "CODEX_PATH="+bin) || !slices.Contains(env, "MODEL_PROVIDER=local") {
+		t.Fatalf("unexpected adapter environment: %v %v", env, err)
+	}
+	if got, err := codexEnvironment(base, ProviderConfig{}, dir); err != nil || !slices.Equal(got, base) {
+		t.Fatalf("unexpected default adapter environment: %v %v", got, err)
+	}
+	existing := []string{"PATH=" + dir, "codex_path=lower", "CODEX_PATH=old", "KEEP=1", "MODEL_PROVIDER=old", "Model_Provider=mixed", "CODEX_PATH=duplicate", "MODEL_PROVIDER=duplicate"}
+	want := []string{"PATH=" + dir, "CODEX_PATH=" + bin, "KEEP=1", "MODEL_PROVIDER=local"}
+	if runtime.GOOS != "windows" {
+		want = slices.Insert(want, 1, "codex_path=lower")
+		want = append(want, "Model_Provider=mixed")
+	}
+	env, err = codexEnvironment(existing, cfg.Providers[ProviderCodex], dir)
+	if err != nil || !slices.Equal(env, want) || existing[2] != "CODEX_PATH=old" {
+		t.Fatalf("replacing adapter variables: got %v, want %v, error %v", env, want, err)
+	}
+	for _, provider := range []string{"x\x00y", "x\r", "\ny"} {
+		if _, err := codexEnvironment(base, ProviderConfig{ModelProvider: provider}, dir); err == nil {
+			t.Fatalf("accepted model provider %q", provider)
+		}
+	}
+	empty := t.TempDir()
+	t.Setenv("PATH", empty)
+	if _, err := codexEnvironment(base, cfg.Providers[ProviderCodex], empty); err == nil {
+		t.Fatal("missing system Codex must not silently use the bundled version")
+	}
+}
 
 func TestHelperACPServer(t *testing.T) {
 	if os.Getenv("LEAF_TEST_ACP_SERVER") != "1" {
@@ -30,6 +81,23 @@ func TestHelperACPServer(t *testing.T) {
 	pending := map[string]chan json.RawMessage{}
 	seq := 100
 	var untilCancel json.RawMessage
+	model := "fast"
+	options := func() []any {
+		choices := []any{
+			map[string]string{"value": "fast", "name": "Fast"}, map[string]string{"value": "pro", "name": "Pro"},
+			map[string]string{"value": "unavailable", "name": "Unavailable"},
+		}
+		if os.Getenv("LEAF_TEST_MODELS") == "grouped" {
+			choices = []any{
+				map[string]any{"group": "default", "name": "Default", "options": choices[:1]},
+				map[string]any{"group": "other", "name": "Other", "options": choices[1:]},
+			}
+		}
+		return []any{
+			map[string]any{"id": "fast-mode", "currentValue": true},
+			map[string]any{"id": "engine", "category": "model", "currentValue": model, "options": choices},
+		}
+	}
 
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -93,10 +161,16 @@ func TestHelperACPServer(t *testing.T) {
 				mcpNames = append(mcpNames, s.Name)
 				mcpArgs = append(mcpArgs, s.Args...)
 			}
-			send(map[string]any{
-				"jsonrpc": "2.0", "id": msg.ID,
-				"result": map[string]any{"sessionId": "sess-mock-1"},
-			})
+			result := map[string]any{"sessionId": "sess-mock-1"}
+			switch os.Getenv("LEAF_TEST_MODELS") {
+			case "options", "grouped":
+				result["configOptions"] = options()
+			case "legacy":
+				result["models"] = map[string]any{"currentModelId": model, "availableModels": []any{
+					map[string]string{"modelId": "fast"}, map[string]string{"modelId": "pro"},
+				}}
+			}
+			send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result})
 
 			// Some agents stream notifications immediately after the handshake.
 			send(map[string]any{
@@ -106,6 +180,25 @@ func TestHelperACPServer(t *testing.T) {
 				}},
 			})
 
+		case "session/set_config_option", "session/set_model":
+			if os.Getenv("LEAF_TEST_ACP_ERROR") == "slow-model" {
+				// Tell the test the switch arrived, then withhold its response.
+				send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": "sess-mock-1",
+					"update":    map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "switching"}},
+				}})
+				continue
+			}
+			var p map[string]string
+			_ = json.Unmarshal(msg.Params, &p)
+			if p["sessionId"] == "sess-mock-1" {
+				if msg.Method == "session/set_config_option" && p["configId"] == "engine" && p["value"] != "unavailable" {
+					model = p["value"]
+				} else if msg.Method == "session/set_model" {
+					model = p["modelId"]
+				}
+			}
+			send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"configOptions": options()}})
 		case "session/cancel":
 			var p cancelParams
 			if json.Unmarshal(msg.Params, &p) != nil || p.SessionID != "sess-mock-1" || len(untilCancel) == 0 || len(msg.ID) != 0 {
@@ -119,6 +212,10 @@ func TestHelperACPServer(t *testing.T) {
 			untilCancel = nil
 		case "session/prompt":
 			id := msg.ID
+			if os.Getenv("LEAF_TEST_MODELS") != "" {
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]string{"stopReason": model}})
+				continue
+			}
 			var p promptParams
 			_ = json.Unmarshal(msg.Params, &p)
 			promptText := ""
@@ -260,6 +357,90 @@ func newMockManager(t *testing.T, policy PermissionPolicy, onEvent func(Event)) 
 		},
 		Emit: onEvent,
 	})
+}
+
+func TestACPModelSwitch(t *testing.T) {
+	for _, mode := range []string{"options", "grouped", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("LEAF_TEST_MODELS", mode)
+			done := make(chan Event, 1)
+			mgr := newMockManager(t, PolicyAsk, func(ev Event) {
+				if ev.Type == "turn_done" || ev.Type == "error" {
+					done <- ev
+				}
+			})
+			defer mgr.CloseAll()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := mgr.Start(ctx, StartRequest{CardID: "models", Provider: ProviderGemini})
+			if err != nil || session.Capabilities.DefaultModel != "fast" || len(session.Capabilities.Models) < 2 {
+				t.Fatalf("model discovery: %+v %v", session.Capabilities, err)
+			}
+			for _, model := range []string{"pro", "unknown", "unavailable", ""} {
+				if err := mgr.Prompt(ctx, PromptRequest{CardID: "models", Model: model, Text: "test"}); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case ev := <-done:
+					if ev.Generation != session.Generation {
+						t.Fatal("replaced an existing conversation")
+					}
+					if model == "unavailable" || model == "unknown" {
+						if ev.Type != "error" || ev.StopReason != "end_turn" {
+							t.Fatalf("dispatched a rejected model: %+v", ev)
+						}
+						mgr.mu.Lock()
+						current := mgr.sessions["models"].model
+						mgr.mu.Unlock()
+						want := "pro"
+						if model == "unavailable" && mode != "legacy" {
+							want = "" // The agent did not confirm the RPC.
+						}
+						if current != want {
+							t.Fatalf("after %q: model %q, want %q", model, current, want)
+						}
+					} else if want := firstNonEmpty(model, "fast"); ev.Model != want || ev.StopReason != want {
+						t.Fatalf("expected model %s, got %+v", want, ev)
+					}
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
+		})
+	}
+}
+
+func TestCancelDuringACPModelSwitch(t *testing.T) {
+	t.Setenv("LEAF_TEST_MODELS", "grouped")
+	t.Setenv("LEAF_TEST_ACP_ERROR", "slow-model")
+	events := make(chan Event, 16)
+	mgr := newMockManager(t, PolicyAsk, func(ev Event) { events <- ev })
+	defer mgr.CloseAll()
+	req := PromptRequest{CardID: "models", TurnID: "slow", Model: "pro", Text: "test"}
+	if err := mgr.Prompt(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if ev := nextACPEvent(t, events, "message_chunk"); ev.Text != "switching" {
+		t.Fatal(ev)
+	}
+	if err := mgr.Cancel(req.CardID, req.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.After(2 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Status == "cancelling" {
+				continue
+			}
+			if ev.Type != "turn_done" || ev.StopReason != "cancelled" || ev.SessionID == "" {
+				t.Fatalf("unexpected model cancellation: %+v", ev)
+			}
+			return
+		case <-timeout:
+			t.Fatal("cancel waited for the session watchdog")
+		}
+	}
 }
 
 func TestACPManagerMCPInjectionAndPermissionPolicies(t *testing.T) {

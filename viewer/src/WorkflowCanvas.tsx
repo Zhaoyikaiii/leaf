@@ -2,7 +2,7 @@ import {useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent
 import {wheelZoom} from './cameraZoom'
 import {Icon} from './Icon'
 import {tr} from './i18n.ts'
-import {connect, describeCron, fitView, ids, layout, nodeHeight, nodeIssues, nodeWidth, type Block, type Flow, type Position} from './workflows'
+import {connect, copyPositions, describeCron, fitView, ids, layout, nodeHeight, nodeIssues, nodeWidth, type Block, type Flow, type Position} from './workflows'
 import type {WorkflowEdge, WorkflowPlan} from './mygo'
 
 export const blocks: Block[] = ['trigger', 'guard', 'scaffold', 'set_property', 'agent_prompt']
@@ -65,14 +65,22 @@ export function WorkflowCanvas({flow, change, select, selected, add, plan, warn}
   const [quickFrom, setQuickFrom] = useState<string | null>(null)
   const [hoverEdge, setHoverEdge] = useState<number | null>(null)
 
-  const positions = useMemo(() => (
-    moving ? {...flow.ui.positions, [moving.id]: moving.pos} : flow.ui.positions
-  ), [flow.ui.positions, moving])
   const {edges} = flow.ui
   const nodeIDs = useMemo(() => ids(flow), [flow])
+  // Share the same fallback coordinates across rendering, wiring, dragging and fitting.
+  const positions = useMemo(() => {
+    const points = copyPositions(flow.ui.positions)
+    const missing = nodeIDs.filter(id => !points[id])
+    if (missing.length) {
+      const defaults = layout(flow)
+      for (const id of missing) points[id] = defaults[id]
+    }
+    if (moving) points[moving.id] = moving.pos
+    return points
+  }, [flow, nodeIDs, moving])
   const issues = useMemo(() => nodeIssues(flow), [flow])
 
-  const fit = (points = flow.ui.positions) => {
+  const fit = (points = positions) => {
     const el = stage.current
     if (!el) return
     setCamera(fitView(points, el.clientWidth, el.clientHeight))
@@ -210,7 +218,7 @@ export function WorkflowCanvas({flow, change, select, selected, add, plan, warn}
       const committed = moving
       setMoving(null)
       if (d.moved && committed && (committed.pos.x !== d.origin.x || committed.pos.y !== d.origin.y)) {
-        change({...flow, ui: {...flow.ui, positions: {...flow.ui.positions, [committed.id]: committed.pos}}})
+        change({...flow, ui: {...flow.ui, positions: copyPositions(flow.ui.positions, {[committed.id]: committed.pos})}})
       }
       return
     }
@@ -271,9 +279,11 @@ export function WorkflowCanvas({flow, change, select, selected, add, plan, warn}
         <b>{flow.name || flow.id || tr('新工作流')}</b>
         {flow.mode === 'preview' && <span className="wf-pill-tag">{tr('仅预览')}</span>}
       </button>
-      <label className="wf-switch" title={tr('启用')}>
+      <label className="wf-switch" title={flow.trigger.type === 'schedule' ? tr('按计划自动触发') : tr('启用')}>
         <input type="checkbox" checked={flow.enabled !== false} onChange={e => change({...flow, enabled: e.target.checked})} />
-        <span>{flow.enabled !== false ? tr('已启用') : tr('已停用')}</span>
+        <span>{flow.trigger.type === 'schedule'
+          ? flow.enabled !== false ? tr('计划已启用') : tr('计划已暂停')
+          : flow.enabled !== false ? tr('已启用') : tr('已停用')}</span>
       </label>
     </div>
 
@@ -297,7 +307,7 @@ export function WorkflowCanvas({flow, change, select, selected, add, plan, warn}
             <path className="wf-hit" d={path} />
           </g>
         })}
-        {wire && <path className="wf-wire-draft" data-snapped={!!wire.snap} d={curve(output(wire.from), wire.end)} />}
+        {wire && positions[wire.from] && <path className="wf-wire-draft" data-snapped={!!wire.snap} d={curve(output(wire.from), wire.end)} />}
       </svg>
 
       {edges.map((edge, i) => {
@@ -319,7 +329,7 @@ export function WorkflowCanvas({flow, change, select, selected, add, plan, warn}
 
       {nodeIDs.map(id => {
         const [kind, title, detail, customIcon] = describe(flow, id)
-        const nodeErrs = issues[id]
+        const nodeErrs = Object.hasOwn(issues, id) ? issues[id] : undefined
         const isDropTarget = !!validTargets?.has(id)
         const isSnapped = wire?.snap === id
         const isDim = !!wire && wire.from !== id && !isDropTarget

@@ -49,19 +49,28 @@ func CleanConfig(cfg Config) Config {
 				args = append(args, a)
 			}
 		}
-		if cmd != "" || len(args) > 0 {
+		entry := ProviderConfig{Command: cmd, Args: args}
+		if id == ProviderCodex {
+			entry.SystemCodex = p.SystemCodex
+			if !strings.ContainsAny(p.ModelProvider, "\x00\r\n") {
+				entry.ModelProvider = strings.TrimSpace(p.ModelProvider)
+			}
+		}
+		if cmd != "" || len(args) > 0 || entry.SystemCodex || entry.ModelProvider != "" {
 			if clean.Providers == nil {
 				clean.Providers = make(map[string]ProviderConfig)
 			}
-			clean.Providers[id] = ProviderConfig{Command: cmd, Args: args}
+			clean.Providers[id] = entry
 		}
 	}
 	return clean
 }
 
 type ProviderConfig struct {
-	Command string   `json:"command,omitempty"`
-	Args    []string `json:"args,omitempty"`
+	Command       string   `json:"command,omitempty"`
+	Args          []string `json:"args,omitempty"`
+	SystemCodex   bool     `json:"system_codex,omitempty"`
+	ModelProvider string   `json:"model_provider,omitempty"`
 }
 
 type Config struct {
@@ -104,11 +113,13 @@ type StartRequest struct {
 }
 
 type Capabilities struct {
-	LoadSession     bool     `json:"load_session"`
-	Image           bool     `json:"image"`
-	Audio           bool     `json:"audio"`
-	EmbeddedContext bool     `json:"embedded_context"`
-	AuthMethods     []string `json:"auth_methods,omitempty"`
+	Models          []ModelChoice `json:"models,omitempty"`
+	DefaultModel    string        `json:"default_model,omitempty"`
+	LoadSession     bool          `json:"load_session"`
+	Image           bool          `json:"image"`
+	Audio           bool          `json:"audio"`
+	EmbeddedContext bool          `json:"embedded_context"`
+	AuthMethods     []string      `json:"auth_methods,omitempty"`
 }
 
 type SessionInfo struct {
@@ -126,6 +137,8 @@ type SessionInfo struct {
 }
 
 type PromptRequest struct {
+	HerdrText   bool     `json:"herdr_text,omitempty"`
+	Model       string   `json:"model,omitempty"`
 	VaultRoot   string   `json:"vault_root,omitempty"`
 	TurnID      string   `json:"turn_id,omitempty"`
 	CardID      string   `json:"card_id"`
@@ -145,6 +158,7 @@ type PermissionOption struct {
 }
 
 type Event struct {
+	Model        string             `json:"model,omitempty"`
 	Generation   uint64             `json:"generation"`
 	TurnID       string             `json:"turn_id,omitempty"`
 	Capabilities *Capabilities      `json:"capabilities,omitempty"`
@@ -214,6 +228,7 @@ type MCPInfo struct {
 
 type HerdrTerminal struct {
 	Address string `json:"address"`
+	PID     int    `json:"pid,omitempty"`
 	Machine string `json:"machine,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Agent   string `json:"agent,omitempty"`

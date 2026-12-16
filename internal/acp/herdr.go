@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +16,10 @@ import (
 )
 
 var (
-	herdrPollInterval = 250 * time.Millisecond
-	herdrAgentSpecs   = []struct{ id, name, bin, hint string }{
+	ErrWorkflowDispatchUncertain = errors.New("workflow dispatch outcome uncertain")
+	errHerdrRetired              = errors.New("herdr manager retired")
+	herdrPollInterval            = 250 * time.Millisecond
+	herdrAgentSpecs              = []struct{ id, name, bin, hint string }{
 		{"herdr:codex", "Herdr · Codex", "codex", "npm i -g @openai/codex"},
 		{"herdr:claude", "Herdr · Claude", "claude", "npm i -g @anthropic-ai/claude-code"},
 		{"herdr:gemini", "Herdr · Gemini", "gemini", "npm i -g @google/gemini-cli"},
@@ -55,7 +58,7 @@ func herdrProviders(hcBin string, cfg Config, pathEnv string) []ProviderInfo {
 		custom := cfg.Providers[sp.id]
 		p := ProviderInfo{ID: sp.id, Name: sp.name, Runtime: "herdr", InstallHint: sp.hint, CustomCommand: strings.TrimSpace(custom.Command), CustomArgs: slices.Clone(custom.Args), Args: []string{}}
 		target := firstNonEmpty(p.CustomCommand, sp.bin)
-		if bin, ok := lookPathIn(target, pathEnv); ok {
+		if bin, ok := herdrAgentPath(target, pathEnv); ok {
 			p.Available, p.Command, p.Detail = true, bin, fmt.Sprintf("通过 %s 持久终端运行 %s", filepath.Base(hcBin), filepath.Base(bin))
 		} else {
 			p.Command, p.Detail = target, "未检测到 "+target
@@ -109,6 +112,7 @@ type herdrForeground struct {
 }
 
 type herdrTermSnap struct {
+	PID        int               `json:"pid"`
 	Address    string            `json:"address"`
 	Name       string            `json:"name"`
 	Agent      string            `json:"agent"`
@@ -203,6 +207,7 @@ func toHerdrTerminal(t herdrTermSnap, normVault string) HerdrTerminal {
 	prog := terminalProgram(t)
 	return HerdrTerminal{
 		Address: t.Address,
+		PID:     t.PID,
 		Machine: machine,
 		Name:    t.Name,
 		Agent:   firstNonEmpty(t.Agent, t.Template),
@@ -222,12 +227,20 @@ func toHerdrTerminal(t herdrTermSnap, normVault string) HerdrTerminal {
 }
 
 func (m *Manager) herdrClient(ctx context.Context) (*herdrRPC, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	pathEnv := enrichedPath(os.Getenv("PATH"))
 	hcBin, ok := findHerdr(pathEnv)
+	m.herdrMu.Lock()
+	if m.isRetired() {
+		m.herdrMu.Unlock()
+		return nil, errHerdrRetired
+	}
 	if !ok {
+		m.herdrMu.Unlock()
 		return nil, errors.New("未检测到 Herdr (hc)")
 	}
-	m.herdrMu.Lock()
 	if m.herdrConn != nil {
 		select {
 		case <-m.herdrConn.Done():
@@ -242,17 +255,31 @@ func (m *Manager) herdrClient(ctx context.Context) (*herdrRPC, error) {
 			m.herdrConn = nil
 		}
 	}
+	epoch := m.herdrEpoch
 	m.herdrMu.Unlock()
 
 	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	env := applyProxy(withPath(os.Environ(), pathEnv), resolveProxy(os.Environ(), m.config().Proxy))
+	if m.isRetired() {
+		return nil, errHerdrRetired
+	}
 	c, err := dialHerdr(dialCtx, hcBin, env)
 	if err != nil {
 		return nil, err
 	}
 
 	m.herdrMu.Lock()
+	if m.isRetired() {
+		m.herdrMu.Unlock()
+		c.Close()
+		return nil, errHerdrRetired
+	}
+	if m.herdrEpoch != epoch {
+		m.herdrMu.Unlock()
+		c.Close()
+		return nil, context.Canceled
+	}
 	if m.herdrConn != nil {
 		select {
 		case <-m.herdrConn.Done():
@@ -285,7 +312,9 @@ func (m *Manager) herdrClient(ctx context.Context) (*herdrRPC, error) {
 
 func (m *Manager) closeHerdrClient() {
 	m.herdrMu.Lock()
+	m.herdrEpoch++
 	c := m.herdrConn
+	retired := m.isRetired()
 	cancel := m.herdrWatchCancel
 	m.herdrConn = nil
 	m.herdrWatchCancel = nil
@@ -294,7 +323,22 @@ func (m *Manager) closeHerdrClient() {
 		cancel()
 	}
 	if c != nil {
-		c.Close()
+		if retired {
+			c.closeAfterWorkflows()
+		} else {
+			c.Close()
+		}
+	}
+}
+
+// Prefer the original connection, which stays available for cleanup during
+// retirement. Only a still-active manager may reconnect after transport loss.
+func (m *Manager) workflowCleanupClient(ctx context.Context, original *herdrRPC) (*herdrRPC, error) {
+	select {
+	case <-original.Done():
+		return m.herdrClient(ctx)
+	default:
+		return original, nil
 	}
 }
 
@@ -511,6 +555,22 @@ func (m *Manager) UnbindHerdr(ctx context.Context, terminal string) error {
 	return err
 }
 
+func (m *Manager) herdrEnv(root string) map[string]string {
+	env := map[string]string{}
+	if m.opts.MCPInfo != nil {
+		if info := m.opts.MCPInfo(); info != nil && info.URL != "" {
+			env["LEAF_MCP_URL"] = info.URL
+			if info.Token != "" {
+				env["LEAF_MCP_TOKEN"] = info.Token
+			}
+		}
+	}
+	if strings.TrimSpace(root) != "" {
+		env["LEAF_VAULT_ROOT"] = strings.TrimSpace(root)
+	}
+	return env
+}
+
 func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrTerminal, error) {
 	c, err := m.herdrClient(ctx)
 	if err != nil {
@@ -533,10 +593,16 @@ func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 	if cwd != "" {
 		params["cwd"] = cwd
 	}
-	if name := strings.TrimSpace(req.Name); name != "" {
+	name := strings.TrimSpace(req.Name)
+	if name != "" {
 		params["name"] = name
 	}
 	labels := map[string]string{}
+	workflow := strings.HasPrefix(name, "wf-")
+	if workflow {
+		// Distinguish a delayed dispatch from a different run reusing its name.
+		labels["leaf_dispatch"] = rand.Text()
+	}
 	if root := strings.TrimSpace(req.VaultRoot); root != "" {
 		labels["leaf_vault"] = cleanEvalPath(root)
 	}
@@ -550,18 +616,11 @@ func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 		params["labels"] = labels
 	}
 
-	env := map[string]string{}
-	if m.opts.MCPInfo != nil {
-		if info := m.opts.MCPInfo(); info != nil && info.URL != "" {
-			env["LEAF_MCP_URL"] = info.URL
-			if info.Token != "" {
-				env["LEAF_MCP_TOKEN"] = info.Token
-			}
-		}
+	root := ""
+	if isLocal {
+		root = req.VaultRoot
 	}
-	if isLocal && strings.TrimSpace(req.VaultRoot) != "" {
-		env["LEAF_VAULT_ROOT"] = strings.TrimSpace(req.VaultRoot)
-	}
+	env := m.herdrEnv(root)
 	if len(env) > 0 {
 		params["env"] = env
 	}
@@ -569,17 +628,19 @@ func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 	cmdText := strings.TrimSpace(req.Command)
 	prompt := strings.TrimSpace(req.Prompt)
 	if cmdText != "" {
-		if len(req.Args) > 0 {
-			argv := append([]string{cmdText}, req.Args...)
-			if prompt != "" {
-				argv = append(argv, prompt)
-			}
-			params["argv"] = argv
-		} else if prompt == "" && strings.ContainsAny(cmdText, " \t\"'|&;<>") {
+		if len(req.Args) == 0 && prompt == "" && strings.ContainsAny(cmdText, " \t\"'|&;<>") {
 			params["line"] = cmdText
 		} else {
-			argv := []string{cmdText}
+			argv := append([]string{cmdText}, req.Args...)
 			if prompt != "" {
+				switch argv[len(argv)-1] {
+				case "-i", "-p", "--prompt", "--print", "--prompt-interactive":
+					// The prompt is the value of this flag.
+				default:
+					if !slices.Contains(argv, "--") {
+						argv = append(argv, "--")
+					}
+				}
 				argv = append(argv, prompt)
 			}
 			params["argv"] = argv
@@ -588,14 +649,74 @@ func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	snap, err := c.runTerminal(rctx, params)
+	if workflow {
+		lifetime, err := c.holdWorkflow()
+		if err != nil {
+			return HerdrTerminal{}, err
+		}
+		defer c.releaseWorkflow()
+		stop := context.AfterFunc(lifetime, cancel)
+		defer stop()
+	}
+	var snap herdrTermSnap
+	sent, err := c.callWithDelivery(rctx, "terminal.run", params, &snap)
+	if err == nil && workflow {
+		err = rctx.Err()
+	}
+	if err == nil && snap.Address == "" {
+		err = errors.New("启动 Herdr 终端未返回地址")
+	}
 	if err != nil {
+		if _, rejected := errors.AsType[*herdrRPCError](err); workflow && sent && !rejected {
+			// Herdr can spawn after our last lookup, and a kill cannot undo
+			// work already performed. Cleanup cannot release the claim.
+			err = errors.Join(err, ErrWorkflowDispatchUncertain)
+			if isLocal {
+				machine = ""
+			}
+			if cleanupErr := m.cleanupHerdrDispatch(c, machine, name, labels["leaf_dispatch"]); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("workflow terminal cleanup: %w", cleanupErr))
+			}
+		}
 		return HerdrTerminal{}, fmt.Errorf("启动 Herdr 终端失败: %w", err)
 	}
-	if snap.Address == "" {
-		return HerdrTerminal{}, errors.New("启动 Herdr 终端未返回地址")
-	}
 	return toHerdrTerminal(snap, cleanEvalPath(req.VaultRoot)), nil
+}
+
+// The run reply can be lost while Herdr is still creating the terminal.
+// Look it up independently of the caller and kill only the resolved address.
+func (m *Manager) cleanupHerdrDispatch(original *herdrRPC, machine, name, dispatch string) error {
+	deadline := time.Now().Add(3 * time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	target := name
+	if machine != "" {
+		target = machine + "/" + name
+	}
+	for {
+		c, err := m.workflowCleanupClient(ctx, original)
+		if err != nil {
+			return err
+		}
+		snap, err := c.getTerminal(ctx, target)
+		if err == nil {
+			if snap.Name != name || terminalMachine(snap.Address) != machine ||
+				dispatch == "" || snap.Labels["leaf_dispatch"] != dispatch {
+				return errors.New("workflow terminal identity mismatch")
+			}
+			if snap.State == "finished" {
+				return nil
+			}
+			return c.killTerminal(ctx, snap.Address)
+		}
+		if !herdrTerminalNotFound(err) {
+			return err
+		}
+		time.Sleep(min(150*time.Millisecond, time.Until(deadline)))
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+	}
 }
 
 func (m *Manager) KillHerdr(ctx context.Context, terminal string) error {
@@ -837,15 +958,68 @@ func (m *Manager) SendHerdrKeys(terminal string, keys []string) error {
 	return c.sendKeys(ctx, terminal, norm)
 }
 
-func (m *Manager) interruptHerdr(terminal string) {
+// Register the interrupt before the cancelled turn can release its session.
+// A different card may also reattach to the same persistent terminal.
+func (m *Manager) interruptHerdrLocked(terminal string) {
 	if terminal == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if c, err := m.herdrClient(ctx); err == nil {
-		_ = c.interruptTerminal(ctx, terminal)
+	if previous := m.herdrInterrupts[terminal]; previous != nil {
+		select {
+		case <-previous:
+		default:
+			return
+		}
 	}
+	if m.herdrInterrupts == nil {
+		m.herdrInterrupts = make(map[string]<-chan struct{})
+	}
+	// The next prompt shares the interrupt's deadline, even if configuration
+	// or connection setup stalls before the interrupt can be written.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	done := ctx.Done()
+	m.herdrInterrupts[terminal] = done
+	go func() {
+		defer cancel()
+		c, err := m.herdrClient(ctx)
+		if err != nil || c.interruptTerminal(ctx, terminal) != nil {
+			return
+		}
+		m.mu.Lock()
+		if ctx.Err() == nil && m.herdrInterrupts[terminal] == done {
+			delete(m.herdrInterrupts, terminal)
+		}
+		m.mu.Unlock()
+	}()
+}
+
+// A closed channel still in the map means the interrupt was never confirmed.
+// Keep it across rejected prompts and reattachments until the terminal is ready.
+func (m *Manager) prepareHerdrTurn(ctx context.Context, term string, startTurn int) (int, error) {
+	m.mu.Lock()
+	interrupt := m.herdrInterrupts[term]
+	m.mu.Unlock()
+	if interrupt != nil {
+		select {
+		case <-interrupt:
+		case <-ctx.Done():
+			return startTurn, ctx.Err()
+		}
+	}
+	snap, err := m.getHerdrTerm(ctx, term)
+	if err == nil {
+		startTurn = snap.Turn
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if pending := m.herdrInterrupts[term]; pending != nil {
+		state, _ := parseHerdrStatusField(snap.Status)
+		if pending != interrupt || err != nil || snap.State == "finished" || (state != "idle" && state != "done") {
+			return startTurn, errors.New("上一轮中断尚未生效，请等待终端就绪或新建会话")
+		}
+		delete(m.herdrInterrupts, term)
+	}
+	return startTurn, nil
 }
 
 func (m *Manager) getHerdrTerm(ctx context.Context, term string) (snap herdrTermSnap, err error) {
@@ -927,6 +1101,11 @@ func (m *Manager) connectHerdr(ctx context.Context, s *cardSession, cfg Config, 
 			Args:      p.Args,
 		}
 		if firstReq != nil && p.Command != "" {
+			args, err := herdrModelArgs(p.Args, firstReq.Model)
+			if err != nil {
+				return SessionInfo{}, err
+			}
+			spawnReq.Args = args
 			spawnReq.Prompt = buildPromptText(firstReq.Text, s.vaultRoot, m.herdrMCPHintFor(s), true, firstReq.SendContext, firstReq.ActiveNote, firstReq.OpenNotes)
 			spawnedPrompt = true
 		}
@@ -962,6 +1141,18 @@ func (m *Manager) emitTurnEvent(s *cardSession, t *promptTurn, kind, status, tex
 	}
 }
 
+// A completed turn can still have a failing process exit in the same snapshot.
+func herdrTurnFinished(snap herdrTermSnap, state, msg string, startTurn int, allowSameTurnIdle bool) (bool, string) {
+	done := snap.State == "finished" || state == "done" || (state == "idle" && (allowSameTurnIdle || snap.Turn > startTurn))
+	if done && snap.ExitCode != nil && *snap.ExitCode != 0 {
+		return true, fmt.Sprintf("Herdr 终端已退出 (code %d)", *snap.ExitCode)
+	}
+	if state == "error" {
+		return true, firstNonEmpty(msg, "Herdr 终端执行出错")
+	}
+	return done, ""
+}
+
 func (m *Manager) runHerdrTurn(s *cardSession, t *promptTurn, req PromptRequest) {
 	m.mu.Lock()
 	if s.turn != t {
@@ -979,12 +1170,18 @@ func (m *Manager) runHerdrTurn(s *cardSession, t *promptTurn, req PromptRequest)
 	}
 	m.emit(ev)
 	if !spawned {
-		if snap, err := m.getHerdrTerm(s.ctx, term); err == nil {
-			startTurn = snap.Turn
+		var err error
+		startTurn, err = m.prepareHerdrTurn(t.ctx, term, startTurn)
+		if err != nil {
+			m.finishHerdrTurn(s, t, "", err.Error(), startTurn)
+			return
 		}
 		prompt := buildPromptText(req.Text, s.vaultRoot, m.herdrMCPHintFor(s), first, req.SendContext, req.ActiveNote, req.OpenNotes)
-		sctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+		sctx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
 		c, err := m.herdrClient(sctx)
+		if err == nil {
+			err = t.ctx.Err()
+		}
 		if err == nil {
 			err = c.sendTerminal(sctx, term, prompt)
 		}
@@ -1000,9 +1197,7 @@ func (m *Manager) runHerdrTurn(s *cardSession, t *promptTurn, req PromptRequest)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-s.ctx.Done():
-			return
-		case <-t.stop:
+		case <-t.ctx.Done():
 			m.finishHerdrTurn(s, t, "cancelled", "", startTurn)
 			return
 		case <-ticker.C:
@@ -1023,6 +1218,10 @@ func (m *Manager) runHerdrTurn(s *cardSession, t *promptTurn, req PromptRequest)
 				return
 			}
 			state, msg := parseHerdrStatusField(snap.Status)
+			if done, errMsg := herdrTurnFinished(snap, state, msg, startTurn, sawWorking); done {
+				m.finishHerdrTurn(s, t, "end_turn", errMsg, snap.Turn)
+				return
+			}
 			switch state {
 			case "working":
 				sawWorking = true
@@ -1036,25 +1235,6 @@ func (m *Manager) runHerdrTurn(s *cardSession, t *promptTurn, req PromptRequest)
 					wasBlocked = true
 					m.emitTurnEvent(s, t, "status", "blocked", msg)
 				}
-			case "error":
-				m.finishHerdrTurn(s, t, "", firstNonEmpty(msg, "Herdr 终端执行出错"), snap.Turn)
-				return
-			case "done":
-				m.finishHerdrTurn(s, t, "end_turn", "", snap.Turn)
-				return
-			case "idle":
-				if sawWorking || snap.Turn > startTurn {
-					m.finishHerdrTurn(s, t, "end_turn", "", snap.Turn)
-					return
-				}
-			}
-			if snap.State == "finished" {
-				errMsg := ""
-				if snap.ExitCode != nil && *snap.ExitCode != 0 {
-					errMsg = fmt.Sprintf("Herdr 终端已退出 (code %d)", *snap.ExitCode)
-				}
-				m.finishHerdrTurn(s, t, "end_turn", errMsg, snap.Turn)
-				return
 			}
 		}
 	}

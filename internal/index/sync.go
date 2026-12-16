@@ -152,6 +152,9 @@ func (s *Store) commitScan(ctx context.Context, root string, plan *scanPlan, beg
 	if plan.checkedVersion != s.checkedVersion {
 		return SyncResult{}, nil, errScanBaselineChanged
 	}
+	// Capture exclusions while the writer is still serialized. A concurrent
+	// archive can finish its own scan before this batch builds its events.
+	plan.pendingArchives = maps.Clone(s.activity.pendingArchives)
 	var rejected error
 	if plan.rules.Lint.Enforce {
 		plan, rejected = s.validatedScan(ctx, tx, plan)
@@ -232,16 +235,17 @@ type noteChange struct {
 	note    parsed
 }
 type scanPlan struct {
-	absRoot        string
-	dir            *os.Root
-	rules          *Schema
-	schemaHash     string
-	baseline       dbsql.BoundVaultRow
-	full           bool
-	changes        map[string]noteChange
-	lintNotes      map[string]parsed
-	lintIssues     []LintIssue
-	checkedVersion uint64
+	absRoot         string
+	dir             *os.Root
+	rules           *Schema
+	schemaHash      string
+	baseline        dbsql.BoundVaultRow
+	full            bool
+	changes         map[string]noteChange
+	lintNotes       map[string]parsed
+	lintIssues      []LintIssue
+	checkedVersion  uint64
+	pendingArchives map[string]int
 }
 
 func readBoundVault(ctx context.Context, q *dbsql.Queries, root string) (dbsql.BoundVaultRow, error) {

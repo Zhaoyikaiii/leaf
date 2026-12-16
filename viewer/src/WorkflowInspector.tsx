@@ -6,45 +6,13 @@ import {Icon} from './Icon'
 import {tr} from './i18n.ts'
 import {propertyRuleFor} from './queryBuilder'
 import {blockIcon, blockLabel, type Selection} from './WorkflowCanvas'
-import {buildCron, connect, describeCron, formatUpcomingRun, ids, nextCronRuns, nodeIssues, parseSchedule, type Action, type Block, type Flow, type ScheduleSpec} from './workflows'
+import {usePromptAssistant, WorkflowPromptAI} from './WorkflowPromptAI'
+import {presetsForAgent, validModelId} from './agentModels'
+import {templateVars} from './promptRevision'
+import {buildCron, connect, copyPositions, describeCron, formatUpcomingRun, ids, nextCronRuns, nodeIssues, parseSchedule, placeBlock, type Action, type Block, type Flow, type ScheduleSpec} from './workflows'
 import type {Schema} from './vault'
 
-const templateVars = ['{{title}}', '{{path}}', '{{entity}}', '{{status}}', '{{target}}', '{{date}}', '{{time}}'] as const
 const builtinAgents = ['claude', 'codex', 'gemini', 'agy'] as const
-const modelPresets: Record<string, {value: string; label: string}[]> = {
-  agy: [
-    {value: 'gemini-4-neon-high', label: 'Neon High'},
-    {value: 'gemini-4-neon-medium', label: 'Neon Med'},
-    {value: 'gemini-4-carbon-high', label: 'Carbon High'},
-    {value: 'claude-sonnet-5-5-high', label: 'Sonnet 5.5'},
-    {value: 'claude-opus-5-5-high', label: 'Opus 5.5'},
-  ],
-  antigravity: [
-    {value: 'gemini-4-neon-high', label: 'Neon High'},
-    {value: 'gemini-4-neon-medium', label: 'Neon Med'},
-    {value: 'claude-sonnet-5-5-high', label: 'Sonnet 5.5'},
-    {value: 'claude-opus-5-5-high', label: 'Opus 5.5'},
-  ],
-  codex: [
-    {value: 'gpt-5.4', label: 'GPT-5.4'},
-    {value: 'gpt-5.3-codex', label: '5.3 Codex'},
-    {value: 'gpt-5.2-codex', label: '5.2 Codex'},
-    {value: 'o3', label: 'o3'},
-  ],
-  claude: [
-    {value: 'sonnet', label: 'Sonnet'},
-    {value: 'opus', label: 'Opus'},
-    {value: 'haiku', label: 'Haiku'},
-  ],
-  gemini: [
-    {value: 'gemini-2.5-pro', label: '2.5 Pro'},
-    {value: 'gemini-2.5-flash', label: '2.5 Flash'},
-  ],
-}
-function presetsForAgent(agent?: string) {
-  const key = (agent || '').trim().toLowerCase().replace(/^herdr:/, '').replace(/\.exe$/, '')
-  return modelPresets[key] || []
-}
 const weekOrder = [1, 2, 3, 4, 5, 6, 0] as const
 const pad2 = (n: number) => String(n).padStart(2, '0')
 const parseHHMM = (v: string): [number, number] => {
@@ -265,11 +233,18 @@ function PromptEditor({value = '', placeholder, set}: {value?: string; placehold
   const inlineRef = useRef<HTMLTextAreaElement>(null)
   const modalRef = useRef<HTMLTextAreaElement>(null)
   const lineCount = value ? value.split(/\r?\n/).length : 0
+  const chat = usePromptAssistant(value)
+  const assistant = <WorkflowPromptAI chat={chat} apply={set} />
 
   useEffect(() => {
     if (!expanded) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setExpanded(false) }
+      if (e.key !== 'Escape') return
+      // Keep Escape out of the designer's bubbling handler, but let the browser dismiss the popover.
+      e.stopPropagation()
+      if (document.querySelector(':popover-open')) return
+      e.preventDefault()
+      setExpanded(false)
     }
     window.addEventListener('keydown', onKey, true)
     const raf = requestAnimationFrame(() => modalRef.current?.focus())
@@ -339,6 +314,7 @@ function PromptEditor({value = '', placeholder, set}: {value?: string; placehold
         minHeight={116} maxHeight={280} onChange={set} />
       {renderVarChips(inlineRef)}
     </div>
+    {!expanded && assistant}
 
     {expanded && createPortal(
       <div className="wf-prompt-scrim" role="dialog" aria-modal="true" aria-label={tr('编辑提示内容')}
@@ -361,9 +337,14 @@ function PromptEditor({value = '', placeholder, set}: {value?: string; placehold
               </button>
             </div>
           </header>
-          <textarea ref={modalRef} className="wf-prompt-modal-input" value={value} placeholder={placeholder}
-            onChange={e => set(e.target.value)} />
-          {renderVarChips(modalRef)}
+          <div className="wf-prompt-modal-body">
+            <div className="wf-prompt-document">
+              <textarea ref={modalRef} className="wf-prompt-modal-input" value={value} placeholder={placeholder}
+                onChange={e => set(e.target.value)} />
+              {renderVarChips(modalRef)}
+            </div>
+            {assistant}
+          </div>
         </div>
       </div>,
       document.body,
@@ -446,7 +427,13 @@ export function WorkflowInspector({flow, change, selected, remove, duplicate, ma
   }, [root])
   const t = flow.trigger, g = flow.guard, a = flow.actions.find(item => item.id === selected)
   const guardEntity = g?.entity || (g?.type === 'all_related' ? '' : t.entity || '')
-  const update = (props: Partial<Flow>) => change({...flow, ...props})
+  const update = (props: Partial<Flow>) => {
+    const next = {...flow, ...props}
+    if (props.trigger && !next.ui.positions.trigger) {
+      next.ui = {...next.ui, positions: placeBlock(next, 'trigger')}
+    }
+    change(next)
+  }
   const action = (props: Partial<Action>) => update({actions: flow.actions.map(item => item === a ? {...item, ...props} : item)})
   const via = s.relations?.find(r => r.name === a?.via), targets = list(via?.to)
   const target = a?.via ? a.target_entity || (targets.length === 1 ? targets[0] : '') : (t.entity || '')
@@ -458,7 +445,7 @@ export function WorkflowInspector({flow, change, selected, remove, duplicate, ma
   const parent = flow.ui.edges.find(e => e.to === id)?.from
   const candidates = id && id !== 'trigger' ? ids(flow).filter(p => connect(flow, p, id)) : []
   const issues = useMemo(() => nodeIssues(flow), [flow])
-  const selectedIssues = id ? issues[id] : undefined
+  const selectedIssues = id && Object.hasOwn(issues, id) ? issues[id] : undefined
   const agentOptions = useMemo(() => {
     const names = new Set<string>(builtinAgents)
     for (const tpl of herdr?.templates || []) if (tpl.name) names.add(tpl.name)
@@ -514,7 +501,7 @@ export function WorkflowInspector({flow, change, selected, remove, duplicate, ma
 
   const switchToSchedule = (cron = t.cron || '0 9 * * 1-5') => {
     const edges = flow.ui.edges.filter(e => e.to !== 'guard').map(e => e.from === 'guard' ? {...e, from: 'trigger'} : e)
-    const positions = {...flow.ui.positions}; delete positions.guard
+    const positions = copyPositions(flow.ui.positions); delete positions.guard
     update({trigger: {type: 'schedule', cron}, guard: undefined, ui: {edges, positions}})
   }
 
@@ -701,7 +688,8 @@ export function WorkflowInspector({flow, change, selected, remove, duplicate, ma
 
       {a.type === 'agent_prompt' && <>
         <div className="wf-section">
-          <PromptEditor value={a.prompt} placeholder={tr('输入提示内容，支持自然语言步骤与下方变量…')} set={prompt => action({prompt})} />
+          <PromptEditor key={JSON.stringify([root, flow.id, a.id])} value={a.prompt}
+            placeholder={tr('输入提示内容，支持自然语言步骤与下方变量…')} set={prompt => action({prompt})} />
         </div>
         <div className="wf-section">
           <div className="wf-section-head">
@@ -739,6 +727,7 @@ export function WorkflowInspector({flow, change, selected, remove, duplicate, ma
               <span>{tr('指定模型（可选）')}</span>
               <input
                 value={a.model || ''}
+                aria-invalid={!validModelId(a.model ?? '')}
                 placeholder={tr('留空使用智能体默认模型，或输入模型名…')}
                 onChange={e => action({model: optional(e.target.value)})}
               />

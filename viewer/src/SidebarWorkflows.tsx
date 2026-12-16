@@ -1,12 +1,9 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {errorText, onIndexEvent, workflowApi} from './api'
+import {useEffect, useMemo, useState} from 'react'
 import {Icon} from './Icon'
 import {tr} from './i18n.ts'
-import type {ScheduledJob, WorkflowRecord, WorkflowRule, WorkflowView} from './mygo'
-import {describeCron, extractTraceOutcome, formatUpcomingRun, parseAgentTrace} from './workflows'
-import {WorkflowRunDialog} from './WorkflowRunDialog'
-
-type OpenDesignerTarget = {workflowId?: string; panel?: 'inspect' | 'activity'}
+import type {ScheduledJob, WorkflowRule} from './mygo'
+import {describeCron, extractTraceOutcome, formatUpcomingRun, latestRuns, liveRun, liveRunIndicator, parseAgentTrace, type OpenDesignerTarget} from './workflows'
+import {useWorkflowJobs, WorkflowPauseButton, WorkflowScheduleButton} from './WorkflowControls'
 
 function compactTime(iso: string | undefined, now: number): string {
   if (!iso) return ''
@@ -31,63 +28,25 @@ export function SidebarWorkflows({
   revision: number
   onOpenDesigner: (target?: OpenDesignerTarget) => void
 }) {
-  const [view, setView] = useState<WorkflowView | null>(null)
+  const {view, setView, refresh, error, setError, runningId, requestRun, runDialog} = useWorkflowJobs(root, revision,
+    workflowId => onOpenDesigner({workflowId, panel: 'activity'}))
   const [expanded, setExpanded] = useState(true)
   const [now, setNow] = useState(() => Date.now())
-  const [pendingRunJob, setPendingRunJob] = useState<ScheduledJob | null>(null)
-  const [runningId, setRunningId] = useState<string | null>(null)
-  const [error, setError] = useState('')
-  const reqRef = useRef<AbortController | null>(null)
 
-  const refresh = useCallback(async () => {
-    if (!root) { setView(null); return }
-    reqRef.current?.abort()
-    const ctl = (reqRef.current = new AbortController())
-    try {
-      const data = await workflowApi.load(root, ctl.signal)
-      if (!ctl.signal.aborted) {
-        setView(data)
-        setError('')
-      }
-    } catch {
-      // Quietly ignore transient sidebar refresh errors.
-    } finally {
-      if (reqRef.current === ctl) reqRef.current = null
-    }
-  }, [root])
-
-  useEffect(() => {
-    void refresh()
-    return () => { reqRef.current?.abort() }
-  }, [refresh, revision])
-
-  useEffect(() => onIndexEvent(() => { void refresh() }), [refresh])
+  useEffect(() => { setError('') }, [view, setError])
 
   const recent = view?.recent ?? []
   const scheduled = view?.scheduled ?? []
   const workflows = view?.workflows ?? []
 
-  const latestByWorkflow = useMemo(() => {
-    const map = new Map<string, WorkflowRecord>()
-    for (const r of recent) {
-      const prev = map.get(r.workflow_id)
-      const rLive = r.status === 'running' || (r.status === 'blocked' && !!r.terminal && !r.finished_at)
-      const prevLive = prev && (prev.status === 'running' || (prev.status === 'blocked' && !!prev.terminal && !prev.finished_at))
-      if (!prev || (rLive && !prevLive) || (rLive === !!prevLive && new Date(r.time).getTime() >= new Date(prev.time).getTime())) {
-        map.set(r.workflow_id, r)
-      }
-    }
-    return map
-  }, [recent])
-
-  const hasLive = useMemo(() => recent.some(r => r.status === 'running' || (r.status === 'blocked' && !!r.terminal && !r.finished_at)), [recent])
-  const hasBlocked = useMemo(() => recent.some(r => r.status === 'blocked' && !!r.terminal && !r.finished_at), [recent])
+  const latestByWorkflow = useMemo(() => latestRuns(recent), [recent])
+  const liveStatus = useMemo(() => liveRunIndicator(recent), [recent])
 
   useEffect(() => {
-    if (!hasLive) return
+    if (!liveStatus) return
     const timer = window.setInterval(() => { void refresh() }, 2500)
     return () => window.clearInterval(timer)
-  }, [hasLive, refresh])
+  }, [liveStatus, refresh])
 
   useEffect(() => {
     if (!scheduled.length) return
@@ -98,8 +57,7 @@ export function SidebarWorkflows({
   const orderedScheduled = useMemo(() => {
     const rank = (j: ScheduledJob) => {
       const rec = latestByWorkflow.get(j.workflow_id)
-      if ((j.last_status === 'blocked' || rec?.status === 'blocked') && !!rec?.terminal && !rec?.finished_at) return 3
-      if (j.last_status === 'running' || rec?.status === 'running') return 2
+      if (rec && liveRun(rec)) return rec.status === 'blocked' ? 3 : 2
       if (j.enabled) return 1
       return 0
     }
@@ -117,31 +75,6 @@ export function SidebarWorkflows({
     return workflows.filter((w: WorkflowRule) => !scheduledIds.has(w.id))
   }, [workflows, scheduled])
 
-  async function executeJob(job: ScheduledJob, skipNext: boolean) {
-    if (runningId) return
-    setPendingRunJob(null)
-    setRunningId(job.workflow_id)
-    setError('')
-    try {
-      await workflowApi.run({root, workflow_id: job.workflow_id, skip_next: skipNext})
-      await refresh()
-      onOpenDesigner({workflowId: job.workflow_id, panel: 'activity'})
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setRunningId(null)
-    }
-  }
-
-  function requestRun(job: ScheduledJob) {
-    if (runningId) return
-    if (job.enabled && job.next_run) {
-      setPendingRunJob(job)
-      return
-    }
-    void executeJob(job, false)
-  }
-
   if (!root || (!orderedScheduled.length && !eventWorkflows.length)) return null
 
   const nowDate = new Date(now)
@@ -154,7 +87,7 @@ export function SidebarWorkflows({
         <button className="sidebar-disclosure" aria-expanded={expanded} onClick={() => setExpanded(prev => !prev)}>
           <Icon name={expanded ? 'down' : 'right'} />
           <span>{tr('工作流')}</span>
-          {(hasBlocked || hasLive) && <i className="wf-live-dot" data-status={hasBlocked ? 'blocked' : 'running'} />}
+          {liveStatus && <i className="wf-live-dot" data-status={liveStatus} />}
           <small className="sidebar-wf-count">{armedCount || totalCount}</small>
         </button>
         <button
@@ -176,20 +109,21 @@ export function SidebarWorkflows({
             <ul className="sidebar-wf-list">
               {orderedScheduled.map(job => {
                 const rec = latestByWorkflow.get(job.workflow_id)
-                const isBlocked = (job.last_status === 'blocked' || rec?.status === 'blocked') && !!rec?.terminal && !rec?.finished_at
-                const isRunning = runningId === job.workflow_id || job.last_status === 'running' || rec?.status === 'running'
+                const status = rec && liveRun(rec) ? rec.status : undefined
+                const isBlocked = status === 'blocked'
+                const isRunning = status === 'running' || (!status && runningId === job.workflow_id)
+                const paused = status === 'paused'
                 const next = job.enabled ? formatUpcomingRun(job.next_run, nowDate) : null
                 const clock = job.enabled ? compactTime(job.next_run, now) : ''
-                const outcome = rec && !isRunning && !isBlocked ? extractTraceOutcome(rec) : null
+                const outcome = rec && !rec.acknowledged && !isRunning && !isBlocked && !paused ? extractTraceOutcome(rec) : null
                 const liveStep = (isRunning || isBlocked) && rec
                   ? (parseAgentTrace(rec.output, rec.action?.prompt).at(-1)?.title || (isBlocked ? tr('等待人工审批确认…') : tr('正在执行工作流…')))
                   : ''
-                const statusKind = isBlocked ? 'blocked' : isRunning ? 'running' : job.enabled ? 'armed' : 'paused'
-                const subText = liveStep
-                  ? liveStep
-                  : job.enabled && next
-                    ? [describeCron(job.cron), next.relative].filter(Boolean).join(' · ')
-                    : tr('定时已停用')
+                const statusKind = paused ? 'paused-run' : isBlocked ? 'blocked' : isRunning ? 'running' : job.enabled ? 'armed' : 'paused'
+                const timing = job.enabled && next
+                  ? [describeCron(job.cron), next.relative].filter(Boolean).join(' · ')
+                  : describeCron(job.cron)
+                const subText = paused ? tr('执行已暂停') : liveStep || timing
                 const titleTip = [
                   job.name || job.workflow_id,
                   describeCron(job.cron),
@@ -213,7 +147,7 @@ export function SidebarWorkflows({
                         )}
                         <span className="sidebar-wf-name">{job.name || job.workflow_id}</span>
                         <span className="sidebar-wf-pill" data-state={statusKind}>
-                          {isBlocked ? tr('待审批') : isRunning ? tr('执行中') : clock || tr('已停用')}
+                          {paused ? tr('执行已暂停') : isBlocked ? tr('待审批') : isRunning ? tr('执行中') : clock || (job.enabled ? tr('表达式无效') : tr('计划已暂停'))}
                         </span>
                       </span>
                       <span className="sidebar-wf-sub">
@@ -225,18 +159,22 @@ export function SidebarWorkflows({
                         )}
                       </span>
                     </button>
-                    {!isRunning && !isBlocked && (
-                      <button
-                        type="button"
-                        className="sidebar-wf-run"
-                        disabled={!!runningId}
-                        title={tr('立即执行')}
-                        aria-label={tr('立即执行 {0}', job.name || job.workflow_id)}
-                        onClick={e => { e.stopPropagation(); requestRun(job) }}
-                      >
-                        <Icon name="play" />
-                      </button>
-                    )}
+                    <div className="sidebar-wf-actions">
+                      {view && <WorkflowScheduleButton root={root} view={view} job={job} onSaved={setView} onError={setError} />}
+                      {rec && <WorkflowPauseButton root={root} record={rec} onSaved={setView} onError={setError} />}
+                      {!isRunning && !isBlocked && !paused && (
+                        <button
+                          type="button"
+                          className="sidebar-wf-run"
+                          disabled={!!runningId}
+                          title={tr('开始执行')}
+                          aria-label={tr('立即执行 {0}', job.name || job.workflow_id)}
+                          onClick={e => { e.stopPropagation(); requestRun(job) }}
+                        >
+                          <Icon name="play" />
+                        </button>
+                      )}
+                    </div>
                   </li>
                 )
               })}
@@ -265,14 +203,7 @@ export function SidebarWorkflows({
         </div>
       )}
 
-      {pendingRunJob && (
-        <WorkflowRunDialog
-          job={pendingRunJob}
-          busy={!!runningId}
-          onConfirm={skipNext => void executeJob(pendingRunJob, skipNext)}
-          onClose={() => setPendingRunJob(null)}
-        />
-      )}
+      {runDialog}
     </section>
   )
 }

@@ -5,12 +5,18 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
 
 const DefaultDepth = 5
+
+var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$`)
+
+// ValidModelID is shared by workflow validation and command construction.
+func ValidModelID(model string) bool { return modelID.MatchString(model) }
 
 type WorkflowConfig struct {
 	MaxDepth  int            `yaml:"max_depth,omitempty" json:"max_depth,omitempty"`
@@ -176,6 +182,9 @@ func (r WorkflowRule) validate() error {
 		case "agent_prompt":
 			if strings.TrimSpace(a.Prompt) == "" {
 				return fmt.Errorf("empty prompt")
+			}
+			if a.Model != "" && !ValidModelID(a.Model) {
+				return fmt.Errorf("invalid model %q", a.Model)
 			}
 			if (strings.TrimSpace(a.Machine) != "" || strings.TrimSpace(a.Model) != "" || strings.TrimSpace(a.Cwd) != "" || strings.TrimSpace(a.Permission) != "") && strings.TrimSpace(a.Agent) == "" {
 				return fmt.Errorf("machine, model, cwd or permission requires agent")

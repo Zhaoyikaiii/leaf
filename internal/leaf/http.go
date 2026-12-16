@@ -33,11 +33,12 @@ import (
 )
 
 var (
-	errNoLibrary     = errors.New("请先打开一个 Markdown 文件夹")
-	errIndexing      = errors.New("请等 Markdown 索引建立完成后再生成向量")
-	noteBody         = requestBody{16 << 20, "笔记写入请求格式错误", true}
-	agentBody        = requestBody{256 << 10, "AI 助手请求格式错误", true}
-	graphCompressors = sync.Pool{New: func() any { w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed); return w }}
+	errNoLibrary      = errors.New("请先打开一个 Markdown 文件夹")
+	errLibraryChanged = errors.New("当前笔记库已切换，请重新打开笔记")
+	errIndexing       = errors.New("请等 Markdown 索引建立完成后再生成向量")
+	noteBody          = requestBody{16 << 20, "笔记写入请求格式错误", true}
+	agentBody         = requestBody{256 << 10, "AI 助手请求格式错误", true}
+	graphCompressors  = sync.Pool{New: func() any { w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed); return w }}
 )
 
 func emptyStatus() map[string]any {
@@ -301,23 +302,28 @@ func (a *application) watchStatus(err error) {
 }
 
 type libraryHost struct {
-	ctx            context.Context
-	data, modelDir string
-	autoVectors    bool
-	switchMu       sync.Mutex
-	mu             sync.RWMutex
-	current        *application
-	retiring       sync.WaitGroup
-	agentMu        sync.Mutex
-	agent          *acp.Manager
-	acpCfg         *acp.Config
-	mcpPort        int
-	mcpToken       string
-	watchOnce      sync.Once
+	ctx               context.Context
+	data, modelDir    string
+	autoVectors       bool
+	switchMu          sync.Mutex
+	mu                sync.RWMutex
+	current           *application
+	retiring          sync.WaitGroup
+	agentMu           sync.Mutex
+	agent             *acp.Manager
+	acpCfg            *acp.Config
+	agentConfigSource func() acp.Config
+	mcpPort           int
+	mcpToken          string
+	watchOnce         sync.Once
 }
 
 func (h *libraryHost) getAgentConfig() acp.Config {
 	h.agentMu.Lock()
+	if source := h.agentConfigSource; source != nil {
+		h.agentMu.Unlock()
+		return source()
+	}
 	defer h.agentMu.Unlock()
 	if h.acpCfg == nil {
 		var cfg acp.Config
@@ -363,17 +369,17 @@ func (h *libraryHost) activeApp() (*application, error) {
 	return h.current, nil
 }
 
-func (h *libraryHost) broadcastSSE(name string, v any) {
-	h.mu.RLock()
-	a := h.current
-	h.mu.RUnlock()
+func (a *application) broadcastSSE(name string, v any) {
 	if a == nil {
 		return
 	}
 	frame := sseFrame(name, v)
 	a.mu.Lock()
-	a.broadcastLocked(frame)
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	// The host cancels the owner before publishing a different vault.
+	if a.ctx.Err() == nil {
+		a.broadcastLocked(frame)
+	}
 }
 
 func (h *libraryHost) setMCPInfo(port int, token string) {
@@ -381,6 +387,14 @@ func (h *libraryHost) setMCPInfo(port int, token string) {
 	h.mcpPort = port
 	h.mcpToken = token
 	h.agentMu.Unlock()
+}
+
+func (h *libraryHost) mcpInfoFor(root string) *acp.MCPInfo {
+	info := h.mcpInfo()
+	if info != nil {
+		info.VaultRoot = root
+	}
+	return info
 }
 
 func (h *libraryHost) mcpInfo() *acp.MCPInfo {
@@ -391,43 +405,49 @@ func (h *libraryHost) mcpInfo() *acp.MCPInfo {
 		return nil
 	}
 	return &acp.MCPInfo{
-		URL:       fmt.Sprintf("http://127.0.0.1:%d/mcp", port),
-		Token:     token,
-		VaultRoot: h.activeRoot(),
-		Port:      port,
+		URL:   fmt.Sprintf("http://127.0.0.1:%d/mcp", port),
+		Token: token,
+		Port:  port,
 	}
 }
 
 func (h *libraryHost) ensureAgent() *acp.Manager {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	h.agentMu.Lock()
 	defer h.agentMu.Unlock()
 	if h.agent == nil {
-		h.agent = acp.NewManager(acp.Options{
-			MCPTarget: func() (string, string, string, error) {
-				exe, err := os.Executable()
-				if err != nil {
-					return "", "", "", err
-				}
-				h.mu.RLock()
-				var root string
-				if h.current != nil {
-					root = h.current.root
-				}
-				model := h.modelDir
-				h.mu.RUnlock()
-				return exe, root, model, nil
-			},
-			MCPInfo: h.mcpInfo,
-			Config:  h.getAgentConfig,
-			Emit: func(ev acp.Event) {
-				h.broadcastSSE("agent", ev)
-			},
-			OnHerdrChange: func() {
-				h.broadcastSSE("herdr", map[string]bool{"changed": true})
-			},
-		})
+		h.agent = acp.NewManager(h.agentOptions(h.current))
 	}
 	return h.agent
+}
+
+func (h *libraryHost) agentOptions(owner *application) acp.Options {
+	var root string
+	if owner != nil {
+		root = owner.root
+	}
+	return acp.Options{
+		HerdrOnly: true,
+		MCPTarget: func() (string, string, string, error) {
+			exe, err := os.Executable()
+			if err != nil {
+				return "", "", "", err
+			}
+			h.agentMu.Lock()
+			model := h.modelDir
+			h.agentMu.Unlock()
+			return exe, root, model, nil
+		},
+		MCPInfo: func() *acp.MCPInfo { return h.mcpInfoFor(root) },
+		Config:  h.getAgentConfig,
+		Emit: func(ev acp.Event) {
+			owner.broadcastSSE("agent", ev)
+		},
+		OnHerdrChange: func() {
+			owner.broadcastSSE("herdr", map[string]bool{"changed": true})
+		},
+	}
 }
 
 func (h *libraryHost) open(root string) (string, error) {
@@ -464,48 +484,64 @@ func (h *libraryHost) open(root string) (string, error) {
 	reader, writer := store.Databases()
 	ctx, cancel := context.WithCancel(h.ctx)
 	next := &application{ctx: ctx, cancel: cancel, root: dir, dataDir: h.data, store: store, vectors: semantic.New(reader, writer, h.modelDir), autoVectors: h.autoVectors, graphRevision: store.GraphRevision()}
-	store.SetWorkflowAgentRunner(h.dispatchWorkflowAgent)
-	next.startWorkflowScheduler()
+	// Keep each vault's dispatches on its own manager, including dispatches
+	// already in flight when a switch starts.
+	mgr := acp.NewManager(h.agentOptions(next))
 	if old != nil {
 		next.diagnostics = old.subscriptions()
 	}
+	store.SetWorkflowAgentRunner(func(ctx context.Context, root string, _ workflow.EntityChange, action workflow.WorkflowAction) (index.WorkflowAgentResult, error) {
+		return h.dispatchWorkflowAgent(next, mgr, ctx, root, action)
+	})
 	if next.watchDone, err = index.Watch(ctx, dir, next.scheduleIndex, next.watchStatus); err != nil {
 		next.watchStatus(err)
 	}
 	h.mu.Lock()
+	if old != nil {
+		old.cancel()
+	}
+	// A manager created before the first vault opened has no owner.
+	h.agentMu.Lock()
+	retiringAgent := h.agent
+	h.agent = mgr
+	h.agentMu.Unlock()
 	h.current = next
+	next.startWorkflowScheduler()
 	next.startIndex()
 	h.mu.Unlock()
-	if old != nil {
-		h.agentMu.Lock()
-		ag := h.agent
-		h.agentMu.Unlock()
-		if ag != nil {
-			ag.CloseAll()
-		}
-		old.cancel()
-		h.retiring.Go(old.close)
+	if old != nil || retiringAgent != nil {
+		h.retiring.Go(func() {
+			if old != nil {
+				old.close()
+			}
+			if retiringAgent != nil {
+				retiringAgent.Retire()
+			}
+		})
 	}
 	return dir, nil
 }
 
 func (h *libraryHost) close() {
-	h.agentMu.Lock()
-	ag := h.agent
-	h.agentMu.Unlock()
-	if ag != nil {
-		ag.CloseAll()
-	}
 	h.switchMu.Lock()
 	defer h.switchMu.Unlock()
 	h.mu.Lock()
 	old := h.current
+	if old != nil {
+		old.cancel()
+	}
 	h.current = nil
 	h.mu.Unlock()
 	if old != nil {
 		old.close()
 	}
 	h.retiring.Wait()
+	h.agentMu.Lock()
+	ag := h.agent
+	h.agentMu.Unlock()
+	if ag != nil {
+		ag.Retire()
+	}
 }
 
 func (h *libraryHost) choose(w http.ResponseWriter, r *http.Request) {
@@ -682,7 +718,10 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 	}))
 	mux.HandleFunc("PUT /api/workflows", h.using(post(saveWorkflows, noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/workflows/simulate", h.using(post(simulateWorkflow, noteBody, http.StatusOK)))
-	mux.HandleFunc("POST /api/workflows/run", h.using(post(runScheduledWorkflow, noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/workflows/run", workflowPost(h, runScheduledWorkflow))
+	mux.HandleFunc("POST /api/workflows/review", h.using(post(setWorkflowAcknowledged, noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/workflows/follow-up", h.using(post(workflowFollowUp, noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/workflows/pause", workflowPost(h, setWorkflowPaused))
 	mux.HandleFunc("POST /api/canvas/edit", h.using(post(canvasOperation(canvasEdit), noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/create", h.using(post(canvasOperation(canvasCreate), noteBody, http.StatusCreated)))
 	mux.HandleFunc("POST /api/canvas/new", h.using(post(canvasOperation(createCanvasNote), noteBody, http.StatusCreated)))
@@ -737,13 +776,13 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 	if h.data != "" && h.ctx != nil {
 		h.watchOnce.Do(func() {
 			_ = WatchWorkspaceActions(h.ctx, h.data, func() {
-				root := h.activeRoot()
-				if root == "" {
+				a, err := h.activeApp()
+				if err != nil {
 					return
 				}
-				if actions, err := DrainWorkspaceActions(h.data, root); err == nil {
+				if actions, err := DrainWorkspaceActions(h.data, a.root); err == nil {
 					for _, act := range actions {
-						h.broadcastSSE("workspace", act)
+						a.broadcastSSE("workspace", act)
 					}
 				}
 			})
@@ -752,7 +791,7 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 
 	okMap := map[string]bool{"ok": true}
 	mux.HandleFunc("GET /api/mcp", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, h.mcpInfo())
+		writeJSON(w, http.StatusOK, h.mcpInfoFor(h.activeRoot()))
 	})
 	mux.HandleFunc("POST /api/workspace/state", func(w http.ResponseWriter, r *http.Request) {
 		var snap WorkspaceStateSnapshot
@@ -777,6 +816,26 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 		writeJSON(w, http.StatusOK, actions)
 	})
 	mux.HandleFunc("GET /api/agent/providers", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.ensureAgent().Providers()) })
+	mux.HandleFunc("GET /api/agent/herdr/models", func(w http.ResponseWriter, r *http.Request) {
+		provider := r.URL.Query().Get("provider")
+		if err := r.Context().Err(); err != nil {
+			reportError(w, err)
+			return
+		}
+		models, err := h.ensureAgent().HerdrModels(r.Context(), provider)
+		if err != nil {
+			switch {
+			case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), r.Context().Err() != nil:
+				apiError(w, http.StatusRequestTimeout, err)
+			case provider != "herdr:agy" && provider != "herdr:codex":
+				apiError(w, http.StatusBadRequest, err)
+			default:
+				apiError(w, http.StatusBadGateway, err)
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, models)
+	})
 	mux.HandleFunc("GET /api/agent/proxy", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.ensureAgent().Proxy()) })
 	mux.HandleFunc("GET /api/agent/config", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.getAgentConfig()) })
 	mux.HandleFunc("POST /api/agent/config", agentPost(h, http.StatusOK, func(_ context.Context, _ *acp.Manager, req acp.Config) (any, error) { return h.setAgentConfig(req) }))
@@ -930,6 +989,23 @@ func (b requestBody) decode(w http.ResponseWriter, r *http.Request, dst any) boo
 		apiError(w, http.StatusBadRequest, errors.New(b.message))
 	}
 	return false
+}
+
+func workflowPost[Req, Res any](h *libraryHost, run operation[Req, Res]) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req Req
+		if !noteBody.decode(w, r, &req) {
+			return
+		}
+		res, err := pinnedWorkflowCall(h, r.Context(), req, run)
+		if errors.Is(err, errNoLibrary) {
+			apiError(w, http.StatusConflict, err)
+		} else if err != nil {
+			reportError(w, err)
+		} else {
+			writeJSON(w, http.StatusOK, res)
+		}
+	}
 }
 
 func post[Req, Res any](run operation[Req, Res], body requestBody, status int) func(*application, http.ResponseWriter, *http.Request) {
@@ -1290,11 +1366,21 @@ func NewLibrary(ctx context.Context, data, model string) *Library {
 func OpenFolder(l *Library, root string) (string, error) { return l.host.open(root) }
 func CloseLibrary(l *Library)                            { l.cancel(); l.host.close() }
 
+// SetAgentConfigSource lets the desktop supply its live preferences without
+// exposing a configuration callback on the Library RPC bridge.
+func SetAgentConfigSource(l *Library, source func() acp.Config) {
+	l.host.agentMu.Lock()
+	defer l.host.agentMu.Unlock()
+	l.host.agentConfigSource = source
+}
+
 func ConfigureModel(l *Library, dir string) {
 	h := &l.host
 	h.switchMu.Lock()
 	defer h.switchMu.Unlock()
+	h.agentMu.Lock()
 	h.modelDir = dir
+	h.agentMu.Unlock()
 	if h.current == nil {
 		return
 	}
@@ -1329,7 +1415,7 @@ func workspaceCall[T any](l *Library, ctx context.Context, root string, run func
 	return libraryCall(l, ctx, func(a *application, ctx context.Context) (T, error) {
 		if a.root != root {
 			var zero T
-			return zero, errors.New("当前笔记库已切换，请重新打开笔记")
+			return zero, errLibraryChanged
 		}
 		return run(a, ctx)
 	})
@@ -1448,9 +1534,35 @@ func (l *Library) SimulateWorkflow(ctx context.Context, req index.WorkflowSimula
 }
 
 func (l *Library) RunWorkflow(ctx context.Context, req WorkflowRunRequest) (workflow.WorkflowPlan, error) {
-	return workspaceCall(l, ctx, req.Root, func(a *application, ctx context.Context) (workflow.WorkflowPlan, error) {
+	return pinnedWorkflowCall(&l.host, ctx, req, func(a *application, ctx context.Context, req WorkflowRunRequest) (workflow.WorkflowPlan, error) {
+		if a.root != req.Root {
+			return workflow.WorkflowPlan{}, errLibraryChanged
+		}
 		return runScheduledWorkflow(a, ctx, req)
 	})
+}
+
+func workflowFollowUp(a *application, _ context.Context, req index.WorkflowFollowUpRequest) (index.WorkflowFollowUpState, error) {
+	if req.Root != a.root {
+		return index.WorkflowFollowUpState{}, index.ErrInvalidEdit
+	}
+	return a.store.WorkflowFollowUp(req)
+}
+
+func (l *Library) WorkflowFollowUp(ctx context.Context, req index.WorkflowFollowUpRequest) (index.WorkflowFollowUpState, error) {
+	return workspaceCall(l, ctx, req.Root, func(a *application, ctx context.Context) (index.WorkflowFollowUpState, error) {
+		return workflowFollowUp(a, ctx, req)
+	})
+}
+
+func (l *Library) SetWorkflowAcknowledged(ctx context.Context, req WorkflowReviewRequest) (index.WorkflowView, error) {
+	return workspaceCall(l, ctx, req.Root, func(a *application, ctx context.Context) (index.WorkflowView, error) {
+		return setWorkflowAcknowledged(a, ctx, req)
+	})
+}
+
+func (l *Library) SetWorkflowPaused(ctx context.Context, req WorkflowPauseRequest) (index.WorkflowView, error) {
+	return pinnedWorkflowCall(&l.host, ctx, req, setWorkflowPaused)
 }
 
 func (l *Library) InspectSchema(ctx context.Context, root string) (index.SchemaOverview, error) {

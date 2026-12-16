@@ -1,4 +1,4 @@
-import {useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type PointerEvent} from 'react'
+import {useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent} from 'react'
 import {createPortal} from 'react-dom'
 import {defaultKeymap, history, historyKeymap, indentWithTab} from '@codemirror/commands'
 import {yaml as yamlLang} from '@codemirror/lang-yaml'
@@ -14,11 +14,12 @@ import {WorkflowAIChat} from './WorkflowAIChat'
 import {WorkflowCanvas, blockIcon, blockLabel, type Selection} from './WorkflowCanvas'
 import {WorkflowInspector, entities, Field, relations, values} from './WorkflowInspector'
 import {WorkflowRunDialog} from './WorkflowRunDialog'
+import {useWorkflowApprovalRecords, useWorkflowRoot, WorkflowApprovalButtons} from './WorkflowControls'
 import {WorkflowRunsView} from './WorkflowRunsView'
 import {
-  buildTraces, buildWorkflowAIPrompt, clampWindowFrame, defaultWindowFrame, describeCron, dragWindowFrame, duplicateFlow,
-  extractTraceOutcome, formatDuration, freshID, hasTrigger, ids, parseAgentTrace, parseApprovalPrompt, placeBlock, readDraft, removeNode, resizeWindowFrame, start, toFlow, writeDraft,
-  type AgentTraceNode, type Block, type Draft, type Flow, type Position, type ResizeEdge, type TraceOutcome, type TraceSpan, type WindowFrame, type WorkflowTrace,
+  buildTraces, buildWorkflowAIPrompt, clampWindowFrame, copyPositions, defaultWindowFrame, describeCron, describeRun, dragWindowFrame, duplicateFlow,
+  extractTraceOutcome, formatDuration, freshID, hasTrigger, ids, liveRunIndicator, parseAgentTrace, parseApprovalPrompt, placeBlock, readDraft, removeNode, resizeWindowFrame, start, toFlow, writeDraft,
+  type AgentTraceNode, type Block, type Draft, type Flow, type Position, type ResizeEdge, type TraceOutcome, type TraceSpan, type WindowFrame, type WorkflowTrace, type WorkflowFocusRequest,
 } from './workflows'
 import type {ScheduledJob, WorkflowPlan, WorkflowRecord, WorkflowSimulation, WorkflowView} from './mygo'
 
@@ -219,7 +220,7 @@ function AgentTraceTree({nodes, outcome, running, modal}: {nodes: AgentTraceNode
         )}
       </li>
     })}
-    {running && (
+    {running && outcome.verdict === 'running' && (
       <li className="wf-atree-item" data-kind="running">
         <span className="wf-atree-rail" aria-hidden="true">
           <span className="wf-atree-node"><i className="wf-live-dot" data-status="running" /></span>
@@ -238,7 +239,6 @@ function TraceConsole({record}: {record: WorkflowRecord}) {
   const [copied, setCopied] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [approving, setApproving] = useState<'approve' | 'reject' | null>(null)
   const traceNodes = useMemo(() => parseAgentTrace(record.output, record.action.prompt), [record.output, record.action.prompt])
   const outcome = useMemo(() => extractTraceOutcome(record), [record])
 
@@ -272,15 +272,6 @@ function TraceConsole({record}: {record: WorkflowRecord}) {
     finally { setStopping(false) }
   }
 
-  const sendApproval = async (kind: 'approve' | 'reject') => {
-    if (!record.terminal || approving) return
-    setApproving(kind)
-    try {
-      await agentApi.sendHerdrKeys(record.terminal, [kind === 'approve' ? 'enter' : 'esc'])
-    } catch {}
-    finally { setApproving(null) }
-  }
-
   const approvalInfo = useMemo(() => (isBlockedLive ? parseApprovalPrompt(record.output) : null), [isBlockedLive, record.output])
 
   const renderApprovalBar = () => isBlockedLive && record.terminal && approvalInfo ? (
@@ -294,12 +285,7 @@ function TraceConsole({record}: {record: WorkflowRecord}) {
       </div>
       {approvalInfo.subject && <pre className="wf-trace-approve-code">{approvalInfo.subject}</pre>}
       <div className="wf-trace-approve-actions">
-        <button type="button" className="primary-button" disabled={!!approving} onClick={() => void sendApproval('approve')}>
-          <Icon name="check" /><span>{approving === 'approve' ? tr('发送中…') : tr('批准放行')}</span>
-        </button>
-        <button type="button" className="plain-button" disabled={!!approving} onClick={() => void sendApproval('reject')}>
-          <Icon name="close" /><span>{tr('拒绝')}</span>
-        </button>
+        <WorkflowApprovalButtons terminal={record.terminal} signature={approvalInfo.signature} />
         <button type="button" className="plain-button" onClick={() => void agentApi.focusHerdr(record.terminal!, 'focus').catch(() => {})}>
           <Icon name="terminal" /><span>{tr('打开终端')}</span>
         </button>
@@ -308,11 +294,11 @@ function TraceConsole({record}: {record: WorkflowRecord}) {
   ) : null
 
   return <>
-    <div className="wf-trace-console" data-running={isRunning}>
+    <div className="wf-trace-console" data-running={record.status === 'running'}>
       <div className="wf-trace-console-head">
         <span className="wf-trace-console-title">
           <i className="wf-live-dot" data-status={record.status} />
-          <span>{isBlockedLive ? tr('等待终端确认') : isRunning ? tr('实时执行 Trace') : tr('执行 Trace')}</span>
+          <span>{record.status === 'paused' ? tr('执行已暂停') : isBlockedLive ? tr('等待终端确认') : isRunning ? tr('实时执行 Trace') : tr('执行 Trace')}</span>
           {traceNodes.length > 0 && <small>{tr('{0} 步', traceNodes.length)}</small>}
         </span>
         <div className="wf-trace-console-tools">
@@ -449,9 +435,10 @@ function Trace({trace, newest, locate}: {trace: WorkflowTrace; newest: boolean; 
   useEffect(() => {
     if (trace.running > 0) setOpen(true)
   }, [trace.running])
-  const labels: Record<string, string> = {running: tr('执行中'), applied: tr('已完成'), planned: tr('计划执行'), hint: tr('提示'), failed: tr('失败'), blocked: tr('已阻止')}
+  const labels: Record<string, string> = {running: tr('执行中'), paused: tr('执行已暂停'), applied: tr('已完成'), planned: tr('计划执行'), hint: tr('提示'), failed: tr('失败'), blocked: tr('已阻止')}
   const triggerText = trace.trigger === 'created'
     ? tr('新建时')
+    : trace.trigger.startsWith('manual:') ? tr('手动立即执行')
     : trace.trigger.startsWith('schedule: ')
       ? describeCron(trace.trigger.slice('schedule: '.length))
       : trace.trigger
@@ -535,16 +522,18 @@ function Simulation({flow, plan, run, runNow, dirty, busy, reset, locate}: {
   </section>
 }
 
-export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onMinimize, onOpenNote, close}: {
+export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onMinimize, onOpenNote, onDirtyChange, close}: {
   focused: boolean
   minimized: boolean
-  focusRequest?: {workflowId?: string; panel?: 'inspect' | 'activity'; seq: number}
+  focusRequest?: WorkflowFocusRequest
   onFocus: () => void
   onMinimize: () => void
   onOpenNote?: (path: string) => void
+  onDirtyChange: (dirty: boolean) => void
   close: () => void
 }) {
   const {root, schema, revision} = useDesk()
+  const rootRef = useWorkflowRoot(root)
   const winRef = useRef<HTMLDivElement>(null)
   const [frame, setFrame] = useState<WindowFrame>(() => initialWindowFrame())
   const [maximized, setMaximized] = useState(false)
@@ -558,6 +547,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
   const splitDrag = useRef<{atX: number; baseW: number} | null>(null)
 
   const [view, setView] = useState<WorkflowView>()
+  useWorkflowApprovalRecords('designer', view?.recent)
   const [draft, setDraft] = useState<Draft>({workflows: []})
   const [past, setPast] = useState<Draft[]>([])
   const [future, setFuture] = useState<Draft[]>([])
@@ -569,38 +559,37 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
   const [panel, setPanel] = useState<'inspect' | 'simulate' | 'ai'>('inspect')
   const [plan, setPlan] = useState<WorkflowPlan | null>(null), [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false), [error, setError] = useState(''), [saved, setSaved] = useState(false)
+  const editVersion = useRef(0)
+  const renderedVersion = editVersion.current
+  useLayoutEffect(() => onDirtyChange(dirty), [dirty, renderedVersion, onDirtyChange])
+  useLayoutEffect(() => () => onDirtyChange(false), [onDirtyChange])
   const [synced, setSynced] = useState(false), [externalUpdate, setExternalUpdate] = useState<WorkflowView | null>(null)
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(null)
-  const [pendingRunJob, setPendingRunJob] = useState<ScheduledJob | null>(null)
+  const [pendingRunJob, setPendingRunJob] = useState<{root: string; job: ScheduledJob} | null>(null)
+  const [launchedRunId, setLaunchedRunId] = useState<string>()
   const flow = draft.workflows[index]
-  const recent = useMemo(() => buildTraces(view?.recent ?? []), [view?.recent])
+  const runs = useMemo(() => buildTraces(view?.recent ?? []).map(describeRun)
+    .sort((a, b) => b.rank - a.rank || Date.parse(b.trace.time) - Date.parse(a.trace.time)), [view?.recent])
+  const alertCount = runs.filter(r => r.alert).length
   const scheduled = view?.scheduled ?? []
   const workflowNames = useMemo(() => new Map(draft.workflows.map(w => [w.id, w.name || w.id])), [draft.workflows])
   const workflowRecords = useMemo(() => new Map(draft.workflows.filter(w => w.record?.note).map(w => [w.id, w.record!.note!])), [draft.workflows])
-  const hasBlocked = useMemo(() => (view?.recent ?? []).some(r => r.status === 'blocked' && !!r.terminal && !r.finished_at), [view?.recent])
-  const hasRunning = useMemo(() => (view?.recent ?? []).some(r => r.status === 'running' || (r.status === 'blocked' && !!r.terminal && !r.finished_at)), [view?.recent])
-  const latestRecord = useMemo(() => {
-    const list = view?.recent ?? []
-    return [...list].reverse().find(r => r.status === 'blocked' && !!r.terminal && !r.finished_at)
-      || [...list].reverse().find(r => r.status === 'running')
-      || list.at(-1)
-      || null
-  }, [view?.recent])
-  const latestOutcome = useMemo(() => (latestRecord ? extractTraceOutcome(latestRecord) : null), [latestRecord])
+  const liveStatus = useMemo(() => liveRunIndicator(view?.recent ?? []), [view?.recent])
+  const latestRecord = runs[0]?.main
+  const latestOutcome = latestRecord?.acknowledged ? null : runs[0]?.outcome
 
+  const handledFocus = useRef<number | undefined>(undefined)
+  const ready = !!view && !busy
   useEffect(() => {
-    if (!focusRequest) return
-    if (focusRequest.panel === 'activity') {
-      setViewMode('runs')
-    } else if (focusRequest.panel) {
-      setViewMode('canvas'); setRightOpen(true); setPanel(focusRequest.panel)
+    if (!ready || !focusRequest || handledFocus.current === focusRequest.seq) return
+    handledFocus.current = focusRequest.seq
+    const {panel, workflowId} = focusRequest
+    const next = panel === 'activity' ? 'runs' : panel === 'inspect' ? 'canvas' : viewMode
+    if (switchMode(next, {workflowId}) && panel === 'inspect') {
+      setRightOpen(true); setPanel('inspect')
     }
-    if (focusRequest.workflowId) {
-      const i = draft.workflows.findIndex(w => w.id === focusRequest.workflowId)
-      if (i >= 0) { setIndex(i); setSelected(null); setPlan(null) }
-    }
-  }, [focusRequest?.seq, draft.workflows.length])
+  }, [focusRequest?.seq, ready])
 
   useEffect(() => {
     const parent = winRef.current?.parentElement
@@ -668,16 +657,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
   }
 
   function toggleAIChat() {
-    if (viewMode === 'yaml') {
-      try {
-        const doc = readDraft(source)
-        setDraft(doc)
-        setViewMode('canvas')
-        setError('')
-      } catch (e) { setError(errorText(e)); return }
-    } else if (viewMode === 'runs') {
-      setViewMode('canvas')
-    }
+    if (!switchMode('canvas')) return
     if (rightOpen && panel === 'ai' && viewMode === 'canvas') {
       setPanel('inspect')
     } else {
@@ -722,19 +702,30 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
       setSynced(true)
       window.setTimeout(() => setSynced(false), 2600)
     }
-    if (v.error) { setViewMode('yaml'); return }
+    if (v.error) { switchMode('yaml', {fromLoad: true}); return }
     setDraft({max_depth: v.max_depth, workflows: v.workflows.map(toFlow)})
     const i = Math.max(0, Math.min(index, v.workflows.length - 1))
     showWorkflow(i, flow?.id !== v.workflows[i]?.id || fromExternal)
     setDirty(false)
   }
+  function updateMetadata(v: WorkflowView) {
+    setView(current => current && {...current, recent: v.recent, scheduled: v.scheduled})
+  }
+  // The button retains the callback from the render that started its save.
+  function scheduleSaved(v: WorkflowView) {
+    if (dirty || editVersion.current !== renderedVersion) {
+      updateMetadata(v)
+      setExternalUpdate(v)
+    } else load(v)
+  }
   const refresh = useEffectEvent((v: WorkflowView) => {
     if (!view) { load(v); return }
     const changed = v.content_hash !== view.content_hash || v.error !== view.error
-    if (changed && !dirty && !busy) load(v, true)
+    const editing = dirty || editVersion.current !== renderedVersion
+    if (changed && !editing && !busy) load(v, true)
     else {
-      if (changed && dirty) setExternalUpdate(v)
-      setView({...view, recent: v.recent, scheduled: v.scheduled})
+      if (changed && editing) setExternalUpdate(v)
+      updateMetadata(v)
     }
   })
   useEffect(() => {
@@ -744,16 +735,19 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
   }, [root, revision])
 
   useEffect(() => {
-    if (!hasRunning) return
+    if (!liveStatus) return
     let active = true
     const timer = window.setInterval(() => {
       const ctl = new AbortController()
       workflowApi.load(root, ctl.signal).then(v => { if (active) refresh(v) }).catch(() => {})
     }, 1500)
     return () => { active = false; window.clearInterval(timer) }
-  }, [root, hasRunning])
+  }, [root, liveStatus])
 
-  function modified() { setDirty(true); setSaved(false); setSynced(false); setPlan(null); setError('') }
+  function modified() {
+    editVersion.current++
+    setDirty(true); setSaved(false); setSynced(false); setPlan(null); setError('')
+  }
   function edit(next: Draft) {
     setPast(prev => [...prev.slice(-49), draft])
     setFuture([])
@@ -812,7 +806,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
     if (!flow) return
     const edges = flow.ui.edges.filter(e => e.to !== 'guard').map(e => e.from === 'guard' ? {...e, from: 'trigger'} : e)
     for (const a of flow.actions) if (!edges.some(e => e.to === a.id)) edges.push({from: 'trigger', to: a.id})
-    const positions = {...flow.ui.positions}
+    const positions = copyPositions(flow.ui.positions)
     delete positions.guard
     const next: Flow = {
       ...flow,
@@ -867,58 +861,89 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
     showWorkflow(Math.max(0, index - 1), true); setConfirm(null)
   }
   const yaml = () => viewMode === 'yaml' ? source : source || writeDraft(draft)
-  function switchMode(next: 'canvas' | 'runs' | 'yaml') {
-    if (next === viewMode || !view || busy) return
+  function switchMode(next: typeof viewMode, {workflowId, fromLoad}: {workflowId?: string; fromLoad?: boolean} = {}) {
+    if (!ready && !fromLoad) return false
     try {
-      if (viewMode === 'yaml' && next !== 'yaml') {
-        const doc = readDraft(source)
-        setDraft(doc)
-        choose(Math.max(0, Math.min(index, doc.workflows.length - 1)))
-      } else if (next === 'yaml') {
-        setSource(yaml())
+      const leavingYaml = raw && next !== 'yaml'
+      const doc = leavingYaml ? readDraft(source) : draft
+      if (leavingYaml) setDraft(doc)
+      // Resolve external selections against the just-parsed draft, even after a reorder.
+      const target = workflowId ? doc.workflows.findIndex(w => w.id === workflowId) : -1
+      if (target >= 0) showWorkflow(target, true)
+      else if (leavingYaml) showWorkflow(Math.max(0, Math.min(index, doc.workflows.length - 1)))
+      if (next === viewMode) return true
+      if (!fromLoad) {
+        if (next === 'yaml') setSource(yaml())
+        setError('')
       }
-      setViewMode(next); setError('')
+      setViewMode(next)
       if (next === 'canvas') setPanel('inspect')
-    } catch (e) { setError(errorText(e)) }
+      return true
+    } catch (e) { setError(errorText(e)); return false }
   }
   async function save() {
-    if (busy || !view || !dirty) return
+    const targetRoot = root
+    if (busy || !view || !dirty || rootRef.current !== targetRoot) return
     setBusy(true); setError('')
     try {
       if (raw) readDraft(source)
-      const result = await workflowApi.save({root, expected_hash: view.content_hash, yaml: yaml()})
+      const ver = editVersion.current
+      const result = await workflowApi.save({root: targetRoot, expected_hash: view.content_hash, yaml: yaml()})
+      if (rootRef.current !== targetRoot) return
+      if (editVersion.current !== ver) {
+        // The expanded prompt can still be edited while the canvas is inert.
+        setView(result)
+        setExternalUpdate(v => v?.content_hash === result.content_hash ? null : v)
+        return
+      }
       load(result); setSaved(true)
-    } catch (e) { setError(errorText(e)) } finally { setBusy(false) }
+    } catch (e) {
+      if (rootRef.current === targetRoot) setError(errorText(e))
+    } finally {
+      if (rootRef.current === targetRoot) setBusy(false)
+    }
   }
   async function simulate(event: WorkflowSimulation) {
     setBusy(true); setPlan(null); setError('')
     try { setPlan(await workflowApi.simulate({...event, root, yaml: yaml()})) }
     catch (e) { setError(errorText(e)) } finally { setBusy(false) }
   }
-  async function executeRunNow(workflowID: string, skipNext: boolean) {
-    if (!workflowID || busy || dirty) return
+  async function executeRunNow(workflowID: string, skipNext: boolean, origin: string) {
+    const targetRoot = root
+    if (!workflowID || busy || dirty || origin !== targetRoot || rootRef.current !== targetRoot) return
     setPendingRunJob(null)
     setBusy(true); setPlan(null); setError('')
     try {
-      const res = await workflowApi.run({root, workflow_id: workflowID, skip_next: skipNext})
+      const res = await workflowApi.run({root: targetRoot, workflow_id: workflowID, skip_next: skipNext})
+      if (rootRef.current !== targetRoot) return
       setPlan(res)
-      setViewMode('runs')
+      setLaunchedRunId(res.actions?.[0]?.causation_id)
+      switchMode('runs')
       const ctl = new AbortController()
-      workflowApi.load(root, ctl.signal).then(v => refresh(v)).catch(() => {})
-    } catch (e) { setError(errorText(e)) } finally { setBusy(false) }
+      workflowApi.load(targetRoot, ctl.signal).then(v => {
+        if (rootRef.current === targetRoot) refresh(v)
+      }).catch(() => {})
+    } catch (e) {
+      if (rootRef.current === targetRoot) setError(errorText(e))
+    } finally {
+      if (rootRef.current === targetRoot) setBusy(false)
+    }
   }
   function runNow(workflowID = flow?.id) {
     if (!workflowID || busy || dirty) return
     const job = scheduled.find(j => j.workflow_id === workflowID)
     if (job && job.enabled && job.next_run) {
-      setPendingRunJob(job)
+      setPendingRunJob({root, job})
       return
     }
-    void executeRunNow(workflowID, false)
+    void executeRunNow(workflowID, false, root)
   }
   function dismiss() {
     if (confirm) setConfirm(null)
-    else if (!busy) dirty ? setConfirm('discard') : close()
+    else if (!busy && dirty) {
+      if (minimized) onFocus()
+      setConfirm('discard')
+    } else if (!busy) close()
   }
 
   function renderPaletteBlock(kind: Block) {
@@ -955,7 +980,10 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
       if (confirm) return
       const mod = e.metaKey || e.ctrlKey
       const inField = !!(e.target as HTMLElement).closest('textarea,input,select,.cm-editor')
-      if (e.key === 'Escape' && !inField) { e.preventDefault(); dismiss(); return }
+      if (e.key === 'Escape' && !inField) {
+        if (document.querySelector(':popover-open')) return
+        e.preventDefault(); dismiss(); return
+      }
       if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); return }
       if (viewMode === 'canvas' && !inField && mod && e.key.toLowerCase() === 'z') {
         e.preventDefault()
@@ -989,9 +1017,9 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
             <Icon name="workflow" /><span>{tr('画布')}</span>
           </button>
           <button role="tab" aria-selected={viewMode === 'runs'} disabled={!view || busy} onClick={() => switchMode('runs')}>
-            {hasRunning ? <i className="wf-live-dot" data-status={hasBlocked ? 'blocked' : 'running'} /> : <Icon name="list" />}
+            {liveStatus ? <i className="wf-live-dot" data-status={liveStatus} /> : <Icon name="list" />}
             <span>{tr('运行')}</span>
-            {recent.length > 0 && <small className="wf-mode-count">{recent.length}</small>}
+            {alertCount > 0 && <small className="wf-mode-count" title={tr('提醒、警告和异常')}>{alertCount}</small>}
           </button>
           <button role="tab" aria-selected={viewMode === 'yaml'} disabled={!view || busy} onClick={() => switchMode('yaml')}>
             <Icon name="code" /><span>YAML</span>
@@ -1033,28 +1061,34 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
       </div>}
       {error && <div role="alert" className="inline-error wf-error"><Icon name="alert" /><span>{error}</span></div>}
 
-      {!view ? !error && <p className="wf-empty">{tr('正在读取工作流…')}</p>
-        : viewMode === 'yaml' ? <YamlEditor value={source} disabled={busy || !!confirm} onChange={next => { modified(); setSource(next) }} />
-        : viewMode === 'runs' ? (
+      {view && (
           <WorkflowRunsView
-            traces={recent}
-            scheduled={scheduled}
-            recentRecords={view.recent ?? []}
+            key={root}
+            visible={viewMode === 'runs'}
+            root={root}
+            view={view}
+            onScheduleSaved={scheduleSaved}
+            onRunUpdated={v => setView(current => current && {...current, recent: v.recent})}
+            onError={setError}
+            runs={runs}
             workflowNames={workflowNames}
             workflowRecords={workflowRecords}
             preferredWorkflowId={focusRequest?.workflowId || flow?.id}
+            focusRequest={focusRequest}
+            launchedRunId={launchedRunId}
             dirty={dirty}
             busy={busy}
             onRunJob={id => runNow(id)}
             onOpenNote={onOpenNote}
             onEditWorkflow={id => {
-              const i = draft.workflows.findIndex(w => w.id === id)
-              if (i >= 0) showWorkflow(i, true)
-              setViewMode('canvas'); setRightOpen(true); setPanel('inspect')
+              if (!switchMode('canvas', {workflowId: id})) return
+              setRightOpen(true); setPanel('inspect')
             }}
           />
-        )
-        : <div className="wf-workspace" data-left={leftOpen} data-right={rightOpen} data-ai={panel === 'ai'}
+        )}
+      {!view ? !error && <p className="wf-empty">{tr('正在读取工作流…')}</p>
+        : viewMode === 'yaml' ? <YamlEditor value={source} disabled={busy || !!confirm} onChange={next => { modified(); setSource(next) }} />
+        : viewMode === 'runs' ? null : <div className="wf-workspace" data-left={leftOpen} data-right={rightOpen} data-ai={panel === 'ai'}
           style={rightWidth ? {'--wf-right': rightWidth + 'px'} as CSSProperties : undefined}
           inert={busy || !!confirm}>
           {leftOpen && <aside className="wf-library">
@@ -1112,8 +1146,8 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
             )}
             {latestRecord && latestOutcome && (
               <button type="button" className="wf-canvas-live" data-verdict={latestOutcome.verdict}
-                onClick={() => setViewMode('runs')}>
-                <i className="wf-live-dot" data-status={latestRecord.status} />
+                onClick={() => switchMode('runs')}>
+                <i className="wf-live-dot" data-status={latestOutcome.verdict} />
                 <span className="wf-outcome-badge" data-verdict={latestOutcome.verdict}>{latestOutcome.badge}</span>
                 <span className="wf-canvas-live-text">{latestOutcome.headline}</span>
                 <span className="wf-canvas-live-cta">{tr('展开运行视图')} <Icon name="right" /></span>
@@ -1162,11 +1196,11 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
       </div>
     ))}
   </div>
-  {pendingRunJob && (
+  {pendingRunJob?.root === root && (
     <WorkflowRunDialog
-      job={pendingRunJob}
+      job={pendingRunJob.job}
       busy={busy}
-      onConfirm={skipNext => void executeRunNow(pendingRunJob.workflow_id, skipNext)}
+      onConfirm={skipNext => void executeRunNow(pendingRunJob.job.workflow_id, skipNext, pendingRunJob.root)}
       onClose={() => setPendingRunJob(null)}
     />
   )}

@@ -104,6 +104,11 @@ func main() {
 	if err != nil {
 		return
 	}
+	if os.Getenv("LEAF_TEST_HERDR_HOLD") == "hello" {
+		p.logCall("hello")
+		_, _ = io.Copy(io.Discard, br)
+		return
+	}
 	var hello struct {
 		ID json.RawMessage `json:"id"`
 	}
@@ -176,11 +181,15 @@ func (p *peer) handleRPC(payload []byte) {
 		p.mu.Unlock()
 		p.reply(req.ID, m, "")
 	case "machine.connect":
-		var in struct{ Machine string `json:"machine"` }
+		var in struct {
+			Machine string `json:"machine"`
+		}
 		_ = json.Unmarshal(req.Params, &in)
 		p.reply(req.ID, map[string]any{"name": in.Machine, "host": in.Machine, "state": "connected", "version": "0.1.23"}, "")
 	case "machine.rm":
-		var in struct{ Machine string `json:"machine"` }
+		var in struct {
+			Machine string `json:"machine"`
+		}
 		_ = json.Unmarshal(req.Params, &in)
 		p.mu.Lock()
 		var kept []map[string]any
@@ -243,8 +252,16 @@ func (p *peer) handleRPC(payload []byte) {
 			"labels":  outLabels,
 		}, "")
 	case "terminal.get":
-		var in struct{ Terminal string `json:"terminal"` }
+		var in struct {
+			Terminal string `json:"terminal"`
+		}
 		_ = json.Unmarshal(req.Params, &in)
+		if in.Terminal == "workspace/wf-test" {
+			p.reply(req.ID, map[string]any{
+				"address": in.Terminal, "name": "wf-test", "pid": 3456, "state": "live", "status": "working",
+			}, "")
+			return
+		}
 		p.mu.Lock()
 		st, msg, turn := p.status, p.msg, p.turn
 		p.mu.Unlock()
@@ -258,6 +275,15 @@ func (p *peer) handleRPC(payload []byte) {
 			"turn":    turn,
 			"status":  map[string]any{"state": st, "msg": msg},
 		}, "")
+	case "machine.exec":
+		if os.Getenv("LEAF_TEST_HERDR_HOLD") == "machine.exec" {
+			return
+		}
+		var in struct {
+			Input []byte
+		}
+		_ = json.Unmarshal(req.Params, &in)
+		p.reply(req.ID, map[string]any{"code": 0, "stdout": in.Input}, "")
 	case "terminal.run":
 		var in struct {
 			On   string   `json:"on"`

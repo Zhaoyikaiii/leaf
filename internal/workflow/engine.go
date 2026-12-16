@@ -41,23 +41,24 @@ type Graph interface {
 type Apply func(context.Context, EntityChange, WorkflowAction, string) ([]EntityChange, error)
 
 type WorkflowRecord struct {
-	ID          string         `json:"id,omitempty"`
-	ParentID    string         `json:"parent_id,omitempty"`
-	WorkflowID  string         `json:"workflow_id"`
-	CausationID string         `json:"causation_id"`
-	Depth       int            `json:"depth"`
-	Path        string         `json:"path"`
-	Trigger     string         `json:"trigger,omitempty"`
-	Target      string         `json:"target,omitempty"`
-	Action      WorkflowAction `json:"action"`
-	Status      string         `json:"status"`
-	Error       string         `json:"error,omitempty"`
-	Terminal    string         `json:"terminal,omitempty"`
-	Output      string         `json:"output,omitempty"`
-	NotePath    string         `json:"note_path,omitempty"`
-	Time        string         `json:"time"`
-	FinishedAt  string         `json:"finished_at,omitempty"`
-	DurationMS  int64          `json:"duration_ms,omitempty"`
+	ID           string         `json:"id,omitempty"`
+	ParentID     string         `json:"parent_id,omitempty"`
+	WorkflowID   string         `json:"workflow_id"`
+	CausationID  string         `json:"causation_id"`
+	Depth        int            `json:"depth"`
+	Path         string         `json:"path"`
+	Trigger      string         `json:"trigger,omitempty"`
+	Target       string         `json:"target,omitempty"`
+	Action       WorkflowAction `json:"action"`
+	Status       string         `json:"status"`
+	Error        string         `json:"error,omitempty"`
+	Terminal     string         `json:"terminal,omitempty"`
+	Output       string         `json:"output,omitempty"`
+	NotePath     string         `json:"note_path,omitempty"`
+	Time         string         `json:"time"`
+	FinishedAt   string         `json:"finished_at,omitempty"`
+	Acknowledged bool           `json:"acknowledged,omitempty"`
+	DurationMS   int64          `json:"duration_ms,omitempty"`
 }
 
 type WorkflowPlan struct {

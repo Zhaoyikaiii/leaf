@@ -80,7 +80,7 @@ export function AgentPanel({board, controller}: {board: Board; controller: Agent
       )}
       {cards.map((card) => <AgentCard key={card.tabId} card={card} active={panelOpen && !hubOpen && card.id === activeId} vaultRoot={board.walk.root}
         controller={controller} cards={board.cards} activeNote={board.walk.active} openNotes={board.walk.visible.map((c) => c.path)}
-        openNote={openNote} openSettings={() => board.openSettings?.('agent')} />)}
+        openNote={openNote} openSettings={() => board.openSettings?.('mcp')} />)}
     </aside>
   )
 }

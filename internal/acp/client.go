@@ -317,6 +317,52 @@ func enrichedPath(current string) string {
 	return strings.Join(parts, string(os.PathListSeparator))
 }
 
+// codex-acp normally starts its own bundled Codex. Scope overrides to this
+// adapter process, leaving the desktop, shell and other providers unchanged.
+func codexEnvironment(env []string, cfg ProviderConfig, pathEnv string) ([]string, error) {
+	if strings.ContainsAny(cfg.ModelProvider, "\x00\r\n") {
+		return nil, errors.New("Codex 模型提供商包含不支持的字符")
+	}
+	env = slices.Clone(env)
+	set := func(key, value string) {
+		found := false
+		out := env[:0]
+		for _, entry := range env {
+			name, _, ok := strings.Cut(entry, "=")
+			if ok && (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
+				if found {
+					continue
+				}
+				entry, found = key+"="+value, true
+			}
+			out = append(out, entry)
+		}
+		if !found {
+			out = append(out, key+"="+value)
+		}
+		env = out
+	}
+	if cfg.SystemCodex {
+		var path string
+		if runtime.GOOS == "windows" {
+			path, _ = exec.LookPath("codex")
+			if strings.ContainsAny(path, "\"%\r\n") {
+				return nil, errors.New("系统 Codex 路径包含不支持的字符")
+			}
+		} else {
+			path, _ = lookPathIn("codex", pathEnv)
+		}
+		if !filepath.IsAbs(path) {
+			return nil, errors.New("未找到系统 Codex CLI，请检查 PATH 或在 AI 设置中改用适配器自带的 Codex")
+		}
+		set("CODEX_PATH", path)
+	}
+	if provider := strings.TrimSpace(cfg.ModelProvider); provider != "" {
+		set("MODEL_PROVIDER", provider)
+	}
+	return env, nil
+}
+
 func withPath(environ []string, pathVal string) []string {
 	out, ok := slices.Clone(environ), false
 	for i, e := range out {

@@ -1,3 +1,4 @@
+import {defaultHerdrAgent, herdrAgents} from './agentModels'
 import {tr} from './i18n.ts'
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {
@@ -27,15 +28,14 @@ export interface AgentController {
   connectMachine: (name: string) => Promise<void>
   removeMachine: (name: string) => Promise<void>
   focusHerdr: (cardId: string, terminal: string, mode: 'focus' | 'peek') => Promise<void>; sendHerdrKeys: (cardId: string, terminal: string, keys: string[]) => Promise<void>
-  refreshHerdr: () => Promise<void>; setPolicy: (id: string, policy: PermissionPolicy) => void; saveDefaultPolicy: (policy: PermissionPolicy) => Promise<void>
+  refreshHerdr: () => Promise<void>
   send: (id: string, text: string, activeNote: string | null, openNotes: string[]) => Promise<void>
-  cancel: (id: string) => void; respondPermission: (cardId: string, requestId: string, optionId: string) => void
+  cancel: (id: string) => void
   markSaved: (cardId: string, msgId: string, path: string) => void; reloadConfig: () => Promise<void>
 }
 
-const defaultConfig: Config = {default_provider: 'gemini', default_policy: 'ask'}
+const defaultConfig: Config = {default_provider: '', default_policy: 'ask'}
 const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
-const isHerdr = (id: string, list: AgentProvider[]) => id.startsWith('herdr:') || list.find((p) => p.id === id)?.runtime === 'herdr'
 
 export function useAgentCards(root: string, groupId: string, onVaultRefresh: () => void): AgentController {
   const [cards, setCards] = useState<AgentCardState[]>([]), [activeId, setActiveId] = useState<string | null>(null)
@@ -46,7 +46,6 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
   scopeRef.current = `${root}\0${groupId}`
   const cardsRef = useRef(cards); cardsRef.current = cards
   const configRef = useRef(config); configRef.current = config
-  const providersRef = useRef(providers); providersRef.current = providers
 
   const refreshHerdr = useCallback(async () => {
     const key = `${root}\0${groupId}`
@@ -59,11 +58,13 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
     try {
       const [list, cfg] = await Promise.all([agentApi.providers(), agentApi.config()])
       if (root !== prevRoot.current) return
-      setConfigError(''); setProviders(list || [])
-      setConfig({default_provider: cfg?.default_provider || list?.find((p) => p.available)?.id || 'gemini', default_policy: cfg?.default_policy || 'mcp', proxy: cfg?.proxy || '', providers: cfg?.providers})
+      const provider = defaultHerdrAgent(list, cfg?.default_provider)
+      setConfigError(''); setProviders(herdrAgents(list))
+      setConfig({...cfg, default_provider: provider, default_policy: 'ask'})
+      setCards(prev => prev.map(c => c.provider || c.terminal ? c : {...c, provider}))
     } catch (e) {
       if (root !== prevRoot.current) return
-      setConfigError(tr('读取 AI 设置失败，新会话将逐次确认 · {0}', errorText(e))); setConfig(defaultConfig)
+      setConfigError(tr('读取 Herdr 设置失败 · {0}', errorText(e))); setConfig(defaultConfig)
     }
   }, [root])
 
@@ -91,8 +92,8 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
   }, [hasOpenHerdr, refreshHerdr])
 
   const makeCard = useCallback((extra: Partial<AgentCardState> = {}): AgentCardState => {
-    const cfg = configRef.current, provider = extra.provider || cfg.default_provider || 'gemini', id = uid('ai')
-    return {id, tabId: id, provider, runtime: isHerdr(provider, providersRef.current) ? 'herdr' : 'acp', agentName: '', policy: cfg.default_policy || 'mcp', sendContext: true, status: 'idle', error: '', messages: [], permissions: [], ...extra}
+    const cfg = configRef.current, provider = extra.provider || cfg.default_provider || '', id = uid('ai')
+    return {id, tabId: id, provider, runtime: 'herdr', agentName: '', policy: cfg.default_policy || 'mcp', sendContext: true, status: 'idle', error: '', messages: [], permissions: [], ...extra}
   }, [])
   const activate = useCallback((id: string) => { setHubOpen(false); setActiveId(id); setPanelOpen(true) }, [])
   const openHub = useCallback((machine?: string) => {
@@ -250,22 +251,10 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
     catch (e) { setCards((prev) => prev.map((c) => (c.id === cardId ? {...c, error: errorText(e)} : c))) }
   }, [refreshHerdr])
 
-  const setPolicy = useCallback(async (id: string, policy: PermissionPolicy) => {
-    setCards((prev) => prev.map((c) => (c.id === id ? {...c, policyPending: true} : c)))
-    try {
-      await submissions.current.get(id)?.catch(() => {}); await agentApi.setPolicy(id, policy)
-      setCards((prev) => prev.map((c) => (c.id === id ? {...c, policy, policyPending: false, permissions: policy === 'yolo' ? c.permissions.filter((p) => !p.options.some((o) => o.kind === 'allow_once')) : c.permissions} : c)))
-    } catch (e) { setCards((prev) => prev.map((c) => (c.id === id ? {...c, policyPending: false, error: tr('权限更新失败 · {0}', errorText(e))} : c))) }
-  }, [])
-  const saveDefaultPolicy = useCallback(async (policy: PermissionPolicy) => {
-    const next: Config = {...(await agentApi.config()), default_policy: policy}
-    await agentApi.saveConfig(next); setConfigError(''); setConfig(next)
-  }, [])
-
   const send = useCallback<AgentController['send']>(async (id, text, activeNote, openNotes) => {
     const card = cardsRef.current.find((c) => c.id === id), trimmed = text.trim()
     if (!card || card.status === 'connecting') return
-    if (!trimmed || !root || submissions.current.has(id) || card.turnId || card.policyPending) return
+    if (!trimmed || !root || !card.provider || submissions.current.has(id) || card.turnId || card.policyPending) return
     const request = promptContext(card, trimmed, activeNote, openNotes), turn = uid('turn')
     setCards((prev) => prev.map((c) => (c.id === id ? beginAgentTurn(c, turn, request.text, request.active_note) : c)))
     try {
@@ -281,10 +270,6 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
     try { await submissions.current.get(id); await agentApi.cancel(id, turnId) }
     catch (e) { setCards((prev) => prev.map((c) => (c.id === id ? {...c, error: errorText(e)} : c))) }
   }, [])
-  const respondPermission = useCallback(async (cardId: string, requestId: string, optionId: string) => {
-    try { await agentApi.respondPermission(requestId, optionId); setCards((prev) => prev.map((c) => (c.id === cardId ? {...c, permissions: c.permissions.filter((p) => p.request_id !== requestId)} : c))) }
-    catch (e) { setCards((prev) => prev.map((c) => (c.id === cardId ? {...c, error: errorText(e)} : c))) }
-  }, [])
   const markSaved = useCallback((cardId: string, msgId: string, path: string) =>
     setCards((prev) => prev.map((c) => (c.id === cardId ? {...c, messages: c.messages.map((m) => (m.id === msgId ? {...m, savedPath: path} : m))} : c))), [])
 
@@ -293,6 +278,6 @@ export function useAgentCards(root: string, groupId: string, onVaultRefresh: () 
     hide, togglePanel, openHub, setHubMachine, askAboutNote, activate, change, close,
     switchProvider, attachTerminal, openTerminalInPanel, spawnTerminal, listExternalTerminals, bindTerminal, unbindTerminal, killTerminal,
     addMachine, connectMachine, removeMachine,
-    focusHerdr, sendHerdrKeys, refreshHerdr, setPolicy, saveDefaultPolicy, send, cancel, respondPermission, markSaved, reloadConfig,
+    focusHerdr, sendHerdrKeys, refreshHerdr, send, cancel, markSaved, reloadConfig,
   }
 }

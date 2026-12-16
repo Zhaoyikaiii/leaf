@@ -1,13 +1,10 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {agentApi, errorText, onIndexEvent, workflowApi} from './api'
 import {Icon} from './Icon'
 import {tr} from './i18n.ts'
-import type {ScheduledJob, WorkflowRecord, WorkflowView} from './mygo'
-import {describeCron, extractTraceOutcome, formatDuration, formatUpcomingRun, parseAgentTrace} from './workflows'
+import type {ScheduledJob, WorkflowRecord} from './mygo'
+import {buildTraces, describeCron, describeRun, extractTraceOutcome, formatDuration, formatUpcomingRun, latestRuns, liveRun, parseAgentTrace, parseApprovalPrompt, type OpenDesignerTarget} from './workflows'
 import {WorkflowApprovalToast, WorkflowCompletionToast} from './WorkflowApprovalToast'
-import {WorkflowRunDialog} from './WorkflowRunDialog'
-
-type OpenDesignerTarget = {workflowId?: string; panel?: 'inspect' | 'activity'}
+import {useWorkflowApprovalRecords, useWorkflowJobs, WorkflowApprovalButtons, WorkflowPauseButton, WorkflowScheduleButton} from './WorkflowControls'
 
 type Props = {
   root: string
@@ -40,35 +37,11 @@ function formatRunTime(iso?: string): string {
 }
 
 export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigner}: Props) {
-  const [view, setView] = useState<WorkflowView | null>(null)
+  const {view, setView, refresh, error, setError, runningId, requestRun, runDialog} = useWorkflowJobs(root, revision)
+  useWorkflowApprovalRecords('menu', view?.recent)
   const [now, setNow] = useState(() => Date.now())
-  const [runningId, setRunningId] = useState<string | null>(null)
-  const [pendingRunJob, setPendingRunJob] = useState<ScheduledJob | null>(null)
   const [doneToasts, setDoneToasts] = useState<WorkflowRecord[]>([])
-  const [error, setError] = useState('')
-  const reqRef = useRef<AbortController | null>(null)
   const seenLiveRef = useRef<Set<string>>(new Set())
-
-  const refresh = useCallback(async () => {
-    if (!root) { setView(null); return }
-    reqRef.current?.abort()
-    const ctl = (reqRef.current = new AbortController())
-    try {
-      const next = await workflowApi.load(root, ctl.signal)
-      if (!ctl.signal.aborted) setView(next)
-    } catch {
-      // Topbar indicator stays silent on transient background fetch failures.
-    } finally {
-      if (reqRef.current === ctl) reqRef.current = null
-    }
-  }, [root])
-
-  useEffect(() => {
-    void refresh()
-    return () => { reqRef.current?.abort() }
-  }, [refresh, revision])
-
-  useEffect(() => onIndexEvent(() => { void refresh() }), [refresh])
 
   useEffect(() => {
     if (open) { setError(''); void refresh() }
@@ -79,15 +52,12 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
   const workflowsCount = view?.workflows?.length || 0
   const workflowNames = useMemo(() => new Map((view?.workflows || []).map(w => [w.id, w.name || w.id])), [view?.workflows])
   const armed = useMemo(() => scheduled.filter(j => j.enabled && j.next_run), [scheduled])
-  const runningRecords = useMemo(() => recent.filter(r => r.status === 'running'), [recent])
-  const blockedRecords = useMemo(() => recent.filter(r => r.status === 'blocked' && !!r.terminal && !r.finished_at), [recent])
-  const runningCount = runningRecords.length
+  const liveRecords = useMemo(() => recent.filter(liveRun), [recent])
+  const blockedRecords = useMemo(() => liveRecords.filter(r => r.status === 'blocked'), [liveRecords])
+  const runningCount = liveRecords.filter(r => r.status === 'running').length
   const blockedCount = blockedRecords.length
-  const latestRecordByWorkflow = useMemo(() => {
-    const m = new Map<string, WorkflowRecord>()
-    for (const r of recent) m.set(r.workflow_id, r)
-    return m
-  }, [recent])
+  const pausedCount = liveRecords.filter(r => r.status === 'paused').length
+  const latestRecordByWorkflow = useMemo(() => latestRuns(recent), [recent])
   const nextJob = armed[0]
   const nextRunMs = nextJob?.next_run ? new Date(nextJob.next_run).getTime() : 0
 
@@ -96,18 +66,21 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
     const newlyFinished: WorkflowRecord[] = []
     for (const r of recent) {
       const key = `${r.causation_id}:${r.id || r.workflow_id}`
-      const isLive = r.status === 'running' || (r.status === 'blocked' && !!r.terminal && !r.finished_at)
+      const isLive = liveRun(r)
       if (isLive) {
         live.add(key)
       } else if (live.has(key)) {
         live.delete(key)
-        newlyFinished.push(r)
+        if (!r.acknowledged) newlyFinished.push(r)
       }
     }
-    if (newlyFinished.length) {
+    const reviewed = new Set(recent.filter(r => r.acknowledged).map(r => r.causation_id))
+    if (newlyFinished.length || reviewed.size) {
       setDoneToasts(prev => {
+        const keep = prev.filter(r => !reviewed.has(r.causation_id))
+        if (!newlyFinished.length) return keep.length === prev.length ? prev : keep
         const existing = new Set(prev.map(r => `${r.causation_id}:${r.id || r.workflow_id}`))
-        return [...prev, ...newlyFinished.filter(r => !existing.has(`${r.causation_id}:${r.id || r.workflow_id}`))].slice(-3)
+        return [...keep, ...newlyFinished.filter(r => !existing.has(`${r.causation_id}:${r.id || r.workflow_id}`))].slice(-3)
       })
     }
   }, [recent])
@@ -117,10 +90,10 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
   }, [])
 
   useEffect(() => {
-    if (runningCount === 0 && blockedCount === 0) return
+    if (runningCount === 0 && blockedCount === 0 && pausedCount === 0) return
     const timer = setInterval(() => { void refresh() }, 2500)
     return () => clearInterval(timer)
-  }, [runningCount, blockedCount, refresh])
+  }, [runningCount, blockedCount, pausedCount, refresh])
 
   useEffect(() => {
     if (!scheduled.length && !open) return
@@ -133,49 +106,31 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
     return () => clearInterval(timer)
   }, [scheduled.length, open, nextRunMs, refresh])
 
-  const hasError = useMemo(() => scheduled.some(j => j.enabled && (j.last_status === 'failed' || j.last_status === 'blocked' || j.last_status === 'error')), [scheduled])
-
-  async function executeJob(job: ScheduledJob, skipNext: boolean) {
-    if (runningId) return
-    setPendingRunJob(null)
-    setRunningId(job.workflow_id)
-    setError('')
-    try {
-      await workflowApi.run({root, workflow_id: job.workflow_id, skip_next: skipNext})
-      await refresh()
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setRunningId(null)
-    }
-  }
-
-  function requestRunJob(job: ScheduledJob) {
-    if (runningId) return
-    if (job.enabled && job.next_run) {
-      setPendingRunJob(job)
-      return
-    }
-    void executeJob(job, false)
-  }
+  const hasError = scheduled.some(job => {
+    const latest = latestRecordByWorkflow.get(job.workflow_id)
+    if (!job.enabled || !latest || latest.acknowledged) return false
+    const verdict = extractTraceOutcome(latest).verdict
+    return verdict === 'error' || verdict === 'blocked'
+  })
 
   if (!root || (!scheduled.length && !recent.length && !workflowsCount)) return null
 
   const nowDate = new Date(now)
   const nextClock = nextJob ? compactClock(nextJob.next_run, now) : ''
   const nextUpcoming = nextJob ? formatUpcomingRun(nextJob.next_run, nowDate) : null
-  const pillState = blockedCount > 0 ? 'blocked' : runningCount > 0 ? 'running' : hasError ? 'error' : armed.length > 0 ? 'armed' : 'idle'
+  const pillState = blockedCount > 0 ? 'blocked' : runningCount > 0 ? 'running' : pausedCount > 0 ? 'paused'
+    : hasError ? 'error' : armed.length > 0 ? 'armed' : 'idle'
   const pillTitle = blockedCount > 0
     ? tr('工作流正在等待人工审批（点击查看或批准）')
     : runningCount > 0
       ? tr('工作流正在执行中（点击查看实时 Trace）')
-      : nextJob
+      : pausedCount > 0 ? tr('执行已暂停') : nextJob
         ? `${tr('定时工作流')} · ${nextJob.name || nextJob.workflow_id} · ${nextUpcoming?.clock || ''}${nextUpcoming?.relative ? ` (${nextUpcoming.relative})` : ''}${nextJob.target ? ` · ${nextJob.target}` : ''}`
         : scheduled.length > 0
           ? tr('定时工作流已暂停')
           : tr('工作流状态与记录')
 
-  const recentPreview = [...recent].reverse().slice(0, 4)
+  const recentPreview = open ? buildTraces(recent).slice(0, 4).map(describeRun) : []
 
   return (
     <>
@@ -199,6 +154,8 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
             <span>{tr('执行中')}</span>
             <small className="herdr-count">{runningCount}</small>
           </>
+        ) : pausedCount > 0 ? (
+          <><Icon name="pause" /><span>{tr('执行已暂停')}</span><small className="herdr-count">{pausedCount}</small></>
         ) : scheduled.length > 0 ? (
           <>
             <i className="wf-status-dot" data-state={pillState} />
@@ -239,10 +196,12 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
                 {scheduled.map(job => {
                   const next = formatUpcomingRun(job.next_run, nowDate)
                   const latestRec = latestRecordByWorkflow.get(job.workflow_id)
-                  const isLiveBlocked = (job.last_status === 'blocked' || latestRec?.status === 'blocked') && !!latestRec?.terminal && !latestRec?.finished_at
-                  const isLiveRunning = job.last_status === 'running' || latestRec?.status === 'running'
-                  const isRunning = runningId === job.workflow_id || isLiveRunning
-                  const outcome = latestRec ? extractTraceOutcome(latestRec) : null
+                  const liveStatus = latestRec && liveRun(latestRec) ? latestRec.status : 'idle'
+                  const isLiveBlocked = liveStatus === 'blocked'
+                  const paused = liveStatus === 'paused'
+                  const isLiveRunning = liveStatus === 'running'
+                  const isRunning = runningId === job.workflow_id
+                  const outcome = latestRec && !latestRec.acknowledged ? extractTraceOutcome(latestRec) : null
                   const dur = latestRec?.duration_ms ? formatDuration(latestRec.duration_ms) : ''
                   const liveLine = (isLiveRunning || isLiveBlocked) && latestRec
                     ? (parseAgentTrace(latestRec.output, latestRec.action?.prompt).at(-1)?.title || (isLiveBlocked ? tr('等待人工审批确认…') : tr('正在启动智能体…')))
@@ -266,7 +225,7 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
                             {next.relative && <em>{next.relative}</em>}
                           </span>
                         ) : (
-                          <span className="wf-sched-muted">{job.enabled ? tr('表达式无效') : tr('已停用')}</span>
+                          <span className="wf-sched-muted">{job.enabled ? tr('表达式无效') : tr('计划已暂停')}</span>
                         )}
                       </div>
                       {job.skipped_run && (
@@ -281,7 +240,7 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
                           <span className="wf-sched-val">{job.target}</span>
                         </div>
                       )}
-                      {outcome && !isLiveRunning && !isLiveBlocked && (
+                      {outcome && !isLiveRunning && !isLiveBlocked && !paused && (
                         <button type="button" className="wf-outcome-echo wf-outcome-echo-btn" data-verdict={outcome.verdict}
                           onClick={() => { setOpen(false); onOpenDesigner({workflowId: job.workflow_id, panel: 'activity'}) }}>
                           <div className="wf-outcome-echo-top">
@@ -300,9 +259,9 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
                         <span className="wf-sched-last">
                           {job.last_run ? (
                             <>
-                              <span data-status={job.last_status || 'applied'}>
+                              <span data-status={liveStatus}>
                                 {(isLiveRunning || isLiveBlocked) && <i className="wf-live-dot" data-status={isLiveBlocked ? 'blocked' : 'running'} />}
-                                {isLiveBlocked ? tr('等待确认') : isLiveRunning ? tr('执行中') : (job.last_status === 'failed' || job.last_status === 'error' ? tr('上次失败') : tr('上次执行'))}
+                                {paused ? tr('执行已暂停') : isLiveBlocked ? tr('待审批') : isLiveRunning ? tr('执行中') : tr('上次执行')}
                               </span>
                               <time>{formatRunTime(job.last_run)}</time>
                             </>
@@ -310,18 +269,18 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
                             <span>{tr('尚未执行')}</span>
                           )}
                         </span>
+                        {view && <WorkflowScheduleButton root={root} view={view} job={job} onSaved={setView} onError={setError} />}
+                        {latestRec && <WorkflowPauseButton root={root} record={latestRec} onSaved={setView} onError={setError} />}
                         {isLiveBlocked && latestRec?.terminal ? (
                           <div className="wf-sched-foot-btns">
-                            <button type="button" className="primary-button wf-sched-run"
-                              onClick={() => void agentApi.sendHerdrKeys(latestRec.terminal!, ['enter']).then(() => refresh()).catch(() => {})}>
-                              <Icon name="check" />{tr('批准')}
-                            </button>
+                            <WorkflowApprovalButtons compact terminal={latestRec.terminal}
+                              signature={parseApprovalPrompt(latestRec.output).signature} onSent={() => void refresh()} />
                             <button type="button" className="plain-button wf-sched-run"
                               onClick={() => { setOpen(false); onOpenDesigner({workflowId: job.workflow_id, panel: 'activity'}) }}>
                               <Icon name="eye" />{tr('详情')}
                             </button>
                           </div>
-                        ) : isLiveRunning ? (
+                        ) : isLiveRunning || paused ? (
                           <button type="button" className="plain-button wf-sched-run"
                             onClick={() => { setOpen(false); onOpenDesigner({workflowId: job.workflow_id, panel: 'activity'}) }}>
                             <Icon name="eye" />{tr('查看实时 Trace')}
@@ -334,8 +293,8 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
                               <Icon name="eye" />{tr('查看')}
                             </button>
                             <button type="button" className="plain-button wf-sched-run" disabled={!!runningId}
-                              onClick={() => requestRunJob(job)}>
-                              <Icon name="play" />{isRunning ? tr('执行中…') : tr('立即执行')}
+                              onClick={() => requestRun(job)}>
+                              <Icon name="play" />{isRunning ? tr('执行中…') : tr('开始执行')}
                             </button>
                           </div>
                         )}
@@ -361,15 +320,14 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
                 </button>
               </div>
               <ul className="wf-status-recent">
-                {recentPreview.map((r, i) => {
-                  const isRun = r.status === 'running'
-                  const hasErr = r.status === 'failed' || r.status === 'blocked' || r.status === 'error' || !!r.error
+                {recentPreview.map(({trace, main: r, outcome}) => {
                   return (
-                    <li key={(r.id || r.workflow_id || '') + ':' + (r.time || i)}>
-                      <button type="button" onClick={() => { setOpen(false); onOpenDesigner({workflowId: r.workflow_id, panel: 'activity'}) }}>
-                        {isRun ? <i className="wf-live-dot" data-status="running" /> : <i className="wf-status-dot" data-state={hasErr ? 'error' : 'armed'} />}
+                    <li key={trace.causation_id}>
+                      <button type="button" onClick={() => { setOpen(false); onOpenDesigner({workflowId: r.workflow_id, runId: trace.causation_id, panel: 'activity'}) }}>
+                        <i className="wf-live-dot" data-status={outcome.verdict} />
                         <span className="wf-status-recent-name">{workflowNames.get(r.workflow_id) || r.workflow_id}</span>
-                        <small>{isRun ? tr('执行中') : formatRunTime(r.time)}</small>
+                        <span className="wf-outcome-badge" data-verdict={outcome.verdict}>{outcome.badge}</span>
+                        <small>{formatRunTime(r.time)}</small>
                       </button>
                     </li>
                   )
@@ -379,19 +337,12 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
           )}
         </div>
       )}
-      {pendingRunJob && (
-        <WorkflowRunDialog
-          job={pendingRunJob}
-          busy={!!runningId}
-          onConfirm={skipNext => void executeJob(pendingRunJob, skipNext)}
-          onClose={() => setPendingRunJob(null)}
-        />
-      )}
+      {runDialog}
       {blockedCount > 0 && (
         <WorkflowApprovalToast
           records={blockedRecords}
           workflowNames={workflowNames}
-          onInspect={workflowId => { setOpen(false); onOpenDesigner({workflowId, panel: 'activity'}) }}
+          onInspect={(workflowId, runId) => { setOpen(false); onOpenDesigner({workflowId, runId, panel: 'activity'}) }}
           onRefresh={() => void refresh()}
         />
       )}
@@ -399,7 +350,7 @@ export function WorkflowStatusMenu({root, revision, open, setOpen, onOpenDesigne
         <WorkflowCompletionToast
           records={doneToasts}
           workflowNames={workflowNames}
-          onInspect={workflowId => { setOpen(false); onOpenDesigner({workflowId, panel: 'activity'}) }}
+          onInspect={(workflowId, runId) => { setOpen(false); onOpenDesigner({workflowId, runId, panel: 'activity'}) }}
           onDismiss={dismissDoneToast}
         />
       )}

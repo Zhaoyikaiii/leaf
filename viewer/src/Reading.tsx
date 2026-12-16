@@ -84,6 +84,7 @@ function Asset({origin, target, wiki, label}: {origin: string; target: string; w
 
 interface Props {
   doc: Document; children?: ReactNode; change?: (content: string) => void
+  messageLink?: (target: string) => string | undefined
   ancestors?: string[]; block?: (node: ReactNode, span: BlockSpan, index: number) => ReactNode; open: (path: string) => void
 }
 const headingTags = ['h2', 'h2', 'h3', 'h4', 'h5', 'h6', 'h6'] as const
@@ -117,7 +118,7 @@ function Embed({path, line, ancestors, open}: {path: string; line?: number; ance
   )
 }
 
-export function Reading({doc, open, children, change, block, ancestors = []}: Props) {
+export function Reading({doc, open, children, change, block, messageLink, ancestors = []}: Props) {
   const desk = useDesk()
   const nested = ancestors.length > 0, article = useRef<HTMLElement>(null), outline = useRef<HTMLDetailsElement>(null)
   const headings = doc.headings || []
@@ -143,6 +144,12 @@ export function Reading({doc, open, children, change, block, ancestors = []}: Pr
   }
 
   function link(target: string, label: ReactNode, key: number, kind: string) {
+    // AI messages may link to indexed notes but must not load local embeds or create notes.
+    if (messageLink && !webURL(target)) {
+      const path = messageLink(target)
+      return path ? <button type="button" className="reading-link" key={key} title={path} onClick={() => open(path)}>{label}</button>
+        : <span key={key} title={target}>{label}</span>
+    }
     let ref = byRaw.get(kind + '\0' + target.trim()) ?? (kind === 'wikilink' ? byRaw.get('property\0' + target.trim()) : undefined)
     if (isMedia(target) && (kind === 'image' || kind === 'embed' || kind === 'markdown') && !/^https?:/i.test(target))
       return <Asset key={key} origin={doc.path} target={target} wiki={kind === 'embed'} label={typeof label === 'string' ? label : ''} />

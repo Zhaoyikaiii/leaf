@@ -1,21 +1,16 @@
 import {providerDetail, providerName} from './agentLabels'
+import {AgentModelPicker} from './AgentModelPicker'
 import {tr} from './i18n.ts'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {Icon} from './Icon'
 import {Reading} from './Reading'
-import {copyText, errorText, type AgentProvider, type Document, type NoteLink} from './api'
+import {copyText, type AgentProvider, type Document, type NoteLink} from './api'
 import {useDesk} from './desk'
 import type {GlobalNode} from './globalTypes'
-import type {PermissionPolicy, ToolEvent} from './mygo'
+import type {ToolEvent} from './mygo'
 import type {AgentCardState, AgentController, AgentMessage} from './useAgentCards'
 import {HerdrScreen} from './HerdrScreen'
 
-export const policyLabels = (): Record<PermissionPolicy, {short: string; label: string; hint: string}> => ({
-  mcp: {short: tr('MCP 自动'), label: tr('Leaf MCP 自动放行'), hint: tr('自动同意已识别的 Leaf MCP 单次请求，其他请求需确认')},
-  yolo: {short: 'YOLO', label: tr('YOLO 自动同意单次请求'), hint: tr('自动同意所有工具的单次权限请求，包括外部操作')},
-  mcp_read: {short: tr('仅只读自动'), label: tr('仅 Leaf MCP 只读自动'), hint: tr('仅自动同意已识别的 Leaf 查询和阅读请求')},
-  ask: {short: tr('逐次确认'), label: tr('全部逐次确认'), hint: tr('每次权限请求都在面板中询问确认')},
-})
 const notePrompts = () => [
   ['help', tr('通俗解释'), tr('用通俗的语言解释这篇笔记的背景、核心观点和关键结论，并说明其中的专业术语。')],
   ['layers', tr('分步讲解'), tr('从直觉和类比开始，分步骤讲解这篇笔记的关键机制。最后出两道小题帮我检验理解。')],
@@ -130,37 +125,30 @@ function MessageItem({msg, vaultRoot, cards, sourcePath, providerLabel, openNote
   )
 }
 
-const fallbackProviders: AgentProvider[] = [
-  {id: 'gemini', name: 'Gemini CLI', available: true, command: 'gemini', args: ['--acp'], runtime: 'acp'},
-  {id: 'codex', name: 'Codex', available: true, command: 'codex-acp', args: [], runtime: 'acp'},
-]
 export function providerDisplayName(id: string, list: AgentProvider[]) {
   const provider = list.find((p) => p.id === id)
   if (provider) return providerName(provider)
   if (id === 'herdr:terminal') return tr('Herdr · 终端')
   if (id.startsWith('herdr:')) return providerName({id, name: 'Herdr · ' + id.slice(6)})
-  return id === 'codex' ? 'Codex' : 'Gemini'
+  return id || tr('未找到可用的 Herdr 智能体')
 }
 
 export function AgentCard({card, active, vaultRoot, controller, cards, activeNote, openNotes, openNote, openSettings}: {
   card: AgentCardState; active: boolean; vaultRoot: string; controller: AgentController; cards: Map<string, GlobalNode>; activeNote: string | null
   openNotes: string[]; openNote: (path: string) => void; openSettings: () => void
 }) {
-  const desk = useDesk(), [input, setInput] = useState(''), [saveError, setSaveError] = useState('')
+  const desk = useDesk(), [input, setInput] = useState('')
   const feedRef = useRef<HTMLDivElement>(null), inputRef = useRef<HTMLTextAreaElement>(null)
-  const list = controller.providers.length ? controller.providers : fallbackProviders
-  const herdrProviders = list.filter((p) => p.runtime === 'herdr' || p.id.startsWith('herdr:')), acpProviders = list.filter((p) => p.runtime !== 'herdr' && !p.id.startsWith('herdr:'))
+  const list = controller.providers
   const providerInfo = list.find((p) => p.id === card.provider), providerLabel = providerDisplayName(card.provider, list)
-  const isHerdr = !!(card.terminal || card.runtime === 'herdr' || card.provider.startsWith('herdr:'))
   const terminals = useMemo(() => [...(controller.herdr?.terminals || [])].sort((a, b) => Number(!!b.in_vault) - Number(!!a.in_vault)), [controller.herdr?.terminals])
   const liveTerm = card.terminal ? terminals.find((t) => t.address === card.terminal) : undefined
-  const isBlocked = isHerdr && !!card.terminal && (card.status === 'blocked' || liveTerm?.status === 'blocked')
-  const policyDiffers = card.policy !== (controller.config.default_policy || 'mcp'), busy = !!card.turnId, contextPath = card.sourcePath || activeNote
+  const isBlocked = !!card.terminal && (card.status === 'blocked' || liveTerm?.status === 'blocked')
+  const busy = !!card.turnId, contextPath = card.sourcePath || activeNote
 
-  const viewing = isHerdr && !!card.terminal && !!card.sessionId && !!card.generation
+  const viewing = !!card.terminal && !!card.sessionId && !!card.generation
   const source = card.sendContext && contextPath ? (cards.get(contextPath)?.title || contextPath) : ''
   const prompts = source ? notePrompts() : vaultPrompts()
-  const policies = policyLabels()
   const locked = busy || card.policyPending || card.status === 'connecting'
   useEffect(() => {
     if (active && feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight
@@ -168,7 +156,7 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
   useEffect(() => { if (active) inputRef.current?.focus({preventScroll: true}) }, [active, card.focusNonce])
 
   const submitPrompt = () => {
-    if (!input.trim() || locked) return
+    if (!input.trim() || locked || !card.provider) return
     void controller.send(card.id, input, activeNote, openNotes)
     setInput('')
     inputRef.current?.focus()
@@ -178,9 +166,9 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
     inputRef.current?.focus()
   }
   const statusLabel = isBlocked ? tr('等待终端确认') : card.permissions.length ? tr('等待确认') : {
-    connecting: isHerdr ? tr('正在连接 Herdr…') : tr('正在连接 ACP…'), running: tr('生成中…'), blocked: tr('等待终端确认'), cancelling: tr('正在停止…'),
-    ready: card.mcpVerified ? tr('Leaf MCP 已调用') : isHerdr ? tr('Herdr 会话就绪') : tr('ACP 已连接'),
-    error: tr('请求失败'), disconnected: tr('会话已断开'), idle: isHerdr ? tr('发送后接入 Herdr') : tr('发送后连接 ACP'),
+    connecting: tr('正在连接 Herdr…'), running: tr('生成中…'), blocked: tr('等待终端确认'), cancelling: tr('正在停止…'),
+    ready: card.mcpVerified ? tr('Leaf MCP 已调用') : tr('Herdr 会话就绪'),
+    error: tr('请求失败'), disconnected: tr('会话已断开'), idle: tr('发送后接入 Herdr'),
   }[card.status]
   return (
     <section className="agent-session" aria-label={tr('AI 助手 · {0}', providerLabel)} hidden={!active}>
@@ -212,7 +200,7 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
         {viewing ? null : !card.messages.length ? (
           <div className="agent-empty">
             <div className="agent-empty-head">
-              <Icon name={isHerdr ? 'terminal' : 'sparkles'} />
+              <Icon name="terminal" />
               <strong>{card.sendContext && card.selection ? tr('聊聊这段选文') : source ? tr('一起读这篇笔记') : tr('从知识库开始')}</strong>
               <p>{source || tr('搜索笔记、梳理关系，或直接提问。')}</p>
             </div>
@@ -232,7 +220,6 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
             onSaveNote={(targetMsg) => desk.saveAINote({body: targetMsg.text, sourcePath: targetMsg.sourcePath, provider: card.agentName || providerLabel, onSaved: (savedPath) => { controller.markSaved(card.id, targetMsg.id, savedPath) }})} />
         ))}
         {controller.configError && <div className="agent-inline-error" role="alert">{controller.configError}</div>}
-        {saveError && <div className="agent-inline-error" role="alert">{saveError}</div>}
         {card.error && (viewing || card.error !== card.messages.at(-1)?.error) && <div className="agent-inline-error" role="alert">{card.error}</div>}
         {isBlocked && card.terminal && (
           <div className="agent-permission herdr-blocked" role="alert">
@@ -247,16 +234,6 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
             </div>
           </div>
         )}
-        {card.permissions.map((perm) => (
-          <div className="agent-permission" key={perm.request_id} data-leaf={perm.is_leaf_mcp}>
-            <div className="agent-perm-head"><span className="agent-tool-badge">{perm.is_leaf_mcp ? tr('Leaf MCP 权限') : tr('外部操作确认')}</span><strong>{perm.title || perm.tool_name}</strong></div>
-            {perm.input && <pre className="agent-perm-input">{perm.input}</pre>}
-            <div className="agent-perm-actions">
-              {perm.options.map((opt) => <button key={opt.optionId} type="button" className={opt.kind.startsWith('allow') ? 'primary-button' : 'plain-button'} onClick={() => controller.respondPermission(card.id, perm.request_id, opt.optionId)}>{opt.name}</button>)}
-              <button type="button" className="agent-yolo-quick" disabled={card.policyPending || card.policy === 'yolo'} onClick={() => controller.setPolicy(card.id, 'yolo')}>{tr('本会话开启 YOLO')}</button>
-            </div>
-          </div>
-        ))}
       </div>
 
       <form className="agent-composer" onSubmit={(e) => { e.preventDefault(); submitPrompt() }}>
@@ -280,21 +257,12 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
           <div className="agent-toolbar">
             <select className="agent-select provider" aria-label={tr('选择 AI Agent')} disabled={locked} value={card.provider} onChange={(e) => controller.switchProvider(card.id, e.target.value)}>
               {!list.some((p) => p.id === card.provider) && <option value={card.provider}>{providerLabel}</option>}
-              {herdrProviders.length > 0 && <optgroup label={tr('Herdr 持久终端')}>{herdrProviders.map((p) => <option key={p.id} value={p.id}>{providerName(p)}{!p.available ? tr(' (未安装)') : ''}</option>)}</optgroup>}
-              <optgroup label={herdrProviders.length ? tr('ACP 直连') : 'AI Agent'}>{acpProviders.map((p) => <option key={p.id} value={p.id}>{providerName(p)}{!p.available ? tr(' (未安装)') : ''}</option>)}</optgroup>
+              {list.map(p => <option key={p.id} value={p.id}>{providerName(p)}</option>)}
             </select>
-            {!isHerdr && (
-              <select className="agent-select policy" data-yolo={card.policy === 'yolo'} aria-label={tr('权限策略')} disabled={card.policyPending || card.status === 'cancelling'}
-                title={policies[card.policy].hint} value={card.policy} onChange={(e) => controller.setPolicy(card.id, e.target.value as PermissionPolicy)}>
-                {(Object.entries(policies) as [PermissionPolicy, {short: string}][]).map(([v, m]) => <option key={v} value={v}>{m.short}</option>)}
-              </select>
-            )}
-            {!isHerdr && policyDiffers && (
-              <button type="button" className="agent-default-btn" title={tr('将「{0}」设为默认', policies[card.policy].label)} disabled={card.policyPending}
-                onClick={async () => { setSaveError(''); try { await controller.saveDefaultPolicy(card.policy) } catch (e) { setSaveError(tr('默认权限保存失败 · {0}', errorText(e))) } }}>{tr('设为默认')}</button>
-            )}
+            {!card.terminal && <AgentModelPicker root={vaultRoot} provider={card.provider} disabled={locked} />}
+            {!card.provider && <button type="button" className="text-button" onClick={() => desk.file('settings', 'mcp')}>{tr('AI 设置')}</button>}
             {busy ? <button type="button" className="agent-stop-btn" title={tr('停止生成')} aria-label={tr('停止生成')} disabled={card.status === 'cancelling'} onClick={() => controller.cancel(card.id)}><Icon name="stop" /></button>
-              : <button type="submit" className="primary-button agent-send-btn" disabled={!input.trim() || locked} title={tr('Enter 发送，Shift + Enter 换行')} aria-label={tr('发送')}><Icon name="arrowUp" /></button>}
+              : <button type="submit" className="primary-button agent-send-btn" disabled={!input.trim() || locked || !card.provider} title={tr('Enter 发送，Shift + Enter 换行')} aria-label={tr('发送')}><Icon name="arrowUp" /></button>}
           </div>
         </div>
       </form>

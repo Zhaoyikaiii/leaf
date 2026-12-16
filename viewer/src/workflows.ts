@@ -1,6 +1,7 @@
-import {parse, stringify} from 'yaml'
+import {isAlias, isMap, isScalar, isSeq, parseDocument, stringify, visit} from 'yaml'
 import type {WorkflowAction, WorkflowEdge, WorkflowPoint, WorkflowRecord, WorkflowRule} from './mygo'
 import type {Schema} from './vault'
+import {validModelId} from './agentModels.ts'
 import {tr} from './i18n.ts'
 
 export const nodeWidth = 216, nodeHeight = 88
@@ -14,6 +15,8 @@ export type Flow = Omit<WorkflowRule, 'actions' | 'ui'> & {
   ui: {positions: Positions; edges: WorkflowEdge[]}
 }
 export type Draft = {max_depth?: number; workflows: Flow[]}
+export type OpenDesignerTarget = {workflowId?: string; runId?: string; panel?: 'inspect' | 'activity'}
+export type WorkflowFocusRequest = OpenDesignerTarget & {seq: number}
 
 export type TraceSpan = {record: WorkflowRecord; children: TraceSpan[]}
 export type WorkflowTrace = {
@@ -58,6 +61,7 @@ export function buildTraces(records: WorkflowRecord[]): WorkflowTrace[] {
       else trace.roots.push(span)
       if (record.id) spans.set(record.id, span)
       switch (record.status) {
+        case 'paused':
         case 'running': trace.running++; break
         case 'failed': trace.failed++; break
         case 'blocked': trace.blocked++; break
@@ -274,8 +278,13 @@ export function connect(r: Flow, from: string, to: string): WorkflowEdge[] | nul
   return [...r.ui.edges.filter(e => e.to !== to), {from, to}]
 }
 
+// Action IDs can also be Object.prototype names. Keep copies prototype-free.
+export function copyPositions(...sources: Positions[]): Positions {
+  return Object.assign(Object.create(null), ...sources)
+}
+
 export function layout(r: Flow): Positions {
-  const positions = new Map<string, Position>(), placed = new Set<string>()
+  const positions = copyPositions(), placed = new Set<string>()
   const children = new Map<string, string[]>()
   for (const {from, to} of r.ui.edges) {
     if (!children.has(from)) children.set(from, [])
@@ -288,17 +297,17 @@ export function layout(r: Flow): Positions {
     const top = row
     for (const child of children.get(id) || []) place(child, depth + 1)
     if (row === top) row++
-    positions.set(id, {x: 36 + depth * (nodeWidth + 70), y: 40 + ((top + row - 1) / 2) * (nodeHeight + 42)})
+    positions[id] = {x: 36 + depth * (nodeWidth + 70), y: 40 + ((top + row - 1) / 2) * (nodeHeight + 42)}
   }
   for (const id of ids(r)) place(id, 0)
-  return Object.fromEntries(positions)
+  return positions
 }
 
 // Preserve manually arranged nodes when a new block is added. Insert a
 // condition between the trigger and its children without stacking the cards.
 export function placeBlock(flow: Flow, id: string, point?: Position): Positions {
-  const positions = {...flow.ui.positions}
-  if (point) return {...positions, [id]: point}
+  if (point) return copyPositions(flow.ui.positions, {[id]: point})
+  const positions = copyPositions(flow.ui.positions)
   const parent = flow.ui.edges.find(e => e.to === id)?.from
   const origin = parent && positions[parent]
   const step = nodeWidth + 70
@@ -307,7 +316,8 @@ export function placeBlock(flow: Flow, id: string, point?: Position): Positions 
     for (const [key, p] of Object.entries(positions)) if (p.x > origin.x) positions[key] = {...p, x: p.x + step}
   }
   while (Object.values(positions).some(p => Math.abs(p.x - pos.x) < nodeWidth + 16 && Math.abs(p.y - pos.y) < nodeHeight + 16)) pos.y += nodeHeight + 42
-  return {...positions, [id]: pos}
+  positions[id] = pos
+  return positions
 }
 
 const actionID = (a: WorkflowAction, i: number) => a.id || 'action-' + (i + 1)
@@ -319,12 +329,12 @@ export function toFlow(raw: WorkflowRule): Flow {
     ...actions.map(a => ({from: raw.guard ? 'guard' : 'trigger', to: a.id})),
   ]
   const rule = {...raw, actions, ui: {edges, positions: {}}}
-  rule.ui.positions = {...layout(rule), ...raw.ui?.positions}
+  rule.ui.positions = Object.assign(layout(rule), raw.ui?.positions)
   return rule
 }
 
 export function removeNode(r: Flow, id: string): Flow {
-  const positions = {...r.ui.positions}
+  const positions = copyPositions(r.ui.positions)
   delete positions[id]
   const edges = r.ui.edges.filter(e => e.to !== id && (id === 'guard' || e.from !== id))
     .map(e => id === 'guard' && e.from === 'guard' ? {...e, from: 'trigger'} : e)
@@ -333,34 +343,109 @@ export function removeNode(r: Flow, id: string): Flow {
 }
 
 export function readDraft(source: string): Draft {
-  const doc = parse(source, {maxAliasCount: 30})
+  const yaml = parseDocument(source, {stringKeys: true})
+  if (yaml.errors.length) throw yaml.errors[0]
+  const options = {maxAliasCount: 30}
+  const doc = yaml.toJS(options)
   const invalid = () => Error(tr('请检查工作流的 ID、触发器、动作和连线'))
-  const isObject = (value: unknown): value is object => value !== null && typeof value === 'object' && !Array.isArray(value)
-  const scalarFields = (value: unknown, nested: string[] = []) => isObject(value)
-    && Object.entries(value).every(([key, v]) => nested.includes(key) || ['boolean', 'string', 'number'].includes(typeof v))
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
+  const stringFields = (value: unknown, nested: string[] = []) => isObject(value)
+    && Object.entries(value).every(([key, v]) => nested.includes(key) || typeof v === 'string')
   if (!Array.isArray(doc?.workflows)) throw Error(tr('请提供 workflows 列表'))
-  for (const r of doc.workflows) {
-    if (!scalarFields(r, ['trigger', 'actions', 'guard', 'record', 'ui']) || !scalarFields(r.trigger) || (r.guard && !scalarFields(r.guard)) || (r.record && !scalarFields(r.record))
+  if (doc.max_depth !== undefined && !Number.isInteger(doc.max_depth)) throw invalid()
+  // Go reads text fields from the original scalar, including leading zeroes and
+  // integers beyond JS precision. Resolve the same YAML tree both ways because
+  // an anchor can supply both a text field and a typed flag or position.
+  visit(yaml, {Scalar(_, node) {
+    if (typeof node.value === 'number' || typeof node.value === 'boolean') node.value = node.source ?? String(node.value)
+  }})
+  const {workflows} = yaml.toJS(options)
+  for (const [index, r] of workflows.entries()) {
+    const typed = doc.workflows[index]
+    if (r?.enabled !== undefined) r.enabled = typed.enabled
+    if (r?.ui?.positions !== undefined) r.ui.positions = typed.ui.positions
+    if (!stringFields(r, ['enabled', 'trigger', 'actions', 'guard', 'record', 'ui']) || !stringFields(r.trigger)
+      || (r.guard !== undefined && !stringFields(r.guard)) || (r.record !== undefined && !stringFields(r.record))
+      || (r.enabled !== undefined && typeof r.enabled !== 'boolean')
       || typeof r.id !== 'string'
       || (r.trigger?.type === 'schedule' ? typeof r.trigger?.cron !== 'string' : typeof r.trigger?.entity !== 'string')
       || !Array.isArray(r.actions)
       || (r.ui !== undefined && !isObject(r.ui)) || (r.ui?.positions !== undefined && !isObject(r.ui.positions))
       || Object.values(r.ui?.positions ?? {}).some(p => !Number.isFinite((p as Position)?.x) || !Number.isFinite((p as Position)?.y))
-      || (r.ui?.edges != null && (!Array.isArray(r.ui.edges) || r.ui.edges.some((e: WorkflowEdge) => !e?.from || !e?.to)))) {
+      || (r.ui?.edges != null && (!Array.isArray(r.ui.edges) || r.ui.edges.some((e: WorkflowEdge) => !stringFields(e) || !e.from || !e.to)))) {
       throw invalid()
     }
     const seen = new Set(['trigger', 'guard'])
     for (const [i, a] of r.actions.entries()) {
-      if (!scalarFields(a, ['properties']) || !actionTypes.includes(a.type) || (a.properties && !scalarFields(a.properties))
-        || (a.id !== undefined && typeof a.id !== 'string')) throw invalid()
+      if (!stringFields(a, ['properties']) || !actionTypes.includes(a.type)
+        || (a.properties !== undefined && !stringFields(a.properties))) throw invalid()
       const id = actionID(a, i)
       if (seen.has(id)) throw invalid()
       seen.add(id)
     }
   }
-  return {...doc, workflows: doc.workflows.map(toFlow)}
+  return {...doc, workflows: workflows.map(toFlow)}
 }
 export const writeDraft = (draft: Draft) => stringify(draft, {lineWidth: 0})
+
+export function setScheduleEnabled(source: string, workflowId: string, enabled: boolean): string {
+  const doc = parseDocument(source)
+  if (doc.errors.length) throw doc.errors[0]
+  const rules = doc.get('workflows', true)
+  const resolve = (node: unknown) => isAlias(node) ? node.resolve(doc) : node
+  const index = isSeq(rules) ? rules.items.findIndex(rule => {
+    if (!isMap(rule)) return false
+    const id = resolve(rule.get('id', true))
+    // Plain IDs such as 007 and integers beyond Number.MAX_SAFE_INTEGER must match literally.
+    if (!isScalar(id) || (id.source ?? String(id.value)) !== workflowId) return false
+    const trigger = resolve(rule.get('trigger', true))
+    const type = isMap(trigger) && resolve(trigger.get('type', true))
+    return isScalar(type) && type.value === 'schedule'
+  }) : -1
+  const rule = doc.getIn(['workflows', index], true)
+  if (index < 0 || !isMap(rule) || !rule.range) throw Error(tr('找不到该定时计划，请刷新后重试'))
+  const field = rule.get('enabled', true)
+  const invalid = () => Error(tr('请检查工作流的 ID、触发器、动作和连线'))
+  // Replacing an alias is local. Changing the definition of a shared anchor is not.
+  if (rule.anchor || (isScalar(field) && field.anchor)) {
+    visit(doc, {Alias(_, alias) {
+      const target = alias.resolve(doc)
+      if (target && (target === rule || target === field)) throw Error(tr('该计划定义了共享锚点，请先在 YAML 中解除引用'))
+    }})
+  }
+  let [start, end] = rule.range
+  let replacement = String(enabled)
+  if (field !== undefined) {
+    if ((!isScalar(field) && !isAlias(field)) || !field.range) throw invalid()
+    start = field.range[0]
+    end = field.range[1]
+    if (start === end) {
+      if (source[start - 1] === ':') replacement = ' ' + replacement
+      if (source[start] === '#') replacement += ' '
+    } else if (isScalar(field) && (field.type === 'BLOCK_LITERAL' || field.type === 'BLOCK_FOLDED')) {
+      // A block scalar's range includes its header comment and final line break.
+      const block = source.slice(start, end)
+      replacement += block.match(/^[^\r\n#]*?([ \t]+#[^\r\n]*)/)?.[1] ?? ''
+      replacement += block.match(/(?:\r?\n)+$/)?.[0] ?? ''
+    }
+  } else if (rule.flow) {
+    start++ // Just inside the opening brace, even if there is a trailing comma.
+    end = start
+    replacement = 'enabled: ' + replacement + ', '
+  } else {
+    const newline = source.includes('\r\n') ? '\r\n' : '\n'
+    const indent = ' '.repeat(start - source.lastIndexOf('\n', start - 1) - 1)
+    start = end
+    const line = indent + 'enabled: ' + replacement
+    replacement = source[end - 1] === '\n' ? line + newline : newline + line
+  }
+  const yaml = source.slice(0, start) + replacement + source.slice(end)
+  const updated = parseDocument(yaml)
+  if (updated.errors.length) throw updated.errors[0]
+  if (updated.getIn(['workflows', index, 'enabled']) !== enabled) throw invalid()
+  return yaml
+}
 
 export function fitView(positions: Positions, width: number, height: number) {
   const points = Object.values(positions)
@@ -372,7 +457,7 @@ export function fitView(positions: Positions, width: number, height: number) {
 }
 
 export function nodeIssues(r: Flow): Record<string, string[]> {
-  const issues: Record<string, string[]> = {}
+  const issues: Record<string, string[]> = Object.create(null)
   const add = (id: string, msg: string) => { (issues[id] ??= []).push(msg) }
   const all = ids(r)
   if (!all.length) return issues
@@ -411,7 +496,8 @@ export function nodeIssues(r: Flow): Record<string, string[]> {
     else if (a.type === 'set_property' && (!a.field || !a.value)) add(a.id, tr('请填写属性名和新值'))
     else if (a.type === 'agent_prompt') {
       if (!a.prompt?.trim()) add(a.id, tr('请输入提示内容'))
-      if ((a.machine?.trim() || a.model?.trim() || a.cwd?.trim()) && !a.agent?.trim()) add(a.id, tr('配置机器、模型或目录时需指定智能体'))
+      if (!validModelId(a.model ?? '')) add(a.id, tr('请输入有效的模型 ID'))
+      if ((a.machine?.trim() || a.model || a.cwd?.trim()) && !a.agent?.trim()) add(a.id, tr('配置机器、模型或目录时需指定智能体'))
     }
     else if (a.type === 'exec' && !a.command?.trim()) add(a.id, tr('请输入命令路径'))
   }
@@ -431,7 +517,7 @@ export function duplicateFlow(r: Flow, existingIDs: string[]): Flow {
     actions: r.actions.map(a => ({...a, properties: a.properties ? {...a.properties} : undefined})),
     ui: {
       edges: r.ui.edges.map(e => ({...e})),
-      positions: Object.fromEntries(Object.entries(r.ui.positions).map(([k, p]) => [k, {...p}])),
+      positions: copyPositions(Object.fromEntries(Object.entries(r.ui.positions).map(([k, p]) => [k, {...p}]))),
     },
   }
 }
@@ -526,6 +612,7 @@ const isFooterChrome = (s: string) => {
 }
 
 const stepStartRe = /^([○●◉]|[\u2800-\u28ff])\s+/
+const cliBannerRe = /^[\s│┃║|>\u2580-\u259f]*(?:Antigravity CLI|Claude Code|(?:OpenAI )?Codex)(?:\s+\(?v?\d[\w.-]*\)?)?\s*[│┃║|]?$/i
 const agentMarkerRe = /^(?:○\s*Thought\b|●\s*(?:Ran|Explored|Called|Read|Edited|Updated|Created|Wrote|Deleted|Searched|Used|Found|Checked|Listed)\b|Requesting permission for:|Do you trust the contents of this project|[\u2800-\u28ff]\s*\d+\/\d+\s*steps)/i
 
 function splitParenthesized(text: string): {head: string; inner: string} {
@@ -547,14 +634,16 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
   // 1. Trim trailing TUI chrome (status bar, input prompt, dividers)
   let end = allLines.length
   while (end > 0 && isFooterChrome(allLines[end - 1])) end--
-  const bodyLines = allLines.slice(0, end)
+  // Collapsed timing rows can occur between the tool list and the report.
+  const bodyLines = allLines.slice(0, end).map(line =>
+    /^\s*[▸▹▾▶]\s*Thought for \d[^,]*,\s*[\d.,]+[km]?\s+tokens?\s*$/i.test(line) ? '' : line)
 
   // 2. Skip CLI ASCII banner & echoed user prompt.
   let start = bodyLines.findIndex(l => agentMarkerRe.test(l.trim()))
   if (start < 0) {
-    const logoIdx = bodyLines.findIndex(l => /Antigravity CLI|Claude Code|Codex/i.test(l))
+    const logoIdx = bodyLines.findIndex(l => cliBannerRe.test(l))
     if (logoIdx >= 0) {
-      const ruleAfterLogo = bodyLines.findIndex((l, i) => i > logoIdx && isRuleLine(l))
+      const ruleAfterLogo = bodyLines.findIndex((l, i) => i > logoIdx && (isRuleLine(l) || /^\s*[╰└]─+[╯┘]\s*$/.test(l)))
       if (ruleAfterLogo >= 0) start = ruleAfterLogo + 1
       else return []
     }
@@ -734,8 +823,14 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
   return nodes
 }
 
+export const runLevels = ['ok', 'info', 'warning', 'error'] as const
+export type RunLevel = typeof runLevels[number]
+export const levelLabel = (level: RunLevel) => ({
+  ok: tr('正常'), info: tr('提醒'), warning: tr('警告'), error: tr('异常'),
+})[level]
+
 export interface TraceOutcome {
-  verdict: 'ok' | 'attention' | 'error' | 'running' | 'blocked'
+  verdict: RunLevel | 'running' | 'blocked' | 'paused'
   badge: string
   headline: string
   highlights: string[]
@@ -752,44 +847,278 @@ const cleanInlineMarkdown = (s: string) => s
   .trim()
 
 const conclusionRe = /^(?:结论|总结|结果|Summary|Conclusion|Result)\s*[:：]\s*(.+)$/i
-const attentionRe = /(阻塞|鉴权失败|未同步|失败|异常|需关注|待确认|Unauthorized|failed|warning|blocked)/i
-const healthyRe = /(无新增|无需|全部通过|已就绪|无问题|没有问题|all clean|no new|no issues|passed)/i
+// Score each finding independently. "无失败 CI，但有阻塞" still needs a warning.
+export function findingLevel(line: string): RunLevel {
+  const text = cleanInlineMarkdown(line)
+    .replace(/(?:没有|未发现|未检测到|不存在|不需要|无需|无|未|(?<!\d)0\s*(?:个|项|条)?)\s*(?:新增|任何|明显|出现|发生|发现|CI\s*)?\s*(?:失败|错误|异常|阻塞|警告|风险|提醒|需关注|待确认|待跟进|待处理|关注|跟进|处理)(?:\s*[和或及、]\s*(?:失败|错误|异常|阻塞|警告|风险|提醒))*/gi, '')
+    .replace(/(?:失败|错误|异常|阻塞|警告|风险|提醒)\s*[:：]\s*0\b/g, '')
+    .replace(/\b(?:no\s+action\s+required|(?:errors?|warnings?)\s*[:：]\s*0)\b/gi, '')
+    .replace(/\b(?:no|not|without|zero|0)\s+(?:new\s+)?(?:(?:critical|fatal)\s+)?(?:failed|failures?|errors?|exceptions?|vulnerabilit(?:y|ies)|warnings?|blocked|blockers?|reminders?|alerts?)\b(?:\s+(?:or|and)\s+(?:errors?|warnings?|failures?|blockers?)\b)*/gi, '')
+  if (/异常|严重错误|致命错误|\b(?:fatal|exception|critical)\b/i.test(text)) return 'error'
+  if (/警告|阻塞|失败|错误|未同步|超时|冲突|风险|\b(?:unauthorized|failed|failures?|errors?|warnings?|blocked|blockers?|timeout)\b/i.test(text)) return 'warning'
+  if (/提醒|需关注|待确认|待跟进|待处理|待合入|待验收|需要跟进|请复核|\b(?:reminders?|needs attention|action required)\b/i.test(text)) return 'info'
+  return 'ok'
+}
 
-export function extractTraceOutcome(record: Pick<WorkflowRecord, 'status' | 'output' | 'error' | 'terminal' | 'finished_at'> & {action?: {prompt?: string}}): TraceOutcome {
+export function liveRun(r: Pick<WorkflowRecord, 'status' | 'terminal' | 'finished_at'>): boolean {
+  return !r.finished_at && (r.status === 'running' || r.status === 'paused' || (r.status === 'blocked' && !!r.terminal))
+}
+
+// Paused runs still need polling, but should never show a running pulse.
+export function liveRunIndicator(records: WorkflowRecord[]) {
+  const live = records.filter(liveRun)
+  if (live.some(r => r.status === 'blocked')) return 'blocked'
+  if (live.some(r => r.status === 'running')) return 'running'
+  return live.length ? 'paused' : undefined
+}
+
+export function describeRun(trace: WorkflowTrace) {
+  const records: WorkflowRecord[] = []
+  function visit(span: TraceSpan) {
+    records.push(span.record)
+    span.children.forEach(visit)
+  }
+  trace.roots.forEach(visit)
+  const {record, outcome} = primaryStep(records)
+  const live = liveRun(record)
+  const alert = !live && outcome.verdict !== 'ok'
+  return {trace, records, main: record, outcome, alert, rank: outcome.verdict === 'blocked' ? 2 : live ? 1 : 0}
+}
+
+function primaryStep(records: WorkflowRecord[]) {
+  // A live approval always takes precedence over reviewing an earlier step.
+  const steps = records.map(record => ({record, outcome: extractTraceOutcome(record)}))
+  return steps.find(s => s.outcome.verdict === 'blocked')
+    ?? steps.find(s => liveRun(s.record))
+    ?? steps.find(s => s.outcome.verdict === 'error')
+    ?? steps.find(s => s.outcome.verdict === 'warning')
+    ?? steps.find(s => s.outcome.verdict === 'info')
+    ?? steps.find(s => s.record.action?.type === 'agent_prompt') ?? steps[0]
+}
+
+// In nested JSON a delimiter includes its leading escapes. Each literal backslash
+// before a closing quote adds two delimiter widths, and an embedded quote adds one.
+function quotedValueEnd(text: string, start: number, delimiter: string, limit = text.length) {
+  const quote = delimiter.at(-1)!, width = delimiter.length
+  let slashes = 0
+  for (let i = start; i < limit; i++) {
+    if (text[i] === quote && (slashes + 1) % (2 * width) === width) return i + 1
+    slashes = text[i] === '\\' ? slashes + 1 : 0
+  }
+  return -1
+}
+
+// A sensitive field can contain arrays or objects, including in a JSON-encoded
+// log line. Scan once, skipping strings at their own escape depth so brackets
+// in a credential cannot end the container. Drop object contents, including
+// potentially sensitive keys, and keep array nesting and element counts.
+function redactContainer(text: string, start: number, quote: string) {
+  const token = /(?:\s|\\+[rnt])+|\\*["']|[[\]{}:,]|[^,\]}]+/gy
+  token.lastIndex = start
+  let masked = '', arrays = 0, objects = 0
+  for (let match; (match = token.exec(text));) {
+    const part = match[0]
+    if (/^\\*["']$/.test(part)) {
+      const end = quotedValueEnd(text, token.lastIndex, part)
+      if (end < 0) break
+      token.lastIndex = end
+      if (!objects) masked += part + '***' + part
+    } else if (part === '{') {
+      if (!objects) masked += '{}'
+      objects++
+    } else if (part === '}') {
+      objects--
+    } else if (!objects) {
+      if (part === '[') arrays++
+      if (part === ']') arrays--
+      if (/^(?:[[\],]|\s|\\+[rnt])/.test(part)) masked += part
+      else masked += quote ? quote + '***' + quote : '***'
+    }
+    if (!arrays && !objects) return {masked, end: token.lastIndex}
+  }
+  // A truncated value must never put the unscanned tail back in the report.
+  return {masked: text[start] === '[' ? '[]' : '{}', end: text.length}
+}
+
+// A header can start a JSON string or follow an encoded newline/tab in one.
+// A literal backslash before "n" is not a line break at that escaping depth.
+function headerStringEnd(text: string, headerAt: number, start: number) {
+  let prev = headerAt - 1
+  while (text[prev] === ' ' || text[prev] === '\t') prev--
+  let open = prev
+  while (text[open - 1] === '\\') open--
+  const width = text[prev] === '"' ? prev - open + 1 : /[rnt]/.test(text[prev] ?? '') ? prev - open : 0
+  if (!width) return
+  const boundary = /[\r\n]|\\+[rn]|\\*"/g
+  boundary.lastIndex = start
+  for (let match; (match = boundary.exec(text));) {
+    const token = match[0]
+    if (token === '\r' || token === '\n') return match.index
+    const length = token.endsWith('"') ? token.length : token.length - 1
+    if (length % (2 * width) === width) return match.index + length - width
+  }
+  return text.length
+}
+
+// Skip quoted auth parameters (e.g. Digest), but never search another line
+// for a missing closing quote.
+function headerValueEnd(text: string, start: number, quotedKey: boolean) {
+  const lineBreak = /[\r\n]|\\+[rn]/g
+  lineBreak.lastIndex = start
+  const limit = lineBreak.exec(text)?.index ?? text.length
+  const boundary = /[\r\n]|\\+[rn]|\\*["']|[}\]]|,(?=(?:\s|\\+[rnt])*\\*["'])/g
+  boundary.lastIndex = start
+  for (let match; (match = boundary.exec(text)) && match.index < limit;) {
+    const delimiter = match[0]
+    if (/^[,}\]]$/.test(delimiter)) {
+      if (quotedKey) return match.index
+      continue
+    }
+    if (!/(?:[= \t]|\\t)$/.test(text.slice(match.index - 2, match.index))) return match.index
+    const end = quotedValueEnd(text, boundary.lastIndex, delimiter, limit)
+    if ((end < 0 || (end < limit && !/[\s,;\\'"]/.test(text[end])))
+      && /^[ \t]*(?:[,}\]]|$)/.test(text.slice(boundary.lastIndex, limit))) return match.index
+    if (end < 0) return limit
+    boundary.lastIndex = end
+  }
+  return limit
+}
+
+function redactCredentials(raw: string) {
+  // After JSON escaping, the last character of a line break or tab is a word
+  // character. Recognize that boundary at any level of escaping.
+  const text = raw
+    .replace(/(?:\b|(?<=\\+[rnt]))([a-z][a-z\d+.-]*:(?:\\*\/){2})[^\s/?#"]+@/gi, '$1***@')
+    .replace(/(?:\b|(?<=\\+[rnt]))(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}/g, '***')
+  const space = /(?:[ \t]|\\+t)*/.source
+  const jsonSpace = /(?:\s|\\+[rnt])*/.source
+  const separator = String.raw`(?:\\*["']${jsonSpace}[:=]${jsonSpace}|${space}[:=](?:${jsonSpace}(?=\[)|${space}))`
+  const bearer = /Bearer(?:[ \t]|\\+t)+/.source
+  const key = /(?:key|[\w-]*(?:token|password|secret|api[_-]?key)s?)/.source
+  const prefixPattern = `((?:proxy-)?authorization)${separator}|${key}${separator}(?:${bearer})?|${bearer}`
+  const credential = new RegExp(String.raw`(?:\b|(?<=\\+[rnt]))(${prefixPattern})(\\*["'])?`, 'gi')
+  const primitive = /(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=(?:\s|\\+[rnt])*[,}\]])/y
+  const tokenEnd = /[\s,;]|\\+[rnt]|\\*["']/g
+  let result = '', offset = 0
+  for (let match; (match = credential.exec(text));) {
+    const [, prefix, header, delimiter] = match
+    result += text.slice(offset, match.index) + prefix
+    const quote = prefix.match(/\\*["']/)?.[0] ?? ''
+    primitive.lastIndex = credential.lastIndex
+    const stringEnd = header && !quote ? headerStringEnd(text, match.index, match.index + prefix.length) : undefined
+    if (stringEnd !== undefined) {
+      result += '***'
+      credential.lastIndex = stringEnd
+    } else if (delimiter) {
+      const start = credential.lastIndex
+      const keepBearer = header && /^Bearer\s/i.test(text.slice(start, start + 7))
+      result += delimiter + (keepBearer ? 'Bearer ***' : '***') + delimiter
+      const lineBreak = /[\r\n]/g
+      lineBreak.lastIndex = start
+      const limit = header ? lineBreak.exec(text)?.index ?? text.length : text.length
+      const end = quotedValueEnd(text, start, delimiter, limit)
+      credential.lastIndex = end < 0 ? limit : end
+    } else if (text[credential.lastIndex] === '[' || text[credential.lastIndex] === '{') {
+      const {masked, end} = redactContainer(text, credential.lastIndex, quote)
+      result += masked
+      credential.lastIndex = end
+    } else if (quote && primitive.test(text)) {
+      result += quote + '***' + quote
+      credential.lastIndex = primitive.lastIndex
+    } else {
+      result += header && quote ? quote + '***' + quote : '***'
+      tokenEnd.lastIndex = credential.lastIndex
+      credential.lastIndex = header ? headerValueEnd(text, credential.lastIndex, !!quote) : tokenEnd.exec(text)?.index ?? text.length
+    }
+    offset = credential.lastIndex
+  }
+  return result + text.slice(offset)
+}
+
+export function runFollowUpContext(name: string, records: WorkflowRecord[]) {
+  const report = records.map(r => {
+    const result = parseAgentTrace(r.output, r.action.prompt).find(n => n.kind === 'result')?.detail
+    const header = [r.workflow_id, r.action.id || r.action.type, new Date(r.time).toLocaleString(), extractTraceOutcome(r).badge].filter(Boolean).join(' · ')
+    const paths = new Set([r.path, r.target, r.note_path].filter(p => p && /\.md$/i.test(p)))
+    return [header, ...paths, r.error, result].filter(Boolean).join('\n')
+  }).join('\n\n')
+  const text = redactCredentials([name, report].join('\n'))
+  return text.length > 6000 ? text.slice(0, 3000) + '\n…\n' + text.slice(-2990) : text
+}
+
+export function latestRuns(records: WorkflowRecord[]) {
+  const map = new Map<string, WorkflowRecord>()
+  const groups = new Map<string, WorkflowRecord[]>()
+  for (const record of records) {
+    if (record.causation_id) {
+      const group = groups.get(record.causation_id) ?? []
+      group.push(record)
+      groups.set(record.causation_id, group)
+    }
+    const prev = map.get(record.workflow_id)
+    if (!prev || (liveRun(record) && !liveRun(prev)) ||
+      (liveRun(record) === liveRun(prev) && Date.parse(record.time) >= Date.parse(prev.time))) {
+      map.set(record.workflow_id, record)
+    }
+  }
+  // A later successful step must not hide an earlier issue in the same run.
+  for (const [workflowId, record] of map) {
+    const group = groups.get(record.causation_id)
+    if (!group || group.length < 2) continue
+    const steps = group.filter(r => r.workflow_id === workflowId)
+    if (steps.length > 1) map.set(workflowId, primaryStep(steps).record)
+  }
+  return map
+}
+
+export function extractTraceOutcome(record: Pick<WorkflowRecord, 'status' | 'output' | 'error' | 'terminal' | 'finished_at' | 'acknowledged'> & {action?: {prompt?: string}}): TraceOutcome {
   const nodes = parseAgentTrace(record.output, record.action?.prompt)
   const stepsCount = nodes.filter(n => n.kind !== 'result' && n.kind !== 'approval').length
-  const isBlockedLive = record.status === 'blocked' && !!record.terminal && !record.finished_at
+  const live = liveRun(record)
 
-  if (isBlockedLive) {
+  if (live && record.status === 'blocked') {
     const appr = parseApprovalPrompt(record.output)
     return {
       verdict: 'blocked',
-      badge: tr('等待确认'),
+      badge: tr('待审批'),
       headline: appr.subject ? `${appr.title}：${cleanInlineMarkdown(appr.subject)}` : appr.title,
       highlights: appr.selected ? [appr.selected] : [],
       stepsCount,
     }
   }
-  if (record.status === 'running') {
+  if (live && record.status === 'paused') {
+    return {verdict: 'paused', badge: tr('执行已暂停'), headline: tr('执行已暂停'), highlights: [], stepsCount}
+  }
+  if (live && record.status === 'running') {
     const lastStep = [...nodes].reverse().find(n => n.kind !== 'result')
     const headline = lastStep
       ? `${lastStep.title}${lastStep.meta ? ` · ${lastStep.meta}` : ''}`
       : tr('正在执行工作流…')
     return {verdict: 'running', badge: tr('执行中'), headline, highlights: [], stepsCount}
   }
-  if (record.status === 'failed' || record.status === 'blocked' || record.error) {
+  // Existing acknowledgements resolve the alert without rewriting the execution log.
+  if (record.acknowledged) {
+    return {verdict: 'ok', badge: levelLabel('ok'), headline: tr('本次问题已解决'), highlights: [], stepsCount}
+  }
+  if (record.status === 'planned') {
+    return {verdict: 'info', badge: tr('仅预览'), headline: tr('预览模式，未执行实际动作'), highlights: [], stepsCount}
+  }
+  if (record.status === 'failed' || record.status === 'error' || record.status === 'blocked' || record.error) {
     return {
       verdict: 'error',
-      badge: record.status === 'blocked' ? tr('已阻止') : tr('执行失败'),
+      badge: levelLabel('error'),
       headline: cleanInlineMarkdown(record.error || tr('执行未能完成，请查看详情')),
       highlights: [],
       stepsCount,
     }
   }
+  if (record.status === 'hint') {
+    return {verdict: 'info', badge: levelLabel('info'), headline: record.action?.prompt || tr('提示'), highlights: [], stepsCount}
+  }
   if (record.status === 'stopped') {
     return {
-      verdict: 'attention',
-      badge: tr('已中断'),
+      verdict: 'warning',
+      badge: levelLabel('warning'),
       headline: tr('上次执行在完成前已停止，可查看已捕获的 Trace'),
       highlights: [],
       stepsCount,
@@ -802,12 +1131,11 @@ export function extractTraceOutcome(record: Pick<WorkflowRecord, 'status' | 'out
 
   let headline = ''
   const highlights: string[] = []
-  let hasAttention = false
+  let verdict: RunLevel = 'ok'
 
   for (const line of rawLines) {
-    if (attentionRe.test(line) && !/无.*失败|无.*阻塞|未.*失败|0\s*失败/.test(line)) {
-      hasAttention = true
-    }
+    const level = findingLevel(line)
+    if (runLevels.indexOf(level) > runLevels.indexOf(verdict)) verdict = level
     const m = conclusionRe.exec(line)
     if (m) {
       headline = cleanInlineMarkdown(m[1])
@@ -829,12 +1157,7 @@ export function extractTraceOutcome(record: Pick<WorkflowRecord, 'status' | 'out
     headline = stepsCount > 0 ? tr('已完成全部 {0} 个执行步骤', stepsCount) : tr('工作流执行完成')
   }
 
-  const verdict: TraceOutcome['verdict'] = hasAttention ? 'attention' : 'ok'
-  const badge = verdict === 'attention'
-    ? tr('已完成 · 有提醒')
-    : healthyRe.test(resultText) ? tr('巡检正常') : tr('已完成')
-
-  return {verdict, badge, headline, highlights, stepsCount}
+  return {verdict, badge: levelLabel(verdict), headline, highlights, stepsCount}
 }
 
 export interface ApprovalSummary {
