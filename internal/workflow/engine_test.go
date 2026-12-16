@@ -144,3 +144,75 @@ func TestBranchFailureIsolated(t *testing.T) {
 		t.Fatal(plan)
 	}
 }
+
+func TestCronSundayRanges(t *testing.T) {
+	sunday := time.Date(2026, 12, 13, 9, 30, 0, 0, time.UTC)
+	for _, weekday := range []string{"0", "7", "7-7", "7/2", "07-07"} {
+		sched, err := ParseCron("30 9 * * " + weekday)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sched.Matches(sunday) || !sched.Next(sunday).Equal(sunday.AddDate(0, 0, 7)) {
+			t.Errorf("%s should match Sundays only", weekday)
+		}
+	}
+	if _, err := ParseCron("30 9 * * 7-1"); err == nil {
+		t.Error("descending weekday range accepted")
+	}
+}
+
+func TestCronScheduleAndAgentDispatch(t *testing.T) {
+	sched, err := ParseCron("30 9 * * 1-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mon := time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local) // Monday
+	sun := time.Date(2026, 12, 13, 9, 30, 0, 0, time.Local) // Sunday
+	if !sched.Matches(mon) || sched.Matches(sun) || sched.Matches(mon.Add(time.Minute)) {
+		t.Fatal("unexpected cron match")
+	}
+	next := sched.Next(sun)
+	if !next.Equal(mon) {
+		t.Fatalf("expected next=%v got=%v", mon, next)
+	}
+	if _, err := ParseCron("bad cron"); err == nil {
+		t.Fatal("expected invalid cron error")
+	}
+	cfg := WorkflowConfig{Workflows: []WorkflowRule{
+		{
+			ID:      "daily-brief",
+			Name:    "每日汇报",
+			Trigger: WorkflowTrigger{Type: "schedule", Cron: "30 9 * * 1-5"},
+			Actions: []WorkflowAction{{Type: "agent_prompt", Prompt: "整理 {{date}} {{time}} 日报", Machine: "workspace", Agent: "claude", Cwd: "/data/work"}},
+		},
+	}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	badCfg := WorkflowConfig{Workflows: []WorkflowRule{
+		{ID: "bad-agent", Trigger: WorkflowTrigger{Type: "schedule", Cron: "0 9 * * *"}, Actions: []WorkflowAction{{Type: "agent_prompt", Prompt: "hi", Machine: "workspace"}}},
+	}}
+	if err := badCfg.Validate(); err == nil {
+		t.Fatal("expected machine without agent to fail validation")
+	}
+	var dispatched WorkflowAction
+	ev := EntityChange{
+		State:      State{Path: ".leaf/workflows.yaml", Title: "每日汇报", Properties: map[string]string{"date": "2026-12-15", "time": "09:30"}},
+		Scheduled:  true,
+		WorkflowID: "daily-brief",
+	}
+	plan := Run(t.Context(), cfg, ev, nil, func(_ context.Context, _ EntityChange, a WorkflowAction, _ string) ([]EntityChange, error) {
+		dispatched = a
+		return nil, nil
+	})
+	if len(plan.Matched) != 1 || len(plan.Actions) != 1 {
+		t.Fatal(plan)
+	}
+	rec := plan.Actions[0]
+	if rec.Status != "applied" || rec.Target != "workspace · claude" || rec.Trigger != "schedule: 30 9 * * 1-5" {
+		t.Fatalf("unexpected record: %+v", rec)
+	}
+	if dispatched.Prompt != "整理 2026-12-15 09:30 日报" || dispatched.Machine != "workspace" || dispatched.Agent != "claude" {
+		t.Fatalf("unexpected dispatched action: %+v", dispatched)
+	}
+}

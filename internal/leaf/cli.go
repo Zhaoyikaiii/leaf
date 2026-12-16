@@ -177,14 +177,35 @@ func serveHTTP(ctx context.Context, cancel context.CancelFunc, listener net.List
 	return err
 }
 func generateMCPToken() string {
+	return loadOrCreateMCPToken("")
+}
+
+// loadOrCreateMCPToken returns a stable Bearer token for the dynamic HTTP MCP
+// endpoint, honoring LEAF_MCP_TOKEN first and otherwise persisting to dataDir/mcp_token.
+func loadOrCreateMCPToken(dataDir string) string {
 	if tok := strings.TrimSpace(os.Getenv("LEAF_MCP_TOKEN")); tok != "" {
 		return tok
 	}
-	var b [16]byte
+	tokenPath := ""
+	if strings.TrimSpace(dataDir) != "" {
+		tokenPath = filepath.Join(dataDir, "mcp_token")
+		if raw, err := os.ReadFile(tokenPath); err == nil {
+			if tok := strings.TrimSpace(string(raw)); tok != "" {
+				return tok
+			}
+		}
+	}
+	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return ""
 	}
-	return hex.EncodeToString(b[:])
+	tok := hex.EncodeToString(b[:])
+	if tokenPath != "" {
+		if err := os.MkdirAll(filepath.Dir(tokenPath), 0700); err == nil {
+			_ = os.WriteFile(tokenPath, []byte(tok+"\n"), 0600)
+		}
+	}
+	return tok
 }
 
 func dynamicMCPHandler(resolve func() (*application, error), token string) http.Handler {
@@ -231,7 +252,8 @@ func StartDynamicMCP(ctx context.Context, l *Library) (*acp.MCPInfo, error) {
 		}
 	}
 	actualPort := listener.Addr().(*net.TCPAddr).Port
-	token := generateMCPToken()
+	token := loadOrCreateMCPToken(l.host.data)
+	l.host.setMCPInfo(actualPort, token)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", dynamicMCPHandler(l.host.activeApp, token))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -720,6 +742,12 @@ func newDynamicMCPServer(resolve func() (*application, error), initialRoot strin
 	addTool(edit, "archive_note", "Move a note if expected_hash matches without rewriting incoming links. Strict vaults reject moves that would violate lint, including broken wikilinks.", archiveNote)
 	addTool(read, "inspect_workspace", "Inspect the current workspace groups, selected group, and open/pinned note cards in Leaf Desktop.", inspectWorkspace)
 	addTool(create, "manage_workspace_group", "Manage Leaf Desktop workspace groups and open note cards: open (create/reuse group and lay out linked notes), select, close_notes, close_unpinned, rename, or delete. Call inspect_workspace first to see existing groups and pinned cards.", manageWorkspaceGroup)
+	addTool(read, "inspect_workflows", "Read .leaf/workflows.yaml, parsed workflow rules, content_hash, validation errors, and recent causal execution traces.",
+		func(a *application, _ context.Context, _ struct{}) (index.WorkflowView, error) {
+			return a.store.Workflows(a.root)
+		})
+	addTool(read, "simulate_workflow", "Dry-run a workflow transition or creation event against the current vault graph (or draft YAML) without writing notes.", simulateWorkflow)
+	addTool(edit, "save_workflows", "Validate and save .leaf/workflows.yaml (via yaml or workflows) guarded by expected_hash. Call describe_schema and inspect_workflows first so entities, properties, and relations match the vault schema.", saveWorkflows)
 	return srv
 }
 func (a *application) awaitIndex(ctx context.Context) error {

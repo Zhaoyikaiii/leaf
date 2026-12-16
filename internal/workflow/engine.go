@@ -24,6 +24,8 @@ type State struct {
 type EntityChange struct {
 	State
 	Created      bool              `json:"created"`
+	Scheduled    bool              `json:"scheduled,omitempty"`
+	WorkflowID   string            `json:"workflow_id,omitempty"`
 	Previous     map[string]string `json:"previous,omitempty"`
 	CausationID  string            `json:"causation_id"`
 	ParentSpanID string            `json:"parent_span_id,omitempty"`
@@ -50,7 +52,11 @@ type WorkflowRecord struct {
 	Action      WorkflowAction `json:"action"`
 	Status      string         `json:"status"`
 	Error       string         `json:"error,omitempty"`
+	Terminal    string         `json:"terminal,omitempty"`
+	Output      string         `json:"output,omitempty"`
+	NotePath    string         `json:"note_path,omitempty"`
 	Time        string         `json:"time"`
+	FinishedAt  string         `json:"finished_at,omitempty"`
 	DurationMS  int64          `json:"duration_ms,omitempty"`
 }
 
@@ -59,8 +65,12 @@ type WorkflowPlan struct {
 	Actions []WorkflowRecord `json:"actions"`
 }
 
-func matches(t WorkflowTrigger, e EntityChange) bool {
-	if t.Entity != e.Entity {
+func matches(r WorkflowRule, e EntityChange) bool {
+	t := r.Trigger
+	if t.Type == "schedule" {
+		return e.Scheduled && (e.WorkflowID == "" || e.WorkflowID == r.ID)
+	}
+	if e.Scheduled || t.Entity != e.Entity {
 		return false
 	}
 	if t.Type == "created" {
@@ -114,8 +124,26 @@ func resolve(a WorkflowAction, e EntityChange, g Graph) (WorkflowAction, string,
 			return a, target, fmt.Errorf("missing or incompatible %s target", a.Via)
 		}
 	}
-	render := strings.NewReplacer("{{title}}", e.Title, "{{path}}", e.Path, "{{entity}}", e.Entity, "{{target}}", target, "{{status}}", e.Properties["status"])
+	now := time.Now()
+	dateStr := cmp.Or(e.Properties["date"], now.Format("2006-01-02"))
+	timeStr := cmp.Or(e.Properties["time"], now.Format("15:04"))
+	render := strings.NewReplacer(
+		"{{title}}", e.Title,
+		"{{path}}", e.Path,
+		"{{entity}}", e.Entity,
+		"{{target}}", target,
+		"{{status}}", e.Properties["status"],
+		"{{date}}", dateStr,
+		"{{time}}", timeStr,
+	)
 	a.Prompt = render.Replace(a.Prompt)
+	if a.Type == "agent_prompt" && strings.TrimSpace(a.Agent) != "" {
+		if m := strings.TrimSpace(a.Machine); m != "" {
+			target = m + " · " + strings.TrimSpace(a.Agent)
+		} else {
+			target = strings.TrimSpace(a.Agent)
+		}
+	}
 	if a.Type == "scaffold" {
 		a.Title = render.Replace(cmp.Or(a.Title, "{{title}} - "+a.Entity))
 		a.Properties = maps.Clone(a.Properties)
@@ -152,7 +180,7 @@ func Run(ctx context.Context, config WorkflowConfig, root EntityChange, graph Gr
 		e := queue[0]
 		queue = queue[1:]
 		for _, r := range config.Workflows {
-			if (r.Enabled != nil && !*r.Enabled) || !matches(r.Trigger, e) || !passes(r.Guard, e.State, graph) {
+			if (r.Enabled != nil && !*r.Enabled) || !matches(r, e) || !passes(r.Guard, e.State, graph) {
 				continue
 			}
 			key := cmp.Or(r.Trigger.Field, "status")
@@ -169,7 +197,9 @@ func Run(ctx context.Context, config WorkflowConfig, root EntityChange, graph Gr
 				continue
 			} // Invalid configurations are rejected at load time.
 			trigger := "created"
-			if !e.Created {
+			if e.Scheduled {
+				trigger = "schedule: " + r.Trigger.Cron
+			} else if !e.Created {
 				trigger = fmt.Sprintf("%s: %s → %s", key, cmp.Or(e.Previous[key], "∅"), cmp.Or(e.Properties[key], "∅"))
 			}
 			ruleSpans := map[string]string{}
@@ -198,7 +228,7 @@ func Run(ctx context.Context, config WorkflowConfig, root EntityChange, graph Gr
 				case err != nil:
 					rec.Status, rec.Error = "failed", err.Error()
 				case apply == nil || r.Mode == "preview":
-				case a.Type == "agent_prompt":
+				case a.Type == "agent_prompt" && strings.TrimSpace(a.Agent) == "":
 					rec.Status = "hint"
 				default:
 					started := time.Now()

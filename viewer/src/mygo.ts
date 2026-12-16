@@ -389,6 +389,20 @@ export interface SaveResult {
   conflict?: EditConflict;
 }
 
+export interface ScheduledJob {
+  workflow_id: string;
+  name?: string;
+  cron: string;
+  enabled: boolean;
+  mode?: string;
+  target?: string;
+  next_run?: string;
+  skipped_run?: string;
+  last_run?: string;
+  last_status?: string;
+  last_error?: string;
+}
+
 export interface SchemaEntityInfo {
   entity: string;
   description?: string;
@@ -573,6 +587,11 @@ export interface WorkflowAction {
   field?: string;
   value?: string;
   prompt?: string;
+  machine?: string;
+  agent?: string;
+  model?: string;
+  cwd?: string;
+  permission?: string;
   command?: string;
 }
 
@@ -616,8 +635,19 @@ export interface WorkflowRecord {
   action: WorkflowAction;
   status: string;
   error?: string;
+  terminal?: string;
+  output?: string;
+  note_path?: string;
   time: string;
+  finished_at?: string;
   duration_ms?: number;
+}
+
+export interface WorkflowRecordTarget {
+  note?: string;
+  relation?: string;
+  folder?: string;
+  entity?: string;
 }
 
 export interface WorkflowRule {
@@ -628,8 +658,15 @@ export interface WorkflowRule {
   mode?: string;
   trigger: WorkflowTrigger;
   guard?: WorkflowGuard;
+  record?: WorkflowRecordTarget;
   actions: WorkflowAction[];
   ui?: WorkflowLayout;
+}
+
+export interface WorkflowRunRequest {
+  root?: string;
+  workflow_id: string;
+  skip_next?: boolean;
 }
 
 export interface WorkflowSave {
@@ -643,6 +680,7 @@ export interface WorkflowSave {
 export interface WorkflowSimulation {
   root?: string;
   yaml?: string;
+  workflow_id?: string;
   path?: string;
   entity?: string;
   type?: string;
@@ -654,10 +692,11 @@ export interface WorkflowSimulation {
 
 export interface WorkflowTrigger {
   type?: string;
-  entity: string;
+  entity?: string;
   field?: string;
   from?: string;
   to?: string;
+  cron?: string;
 }
 
 export interface WorkflowView {
@@ -667,6 +706,7 @@ export interface WorkflowView {
   content_hash: string;
   error?: string;
   recent: WorkflowRecord[];
+  scheduled: ScheduledJob[];
 }
 
 export interface Workspace {
@@ -751,6 +791,7 @@ export const Library = {
   renameFolder: bind<[string, string, string], ArchiveResult>("Library.RenameFolder", (root: string, from: string, to: string) => [root, from, to]),
   renameNote: bind<[string, ArchiveRequest], ArchiveResult>("Library.RenameNote", (root: string, req: ArchiveRequest) => [root, req]),
   replace: bind<[string, string, string, string], ReplaceResult>("Library.Replace", (root: string, find: string, replacement: string, token: string) => [root, find, replacement, token]),
+  runWorkflow: bind<[WorkflowRunRequest], WorkflowPlan>("Library.RunWorkflow", (req: WorkflowRunRequest) => [req]),
   saveAsset: bind<[string, string, string, string], string>("Library.SaveAsset", (root: string, folder: string, name: string, data: string) => [root, folder, name, data]),
   saveWorkflows: bind<[WorkflowSave], WorkflowView>("Library.SaveWorkflows", (req: WorkflowSave) => [req]),
   simulateWorkflow: bind<[WorkflowSimulation], WorkflowPlan>("Library.SimulateWorkflow", (req: WorkflowSimulation) => [req]),

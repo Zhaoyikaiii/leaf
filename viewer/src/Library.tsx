@@ -6,6 +6,7 @@ import {Icon} from './Icon'
 import {viewGroups, type ViewGroup} from './viewGroups'
 import {useDesk} from './desk'
 import {errorText, native, viewPaths} from './api'
+import {SidebarWorkflows} from './SidebarWorkflows'
 
 const pageSize = 150
 function useNames() {
@@ -143,11 +144,12 @@ function navigateFolders(e: KeyboardEvent<HTMLElement>) {
 }
 
 export const Library = memo(function Library({
-  data: {nodes, edges}, folder, select, type, setType, local, visible, active, openNote, focus, filtered, view, viewDays: days, setViewDays: setDays, selectView,
+  data: {nodes, edges}, folder, select, type, setType, local, visible, active, openNote, focus, filtered, view, viewDays: days, setViewDays: setDays, selectView, onOpenWorkflows,
 }: {
   data: GlobalData; folder: string; select: (p: string) => void; type: string; setType: (name: string) => void; local: boolean
   visible: GlobalData; active: string | null; openNote: (path: string) => void; focus: (path: string) => void; filtered: boolean
   view?: {name: string; activeNote: string}; viewDays: number; setViewDays: (days: number) => void; selectView: (name: string) => void
+  onOpenWorkflows?: (target?: {workflowId?: string; panel?: 'inspect' | 'activity'}) => void
 }) {
   const names = useNames()
   const [showViews, setShowViews] = useState(true), [showFolders, setShowFolders] = useState(true), [showTypes, setShowTypes] = useState(false)
@@ -241,6 +243,7 @@ export const Library = memo(function Library({
         <button className="all-notes" {...drop('')} aria-current={!view && !folder && !local && !filtered && !type ? 'true' : undefined} onClick={() => select('')}>
           <Icon name="layers" /><span>{tr('全部笔记')}</span><small>{format(nodes.length)}</small>
         </button>
+        {onOpenWorkflows && <SidebarWorkflows root={desk.root} revision={desk.revision} onOpenDesigner={onOpenWorkflows} />}
         {desk.info.views_error && <p className="inline-error" role="alert">{desk.info.views_error}</p>}
         {!!desk.info.views.length && (
           <section className="quick-views">

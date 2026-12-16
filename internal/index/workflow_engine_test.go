@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"leaf.local/app/internal/workflow"
 )
@@ -129,12 +131,12 @@ relations:
 
 func TestWorkflowActivityRetainsWholeTraces(t *testing.T) {
 	var s Store
-	s.activity.add(1, "A.md", "hash", []workflow.WorkflowRecord{{CausationID: "old"}})
+	s.activity.add("", 1, "A.md", "hash", []workflow.WorkflowRecord{{CausationID: "old"}})
 	long := make([]workflow.WorkflowRecord, 101)
 	for i := range long {
 		long[i] = workflow.WorkflowRecord{CausationID: "long", ID: "s" + strconv.Itoa(i+1)}
 	}
-	s.activity.add(2, "A.md", "hash", long)
+	s.activity.add("", 2, "A.md", "hash", long)
 	if got := s.WorkflowResults(0, "A.md", "hash"); !reflect.DeepEqual(got, long) {
 		t.Fatal("expected only the latest matching trace", len(got))
 	}
@@ -142,14 +144,97 @@ func TestWorkflowActivityRetainsWholeTraces(t *testing.T) {
 		t.Fatal("returned an unrelated revision or hash")
 	}
 	for i := 3; i <= 51; i++ {
-		s.activity.add(int64(i), "B.md", "other", []workflow.WorkflowRecord{{CausationID: strconv.Itoa(i)}})
+		s.activity.add("", int64(i), "B.md", "other", []workflow.WorkflowRecord{{CausationID: strconv.Itoa(i)}})
 	}
 	if got := s.activity.recent(); len(got) != len(long)+49 || !reflect.DeepEqual(got[:len(long)], long) || got[len(got)-1].CausationID != "51" {
 		t.Fatal("expected all 101 spans followed by 49 newer traces", len(got))
 	}
-	s.activity.add(52, "B.md", "other", []workflow.WorkflowRecord{{CausationID: "52"}})
+	s.activity.add("", 52, "B.md", "other", []workflow.WorkflowRecord{{CausationID: "52"}})
 	if got := s.activity.recent(); len(got) != 50 || got[0].CausationID != "3" || s.WorkflowResults(0, "A.md", "hash") != nil {
 		t.Fatal("oldest trace was not evicted in full")
+	}
+}
+
+func TestWorkflowRunsPersistAndArchiveToEntity(t *testing.T) {
+	s, root := fixture(t)
+	ctx := t.Context()
+	write(t, root, schemaFilename, `properties:
+  status: {type: string}
+  workflow_id: {type: string}
+  execution_status: {type: string}
+  created: {type: date}
+entities:
+  - entity: project
+    match: {frontmatter: {key: kind, equals: project}}
+relations:
+  - {name: belongs_to, is_hierarchy: true}
+`)
+	write(t, root, "projects/alpha/README.md", "---\nkind: project\nstatus: active\n---\n\n# Alpha\n")
+	write(t, root, WorkflowsFilename, `workflows:
+  - id: alpha-check
+    name: Alpha Check
+    trigger:
+      type: schedule
+      cron: "0 */4 * * *"
+    record:
+      note: projects/alpha/README.md
+      relation: belongs_to
+    actions:
+      - id: run-agent
+        type: agent_prompt
+        agent: agy
+        prompt: "Inspect Alpha"
+`)
+	if err := s.Sync(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	s.SetWorkflowAgentRunner(func(_ context.Context, _ string, _ workflow.EntityChange, _ workflow.WorkflowAction) (WorkflowAgentResult, error) {
+		return WorkflowAgentResult{
+			Terminal: "local/wf-alpha",
+			Output:   "○ Thought for 2.0s\n● Ran 1 command (git status)\n\n结论：Alpha 巡检正常。",
+		}, nil
+	})
+	if _, err := s.RunScheduledWorkflow(ctx, root, "alpha-check", time.Date(2026, 12, 15, 15, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+
+	view, err := s.Workflows(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Recent) != 1 {
+		t.Fatalf("expected 1 recent record, got %d", len(view.Recent))
+	}
+	notePath := view.Recent[0].NotePath
+	if !strings.HasPrefix(notePath, "projects/alpha/runs/") || !strings.HasSuffix(notePath, "-alpha-check.md") {
+		t.Fatalf("unexpected archived note path: %q", notePath)
+	}
+	rawNote, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(notePath)))
+	if err != nil {
+		t.Fatalf("expected archived run note on disk: %v", err)
+	}
+	if !strings.Contains(string(rawNote), "belongs_to:") || !strings.Contains(string(rawNote), "[[projects/alpha/README]]") || !strings.Contains(string(rawNote), "Alpha 巡检正常") {
+		t.Fatalf("unexpected archived note contents:\n%s", string(rawNote))
+	}
+
+	// Mark next scheduled slot as skipped, then simulate app restart with a brand new Store.
+	nextSlot := time.Now().Add(2 * time.Hour).Truncate(time.Minute)
+	s.SkipScheduledRun("alpha-check", nextSlot)
+
+	s2, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	view2, err := s2.Workflows(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view2.Recent) != 1 || view2.Recent[0].WorkflowID != "alpha-check" || view2.Recent[0].NotePath != notePath {
+		t.Fatalf("expected persisted run history after restart, got %+v", view2.Recent)
+	}
+	if !s2.ConsumeSkippedSchedule("alpha-check", nextSlot.Unix()) {
+		t.Fatalf("expected skipped schedule %v to persist across restart", nextSlot)
 	}
 }
 

@@ -10,12 +10,31 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 	"leaf.local/app/internal/workflow"
 )
 
-const WorkflowsFilename = ".leaf/workflows.yaml"
+const (
+	WorkflowsFilename    = ".leaf/workflows.yaml"
+	WorkflowRunsFilename = ".leaf/workflow-runs.json"
+)
+
+type ScheduledJob struct {
+	WorkflowID string `json:"workflow_id"`
+	Name       string `json:"name,omitempty"`
+	Cron       string `json:"cron"`
+	Enabled    bool   `json:"enabled"`
+	Mode       string `json:"mode,omitempty"`
+	Target     string `json:"target,omitempty"`
+	NextRun    string `json:"next_run,omitempty"`
+	SkippedRun string `json:"skipped_run,omitempty"`
+	LastRun    string `json:"last_run,omitempty"`
+	LastStatus string `json:"last_status,omitempty"`
+	LastError  string `json:"last_error,omitempty"`
+}
 
 type WorkflowView struct {
 	MaxDepth    int                       `json:"max_depth,omitempty"`
@@ -24,6 +43,7 @@ type WorkflowView struct {
 	ContentHash string                    `json:"content_hash"`
 	Error       string                    `json:"error,omitempty"`
 	Recent      []workflow.WorkflowRecord `json:"recent"`
+	Scheduled   []ScheduledJob            `json:"scheduled"`
 }
 
 type WorkflowSave struct {
@@ -37,6 +57,7 @@ type WorkflowSave struct {
 type WorkflowSimulation struct {
 	Root       string            `json:"root,omitempty"`
 	YAML       string            `json:"yaml,omitempty"`
+	WorkflowID string            `json:"workflow_id,omitempty"`
 	Path       string            `json:"path,omitempty"`
 	Entity     string            `json:"entity,omitempty"`
 	Type       string            `json:"type,omitempty"`
@@ -124,7 +145,26 @@ func (s *Schema) workflowField(entity, key string, values ...string) error {
 }
 
 func (s *Schema) validateWorkflow(r workflow.WorkflowRule) error {
+	if rec := r.Record; rec != nil && strings.TrimSpace(rec.Note) != "" {
+		if err := validateNotePath(rec.Note); err != nil {
+			return fmt.Errorf("invalid record note %q: %w", rec.Note, err)
+		}
+		if rec.Relation != "" {
+			if _, ok := s.relations[rec.Relation]; !ok {
+				return fmt.Errorf("unknown record relation %q", rec.Relation)
+			}
+		}
+		if rec.Entity != "" && !slices.Contains(s.entityNames, rec.Entity) {
+			return fmt.Errorf("unknown record entity %q", rec.Entity)
+		}
+		if rec.Folder != "" && (!validEntry(rec.Folder) || s.IsIgnored(rec.Folder+"/note.md")) {
+			return fmt.Errorf("invalid record folder %q", rec.Folder)
+		}
+	}
 	t := r.Trigger
+	if t.Type == "schedule" {
+		return nil
+	}
 	if !slices.Contains(s.entityNames, t.Entity) {
 		return fmt.Errorf("unknown trigger entity %q", t.Entity)
 	}
@@ -189,16 +229,96 @@ func (s *Schema) validateWorkflow(r workflow.WorkflowRule) error {
 	return nil
 }
 
+func buildScheduledJobs(rules []workflow.WorkflowRule, recent []workflow.WorkflowRecord, skipped map[string]time.Time, now time.Time) []ScheduledJob {
+	lastByID := map[string]workflow.WorkflowRecord{}
+	for _, r := range recent {
+		lastByID[r.WorkflowID] = r
+	}
+	jobs := []ScheduledJob{}
+	for _, r := range rules {
+		if r.Trigger.Type != "schedule" {
+			continue
+		}
+		enabled := r.Enabled == nil || *r.Enabled
+		var targets []string
+		for _, a := range r.Actions {
+			if a.Type == "agent_prompt" && strings.TrimSpace(a.Agent) != "" {
+				if m := strings.TrimSpace(a.Machine); m != "" {
+					targets = append(targets, m+" · "+strings.TrimSpace(a.Agent))
+				} else {
+					targets = append(targets, strings.TrimSpace(a.Agent))
+				}
+			} else if a.Type == "exec" && strings.TrimSpace(a.Command) != "" {
+				targets = append(targets, path.Base(a.Command))
+			}
+		}
+		job := ScheduledJob{
+			WorkflowID: r.ID,
+			Name:       cmp.Or(r.Name, r.ID),
+			Cron:       r.Trigger.Cron,
+			Enabled:    enabled,
+			Mode:       cmp.Or(r.Mode, "auto"),
+			Target:     strings.Join(targets, ", "),
+		}
+		if sched, err := workflow.ParseCron(r.Trigger.Cron); err == nil {
+			if next := sched.Next(now); !next.IsZero() {
+				if skipAt, ok := skipped[r.ID]; ok && next.Truncate(time.Minute).Equal(skipAt.Truncate(time.Minute)) {
+					job.SkippedRun = skipAt.Format(time.RFC3339)
+					next = sched.Next(next)
+				}
+				if !next.IsZero() {
+					job.NextRun = next.Format(time.RFC3339)
+				}
+			}
+		}
+		if last, ok := lastByID[r.ID]; ok {
+			job.LastRun = last.Time
+			job.LastStatus = last.Status
+			job.LastError = last.Error
+		}
+		jobs = append(jobs, job)
+	}
+	slices.SortFunc(jobs, func(a, b ScheduledJob) int {
+		if a.Enabled != b.Enabled {
+			if a.Enabled {
+				return -1
+			}
+			return 1
+		}
+		if a.NextRun != b.NextRun {
+			if a.NextRun == "" {
+				return 1
+			}
+			if b.NextRun == "" {
+				return -1
+			}
+			return cmp.Compare(a.NextRun, b.NextRun)
+		}
+		return cmp.Compare(a.WorkflowID, b.WorkflowID)
+	})
+	return jobs
+}
+
 func (s *Store) Workflows(root string) (WorkflowView, error) {
+	s.activity.ensureLoaded(root)
 	return withVault(root, func(dir *os.Root, rules *Schema) (WorkflowView, error) {
 		raw, err := readWorkflowFile(dir)
 		config, parseErr := rules.parseWorkflows(raw)
-		view := WorkflowView{MaxDepth: config.MaxDepth, Workflows: config.Workflows, YAML: string(raw), ContentHash: digest(raw), Recent: s.activity.recent()}
+		recent := s.activity.recent()
+		view := WorkflowView{
+			MaxDepth:    config.MaxDepth,
+			Workflows:   config.Workflows,
+			YAML:        string(raw),
+			ContentHash: digest(raw),
+			Recent:      recent,
+			Scheduled:   buildScheduledJobs(config.Workflows, recent, s.skippedSchedules(), time.Now()),
+		}
 		if err = cmp.Or(err, parseErr); err != nil {
 			view.Error = err.Error()
 			// Preserve the source for repair even if the partially decoded
 			// document contains non-JSON values such as a NaN coordinate.
 			view.Workflows = []workflow.WorkflowRule{}
+			view.Scheduled = []ScheduledJob{}
 		}
 		return view, nil
 	})
@@ -284,6 +404,26 @@ func (s *Store) SimulateWorkflow(ctx context.Context, root string, req WorkflowS
 			return empty, err
 		}
 		graph := &workflowGraph{snap: snap, rules: rules}
+		if req.Type == "schedule" {
+			now := time.Now()
+			title := req.WorkflowID
+			for _, r := range cfg.Workflows {
+				if r.ID == req.WorkflowID {
+					title = cmp.Or(r.Name, r.ID)
+					break
+				}
+			}
+			e := workflow.EntityChange{
+				State: workflow.State{
+					Path:       WorkflowsFilename,
+					Title:      cmp.Or(title, "schedule"),
+					Properties: map[string]string{"date": now.Format("2006-01-02"), "time": now.Format("15:04")},
+				},
+				Scheduled:  true,
+				WorkflowID: req.WorkflowID,
+			}
+			return workflow.Run(ctx, cfg, e, graph, nil), nil
+		}
 		n, found := graph.Lookup(req.Path)
 		if !found {
 			if req.Entity == "" || (req.Path != "" && validateNotePath(req.Path) != nil) {

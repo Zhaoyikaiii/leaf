@@ -5,8 +5,8 @@ import "strings"
 const Server = "leaf"
 
 var (
-	read  = [...]string{"describe_schema", "query_vault", "pack_context", "diagnose_vault", "read_note", "inspect_graph", "lint_vault", "inspect_workspace"}
-	write = [...]string{"create_note", "scaffold_note", "create_related_note", "edit_note", "batch_edit", "move_note", "archive_note", "manage_workspace_group"}
+	read  = [...]string{"describe_schema", "query_vault", "pack_context", "diagnose_vault", "read_note", "inspect_graph", "lint_vault", "inspect_workspace", "inspect_workflows", "simulate_workflow"}
+	write = [...]string{"create_note", "scaffold_note", "create_related_note", "edit_note", "batch_edit", "move_note", "archive_note", "manage_workspace_group", "save_workflows"}
 )
 
 func Names() []string { return append(read[:len(read):len(read)], write[:]...) }

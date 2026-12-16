@@ -583,6 +583,14 @@ func (c *herdrRPC) getTerminal(ctx context.Context, terminal string) (herdrTermS
 	return snap, err
 }
 
+func (c *herdrRPC) readTerminal(ctx context.Context, terminal string, lines int) (string, error) {
+	var res struct {
+		Text string `json:"text"`
+	}
+	err := c.call(ctx, "terminal.read", map[string]any{"terminal": terminal, "lines": lines}, &res)
+	return res.Text, err
+}
+
 func (c *herdrRPC) runTerminal(ctx context.Context, params map[string]any) (herdrTermSnap, error) {
 	var snap herdrTermSnap
 	err := c.call(ctx, "terminal.run", params, &snap)

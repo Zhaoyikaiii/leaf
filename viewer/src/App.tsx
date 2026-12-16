@@ -12,6 +12,7 @@ import {Library} from './Library'
 import {Icon} from './Icon'
 import {Search} from './Search'
 import {WorkflowDesigner} from './WorkflowDesigner'
+import {WorkflowStatusMenu} from './WorkflowStatusMenu'
 import {SchemaOverview} from './SchemaOverview'
 import {Desk, useWorkspace} from './desk'
 import {HelpModal, IndexModal, VaultModal, WorkspaceDialogs} from './WorkspaceDialogs'
@@ -49,12 +50,16 @@ export default function App() {
 
   const walk = useWalk(status?.root || ''), {group, groups, setScope, selectGroup} = walk
   const {folder, query, kind, relation, connected, trail} = group.scope, center = trail.at(-1)?.path ?? null
-  const [menu, setMenu] = useState<'filter' | 'display' | 'notes' | null>(null), [groupAction, setGroupAction] = useState<GroupAction | null>(null)
+  const [menu, setMenu] = useState<'filter' | 'display' | 'notes' | 'workflows' | null>(null), [groupAction, setGroupAction] = useState<GroupAction | null>(null)
   const [labels, setLabels] = useState(true), [minimap, setMinimap] = useState(true), [grid, setGrid] = useState(true)
   const hasFilter = !!(query || kind || relation || connected), command = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
-  const [dialog, setDialog] = useState<'search' | 'index' | 'library' | 'help' | 'workflows' | null>(null)
+  const [dialog, setDialog] = useState<'search' | 'index' | 'library' | 'help' | null>(null)
+  const [workflowsOpen, setWorkflowsOpen] = useState(false)
+  const [workflowsFocused, setWorkflowsFocused] = useState(false)
+  const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
+  const [workflowFocusReq, setWorkflowFocusReq] = useState<{workflowId?: string; panel?: 'inspect' | 'activity'; seq: number} | undefined>()
   const [libraryOpen, setLibraryOpen] = useState(() => window.innerWidth >= 800)
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [theme, setTheme] = useState<Theme>(() => { const v = document.documentElement.dataset.theme; return v === 'dark' || v === 'light' ? v : 'system' })
@@ -63,7 +68,7 @@ export default function App() {
   useEffect(() => {
     if (!menu) return
     if (menu === 'filter') filterInput.current?.focus()
-    const inside = menu === 'notes' ? '.group-notes,.group-select[aria-expanded=true]' : '.tool-menus > :is(.popover,.filter-button,.display)'
+    const inside = menu === 'notes' ? '.group-notes,.group-select[aria-expanded=true]' : '.tool-menus > :is(.popover,.filter-button,.display,.wf-status-trigger)'
     const dismiss = (e: PointerEvent) => { if (!(e.target as Element).closest(inside)) setMenu(null) }
     document.addEventListener('pointerdown', dismiss); return () => document.removeEventListener('pointerdown', dismiss)
   }, [menu])
@@ -177,8 +182,17 @@ export default function App() {
   }, [setScope, minimizeAll, center, trail, folder, query, kind, relation, connected])
   const addCard = useCallback((path: string) => {
     if (!sidebarView && !visible.nodes.length) chooseFolder('')
-    setMenu(null); open(path); if (window.innerWidth < 800) setLibraryOpen(false)
+    setMenu(null); setWorkflowsFocused(false); open(path); if (window.innerWidth < 800) setLibraryOpen(false)
   }, [sidebarView, visible.nodes.length, chooseFolder, open])
+  const toggleWorkflows = useCallback(() => {
+    if (!workflowsOpen) { setWorkflowsOpen(true); setWorkflowsMinimized(false); setWorkflowsFocused(true) }
+    else if (workflowsMinimized || !workflowsFocused) { setWorkflowsMinimized(false); setWorkflowsFocused(true) }
+    else { setWorkflowsOpen(false); setWorkflowsFocused(false); setWorkflowsMinimized(false) }
+  }, [workflowsOpen, workflowsMinimized, workflowsFocused])
+  const openWorkflowDesigner = useCallback((target?: {workflowId?: string; panel?: 'inspect' | 'activity'}) => {
+    setWorkflowsOpen(true); setWorkflowsMinimized(false); setWorkflowsFocused(true)
+    if (target) setWorkflowFocusReq(prev => ({...target, seq: (prev?.seq || 0) + 1}))
+  }, [])
   const back = () => { const prev = trail.at(-1); if (prev) setScope({folder: prev.folder, query: prev.query, kind: prev.kind, relation: prev.relation, connected: prev.connected, trail: trail.slice(0, -1)}) }
 
   useEffect(() => {
@@ -267,13 +281,13 @@ export default function App() {
                 <button className="open-search" onClick={() => search()}><Icon name="search" /><span>{tr('搜索笔记')}</span><kbd>{command}K</kbd></button>
                 <Library key={JSON.stringify([walk.root, group.id])} data={data} folder={folder} select={chooseFolder} local={!!center} type={sidebarView ? '' : kind}
                   setType={setKind} visible={visible} active={walk.active} openNote={addCard} focus={local} filtered={hasFilter}
-                  view={sidebarView} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView} />
+                  view={sidebarView} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView} onOpenWorkflows={openWorkflowDesigner} />
                 <footer className="sidebar-footer">
                   <button className="index-open" title={indexIssue || tr('索引管理')} aria-label={tr('索引管理')} onClick={() => { setDialog('index'); if (window.innerWidth < 800) setLibraryOpen(false) }}>
                     <i data-status={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'} />
                     <span>{indexIssue ? tr('索引异常') : indexBusy ? tr('更新索引中') : !status?.root ? tr('未打开库') : tr('索引就绪')}</span>
                   </button>
-                  {!!status?.root && <button className="icon-button" title={tr('工作流设计器')} aria-label={tr('工作流设计器')} onClick={() => setDialog('workflows')}><Icon name="workflow" /></button>}
+                  {!!status?.root && <button className="icon-button" aria-pressed={workflowsOpen && !workflowsMinimized && workflowsFocused} title={tr('工作流设计器')} aria-label={tr('工作流设计器')} onClick={toggleWorkflows}><Icon name="workflow" /></button>}
                   {!!status?.root && <button className="icon-button" title={tr('知识库结构（Schema）')} aria-label={tr('知识库结构')} onClick={() => openSchema()}><Icon name="layers" /></button>}
                   <button className="icon-button" title={tr('应用设置')} aria-label={tr('设置')} onClick={() => desk.file('settings')}><Icon name="settings" /></button>
                   <label className="theme-control" title={tr('外观 · {0}', themeNames[theme])}>
@@ -295,6 +309,15 @@ export default function App() {
               </div>
               {!!walk.root && <GroupBar walk={walk} cards={cards} show={showGroup} expanded={menu === 'notes'} setExpanded={(o) => setMenu(o ? 'notes' : null)} />}
               <div className="tool-menus">
+                {!!walk.root && (
+                  <WorkflowStatusMenu
+                    root={walk.root}
+                    revision={revision}
+                    open={menu === 'workflows'}
+                    setOpen={(o) => setMenu(o ? 'workflows' : null)}
+                    onOpenDesigner={openWorkflowDesigner}
+                  />
+                )}
                 {!!walk.root && (
                   <button className="plain-button herdr-launch" aria-expanded={agents.panelOpen} aria-label={tr('终端')}
                     aria-controls={agents.panelOpen ? 'agent-panel' : undefined}
@@ -328,7 +351,7 @@ export default function App() {
                     <label>{tr('导航缩略图')}<input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} /></label>
                     <hr />
                     <button onClick={() => { setMenu(null); setDialog('index') }}><Icon name="database" />{tr('索引管理')}</button>
-                    {!!status?.root && <button onClick={() => { setMenu(null); setDialog('workflows') }}><Icon name="workflow" />{tr('工作流设计器')}</button>}
+                    {!!status?.root && <button onClick={() => { setMenu(null); setWorkflowsOpen(true); setWorkflowsMinimized(false); setWorkflowsFocused(true) }}><Icon name="workflow" />{tr('工作流设计器')}</button>}
                     {!!status?.root && <button onClick={() => openSchema()}><Icon name="layers" />{tr('知识库结构')}</button>}
                     <button onClick={() => { setMenu(null); desk.file('settings') }}><Icon name="settings" />{tr('应用设置')}</button>
                     <button onClick={() => { setMenu(null); setDialog('help') }}><Icon name="help" />{tr('操作指南')}</button>
@@ -337,7 +360,10 @@ export default function App() {
               </div>
             </header>
             <div className="workspace-body">
-            <section className="map-area" aria-label={tr('无限画布')} data-grid={grid}>
+            <section className="map-area" aria-label={tr('无限画布')} data-grid={grid}
+              onPointerDownCapture={(e) => {
+                if (workflowsOpen && !(e.target as HTMLElement).closest('.wf-window,.wf-minimized')) setWorkflowsFocused(false)
+              }}>
               {(center || hasFilter) && (
                 <div className="scope-tools">
                   {center && <button className="scope-pill" onClick={() => chooseFolder('')}><Icon name="network" />{tr('返回全局')}</button>}
@@ -366,6 +392,14 @@ export default function App() {
                   )}
                 </>
               )}
+              {workflowsOpen && desk.root && (
+                <WorkflowDesigner key={desk.root} focused={workflowsFocused} minimized={workflowsMinimized}
+                  focusRequest={workflowFocusReq}
+                  onFocus={() => { setWorkflowsMinimized(false); setWorkflowsFocused(true) }}
+                  onMinimize={() => { setWorkflowsMinimized(true); setWorkflowsFocused(false) }}
+                  onOpenNote={addCard}
+                  close={() => { setWorkflowsOpen(false); setWorkflowsFocused(false); setWorkflowsMinimized(false) }} />
+              )}
             </section>
             <AgentPanel key={walk.root} board={board} controller={agents} />
             </div>
@@ -378,7 +412,6 @@ export default function App() {
             close={() => { setDialog(null); setSearchView(null) }} choose={(p) => { setDialog(null); setSearchView(null); addCard(p) }}
             vectors={vectors} nodes={data.nodes} nodeTypes={nodeTypes} revision={revision} openIndex={() => setDialog('index')} />
         )}
-        {dialog === 'workflows' && desk.root && <WorkflowDesigner key={desk.root} close={() => setDialog(null)} />}
         {schemaModal && !!status?.root && <SchemaOverview explainPath={schemaModal.explainPath} close={() => setSchemaModal(null)} filterEntity={setKind} runView={openView} />}
         {dialog === 'library' && <VaultModal choose={(pick) => void changeLibrary(pick)} submitPath={() => void changeLibrary()} path={libraryPath} setPath={setLibraryPath} busy={switchBusy} error={libraryError} close={() => setDialog(null)} />}
         {dialog === 'index' && <IndexModal status={status} data={data} submitting={submitting} indexBusy={indexBusy} issue={actionError || indexIssue} submit={(act) => void submitIndex(act)} close={() => setDialog(null)} />}

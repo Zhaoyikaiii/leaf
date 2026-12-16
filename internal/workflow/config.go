@@ -18,23 +18,32 @@ type WorkflowConfig struct {
 }
 
 type WorkflowRule struct {
-	ID          string           `yaml:"id" json:"id"`
-	Name        string           `yaml:"name,omitempty" json:"name,omitempty"`
-	Description string           `yaml:"description,omitempty" json:"description,omitempty"`
-	Enabled     *bool            `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Mode        string           `yaml:"mode,omitempty" json:"mode,omitempty"`
-	Trigger     WorkflowTrigger  `yaml:"trigger" json:"trigger"`
-	Guard       *WorkflowGuard   `yaml:"guard,omitempty" json:"guard,omitempty"`
-	Actions     []WorkflowAction `yaml:"actions" json:"actions"`
-	UI          *WorkflowLayout  `yaml:"ui,omitempty" json:"ui,omitempty"`
+	ID          string                `yaml:"id" json:"id"`
+	Name        string                `yaml:"name,omitempty" json:"name,omitempty"`
+	Description string                `yaml:"description,omitempty" json:"description,omitempty"`
+	Enabled     *bool                 `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Mode        string                `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Trigger     WorkflowTrigger       `yaml:"trigger" json:"trigger"`
+	Guard       *WorkflowGuard        `yaml:"guard,omitempty" json:"guard,omitempty"`
+	Record      *WorkflowRecordTarget `yaml:"record,omitempty" json:"record,omitempty"`
+	Actions     []WorkflowAction      `yaml:"actions" json:"actions"`
+	UI          *WorkflowLayout       `yaml:"ui,omitempty" json:"ui,omitempty"`
+}
+
+type WorkflowRecordTarget struct {
+	Note     string `yaml:"note,omitempty" json:"note,omitempty"`
+	Relation string `yaml:"relation,omitempty" json:"relation,omitempty"`
+	Folder   string `yaml:"folder,omitempty" json:"folder,omitempty"`
+	Entity   string `yaml:"entity,omitempty" json:"entity,omitempty"`
 }
 
 type WorkflowTrigger struct {
 	Type   string `yaml:"type,omitempty" json:"type,omitempty"`
-	Entity string `yaml:"entity" json:"entity"`
+	Entity string `yaml:"entity,omitempty" json:"entity,omitempty"`
 	Field  string `yaml:"field,omitempty" json:"field,omitempty"`
 	From   string `yaml:"from,omitempty" json:"from,omitempty"`
 	To     string `yaml:"to,omitempty" json:"to,omitempty"`
+	Cron   string `yaml:"cron,omitempty" json:"cron,omitempty"`
 }
 
 type WorkflowGuard struct {
@@ -58,6 +67,11 @@ type WorkflowAction struct {
 	Field        string            `yaml:"field,omitempty" json:"field,omitempty"`
 	Value        string            `yaml:"value,omitempty" json:"value,omitempty"`
 	Prompt       string            `yaml:"prompt,omitempty" json:"prompt,omitempty"`
+	Machine      string            `yaml:"machine,omitempty" json:"machine,omitempty"`
+	Agent        string            `yaml:"agent,omitempty" json:"agent,omitempty"`
+	Model        string            `yaml:"model,omitempty" json:"model,omitempty"`
+	Cwd          string            `yaml:"cwd,omitempty" json:"cwd,omitempty"`
+	Permission   string            `yaml:"permission,omitempty" json:"permission,omitempty"`
 	Command      string            `yaml:"command,omitempty" json:"command,omitempty"`
 }
 
@@ -96,16 +110,39 @@ func (r WorkflowRule) validate() error {
 		return fmt.Errorf("invalid mode %q", r.Mode)
 	}
 	t := r.Trigger
-	if t.Entity == "" || !slices.Contains([]string{"", "transition", "created"}, t.Type) {
-		return fmt.Errorf("expected an entity and a transition or created trigger")
+	if !slices.Contains([]string{"", "transition", "created", "schedule"}, t.Type) {
+		return fmt.Errorf("expected a transition, created, or schedule trigger")
 	}
-	if t.Type == "created" && (t.From != "" || t.To != "" || t.Field != "") {
-		return fmt.Errorf("created cannot have a field or transition")
+	if t.Type == "schedule" {
+		if t.Entity != "" || t.Field != "" || t.From != "" || t.To != "" {
+			return fmt.Errorf("schedule trigger only takes a cron expression")
+		}
+		if _, err := ParseCron(t.Cron); err != nil {
+			return err
+		}
+		if r.Guard != nil {
+			return fmt.Errorf("schedule trigger cannot use an entity guard")
+		}
+	} else {
+		if t.Cron != "" {
+			return fmt.Errorf("cron is only valid for schedule triggers")
+		}
+		if t.Entity == "" {
+			return fmt.Errorf("expected an entity and a transition or created trigger")
+		}
+		if t.Type == "created" && (t.From != "" || t.To != "" || t.Field != "") {
+			return fmt.Errorf("created cannot have a field or transition")
+		}
 	}
 	if g := r.Guard; g != nil {
 		aggregate := g.Type == "all_siblings" || g.Type == "all_related"
 		if (!aggregate && g.Type != "property") || g.Value == "" || aggregate != (g.Relation != "") {
 			return fmt.Errorf("invalid guard type, value or relation")
+		}
+	}
+	if r.Record != nil {
+		if strings.TrimSpace(r.Record.Note) == "" && (strings.TrimSpace(r.Record.Relation) != "" || strings.TrimSpace(r.Record.Folder) != "" || strings.TrimSpace(r.Record.Entity) != "") {
+			return fmt.Errorf("record target requires a linked entity note")
 		}
 	}
 	if len(r.Actions) == 0 {
@@ -115,10 +152,13 @@ func (r WorkflowRule) validate() error {
 		if a.TargetEntity != "" && a.Via == "" {
 			return fmt.Errorf("target_entity requires via")
 		}
+		if t.Type == "schedule" && (a.Via != "" || a.Type == "scaffold" || a.Type == "set_property") {
+			return fmt.Errorf("schedule trigger supports agent_prompt and exec actions")
+		}
 		if a.Type != "scaffold" && (a.Relation != "" || a.Entity != "" || a.Folder != "" || a.Title != "" || len(a.Properties) > 0) {
 			return fmt.Errorf("%s cannot use scaffold options, use via for a related target", a.Type)
 		}
-		if (a.Type != "set_property" && (a.Field != "" || a.Value != "")) || (a.Type != "agent_prompt" && a.Prompt != "") || (a.Type != "exec" && a.Command != "") {
+		if (a.Type != "set_property" && (a.Field != "" || a.Value != "")) || (a.Type != "agent_prompt" && (a.Prompt != "" || a.Machine != "" || a.Agent != "" || a.Model != "" || a.Cwd != "" || a.Permission != "")) || (a.Type != "exec" && a.Command != "") {
 			return fmt.Errorf("options do not match action %q", a.Type)
 		}
 		switch a.Type {
@@ -136,6 +176,12 @@ func (r WorkflowRule) validate() error {
 		case "agent_prompt":
 			if strings.TrimSpace(a.Prompt) == "" {
 				return fmt.Errorf("empty prompt")
+			}
+			if (strings.TrimSpace(a.Machine) != "" || strings.TrimSpace(a.Model) != "" || strings.TrimSpace(a.Cwd) != "" || strings.TrimSpace(a.Permission) != "") && strings.TrimSpace(a.Agent) == "" {
+				return fmt.Errorf("machine, model, cwd or permission requires agent")
+			}
+			if !slices.Contains([]string{"", "ask", "yolo"}, a.Permission) {
+				return fmt.Errorf("invalid permission %q", a.Permission)
 			}
 		case "exec":
 			if a.Command == "" {

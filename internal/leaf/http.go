@@ -376,6 +376,13 @@ func (h *libraryHost) broadcastSSE(name string, v any) {
 	a.mu.Unlock()
 }
 
+func (h *libraryHost) setMCPInfo(port int, token string) {
+	h.agentMu.Lock()
+	h.mcpPort = port
+	h.mcpToken = token
+	h.agentMu.Unlock()
+}
+
 func (h *libraryHost) mcpInfo() *acp.MCPInfo {
 	h.agentMu.Lock()
 	port, token := h.mcpPort, h.mcpToken
@@ -457,6 +464,8 @@ func (h *libraryHost) open(root string) (string, error) {
 	reader, writer := store.Databases()
 	ctx, cancel := context.WithCancel(h.ctx)
 	next := &application{ctx: ctx, cancel: cancel, root: dir, dataDir: h.data, store: store, vectors: semantic.New(reader, writer, h.modelDir), autoVectors: h.autoVectors, graphRevision: store.GraphRevision()}
+	store.SetWorkflowAgentRunner(h.dispatchWorkflowAgent)
+	next.startWorkflowScheduler()
 	if old != nil {
 		next.diagnostics = old.subscriptions()
 	}
@@ -673,6 +682,7 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 	}))
 	mux.HandleFunc("PUT /api/workflows", h.using(post(saveWorkflows, noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/workflows/simulate", h.using(post(simulateWorkflow, noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/workflows/run", h.using(post(runScheduledWorkflow, noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/edit", h.using(post(canvasOperation(canvasEdit), noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/create", h.using(post(canvasOperation(canvasCreate), noteBody, http.StatusCreated)))
 	mux.HandleFunc("POST /api/canvas/new", h.using(post(canvasOperation(createCanvasNote), noteBody, http.StatusCreated)))
@@ -718,7 +728,7 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 		h.agentMu.Lock()
 		h.mcpPort = p
 		if h.mcpToken == "" {
-			h.mcpToken = generateMCPToken()
+			h.mcpToken = loadOrCreateMCPToken(h.data)
 		}
 		tok := h.mcpToken
 		h.agentMu.Unlock()
@@ -1108,7 +1118,11 @@ func noteProblem(err error) (int, any) {
 }
 
 func saveWorkflows(a *application, _ context.Context, req index.WorkflowSave) (index.WorkflowView, error) {
-	return a.store.SaveWorkflows(a.root, req)
+	view, err := a.store.SaveWorkflows(a.root, req)
+	if err == nil {
+		a.scheduleIndex([]string{index.WorkflowsFilename})
+	}
+	return view, err
 }
 
 func simulateWorkflow(a *application, ctx context.Context, req index.WorkflowSimulation) (workflow.WorkflowPlan, error) {
@@ -1430,6 +1444,12 @@ func (l *Library) SaveWorkflows(ctx context.Context, req index.WorkflowSave) (in
 func (l *Library) SimulateWorkflow(ctx context.Context, req index.WorkflowSimulation) (workflow.WorkflowPlan, error) {
 	return workspaceCall(l, ctx, req.Root, func(a *application, ctx context.Context) (workflow.WorkflowPlan, error) {
 		return simulateWorkflow(a, ctx, req)
+	})
+}
+
+func (l *Library) RunWorkflow(ctx context.Context, req WorkflowRunRequest) (workflow.WorkflowPlan, error) {
+	return workspaceCall(l, ctx, req.Root, func(a *application, ctx context.Context) (workflow.WorkflowPlan, error) {
+		return runScheduledWorkflow(a, ctx, req)
 	})
 }
 

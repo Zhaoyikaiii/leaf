@@ -79,7 +79,7 @@ func (s *Store) scan(ctx context.Context, root string, paths []string, full bool
 		before := s.snap.Load()
 		if plan.baseline.Root != "" && len(plan.changes) > 0 {
 			batch.load(plan)
-			if len(batch.config.Workflows) > 0 && before.revision != plan.baseline.GraphRevision {
+			if batch != nil && len(batch.config.Workflows) > 0 && before.revision != plan.baseline.GraphRevision {
 				if before, err = s.ensureFresh(ctx); err != nil {
 					return SyncResult{}, err
 				}

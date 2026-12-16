@@ -7,7 +7,7 @@ import {
   type IndexEvent, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
   type PromptRequest, type ProviderInfo, type ProxyInfo, type QueryRequest, type SaveResult,
   type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type ViewRequest, type Workspace,
-  type WorkspaceTerminalSnapshot, type WorkflowView, type WorkflowPlan, type WorkflowSave, type WorkflowSimulation,
+  type WorkspaceTerminalSnapshot, type WorkflowView, type WorkflowPlan, type WorkflowRunRequest, type WorkflowSave, type WorkflowSimulation,
 } from './mygo'
 
 declare const LEAF_API_ORIGIN: string
@@ -89,6 +89,7 @@ export const workflowApi = {
   save: (req: WorkflowSave) => native ? Library.saveWorkflows(req)
     : request<WorkflowView>('/api/workflows', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Leaf-Request': '1'}, body: JSON.stringify(req)}),
   simulate: (req: WorkflowSimulation) => native ? Library.simulateWorkflow(req) : webPost<WorkflowPlan>('workflows/simulate', req),
+  run: (req: WorkflowRunRequest) => native ? Library.runWorkflow(req) : webPost<WorkflowPlan>('workflows/run', req),
 }
 export const inspectSchema = (root: string, s: AbortSignal) => canvasRpc<SchemaOverview>('schema', root, {}, () => Library.inspectSchema.with({signal: s})(root), s)
 export const explainNoteSchema = (root: string, path: string, s: AbortSignal) => canvasRpc<NoteSchemaExplanation>('explain', root, {path}, () => Library.explainNote.with({signal: s})(root, path), s)
