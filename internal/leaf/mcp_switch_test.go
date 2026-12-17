@@ -135,15 +135,15 @@ func TestMCPWritesRequireReconnectAfterVaultSwitch(t *testing.T) {
 	h := testLibrary(t, map[string]string{"A.md": "# A"}, "", false)
 	original := h.current.root
 	const token = "switch-test-only"
-	server := httptest.NewServer(dynamicMCPHandler(h.activeApp, token))
-	defer server.Close()
+	server := httptest.NewTestServer(t, dynamicMCPHandler(h.activeApp, token))
+	clientHTTP := server.Client()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	connect := func() *mcp.ClientSession {
 		t.Helper()
 		transport := &mcp.StreamableClientTransport{
 			Endpoint:   server.URL + "/mcp",
-			HTTPClient: &http.Client{Transport: bearerRoundTripper{token: token, base: http.DefaultTransport}},
+			HTTPClient: &http.Client{Transport: bearerRoundTripper{token: token, base: clientHTTP.Transport}},
 		}
 		client, err := mcp.NewClient(&mcp.Implementation{Name: "switch-test", Version: "1"}, nil).Connect(ctx, transport, nil)
 		if err != nil {
@@ -185,5 +185,40 @@ func TestMCPWritesRequireReconnectAfterVaultSwitch(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(filepath.Join(original, "New.md")); err != nil || string(raw) != body {
 		t.Fatalf("new file: %q %v", raw, err)
+	}
+}
+
+func TestLoadOrCreateMCPTokenPersistsAndWiresHost(t *testing.T) {
+	t.Setenv("LEAF_MCP_TOKEN", "")
+	dataDir := t.TempDir()
+	tok1 := loadOrCreateMCPToken(dataDir)
+	if len(tok1) != 64 {
+		t.Fatalf("expected 64-char hex token, got len=%d", len(tok1))
+	}
+	tok2 := loadOrCreateMCPToken(dataDir)
+	if tok2 != tok1 {
+		t.Fatalf("expected persisted token across restarts: %q != %q", tok2, tok1)
+	}
+
+	t.Setenv("LEAF_MCP_PORT", "0")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lib := NewLibrary(ctx, dataDir, "")
+	defer CloseLibrary(lib)
+	info, err := StartDynamicMCP(ctx, lib)
+	if err != nil {
+		t.Fatalf("StartDynamicMCP: %v", err)
+	}
+	if info.Token != tok1 {
+		t.Fatalf("StartDynamicMCP did not reuse persisted token")
+	}
+	hostInfo := lib.host.mcpInfo()
+	if hostInfo == nil || hostInfo.Token != tok1 || hostInfo.Port != info.Port {
+		t.Fatalf("StartDynamicMCP did not wire MCPInfo onto library host: %+v", hostInfo)
+	}
+
+	t.Setenv("LEAF_MCP_TOKEN", "custom-env-override")
+	if got := loadOrCreateMCPToken(dataDir); got != "custom-env-override" {
+		t.Fatalf("expected LEAF_MCP_TOKEN env override, got %q", got)
 	}
 }

@@ -160,6 +160,7 @@ func queryRows(ctx context.Context, db rowQuerier, q string, fn func(*sql.Rows) 
 }
 
 type Store struct {
+	activity         workflowActivity
 	db, readDB       *sql.DB
 	shm              *dbsql.SHM
 	syncMu, reloadMu sync.Mutex

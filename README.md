@@ -16,6 +16,8 @@ Leaf is a local Markdown reading and collaboration workbench built for large kno
   Combine full-text search (FTS), local vector semantic search, property filters, and multi-hop graph traversal. Query by relation type, direction, hop depth, hierarchy subtree, and structured properties to trace context and evidence chains quickly.
 - **Schema-Backed Shared Views**
   Build reusable quick queries on top of your schema in [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml) (such as active tasks, unverified evidence, or sprint boards). Humans and AI share the same definitions: filter in one click from the sidebar with local date windows, while AI discovers views via `describe_schema` and queries them with `query_vault` scoped by project or folder. [See a project query](docs/reference.md#query-a-shared-view-by-project).
+- **Entity workflows**
+  Open [Workflow Designer](docs/reference.md#entity-workflows) beside the schema button. Connect note creation or property changes to validated edits and agent prompts. The [Workspace example](examples/Workspace/.leaf/workflows.yaml) archives a project when its last task finishes.
 - **Herdr-Integrated Multi-Workspace Workbench**
   Integrates cross-platform Herdr terminals and multi-machine management (local plus SSH / `--via` remote hosts) directly into the client so you can operate multiple workspaces in parallel:
   - Isolate tasks across **workspace groups**, each preserving its own note layout and live canvas terminal sessions without disconnecting when switching groups.

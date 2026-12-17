@@ -1,12 +1,13 @@
-import {herdrSummary, providerDetail, providerName, proxySummary} from './agentLabels'
+import {herdrSummary, providerName} from './agentLabels'
 import {LanguageSelect} from './Language'
 import {tr} from './i18n.ts'
 import {useEffect, useState, type ReactNode} from 'react'
 import {Modal} from './Search'
 import {Icon} from './Icon'
 import {readNote, sanitizePrefs, useDesk, type Job} from './desk'
-import {Desktop, Library, type Config, type PermissionPolicy, type ProxyInfo, type ReplaceResult, type Settings} from './mygo'
-import {policyLabels} from './AgentCard'
+import {Desktop, Library, type Config, type ReplaceResult, type Settings} from './mygo'
+import {chooseModel, defaultHerdrAgent, herdrAgents, modelKey} from './agentModels'
+import {AgentModelPicker} from './AgentModelPicker'
 import {agentApi, copyText, errorText, native, type AgentProvider, type HerdrInfo, type Status} from './api'
 import {format, type GlobalData} from './globalTypes'
 import {markdownPath} from './vault'
@@ -38,22 +39,21 @@ function Dialog({title, children, submit, label, wide = false, disabled = false}
   )
 }
 
-export type SettingsTab = 'writing' | 'machines' | 'agent' | 'mcp'
+export type SettingsTab = 'writing' | 'machines' | 'mcp'
 
 const settingsTabs = (): {id: SettingsTab; label: string; icon: string}[] => [
   {id: 'writing', label: tr('写作与搜索'), icon: 'edit'},
   {id: 'machines', label: tr('机器与终端'), icon: 'terminal'},
-  {id: 'agent', label: tr('Agent 与代理'), icon: 'sparkles'},
-  {id: 'mcp', label: tr('MCP 接入'), icon: 'link'},
+  {id: 'mcp', label: tr('Herdr 与 MCP'), icon: 'link'},
 ]
 
 function isSettingsTab(v: string | undefined): v is SettingsTab {
-  return v === 'writing' || v === 'machines' || v === 'agent' || v === 'mcp'
+  return v === 'writing' || v === 'machines' || v === 'mcp'
 }
 
 export function WorkspaceDialogs({moved, onAgentConfigSaved}: {moved: (from: string, to: string) => void; onAgentConfigSaved?: () => void}) {
   const {job} = useDesk()
-  return !job ? null : job.action === 'settings' ? <SettingsPanel initialTab={isSettingsTab(job.path) ? job.path : 'writing'} onAgentConfigSaved={onAgentConfigSaved} />
+  return !job ? null : job.action === 'settings' ? <SettingsPanel initialTab={job.path === 'agent' ? 'mcp' : isSettingsTab(job.path) ? job.path : 'writing'} onAgentConfigSaved={onAgentConfigSaved} />
     : job.action === 'replace' ? <ReplacePanel find={job.path} /> : <FileDialog job={job} moved={moved} />
 }
 
@@ -66,7 +66,7 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
   const entities = schema.entities || [], declared = new Map((schema.relations ?? []).map((r) => [r.name, r]))
   const relations = [...new Set([...declared.keys(), ...(info.relations || [])])].filter((r) => r && r !== 'links_to')
 
-  const [target, setTarget] = useState(() => ai ? (ai.sourcePath ? tr('{0} - AI解释.md', ai.sourcePath.replace(/\.md$/i, '')) : tr('AI 解释 {0}.md', todayISO())) : job.destination ?? (action === 'archive' ? 'Archive/' + path : path))
+  const [target, setTarget] = useState(() => ai ? ai.suggestedPath ?? (ai.sourcePath ? tr('{0} - AI解释.md', ai.sourcePath.replace(/\.md$/i, '')) : tr('AI 解释 {0}.md', todayISO())) : job.destination ?? (action === 'archive' ? 'Archive/' + path : path))
   const [rule, setRule] = useState(() => (job.preset?.entity ? entities.findIndex((e) => e.entity === job.preset?.entity) : -1))
   const [linkEnabled, setLinkEnabled] = useState(() => (ai ? !!ai.sourcePath : !!(job.placement?.from && !job.missing)))
   const [sourceNote, setSourceNote] = useState(() => (ai ? ai.sourcePath || '' : job.missing ? '' : job.placement?.from || ''))
@@ -93,7 +93,7 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
   const fullTarget = (taskFolder || '') + target
   const requiredVal = (k: string) => values[k] ?? propertyRuleFor(schema, k, entity?.entity || 'note', fullTarget)?.default ?? aiDefaults.find((p) => p.key === k)?.value ?? (propertyRuleFor(schema, k, entity?.entity || 'note', fullTarget)?.type === 'boolean' ? false : '')
   const wiki = '[[/' + (reverse ? source : !target.trim() || target.endsWith('/') ? tr('新笔记.md') : markdownPath(target.trim())) + ']]'
-  const title = job.preset?.title || (!ai && source ? tr('关联新笔记') : titles()[action])
+  const title = ai?.title || job.preset?.title || (!ai && source ? tr('关联新笔记') : titles()[action])
 
   async function submit() {
     const dest = (taskFolder || '') + target.trim()
@@ -237,9 +237,10 @@ function ReplacePanel({find}: {find: string}) {
 function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab?: SettingsTab; onAgentConfigSaved?: () => void}) {
   const desk = useDesk(), [tab, setTab] = useState<SettingsTab>(initialTab)
   const [prefs, setPrefs] = useState(desk.prefs), [model, setModel] = useState(''), [message, setMessage] = useState(''), [cli, setCli] = useState('leaf')
-  const [acpConfig, setAcpConfig] = useState<Config | null>(null), [acpError, setAcpError] = useState('')
-  const [providers, setProviders] = useState<AgentProvider[]>([]), [proxyInfo, setProxyInfo] = useState<ProxyInfo | null>(null), [herdrInfo, setHerdrInfo] = useState<HerdrInfo | null>(null)
-  const [customCmd, setCustomCmd] = useState<Record<string, {command: string; args: string}>>({gemini: {command: '', args: ''}, codex: {command: '', args: ''}})
+  const [agentConfig, setAgentConfig] = useState<Config | null>(null), [agentError, setAgentError] = useState('')
+  const [providers, setProviders] = useState<AgentProvider[]>([]), [herdrInfo, setHerdrInfo] = useState<HerdrInfo | null>(null)
+  const [models, setModels] = useState<Record<string, string>>({})
+  const provider = agentConfig?.default_provider || ''
   const [mTarget, setMTarget] = useState(''), [mName, setMName] = useState(''), [mVia, setMVia] = useState(''), [mBusy, setMBusy] = useState(false)
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
 
@@ -257,12 +258,14 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab
     Desktop.preferences().then((p) => setModel(p.model || '')).catch((e) => setMessage(errorText(e)))
   }, [])
   useEffect(() => {
-    Promise.all([agentApi.config(), agentApi.providers(), agentApi.proxy(), agentApi.herdr(desk.root || '').catch(() => null)])
-      .then(([cfg, list, px, hd]) => {
-        setAcpConfig({default_provider: cfg?.default_provider || 'gemini', default_policy: cfg?.default_policy || 'mcp', proxy: cfg?.proxy || '', providers: cfg?.providers})
-        setProviders(list || []); setProxyInfo(px || null); setHerdrInfo(hd)
-        setCustomCmd({gemini: {command: cfg?.providers?.gemini?.command || '', args: (cfg?.providers?.gemini?.args || []).join(' ')}, codex: {command: cfg?.providers?.codex?.command || '', args: (cfg?.providers?.codex?.args || []).join(' ')}})
-      }).catch((e) => setAcpError(errorText(e)))
+    let alive = true
+    void agentApi.herdr(desk.root || '').then(hd => { if (alive) setHerdrInfo(hd) }).catch(() => {})
+    Promise.all([agentApi.config(), agentApi.providers()]).then(([cfg, list]) => {
+      if (!alive) return
+      setAgentConfig({...cfg, default_provider: defaultHerdrAgent(list, cfg?.default_provider)})
+      setProviders(herdrAgents(list))
+    }).catch(e => { if (alive) setAgentError(errorText(e)) })
+    return () => { alive = false }
   }, [desk.root])
 
   const copyMcp = async (client: string) => {
@@ -281,13 +284,9 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab
         setTab('writing')
         throw Error(tr('请使用有效的库内附件目录'))
       }
-      if (acpConfig) {
-        const nextProviders: NonNullable<Config['providers']> = {}
-        for (const id of ['gemini', 'codex']) {
-          const entry = customCmd[id], cmd = entry?.command.trim() || '', args = (entry?.args || '').trim().split(/\s+/).filter(Boolean)
-          if (cmd || args.length) nextProviders[id] = {command: cmd, args}
-        }
-        await agentApi.saveConfig({default_provider: acpConfig.default_provider || 'gemini', default_policy: acpConfig.default_policy || 'mcp', proxy: acpConfig.proxy?.trim() || '', providers: nextProviders})
+      if (agentConfig && provider) {
+        await agentApi.saveConfig(agentConfig)
+        if (desk.root) for (const [id, value] of Object.entries(models)) chooseModel(modelKey(desk.root, id), value.trim())
         onAgentConfigSaved?.()
       }
       desk.savePrefs(sanitizePrefs({...prefs, folder}))
@@ -409,46 +408,27 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab
             </div>
           )}
 
-          {tab === 'agent' && (
-            <div className="settings-pane" role="tabpanel" aria-label={tr('Agent 与代理')}>
-              <section className="settings-section">
-                <h3>{tr('代理与兼容配置')}</h3>
-                {!acpConfig ? <p role="status">{acpError ? tr('读取设置失败 · {0}', acpError) : tr('正在读取设置…')}</p> : (
-                  <>
-                    <div className="settings-grid two">
-                      <label>{tr('默认 Agent')}
-                        <select value={acpConfig.default_provider || 'gemini'} onChange={(e) => setAcpConfig({...acpConfig, default_provider: e.target.value})}>
-                          {(providers.length ? providers : [{id: 'gemini', name: 'Gemini CLI'}, {id: 'codex', name: 'Codex'}]).map((p) => <option key={p.id} value={p.id}>{providerName(p)}</option>)}
-                        </select>
-                      </label>
-                      <label>{tr('新会话默认权限策略')}
-                        <select value={acpConfig.default_policy || 'mcp'} onChange={(e) => setAcpConfig({...acpConfig, default_policy: e.target.value as PermissionPolicy})}>
-                          {(Object.entries(policyLabels()) as [PermissionPolicy, {label: string}][]).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
-                        </select>
-                      </label>
-                    </div>
-                    <label>{tr('网络代理（留空自动识别系统代理{0}）', proxyInfo ? tr(' · 当前：{0}', proxySummary(proxyInfo)) : '')}<input placeholder={tr('例如 http://127.0.0.1:7897')} value={acpConfig.proxy || ''} onChange={(e) => setAcpConfig({...acpConfig, proxy: e.target.value})} />
-                    </label>
-                    {(['gemini', 'codex'] as const).map((id) => {
-                      const info = providers.find((p) => p.id === id), entry = customCmd[id] || {command: '', args: ''}
-                      return (
-                        <div className="acp-provider-card" key={id}>
-                          <div className="acp-provider-head"><strong>{id === 'gemini' ? 'Gemini CLI (ACP)' : 'Codex (codex-acp)'}</strong><small>{info ? providerDetail(info) : tr('默认配置')}</small></div>
-                          <div className="acp-provider-grid">
-                            <label>{tr('自定义命令')}<input placeholder={id === 'gemini' ? 'gemini' : 'codex-acp'} value={entry.command} onChange={(e) => setCustomCmd({...customCmd, [id]: {...entry, command: e.target.value}})} /></label>
-                            <label>{tr('启动参数')}<input placeholder={id === 'gemini' ? '--acp' : tr('(留空)')} value={entry.args} onChange={(e) => setCustomCmd({...customCmd, [id]: {...entry, args: e.target.value}})} /></label>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </>
-                )}
-              </section>
-            </div>
-          )}
-
           {tab === 'mcp' && (
-            <div className="settings-pane" role="tabpanel" aria-label={tr('MCP 接入')}>
+            <div className="settings-pane" role="tabpanel" aria-label={tr('Herdr 与 MCP')}>
+              <section className="settings-section">
+                <h3>{tr('Herdr 智能体')}</h3>
+                {!agentConfig ? <p role="status">{agentError ? tr('读取设置失败 · {0}', agentError) : tr('正在读取设置…')}</p>
+                  : !providers.length ? <p role="status">{tr('未找到可用的 Herdr 智能体')}</p> : <>
+                    <div className="settings-grid two">
+                      <label>{tr('默认智能体')}
+                        <select value={provider} onChange={e => setAgentConfig({...agentConfig, default_provider: e.target.value})}>
+                          {providers.map(p => <option key={p.id} value={p.id}>{providerName(p)}</option>)}
+                        </select>
+                      </label>
+                      <div className="herdr-settings-model">{tr('当前知识库的模型')}
+                        <AgentModelPicker root={desk.root || ''} provider={provider} pendingValue={models[provider]}
+                          onSelect={value => setModels({...models, [provider]: value})} />
+                      </div>
+                    </div>
+                    <small>{tr('模型按知识库和智能体保存。留空使用智能体默认模型，已连接的终端保持原配置。')}</small>
+                  </>}
+                <button type="button" className="text-button" onClick={() => setTab('machines')}><Icon name="terminal" />{tr('管理机器与终端')}</button>
+              </section>
               <section className="settings-section">
                 <h3>{tr('MCP 接入')}</h3>
                 {desk.root ? (

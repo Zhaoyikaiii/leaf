@@ -47,6 +47,7 @@ type Agent struct {
 func newAgent(d *Desktop, mcpInfo *acp.MCPInfo) *Agent {
 	a := &Agent{desktop: d, mcpInfo: mcpInfo}
 	a.manager = acp.NewManager(acp.Options{
+		HerdrOnly: true,
 		MCPTarget: func() (string, string, string, error) {
 			exe, err := os.Executable()
 			if err != nil {
@@ -85,8 +86,11 @@ func newAgent(d *Desktop, mcpInfo *acp.MCPInfo) *Agent {
 }
 
 func (a *Agent) Providers() []acp.ProviderInfo { return a.manager.Providers() }
-func (a *Agent) Proxy() acp.ProxyInfo          { return a.manager.Proxy() }
-func (a *Agent) Config() acp.Config            { return acp.CleanConfig(a.desktop.Preferences().ACP) }
+func (a *Agent) HerdrModels(ctx context.Context, provider string) ([]acp.ModelChoice, error) {
+	return a.manager.HerdrModels(ctx, provider)
+}
+func (a *Agent) Proxy() acp.ProxyInfo { return a.manager.Proxy() }
+func (a *Agent) Config() acp.Config   { return acp.CleanConfig(a.desktop.Preferences().ACP) }
 func (a *Agent) SaveConfig(cfg acp.Config) error {
 	return a.desktop.saveACPConfig(acp.CleanConfig(cfg))
 }
@@ -165,6 +169,7 @@ type Desktop struct {
 	configPath     string
 	config         settings
 	opening        sync.Mutex
+	configMu       sync.RWMutex
 	uiMu           sync.Mutex
 	window         *mygo.Window
 	workspaceReady bool
@@ -256,6 +261,17 @@ func (d *Desktop) open(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	next := d.config
+	next.Root = dir
+	recent := []string{dir}
+	for _, prev := range d.config.Recent {
+		if prev != dir && len(recent) < 10 {
+			recent = append(recent, prev)
+		}
+	}
+	next.Recent = recent
+	// Prompts admitted after CloseAll must already see the new root.
+	d.setPreferences(next)
 	if d.agent != nil {
 		if prevRoot != "" && prevRoot != dir {
 			d.agent.CloseAll()
@@ -269,15 +285,7 @@ func (d *Desktop) open(path string) (string, error) {
 			}
 		})
 	}
-	d.config.Root = dir
-	recent := []string{dir}
-	for _, prev := range d.config.Recent {
-		if prev != dir && len(recent) < 10 {
-			recent = append(recent, prev)
-		}
-	}
-	d.config.Recent = recent
-	if err := saveSettings(d.configPath, d.config); err != nil {
+	if err := saveSettings(d.configPath, next); err != nil {
 		log.Printf("Leaf: 无法记录已打开的文件夹: %v", err)
 	}
 	return dir, nil
@@ -291,13 +299,21 @@ func (d *Desktop) saveACPConfig(cfg acp.Config) error {
 	if err := saveSettings(d.configPath, next); err != nil {
 		return err
 	}
-	d.config = next
+	d.setPreferences(next)
 	return nil
 }
 
+// A vault switch holds opening while waiting for retiring workflow jobs.
+// Those jobs must still be able to read the last published preferences.
+func (d *Desktop) setPreferences(next settings) {
+	d.configMu.Lock()
+	d.config = next
+	d.configMu.Unlock()
+}
+
 func (d *Desktop) Preferences() settings {
-	d.opening.Lock()
-	defer d.opening.Unlock()
+	d.configMu.RLock()
+	defer d.configMu.RUnlock()
 	cfg := d.config
 	cfg.Recent = slices.Clone(cfg.Recent)
 	return cfg
@@ -335,7 +351,7 @@ func (d *Desktop) ChooseModel(ctx context.Context) (string, error) {
 	if err := saveSettings(d.configPath, next); err != nil {
 		return "", err
 	}
-	d.config = next
+	d.setPreferences(next)
 	leaf.ConfigureModel(d.library, model)
 	return model, nil
 }
@@ -468,6 +484,7 @@ func run() error {
 		log.Printf("Leaf: 无法启动内置 HTTP MCP: %v", mcpErr)
 	}
 	d.agent = newAgent(d, mcpInfo)
+	leaf.SetAgentConfigSource(d.library, d.agent.Config)
 	mygo.Bind(d.library, d, d.agent)
 	app.OnQuit(func() { cancelApp(); d.agent.CloseAll(); leaf.CloseLibrary(d.library) })
 	_ = leaf.WatchWorkspaceActions(appCtx, dataDir, d.flushWorkspaceActions)
@@ -516,7 +533,7 @@ func run() error {
 		}
 		window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "Leaf", URL: "/", StateKey: "workspace", Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
-			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 60, TrafficLightPosition: &mygo.Point{X: 18, Y: 24},
+			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 44, TrafficLightPosition: &mygo.Point{X: 18, Y: 24},
 			BackgroundColor: "light-dark(#fbfcfd, #16191e)",
 		})
 		d.uiMu.Lock()

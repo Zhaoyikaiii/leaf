@@ -74,7 +74,11 @@ func TestWatchDirectorySchemaAndReplacement(t *testing.T) {
 		t.Fatalf("directory creation restarted existing watches: %v", err)
 	default:
 	}
-	// 元数据目录仅监听共享查询，新增与修改都应通知工作区。
+	// 元数据目录监听共享查询和工作流，新增与修改都应通知工作区。
+	write(t, root, WorkflowsFilename, "workflows: []")
+	w.wait(t, WorkflowsFilename)
+	write(t, root, WorkflowsFilename, "max_depth: 2\nworkflows: []")
+	w.wait(t, WorkflowsFilename)
 	write(t, root, ViewsFilename, "views: []")
 	w.wait(t, ViewsFilename)
 	write(t, root, ViewsFilename, "views: [{name: test, entity: note}]")

@@ -120,7 +120,7 @@ type herdrRPC struct {
 	version  string
 	features []string
 
-	wmu      sync.Mutex
+	writing  chan struct{}
 	mu       sync.Mutex
 	nextID   int64
 	pending  map[int64]chan herdrRPCResponse
@@ -129,6 +129,12 @@ type herdrRPC struct {
 	closed   bool
 	closeErr error
 	done     chan struct{}
+
+	// Retirement cancels pending dispatches, but their cleanup and any
+	// outstanding resumes still need this connection. Guarded by mu.
+	workflows int
+	lifetime  context.Context
+	retire    context.CancelFunc
 }
 
 type boundedTail struct {
@@ -172,6 +178,13 @@ type herdrHelloResult struct {
 func dialHerdr(ctx context.Context, bin string, env []string) (*herdrRPC, error) {
 	cmd := exec.Command(bin, "connect")
 	cmd.Env = env
+	return startHerdr(ctx, cmd)
+}
+
+func startHerdr(ctx context.Context, cmd *exec.Cmd) (*herdrRPC, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -183,6 +196,7 @@ func dialHerdr(ctx context.Context, bin string, env []string) (*herdrRPC, error)
 	}
 	stderr := &boundedTail{max: 4096}
 	cmd.Stderr = stderr
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -197,11 +211,18 @@ func dialHerdr(ctx context.Context, bin string, env []string) (*herdrRPC, error)
 		early:    make(map[uint32][]herdrChannelEvent),
 		done:     make(chan struct{}),
 	}
+	// Until the handshake succeeds there is no read loop to reap the child.
+	startedReader := false
+	defer func() {
+		if !startedReader {
+			c.Close()
+			_ = cmd.Wait()
+		}
+	}()
 
 	br := bufio.NewReaderSize(stdout, 64*1024)
 	helloReq := []byte(`{"jsonrpc":"2.0","id":1,"method":"hello","params":{"generation":1,"framed":true}}` + "\n")
 	if _, err := stdin.Write(helloReq); err != nil {
-		c.Close()
 		return nil, fmt.Errorf("herdr hello write: %w", err)
 	}
 
@@ -219,7 +240,6 @@ func dialHerdr(ctx context.Context, bin string, env []string) (*herdrRPC, error)
 	select {
 	case res := <-lineCh:
 		if res.err != nil {
-			c.Close()
 			if msg := stderr.String(); msg != "" {
 				return nil, fmt.Errorf("herdr hello: %s", msg)
 			}
@@ -227,7 +247,6 @@ func dialHerdr(ctx context.Context, bin string, env []string) (*herdrRPC, error)
 		}
 		line = res.line
 	case <-ctx.Done():
-		c.Close()
 		return nil, ctx.Err()
 	}
 
@@ -236,15 +255,12 @@ func dialHerdr(ctx context.Context, bin string, env []string) (*herdrRPC, error)
 		Error  *herdrRPCError   `json:"error"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(line), &envMsg); err != nil {
-		c.Close()
 		return nil, fmt.Errorf("herdr hello decode: %w", err)
 	}
 	if envMsg.Error != nil {
-		c.Close()
 		return nil, envMsg.Error
 	}
 	if !envMsg.Result.Framed {
-		c.Close()
 		return nil, errors.New("herdr core does not support framed mode")
 	}
 	c.coreID = envMsg.Result.Core.ID
@@ -252,6 +268,7 @@ func dialHerdr(ctx context.Context, bin string, env []string) (*herdrRPC, error)
 	c.version = envMsg.Result.Version
 	c.features = envMsg.Result.Features
 
+	startedReader = true
 	go c.readLoop(br)
 	return c, nil
 }
@@ -259,80 +276,162 @@ func dialHerdr(ctx context.Context, bin string, env []string) (*herdrRPC, error)
 func (c *herdrRPC) Done() <-chan struct{} { return c.done }
 
 func (c *herdrRPC) Close() {
-	c.mu.Lock()
-	already := c.closed
-	c.closed = true
-	if c.closeErr == nil {
-		c.closeErr = errors.New("herdr connection closed")
-	}
-	pending := c.pending
-	c.pending = nil
-	channels := c.channels
-	c.channels = nil
-	c.early = nil
-	c.mu.Unlock()
+	c.shutdown(errors.New("herdr connection closed"))
+}
 
-	if already {
+func (c *herdrRPC) initLifetimeLocked() {
+	if c.lifetime == nil {
+		c.lifetime, c.retire = context.WithCancel(context.Background())
+	}
+}
+
+func (c *herdrRPC) holdWorkflow() (context.Context, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, c.closeErr
+	}
+	c.initLifetimeLocked()
+	if c.lifetime.Err() != nil {
+		return nil, errHerdrRetired
+	}
+	c.workflows++
+	return c.lifetime, nil
+}
+
+func (c *herdrRPC) releaseWorkflow() {
+	c.mu.Lock()
+	c.workflows--
+	closeNow := c.workflows == 0 && c.lifetime.Err() != nil
+	c.mu.Unlock()
+	if closeNow {
+		c.Close()
+	}
+}
+
+func (c *herdrRPC) closeAfterWorkflows() {
+	c.mu.Lock()
+	c.initLifetimeLocked()
+	c.retire()
+	closeNow := c.workflows == 0
+	c.mu.Unlock()
+	if closeNow {
+		c.Close()
+	}
+}
+
+func (c *herdrRPC) shutdown(err error) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
 		return
 	}
-	_ = c.stdin.Close()
-	if c.cmd.Process != nil {
+	c.closed = true
+	c.closeErr = err
+	pending := c.pending
+	c.pending = nil
+	c.early = nil
+	close(c.done)
+	c.mu.Unlock()
+
+	for _, ch := range pending {
+		ch <- herdrRPCResponse{Err: err}
+	}
+	// A synchronous Windows pipe close can wait for the current write.
+	// Terminate the reader first so that write can return.
+	if c.cmd != nil && c.cmd.Process != nil {
 		_ = c.cmd.Process.Kill()
 	}
-	for _, ch := range pending {
-		ch <- herdrRPCResponse{Err: c.closeErr}
-	}
-	for _, st := range channels {
-		close(st.events)
+	if c.stdin != nil {
+		_ = c.stdin.Close()
 	}
 }
 
 func (c *herdrRPC) writeFrame(channel uint32, kind uint8, payload []byte) error {
+	timeout := 5 * time.Second
+	if kind == herdrFrameCredit || kind == herdrFrameClose {
+		timeout = 2 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	_, err := c.writeFrameContext(ctx, channel, kind, payload)
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+func (c *herdrRPC) writeFrameContext(ctx context.Context, channel uint32, kind uint8, payload []byte) (sent bool, err error) {
+	// A cancelled caller waiting its turn has not touched the pipe. Let it
+	// leave without interrupting the frame currently being written.
+	c.mu.Lock()
+	if c.writing == nil {
+		c.writing = make(chan struct{}, 1)
+	}
+	writing := c.writing
+	c.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-c.done:
+		return false, c.closeErr
+	case writing <- struct{}{}:
+		defer func() { <-writing }()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	select {
+	case <-c.done:
+		return false, c.closeErr
+	default:
+	}
 	var hdr [9]byte
 	binary.LittleEndian.PutUint32(hdr[0:4], channel)
 	hdr[4] = kind
 	binary.LittleEndian.PutUint32(hdr[5:9], uint32(len(payload)))
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	if _, err := c.stdin.Write(hdr[:]); err != nil {
-		return err
-	}
-	if len(payload) > 0 {
-		if _, err := c.stdin.Write(payload); err != nil {
-			return err
+	// A partially written frame cannot be abandoned on a shared connection.
+	// Only arm this during the write, never while waiting for an RPC reply.
+	stopClose := context.AfterFunc(ctx, c.Close)
+	defer stopClose()
+	// Write can report the last bytes and an error together. Only the
+	// byte count tells us whether the peer could have received a full frame.
+	remaining := len(hdr) + len(payload)
+	for _, part := range [][]byte{hdr[:], payload} {
+		if len(part) == 0 {
+			continue
+		}
+		n, err := c.stdin.Write(part)
+		remaining -= n
+		if err == nil && n != len(part) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			c.shutdown(err)
+			return remaining == 0, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func (c *herdrRPC) readLoop(br *bufio.Reader) {
 	defer func() {
 		waitErr := c.cmd.Wait()
-		c.mu.Lock()
-		c.closed = true
-		if c.closeErr == nil {
-			if msg := c.stderr.String(); msg != "" {
-				c.closeErr = errors.New(msg)
-			} else if waitErr != nil {
-				c.closeErr = waitErr
-			} else {
-				c.closeErr = io.EOF
-			}
+		if msg := c.stderr.String(); msg != "" {
+			waitErr = errors.New(msg)
+		} else if waitErr == nil {
+			waitErr = io.EOF
 		}
-		err := c.closeErr
-		pending := c.pending
-		c.pending = nil
+		c.shutdown(waitErr)
+		// Only this goroutine sends to published streams. Close them after
+		// the last handleStreamFrame has returned, including on cancellation.
+		c.mu.Lock()
 		channels := c.channels
 		c.channels = nil
-		c.early = nil
 		c.mu.Unlock()
-		for _, ch := range pending {
-			ch <- herdrRPCResponse{Err: err}
-		}
 		for _, st := range channels {
 			close(st.events)
 		}
-		close(c.done)
 	}()
 
 	var hdr [9]byte
@@ -344,6 +443,7 @@ func (c *herdrRPC) readLoop(br *bufio.Reader) {
 		kind := hdr[4]
 		length := binary.LittleEndian.Uint32(hdr[5:9])
 		if length > herdrMaxFrameSize {
+			c.shutdown(errors.New("herdr frame too large"))
 			return
 		}
 		var payload []byte
@@ -422,17 +522,13 @@ func (c *herdrRPC) handleStreamFrame(chID uint32, kind uint8, payload []byte) {
 	}
 	c.mu.Unlock()
 
-	if ev.Closed {
-		select {
-		case st.events <- ev:
-		case <-st.closed:
-		}
-		close(st.events)
-		return
-	}
 	select {
 	case st.events <- ev:
 	case <-st.closed:
+	case <-c.done:
+	}
+	if ev.Closed {
+		close(st.events)
 	}
 }
 
@@ -462,6 +558,7 @@ func (c *herdrRPC) registerChannel(chID uint32, term herdrTermSnap) (*herdrStrea
 		}
 	}
 	if closedEarly {
+		// Never published to readLoop, so no concurrent sender exists.
 		close(st.events)
 	} else {
 		c.channels[chID] = st
@@ -472,17 +569,29 @@ func (c *herdrRPC) registerChannel(chID uint32, term herdrTermSnap) (*herdrStrea
 
 func (c *herdrRPC) unregisterChannel(chID uint32) {
 	c.mu.Lock()
-	delete(c.channels, chID)
-	delete(c.early, chID)
+	if !c.closed {
+		delete(c.channels, chID)
+		delete(c.early, chID)
+	}
 	c.mu.Unlock()
 }
 
 func (c *herdrRPC) call(ctx context.Context, method string, params any, out any) error {
+	_, err := c.callWithDelivery(ctx, method, params, out)
+	return err
+}
+
+// callWithDelivery reports whether the entire request frame was sent. A
+// missing reply after that point does not rule out server-side effects.
+func (c *herdrRPC) callWithDelivery(ctx context.Context, method string, params any, out any) (sent bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	c.mu.Lock()
 	if c.closed {
 		err := c.closeErr
 		c.mu.Unlock()
-		return err
+		return false, err
 	}
 	c.nextID++
 	id := c.nextID
@@ -497,36 +606,39 @@ func (c *herdrRPC) call(ctx context.Context, method string, params any, out any)
 		Params  any    `json:"params,omitempty"`
 	}{JSONRPC: "2.0", ID: id, Method: method, Params: params}
 	raw, err := json.Marshal(req)
+	if err == nil {
+		sent, err = c.writeFrameContext(ctx, 0, herdrFrameData, raw)
+	}
+	var resp herdrRPCResponse
+	if err == nil {
+		select {
+		case resp = <-ch:
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
 	if err != nil {
 		c.mu.Lock()
+		_, pending := c.pending[id]
 		delete(c.pending, id)
 		c.mu.Unlock()
-		return err
-	}
-	if err := c.writeFrame(0, herdrFrameData, raw); err != nil {
-		c.mu.Lock()
-		delete(c.pending, id)
-		c.mu.Unlock()
-		return err
-	}
-
-	select {
-	case resp := <-ch:
-		if resp.Err != nil {
-			return resp.Err
+		if !sent || pending {
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			return sent, err
 		}
-		if out != nil && len(resp.Result) > 0 {
-			return json.Unmarshal(resp.Result, out)
-		}
-		return nil
-	case <-ctx.Done():
-		c.mu.Lock()
-		delete(c.pending, id)
-		c.mu.Unlock()
-		return ctx.Err()
-	case <-c.done:
-		return c.closeErr
+		// handleRPC or shutdown already took the entry and will send exactly
+		// one response. Don't lose an authoritative rejection to cancellation.
+		resp = <-ch
 	}
+	if resp.Err != nil {
+		return true, resp.Err
+	}
+	if out != nil && len(resp.Result) > 0 {
+		return true, json.Unmarshal(resp.Result, out)
+	}
+	return true, nil
 }
 
 type herdrMachineWire struct {
@@ -583,10 +695,12 @@ func (c *herdrRPC) getTerminal(ctx context.Context, terminal string) (herdrTermS
 	return snap, err
 }
 
-func (c *herdrRPC) runTerminal(ctx context.Context, params map[string]any) (herdrTermSnap, error) {
-	var snap herdrTermSnap
-	err := c.call(ctx, "terminal.run", params, &snap)
-	return snap, err
+func (c *herdrRPC) readTerminal(ctx context.Context, terminal string, lines int) (string, error) {
+	var res struct {
+		Text string `json:"text"`
+	}
+	err := c.call(ctx, "terminal.read", map[string]any{"terminal": terminal, "lines": lines}, &res)
+	return res.Text, err
 }
 
 func (c *herdrRPC) attachTerminal(ctx context.Context, terminal string, cols, rows, history int, observe bool) (*herdrStream, error) {

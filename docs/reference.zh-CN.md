@@ -56,7 +56,7 @@ CGO_ENABLED=0 go build -o bin/leaf .
 
 Windows 上用 `go build -o bin/leaf.exe .` 构建，再运行 `.\bin\leaf.exe -root examples\Atlas`。要检索自己的笔记，把 `examples/Atlas` 换成本机 Markdown 文件夹路径。服务默认监听 `127.0.0.1:4317`。
 
-打开库后，通过 `GET /api/status` 确认 `indexing: false`，且 `error` 为空或未返回。所有 POST 请求均需携带 `X-Leaf-Request: 1`。
+打开库后，通过 `GET /api/status` 确认 `indexing: false`，且 `error` 为空或未返回。所有 POST 和 PUT 请求均需携带 `X-Leaf-Request: 1`。
 
 ```sh
 curl -s http://127.0.0.1:4317/api/status
@@ -102,6 +102,21 @@ views:
 ```
 
 保存后，MCP 客户端可向 `query_vault` 传入 `{"view":"待处理任务"}`。修改视图无需重建索引。侧栏会单独提示视图配置错误，也可在库根目录运行 `leaf lint --views --strict` 检查笔记和视图。
+
+## 实体工作流
+
+从侧栏知识库结构按钮旁边或「视图选项」打开「工作流设计器」。在 [Workspace 示例库](../examples/Workspace/.leaf/workflows.yaml) 中选择第一个工作流，点击「模拟运行 → 运行测试」，即可预览新建项目时生成的任务和智能体提示。要体验级联，可在示例库的副本中把两个任务的状态都改为 `done`。最后一个任务完成时，Leaf 会归档父项目，再发出复盘提示。
+
+点击或拖入组件，从输出端口拖到输入端口即可连线，也可在检查器中选择「上一步」。拖动画布空白处可平移，工具栏可缩放、适应画布或自动布局。选中节点或连线即可删除。点击工作流名称可编辑设置。切换到 YAML 可编辑完整配置。保存时会检查当前库的 Schema 和文件版本。
+
+- 每个工作流有唯一 `id`、可选的 `name` 和 `description`、一个 `trigger`、可选的 `guard` 和一组 `actions`。默认启用且自动执行。设置 `enabled: false` 可停用，`mode: preview` 则只记录计划。
+- `transition` 监听标量属性 `field`（默认为 `status`）的实际变化，`from` 和 `to` 均可省略。`created` 只需指定实体。移动、重命名或归档笔记会产生新路径，也可能触发 `created` 工作流。首次建索引只建立基准，之后通过校验的外部修改也可触发。草稿校验和被拒绝的文件不会产生事件。
+- 条件将 `field`（默认 `status`）与 `value` 比较。`property` 检查触发笔记，`all_related` 检查指定关系指向的笔记，`all_siblings` 检查通过该关系指向同一父笔记的所有同类笔记。集合须非空，可用 `entity` 筛选。
+- 默认目标是触发笔记。`via` 指定出向关系时须有唯一目标，可用 `target_entity` 限定目标类型。`scaffold` 按 `entity` 创建笔记，通过 `relation` 指向目标，可设置 `folder`、`title` 和 `properties`。`set_property` 写入 `field` 和 `value`。两者都经过标准写入校验。标量值以字符串填写，Leaf 按 Schema 转换。
+- `agent_prompt` 记录给人或智能体的提示。标题和提示支持 `{{title}}`、`{{path}}`、`{{entity}}`、`{{status}}` 和 `{{target}}`。命令钩子 `exec` 默认禁用。仅在环境变量 `LEAF_WORKFLOW_EXEC` 与 `command` 的绝对路径完全一致时运行。请使用库外可信程序。程序从标准输入读取一次 JSON 事件，不接收参数，五秒超时。
+- `ui.positions` 保存节点坐标，节点 ID 为 `trigger`、`guard` 或动作 ID（默认 `action-1` 等）。无 `ui.edges` 时，动作按列表顺序独立执行。显式的 `{from, to}` 连线构成树，每个动作有一个输入。动作失败会跳过下游步骤，其他分支可继续，已提交的写入会保留。
+- 同一级联共享 `causation_id`，默认执行深度 0 至 4，可在全库设置 `max_depth`（1 至 32）。同一规则、路径和状态变化只执行一次，每次级联最多执行 256 个动作。
+- 「最近活动」在内存中保留当前库最近 50 次完整的因果追踪。每个步骤在追踪树中有独立的 `id`，`parent_id` 指向触发它的步骤。点击步骤可在画布上定位对应动作。HTTP 和 MCP 写入结果可包含 `workflow_actions`。若工作流也修改了原笔记，再次编辑前请重新读取。
 
 ## 完整示例
 
@@ -579,6 +594,9 @@ flowchart TD
 | `GET /api/ancestors?path=...` | 查询最多六层逻辑祖先，按距离由远及近排列。传入 `scope` 可选一棵树，省略时跨树遍历。 |
 | `GET /api/parent-cycle` | 查找指定树中的环路。`cycle` 首尾路径相同，无环时为空。省略 `path` 时检查整棵树，省略 `scope` 时检查未指定作用域的边。 |
 | `GET /api/note?path=...` | 读取已索引的正文、`content_hash`、标题位置和链接声明。 |
+| `GET /api/workflows` | 读取工作流、`yaml` 原文、`content_hash`、配置错误和最近活动。 |
+| `PUT /api/workflows` | 提交包含 `yaml` 或 `workflows` 列表与可选 `max_depth` 的 JSON。可用 `expected_hash` 检测冲突。 |
+| `POST /api/workflows/simulate` | 如 `{"entity":"task","from":"todo","to":"done"}`。可用 `path` 读取实际关系、`properties` 模拟属性、`yaml` 测试未保存的配置。返回本次事件的 `matched` 和 `actions`，不执行命令、不写入、不推演下游提交。 |
 | `POST /api/note` | 用 `expected_hash` 校验后编辑已有笔记。 |
 | `POST /api/note/create` | 在未占用的库内路径创建笔记，返回 `201`。 |
 | `POST /api/note/archive` | 用 `expected_hash` 校验后将笔记移动到未占用的库内路径。 |

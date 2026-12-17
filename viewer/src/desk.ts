@@ -1,8 +1,9 @@
 import {tr} from './i18n.ts'
 import {createContext, useContext, useEffect, useMemo, useRef, useState} from 'react'
 import {canvasDrafts} from './canvasDraft'
+import {createWorkflowApprovals} from './workflowApprovals'
 import type {CanvasNoteRequest, Workspace} from './mygo'
-import {api, createCanvasNote, createDocument, editDocument, errorText, lintDocument, readStorage, workspaceInfo, type Document} from './api'
+import {agentApi, api, createCanvasNote, createDocument, editDocument, errorText, lintDocument, readStorage, workspaceInfo, type Document} from './api'
 import type {GlobalNode} from './globalTypes'
 import type {Placement} from './walkState'
 import {ext, readSchema, wikiPath} from './vault'
@@ -22,7 +23,7 @@ export const sanitizePrefs = (raw?: Partial<Preferences> | null): Preferences =>
 
 const empty: Workspace = {schema: '', views: [], folders: [], tags: [], relations: [], aliases: {}}
 export type FileAction = 'create' | 'mkdir' | 'move' | 'folder' | 'archive' | 'trash' | 'settings' | 'replace' | 'save_ai'
-export interface AISavePayload { body: string; sourcePath?: string; provider?: string; onSaved?: (path: string) => void }
+export interface AISavePayload { body: string; sourcePath?: string; provider?: string; suggestedPath?: string; title?: string; onSaved?: (path: string) => void }
 export interface JobPreset { taskFolder?: string; relation?: string; reverse?: boolean; entity?: string; title?: string }
 export interface Job { action: FileAction; path: string; destination?: string; placement?: Placement; missing?: boolean; aiSave?: AISavePayload; preset?: JobPreset }
 
@@ -37,6 +38,7 @@ export function useWorkspace(
   const [prefs, setPrefs] = useState<Preferences>(() => sanitizePrefs(readStorage<Partial<Preferences>>('leaf.writing', defaults)))
   const current = useRef({prefs, canvasOpen}); current.current = {prefs, canvasOpen}
 
+  const approvals = useMemo(() => createWorkflowApprovals(agentApi.sendHerdrKeys), [root])
   const drafts = useMemo(() => canvasDrafts(root, {
     read: readNote,
     write: (path, content, expected_hash) => editDocument(root, {path, content, expected_hash}),
@@ -92,7 +94,7 @@ export function useWorkspace(
     try { localStorage.setItem('leaf.writing', JSON.stringify(c)) } catch {}
     setPrefs(c)
   }
-  return {root, revision, info, created, setCreated, schema, nodes, prefs, savePrefs, clean, file, job, dismiss: () => setJob(null), newNote, supersedeNote, saveAINote, openSchema, create, missing, issue, setIssue, refresh, searchTag, drafts}
+  return {root, revision, info, created, setCreated, schema, nodes, prefs, savePrefs, clean, file, job, dismiss: () => setJob(null), newNote, supersedeNote, saveAINote, openSchema, create, missing, issue, setIssue, refresh, searchTag, drafts, approvals}
 }
 export const Desk = createContext<ReturnType<typeof useWorkspace> | null>(null)
 export const useDesk = () => useContext(Desk)!

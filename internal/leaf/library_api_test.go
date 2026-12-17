@@ -1,9 +1,13 @@
 package leaf
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"leaf.local/app/internal/acp"
 	"leaf.local/app/internal/index"
+	"leaf.local/app/internal/workflow"
 )
 
 func desktopLibrary(t *testing.T) *Library {
@@ -30,7 +36,7 @@ func TestLibraryBindingsAndEmptyState(t *testing.T) {
 	for i := range typ.NumMethod() {
 		methods = append(methods, typ.Method(i).Name)
 	}
-	if !slices.Equal(methods, []string{"ArchiveNote", "CreateCanvasNote", "CreateFolder", "CreateNote", "EditNote", "ExplainNote", "Graph", "InspectSchema", "LintVault", "MoveNote", "Note", "Query", "ReadAsset", "Reindex", "RenameFolder", "RenameNote", "Replace", "SaveAsset", "Status", "TrashNote", "Vectors", "ViewPaths", "Workspace"}) {
+	if !slices.Equal(methods, []string{"ArchiveNote", "CreateCanvasNote", "CreateFolder", "CreateNote", "EditNote", "ExplainNote", "Graph", "InspectSchema", "LintVault", "MoveNote", "Note", "Query", "ReadAsset", "Reindex", "RenameFolder", "RenameNote", "Replace", "RunWorkflow", "SaveAsset", "SaveWorkflows", "SetWorkflowAcknowledged", "SetWorkflowPaused", "SimulateWorkflow", "Status", "TrashNote", "Vectors", "ViewPaths", "WorkflowFollowUp", "Workflows", "Workspace"}) {
 		t.Fatal(methods)
 	}
 
@@ -44,10 +50,234 @@ func TestLibraryBindingsAndEmptyState(t *testing.T) {
 	_, noteErr := l.Note(ctx, "a.md")
 	_, queryErr := l.Query(ctx, index.QueryRequest{Mode: "graph_only"})
 	_, viewErr := l.ViewPaths(ctx, "", index.ViewRequest{Name: "重点"})
-	for _, err := range []error{noteErr, queryErr, viewErr, l.Reindex(ctx), l.Vectors(ctx)} {
+	_, runErr := l.RunWorkflow(ctx, WorkflowRunRequest{})
+	_, reviewErr := l.SetWorkflowAcknowledged(ctx, WorkflowReviewRequest{})
+	_, pauseErr := l.SetWorkflowPaused(ctx, WorkflowPauseRequest{})
+	_, followUpErr := l.WorkflowFollowUp(ctx, index.WorkflowFollowUpRequest{})
+	for _, err := range []error{noteErr, queryErr, viewErr, runErr, reviewErr, pauseErr, followUpErr, l.Reindex(ctx), l.Vectors(ctx)} {
 		if !errors.Is(err, errNoLibrary) {
 			t.Fatalf("empty library: %v", err)
 		}
+	}
+}
+
+func startLibraryWorkflow(t *testing.T, l *Library, agent index.WorkflowAgentResult) WorkflowPauseRequest {
+	t.Helper()
+	root, err := OpenFolder(l, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForIndex(t, l.host.current)
+	l.host.current.store.SetWorkflowAgentRunner(func(context.Context, string, workflow.EntityChange, workflow.WorkflowAction) (index.WorkflowAgentResult, error) {
+		return agent, nil
+	})
+	if _, err := l.SaveWorkflows(t.Context(), index.WorkflowSave{Root: root, YAML: disabledAgentSchedule}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := l.RunWorkflow(t.Context(), WorkflowRunRequest{Root: root, WorkflowID: "check", SkipNext: true})
+	if err != nil || len(plan.Actions) != 1 || plan.Actions[0].Status != "running" {
+		t.Fatal(plan, err)
+	}
+	rec := plan.Actions[0]
+	return WorkflowPauseRequest{Root: root, WorkflowID: rec.WorkflowID, CausationID: rec.CausationID, RecordID: rec.ID, Paused: true}
+}
+
+func TestLibraryWorkflowControlsAndFollowUp(t *testing.T) {
+	l := desktopLibrary(t)
+	ctx := t.Context()
+	var update func(string, string, string, bool)
+	pause := startLibraryWorkflow(t, l, index.WorkflowAgentResult{
+		Track: func(fn func(string, string, string, bool)) { update = fn },
+		SetPaused: func(_ context.Context, paused bool) error {
+			if !paused {
+				return errors.New("expected pause")
+			}
+			update("paused", "", "", false)
+			return nil
+		},
+	})
+	stale := pause
+	stale.Root = "stale"
+	if _, err := l.SetWorkflowPaused(ctx, stale); err == nil {
+		t.Fatal("paused with stale root")
+	}
+	view, err := l.SetWorkflowPaused(ctx, pause)
+	if err != nil || len(view.Recent) != 1 || view.Recent[0].Status != "paused" {
+		t.Fatal(view, err)
+	}
+	update("applied", "result", "", true)
+	review := WorkflowReviewRequest{Root: "stale", CausationID: pause.CausationID, Acknowledged: true}
+	if _, err := l.SetWorkflowAcknowledged(ctx, review); err == nil {
+		t.Fatal("acknowledged with stale root")
+	}
+	review.Root = pause.Root
+	view, err = l.SetWorkflowAcknowledged(ctx, review)
+	if err != nil || len(view.Recent) != 1 || !view.Recent[0].Acknowledged || view.Recent[0].Output != "result" {
+		t.Fatal(view, err)
+	}
+	content := `{"version":1,"runId":"` + pause.CausationID + `","threads":[]}`
+	follow := index.WorkflowFollowUpRequest{Root: "stale", CausationID: pause.CausationID, Content: content}
+	if _, err := l.WorkflowFollowUp(ctx, follow); err == nil {
+		t.Fatal("wrote follow-up with stale root")
+	}
+	follow.Root = pause.Root
+	saved, err := l.WorkflowFollowUp(ctx, follow)
+	if err != nil || saved.ContentHash == "" {
+		t.Fatal(saved, err)
+	}
+	follow.Content = ""
+	got, err := l.WorkflowFollowUp(ctx, follow)
+	if err != nil || got.ContentHash != saved.ContentHash || got.Content != content {
+		t.Fatal(got, err)
+	}
+}
+
+func TestLibraryWorkflowUsesLiveAgentConfig(t *testing.T) {
+	l := desktopLibrary(t)
+	if _, err := l.host.setAgentConfig(acp.Config{Providers: map[string]acp.ProviderConfig{
+		"web": {Command: "web-agent"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := acp.Config{Providers: map[string]acp.ProviderConfig{
+		"herdr:custom": {Command: "desktop-agent"},
+	}}
+	SetAgentConfigSource(l, func() acp.Config { return acp.CleanConfig(cfg) })
+	root, err := OpenFolder(l, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForIndex(t, l.host.current)
+	if _, _, err := workflowAgentCommand(l.host.getAgentConfig(), "web"); !errors.Is(err, index.ErrInvalidEdit) {
+		t.Fatalf("desktop inherited an agent.json provider: %v", err)
+	}
+	// A bad model stops before SpawnHerdr and distinguishes an allowed agent
+	// from a provider that was removed from the live desktop settings.
+	action := workflow.WorkflowAction{Agent: "custom", Model: "--invalid"}
+	dispatch := func(want string) {
+		t.Helper()
+		_, err := l.host.dispatchWorkflowAgent(l.host.current, l.host.ensureAgent(), t.Context(), root, action)
+		if !errors.Is(err, index.ErrInvalidEdit) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %q, got %v", want, err)
+		}
+	}
+	dispatch("invalid workflow model")
+	cfg = acp.Config{}
+	dispatch("unsupported workflow agent")
+}
+
+func TestLibrarySwitchDuringManualWorkflow(t *testing.T) {
+	for _, transport := range []string{"desktop", "http"} {
+		t.Run(transport, func(t *testing.T) {
+			l := desktopLibrary(t)
+			root, err := OpenFolder(l, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := l.host.current
+			waitForIndex(t, old)
+			if _, err := l.SaveWorkflows(t.Context(), index.WorkflowSave{Root: root, YAML: disabledAgentSchedule}); err != nil {
+				t.Fatal(err)
+			}
+			started := make(chan context.Context, 1)
+			block, release := context.WithCancel(t.Context())
+			defer release()
+			old.store.SetWorkflowAgentRunner(func(ctx context.Context, _ string, _ workflow.EntityChange, _ workflow.WorkflowAction) (index.WorkflowAgentResult, error) {
+				started <- ctx
+				<-block.Done()
+				return index.WorkflowAgentResult{}, ctx.Err()
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			req := WorkflowRunRequest{Root: root, WorkflowID: "check"}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if transport == "desktop" {
+					_, _ = l.RunWorkflow(ctx, req)
+					return
+				}
+				raw, _ := json.Marshal(req)
+				r := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:4317/api/workflows/run", bytes.NewReader(raw))
+				r.Header.Set("X-Leaf-Request", "1")
+				l.host.handler("4317", "").ServeHTTP(httptest.NewRecorder(), r)
+			}()
+			var dispatch context.Context
+			select {
+			case dispatch = <-started:
+			case <-done:
+				t.Fatal("manual run returned before dispatch")
+			case <-ctx.Done():
+				t.Fatal("manual run never reached dispatch")
+			}
+			next := t.TempDir()
+			switched := make(chan error, 1)
+			go func() {
+				_, err := OpenFolder(l, next)
+				switched <- err
+			}()
+			select {
+			case err := <-switched:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("vault switch waited for the in-flight dispatch")
+			}
+			select {
+			case <-dispatch.Done():
+				if !errors.Is(dispatch.Err(), context.Canceled) {
+					t.Errorf("switch did not cancel dispatch: %v", dispatch.Err())
+				}
+			case <-ctx.Done():
+				t.Error("dispatch was not canceled")
+			}
+			reader, _ := old.store.Databases()
+			if err := reader.PingContext(t.Context()); err != nil {
+				t.Errorf("old store closed during dispatch: %v", err)
+			}
+			release()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("manual run did not return")
+			}
+		})
+	}
+}
+
+func TestLibrarySwitchCancelsPendingWorkflowPause(t *testing.T) {
+	l := desktopLibrary(t)
+	started := make(chan struct{})
+	req := startLibraryWorkflow(t, l, index.WorkflowAgentResult{
+		Track: func(func(string, string, string, bool)) {},
+		SetPaused: func(ctx context.Context, _ bool) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	})
+	oldAgent := l.host.ensureAgent()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.SetWorkflowPaused(ctx, req)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("pause did not reach the control")
+	}
+	if _, err := OpenFolder(l, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("switch did not cancel the in-flight RPC: %v", err)
+	}
+	if l.host.ensureAgent() == oldAgent {
+		t.Fatal("new vault shares the retiring manager")
 	}
 }
 

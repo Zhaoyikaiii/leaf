@@ -26,10 +26,6 @@ export const providerName = (p: Pick<AgentProvider, 'id' | 'name'>) => p.id === 
 
 export function providerDetail(p: AgentProvider) {
   if (p.custom_command) return p.available ? tr('使用自定义命令') : tr('未找到自定义命令: {0}', p.custom_command)
-  if (p.runtime === 'herdr') return p.available ? p.detail : tr('未检测到 {0}', p.command)
-  if (p.id !== 'gemini' && p.id !== 'codex') return p.detail
-  if (!p.available) return p.id === 'gemini' ? tr('未检测到 gemini、agy 或 npx') : tr('未检测到 codex-acp 或 npx')
-  if (p.resolved_via_npx) return tr('将通过 npx 按需启动 {0}', p.id === 'gemini' ? '@google/gemini-cli' : '@agentclientprotocol/codex-acp')
-  const bin = p.command.split(/[\\/]/).at(-1) || p.command
-  return tr('已检测到本机 {0}', bin === 'agy' ? 'agy (Gemini / Antigravity ACP)' : bin)
+  if (!p.available) return tr('未检测到 {0}', p.command)
+  return p.detail || tr('已检测到本机 {0}', p.command.split(/[\\/]/).at(-1) || p.command)
 }

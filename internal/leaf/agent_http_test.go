@@ -34,6 +34,107 @@ func buildLeafHerdrPeer(t *testing.T) string {
 	return out
 }
 
+func TestAgentHerdrModelsHTTPStatus(t *testing.T) {
+	h := &libraryHost{ctx: t.Context(), data: t.TempDir()}
+	t.Cleanup(h.close)
+	handler := h.handler("4317", "")
+	t.Setenv("LEAF_HERDR_BIN", filepath.Join(t.TempDir(), "missing"))
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Minute))
+	defer cancel()
+	for _, tc := range []struct {
+		ctx   context.Context
+		query string
+		want  int
+	}{
+		{t.Context(), "", http.StatusBadRequest},
+		{t.Context(), "?provider=herdr:unsupported", http.StatusBadRequest},
+		{canceled, "?provider=herdr:agy", http.StatusRequestTimeout},
+		{expired, "?provider=herdr:codex", http.StatusRequestTimeout},
+		{t.Context(), "?provider=herdr:codex", http.StatusBadGateway},
+	} {
+		r := httptest.NewRequestWithContext(tc.ctx, http.MethodGet, "http://127.0.0.1:4317/api/agent/herdr/models"+tc.query, nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		var problem struct{ Error string }
+		if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil || w.Code != tc.want || problem.Error == "" {
+			t.Fatalf("models%s: want %d, got %d %s, %v", tc.query, tc.want, w.Code, w.Body, err)
+		}
+	}
+}
+
+func TestDiscardedVaultManagersStayRetired(t *testing.T) {
+	h := testLibrary(t, nil, "", false)
+	t.Setenv("LEAF_HERDR_BIN", filepath.Join(t.TempDir(), "missing"))
+	old := h.ensureAgent()
+	if _, err := h.open(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	h.retiring.Wait()
+	assertRetired := func(m *acp.Manager) {
+		t.Helper()
+		if _, err := m.SpawnHerdr(t.Context(), acp.SpawnHerdrRequest{}); err == nil || !strings.Contains(err.Error(), "retired") {
+			t.Fatalf("discarded manager accepted a new Herdr connection attempt: %v", err)
+		}
+	}
+	assertRetired(old)
+	current := h.ensureAgent()
+	h.close()
+	assertRetired(current)
+}
+
+func TestAgentCallbacksStayWithOwningVault(t *testing.T) {
+	h := testLibrary(t, nil, "", false)
+	h.setMCPInfo(4317, "test-token")
+	old := h.current
+	retiring := h.agentOptions(old)
+	if _, err := h.open(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	next := h.current
+	waitForIndex(t, next)
+	current := h.agentOptions(next)
+
+	// An agent must be able to fetch its own MCP credentials while the
+	// switch holds the host write lock.
+	info := make(chan *acp.MCPInfo, 1)
+	h.mu.Lock()
+	go func() { info <- retiring.MCPInfo() }()
+	select {
+	case got := <-info:
+		h.mu.Unlock()
+		if got == nil || got.VaultRoot != old.root || got.Token != "test-token" {
+			t.Fatalf("retiring manager's MCP info: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		h.mu.Unlock()
+		t.Fatal("agent MCPInfo waited for the host lock")
+	}
+	if got := current.MCPInfo(); got == nil || got.VaultRoot != next.root {
+		t.Fatalf("new manager's MCP info: %+v", got)
+	}
+
+	subscribe := func(a *application) chan string {
+		ch := make(chan string, 8)
+		a.mu.Lock()
+		a.subscribers = map[chan string]struct{}{ch: {}}
+		a.mu.Unlock()
+		return ch
+	}
+	stale, live := subscribe(old), subscribe(next)
+	retiring.Emit(acp.Event{CardID: "private"})
+	retiring.OnHerdrChange()
+	if len(live) != 0 || len(stale) != 0 {
+		t.Fatalf("retired callbacks reached SSE subscribers: live=%d stale=%d", len(live), len(stale))
+	}
+	current.Emit(acp.Event{CardID: "current"})
+	current.OnHerdrChange()
+	if len(live) != 2 || !strings.Contains(<-live, `"card_id":"current"`) || !strings.HasPrefix(<-live, "event: herdr\n") {
+		t.Fatal("active callbacks did not reach the current vault")
+	}
+}
+
 func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 	h := testLibrary(t, map[string]string{"Note.md": "# Note\n"}, "", false)
 	if err := os.MkdirAll(filepath.Join(h.current.root, "sub"), 0755); err != nil {
@@ -46,8 +147,8 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 	t.Setenv("LEAF_TEST_HERDR_STATE", stateDir)
 	t.Setenv("LEAF_TEST_HERDR_VAULT", h.current.root)
 
-	server := httptest.NewServer(h.handler("4317", ""))
-	defer server.Close()
+	server := httptest.NewTestServer(t, h.handler("4317", ""))
+	clientHTTP := server.Client()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -56,7 +157,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	evReq.Host = "127.0.0.1:4317"
-	evResp, err := server.Client().Do(evReq)
+	evResp, err := clientHTTP.Do(evReq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +181,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 			req.Header.Set("X-Leaf-Request", "1")
 			req.Header.Set("Content-Type", "application/json")
 		}
-		res, err := server.Client().Do(req)
+		res, err := clientHTTP.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +219,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 	// Unauthorized /mcp call must return 401.
 	unauthReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/mcp", strings.NewReader(`{}`))
 	unauthReq.Host = "127.0.0.1:4317"
-	if res, err := server.Client().Do(unauthReq); err != nil || res.StatusCode != http.StatusUnauthorized {
+	if res, err := clientHTTP.Do(unauthReq); err != nil || res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on unauthenticated /mcp, got err=%v status=%v", err, res)
 	}
 
@@ -130,7 +231,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 			r2 := r.Clone(r.Context())
 			r2.Host = "127.0.0.1:4317"
 			r2.Header.Set("Authorization", "Bearer "+mcpInfo.Token)
-			return http.DefaultTransport.RoundTrip(r2)
+			return clientHTTP.Transport.RoundTrip(r2)
 		})},
 	}
 	mcpSess, err := mcpClient.Connect(ctx, transport, nil)
@@ -149,8 +250,13 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 
 	var provs []acp.ProviderInfo
 	call(http.MethodGet, "/api/agent/providers", "", &provs)
-	if len(provs) < 3 {
-		t.Fatalf("expected ACP + Herdr providers, got %+v", provs)
+	if len(provs) == 0 {
+		t.Fatal("expected Herdr providers")
+	}
+	for _, p := range provs {
+		if p.Runtime != "herdr" || !strings.HasPrefix(p.ID, "herdr:") {
+			t.Fatalf("unexpected provider %+v", p)
+		}
 	}
 	var proxy acp.ProxyInfo
 	call(http.MethodGet, "/api/agent/proxy", "", &proxy)

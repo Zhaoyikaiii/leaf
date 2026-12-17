@@ -17,6 +17,7 @@ import (
 )
 
 type Options struct {
+	HerdrOnly     bool
 	MCPTarget     func() (command, vaultRoot, modelDir string, err error)
 	MCPInfo       func() *MCPInfo
 	Config        func() Config
@@ -27,16 +28,22 @@ type Options struct {
 type Manager struct {
 	opts             Options
 	mu               sync.Mutex
+	retired          bool
+	lifetime         context.Context
+	retire           context.CancelFunc
 	sessions         map[string]*cardSession
 	permissions      map[string]*pendingPermission
+	herdrInterrupts  map[string]<-chan struct{} // terminal address, guarded by mu
 	epoch, seq       uint64
 	herdrMu          sync.Mutex
+	herdrEpoch       uint64
 	herdrConn        *herdrRPC
 	herdrBin         string
 	herdrWatchCancel context.CancelFunc
 }
 
 type cardSession struct {
+	model, modelOption                                                                     string
 	cardID, provider, runtime, terminal, vaultRoot, mcpCmd, modelDir, sessionID, agentName string
 	generation                                                                             uint64
 	ctx                                                                                    context.Context
@@ -62,9 +69,12 @@ func (s *cardSession) mcpServer() mcpServerStdio {
 func (s *cardSession) isHerdr() bool { return s.runtime == "herdr" }
 
 type promptTurn struct {
-	id               string
-	sent, done, stop chan struct{}
-	cancelling       bool
+	id         string
+	sent, done chan struct{}
+	ctx        context.Context
+	stop       context.CancelFunc
+	cancelling bool
+	herdrText  bool
 }
 
 type pendingPermission struct {
@@ -96,7 +106,11 @@ type toolMeta struct {
 }
 
 func NewManager(opts Options) *Manager {
-	return &Manager{opts: opts, sessions: make(map[string]*cardSession), permissions: make(map[string]*pendingPermission)}
+	lifetime, retire := context.WithCancel(context.Background())
+	return &Manager{
+		opts: opts, lifetime: lifetime, retire: retire,
+		sessions: make(map[string]*cardSession), permissions: make(map[string]*pendingPermission),
+	}
 }
 
 func (m *Manager) config() Config {
@@ -104,7 +118,12 @@ func (m *Manager) config() Config {
 	if m.opts.Config != nil {
 		cfg = m.opts.Config()
 	}
-	cfg.DefaultProvider = cmp.Or(cfg.DefaultProvider, ProviderGemini)
+	if !m.opts.HerdrOnly {
+		cfg.DefaultProvider = cmp.Or(cfg.DefaultProvider, ProviderGemini)
+	} else if !strings.HasPrefix(cfg.DefaultProvider, "herdr:") {
+		// CleanConfig may have supplied a direct ACP default.
+		cfg.DefaultProvider = ""
+	}
 	cfg.DefaultPolicy = NormalizePolicy(string(cfg.DefaultPolicy))
 	return cfg
 }
@@ -113,9 +132,10 @@ func (m *Manager) Proxy() ProxyInfo { return resolveProxy(os.Environ(), m.config
 
 func (m *Manager) Providers() []ProviderInfo {
 	cfg, pathEnv := m.config(), enrichedPath(os.Getenv("PATH"))
-	out := []ProviderInfo{
-		resolveProvider(ProviderGemini, "Gemini CLI", cfg.Providers[ProviderGemini], pathEnv),
-		resolveProvider(ProviderCodex, "Codex", cfg.Providers[ProviderCodex], pathEnv),
+	out := []ProviderInfo{}
+	if !m.opts.HerdrOnly {
+		out = append(out, resolveProvider(ProviderGemini, "Gemini CLI", cfg.Providers[ProviderGemini], pathEnv),
+			resolveProvider(ProviderCodex, "Codex", cfg.Providers[ProviderCodex], pathEnv))
 	}
 	if hcBin, ok := findHerdr(pathEnv); ok {
 		out = append(out, herdrProviders(hcBin, cfg, pathEnv)...)
@@ -138,13 +158,16 @@ func (s *cardSession) event(kind string) Event {
 }
 
 func (m *Manager) reserve(req StartRequest, turn *promptTurn) (*cardSession, Config, error) {
+	m.mu.Lock()
+	retired, epoch := m.retired, m.epoch
+	m.mu.Unlock()
+	if retired {
+		return nil, Config{}, errHerdrRetired
+	}
 	cardID := strings.TrimSpace(req.CardID)
 	if cardID == "" || m.opts.MCPTarget == nil {
 		return nil, Config{}, errors.New("缺少卡片标识或未配置 Leaf MCP")
 	}
-	m.mu.Lock()
-	epoch := m.epoch
-	m.mu.Unlock()
 	exe, root, model, err := m.opts.MCPTarget()
 	if err != nil || root == "" {
 		return nil, Config{}, cmp.Or(err, errors.New("请先打开一个 Markdown 知识库"))
@@ -152,6 +175,9 @@ func (m *Manager) reserve(req StartRequest, turn *promptTurn) (*cardSession, Con
 	cfg := m.config()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.retired {
+		return nil, cfg, errHerdrRetired
+	}
 	if epoch != m.epoch || (req.VaultRoot != "" && req.VaultRoot != root) {
 		return nil, cfg, errors.New("当前知识库已切换，请重新提问")
 	}
@@ -164,12 +190,18 @@ func (m *Manager) reserve(req StartRequest, turn *promptTurn) (*cardSession, Con
 	}
 	provider = firstNonEmpty(provider, cfg.DefaultProvider)
 	isHerdr := terminal != "" || strings.HasPrefix(provider, "herdr:")
+	if !isHerdr && m.opts.HerdrOnly {
+		return nil, cfg, errors.New("请选择 Herdr 智能体")
+	}
 	if !isHerdr && provider != ProviderGemini && provider != ProviderCodex {
 		return nil, cfg, fmt.Errorf("不支持的 ACP Agent %s", provider)
 	}
 	if s != nil {
 		if s.turn != nil || !s.ready {
 			return nil, cfg, errors.New("当前卡片正在启动或生成回复，请等待完成或先停止")
+		}
+		if turn != nil && turn.herdrText && s.terminal != "" {
+			return nil, cfg, errors.New("请新建 Herdr 文本会话")
 		}
 		if turn == nil || root != s.vaultRoot || provider != s.provider || model != s.modelDir || (terminal != "" && terminal != s.terminal) {
 			m.detachLocked(s)
@@ -190,9 +222,12 @@ func (m *Manager) reserve(req StartRequest, turn *promptTurn) (*cardSession, Con
 		s.policy = NormalizePolicy(req.Policy)
 	}
 	s.turn, s.tools = turn, make(map[string]*toolMeta)
-	if turn != nil && turn.id == "" {
-		m.seq++
-		turn.id = fmt.Sprint(m.seq)
+	if turn != nil {
+		turn.ctx, turn.stop = context.WithCancel(s.ctx)
+		if turn.id == "" {
+			m.seq++
+			turn.id = fmt.Sprint(m.seq)
+		}
 	}
 	return s, cfg, nil
 }
@@ -215,16 +250,24 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 }
 
 func (m *Manager) Prompt(_ context.Context, req PromptRequest) error {
+	req.Provider = strings.TrimSpace(req.Provider)
+	if req.HerdrText && (req.Terminal != "" || !strings.HasPrefix(req.Provider, "herdr:")) {
+		return errors.New("请选择 Herdr 智能体")
+	}
 	if req.Text = strings.TrimSpace(req.Text); req.Text == "" {
 		return errors.New("请输入要发送的内容")
 	}
-	t := &promptTurn{id: req.TurnID, sent: make(chan struct{}), done: make(chan struct{}), stop: make(chan struct{})}
+	t := &promptTurn{id: req.TurnID, sent: make(chan struct{}), done: make(chan struct{}), herdrText: req.HerdrText}
 	s, cfg, err := m.reserve(StartRequest{CardID: req.CardID, VaultRoot: req.VaultRoot, Provider: req.Provider, Policy: req.Policy, Terminal: req.Terminal}, t)
 	if err != nil {
 		return err
 	}
 	go func() {
 		if s.isHerdr() {
+			if req.HerdrText {
+				m.runHerdrText(s, t, cfg, req)
+				return
+			}
 			if !s.ready {
 				if _, err := m.connectHerdr(s.ctx, s, cfg, &req); err != nil {
 					m.failStartup(s, err)
@@ -267,7 +310,15 @@ func (m *Manager) connect(ctx context.Context, s *cardSession, cfg Config) (Sess
 	if !p.Available {
 		return SessionInfo{}, fmt.Errorf("%s 不可用（%s），可安装 %s", p.Name, p.Detail, p.InstallHint)
 	}
-	conn, err := startConnection(s.ctx, p.Command, p.Args, s.vaultRoot, applyProxy(withPath(os.Environ(), pathEnv), resolveProxy(os.Environ(), cfg.Proxy)),
+	env := applyProxy(withPath(os.Environ(), pathEnv), resolveProxy(os.Environ(), cfg.Proxy))
+	if s.provider == ProviderCodex {
+		var err error
+		env, err = codexEnvironment(env, cfg.Providers[ProviderCodex], pathEnv)
+		if err != nil {
+			return SessionInfo{}, err
+		}
+	}
+	conn, err := startConnection(s.ctx, p.Command, p.Args, s.vaultRoot, env,
 		func(method string, params json.RawMessage) { m.handleNotification(s, method, params) },
 		func() requestHandler {
 			m.mu.Lock()
@@ -306,6 +357,7 @@ func (m *Manager) connect(ctx context.Context, s *cardSession, cfg Config) (Sess
 	}
 	var res struct {
 		SessionID string `json:"sessionId"`
+		modelOptions
 	}
 	if err := conn.call(initCtx, "session/new", newSessionParams{Cwd: s.vaultRoot, MCPServers: []mcpServerStdio{s.mcpServer()}}, &res); err != nil {
 		if rpc, ok := errors.AsType[*rpcError](err); ok && rpc.Code == -32000 {
@@ -320,11 +372,13 @@ func (m *Manager) connect(ctx context.Context, s *cardSession, cfg Config) (Sess
 	if res.SessionID == "" {
 		return SessionInfo{}, errors.New("ACP session/new 未返回 sessionId")
 	}
+	option := res.catalog(&caps)
 	m.mu.Lock()
 	if m.sessions[s.cardID] != s || initCtx.Err() != nil {
 		m.mu.Unlock()
 		return SessionInfo{}, context.Canceled
 	}
+	s.modelOption, s.model = option, caps.DefaultModel
 	s.sessionID, s.agentName, s.caps, s.conn, s.ready = res.SessionID, agentName, caps, conn, true
 	info := SessionInfo{CardID: s.cardID, Generation: s.generation, SessionID: s.sessionID, Runtime: s.runtime, AgentName: agentName, Policy: s.policy, Provider: s.provider, VaultRoot: s.vaultRoot, MCPCommand: s.mcpCmd, Capabilities: caps}
 	ready := s.event("status")
@@ -377,6 +431,19 @@ func (m *Manager) runTurn(s *cardSession, t *promptTurn, req PromptRequest) {
 	}
 	var err error
 	if !early {
+		ev.Model, err = s.selectModel(t.ctx, req.Model)
+		m.mu.Lock()
+		if s.turn != t {
+			m.mu.Unlock()
+			return
+		}
+		// A failed RPC may have applied the change before timing out.
+		// Forget the old selection so the next turn reasserts its model.
+		s.model = ev.Model
+		early = t.cancelling
+		m.mu.Unlock()
+	}
+	if !early && err == nil {
 		m.emit(ev)
 		text := buildPromptText(req.Text, s.vaultRoot, "", first, req.SendContext, req.ActiveNote, req.OpenNotes)
 		err = s.conn.callSent(s.ctx, "session/prompt", promptParams{SessionID: s.sessionID, Prompt: []contentBlock{{Type: "text", Text: text}}}, &res, t.sent)
@@ -387,6 +454,7 @@ func (m *Manager) runTurn(s *cardSession, t *promptTurn, req PromptRequest) {
 		return
 	}
 	done := s.event("turn_done")
+	done.Model = ev.Model
 	done.StopReason = firstNonEmpty(res.StopReason, "end_turn")
 	if t.cancelling {
 		done.StopReason = "cancelled"
@@ -403,6 +471,9 @@ func (m *Manager) runTurn(s *cardSession, t *promptTurn, req PromptRequest) {
 func (m *Manager) endTurnLocked(s *cardSession) {
 	m.resolvePendingLocked(s, false)
 	if s.turn != nil {
+		if s.turn.stop != nil {
+			s.turn.stop()
+		}
 		close(s.turn.done)
 		s.turn = nil
 	}
@@ -434,16 +505,18 @@ func (m *Manager) Cancel(cardID, turnID string) error {
 	}
 	t.cancelling = true
 	if t.stop != nil {
-		close(t.stop)
+		t.stop()
 	}
 	m.resolvePendingLocked(s, false)
 	ev := s.event("status")
 	ev.Status = "cancelling"
-	isHerdr, term := s.isHerdr(), s.terminal
+	isHerdr := s.isHerdr()
+	if isHerdr {
+		m.interruptHerdrLocked(s.terminal)
+	}
 	m.mu.Unlock()
 	m.emit(ev)
 	if isHerdr {
-		go m.interruptHerdr(term)
 		return nil
 	}
 	go func() {
@@ -500,6 +573,25 @@ func (m *Manager) CloseAll() {
 	for _, ev := range events {
 		m.emit(ev)
 	}
+}
+
+// Herdr connection checks may hold herdrMu here. Release mu before closing
+// the shared client in CloseAll to keep that lock order.
+func (m *Manager) isRetired() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.retired
+}
+
+// Retire permanently disables new sessions and Herdr connections.
+func (m *Manager) Retire() {
+	m.mu.Lock()
+	m.retired = true
+	if m.retire != nil {
+		m.retire()
+	}
+	m.mu.Unlock()
+	m.CloseAll()
 }
 
 func (m *Manager) handleNotification(s *cardSession, method string, params json.RawMessage) {

@@ -1,6 +1,18 @@
 import type {ReactNode} from 'react'
 
 const shapes: Record<string, ReactNode> = {
+  workflow: <><rect x="2" y="8.5" width="7" height="7" rx="2" /><rect x="15" y="2" width="7" height="7" rx="2" /><rect x="15" y="15" width="7" height="7" rx="2" /><path d="M9 12h3m3-6.5h-1a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1" /></>,
+  play: <path d="M6 4v16l14-8z" />,
+  pause: <path d="M8 5v14M16 5v14" strokeWidth="3" />,
+  bolt: <path d="M14 2 4 14h7l-1 8 10-12h-7z" />,
+  trash: <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />,
+  undo: <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />,
+  redo: <path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />,
+  code: <path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" />,
+  alert: <><circle cx="12" cy="12" r="9" /><path d="M12 8v4.5M12 16.5h.01" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  clockPause: <path d="M12 21a9 9 0 1 1 9-9M12 7v5l2 1m3 3v5m4-5v5" />,
+  clockStart: <path d="M12 21a9 9 0 1 1 9-9M12 7v5l2 1m3 2v7l5-3.5z" />,
   edit: <path d="m4 16-1 5 5-1L21 7l-4-4zM14 6l4 4" />,
   groups: <><rect x="3" y="3" width="7" height="7" rx="1.8" /><rect x="14" y="3" width="7" height="7" rx="1.8" /><rect x="3" y="14" width="7" height="7" rx="1.8" /><path d="M14 17.5h7M17.5 14v7" /></>,
   more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />,

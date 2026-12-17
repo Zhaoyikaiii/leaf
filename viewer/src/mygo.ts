@@ -48,6 +48,8 @@ export interface CanvasNoteRequest {
 }
 
 export interface Capabilities {
+  models?: ModelChoice[];
+  default_model?: string;
   load_session: boolean;
   image: boolean;
   audio: boolean;
@@ -85,12 +87,14 @@ export interface EditRequest {
 }
 
 export interface EditResult {
+  workflow_actions?: WorkflowRecord[];
   path: string;
   content_hash: string;
   updated: boolean;
 }
 
 export interface Event {
+  model?: string;
   generation: number;
   turn_id?: string;
   capabilities?: Capabilities;
@@ -161,6 +165,7 @@ export interface HerdrTemplate {
 
 export interface HerdrTerminal {
   address: string;
+  pid?: number;
   machine?: string;
   name?: string;
   agent?: string;
@@ -247,6 +252,11 @@ export interface MCPInfo {
   port?: number;
 }
 
+export interface ModelChoice {
+  id: string;
+  name: string;
+}
+
 export interface NoteSchemaExplanation {
   path: string;
   entity: string;
@@ -288,6 +298,8 @@ export interface PermissionRequest {
 }
 
 export interface PromptRequest {
+  herdr_text?: boolean;
+  model?: string;
   vault_root?: string;
   turn_id?: string;
   card_id: string;
@@ -303,6 +315,8 @@ export interface PromptRequest {
 export interface ProviderConfig {
   command?: string;
   args?: string[];
+  system_codex?: boolean;
+  model_provider?: string;
 }
 
 export interface ProviderInfo {
@@ -384,8 +398,23 @@ export interface ReplaceResult {
 }
 
 export interface SaveResult {
+  workflow_actions?: WorkflowRecord[];
   content_hash: string;
   conflict?: EditConflict;
+}
+
+export interface ScheduledJob {
+  workflow_id: string;
+  name?: string;
+  cron: string;
+  enabled: boolean;
+  mode?: string;
+  target?: string;
+  next_run?: string;
+  skipped_run?: string;
+  last_run?: string;
+  last_status?: string;
+  last_error?: string;
 }
 
 export interface SchemaEntityInfo {
@@ -560,6 +589,174 @@ export interface ViewRule {
   ancestors?: boolean;
 }
 
+export interface WorkflowAction {
+  id?: string;
+  type: string;
+  via?: string;
+  target_entity?: string;
+  entity?: string;
+  relation?: string;
+  title?: string;
+  folder?: string;
+  properties?: Record<string, string>;
+  field?: string;
+  value?: string;
+  prompt?: string;
+  machine?: string;
+  agent?: string;
+  model?: string;
+  cwd?: string;
+  permission?: string;
+  command?: string;
+}
+
+export interface WorkflowEdge {
+  from: string;
+  to: string;
+}
+
+/**
+ * Follow-ups have their own lifetime. The bounded run log is also rewritten by
+ * the scheduler, so keep conversation snapshots out of its update path.
+ */
+export interface WorkflowFollowUpRequest {
+  root: string;
+  causation_id: string;
+  /** empty means read */
+  content?: string;
+  expected_hash?: string;
+}
+
+export interface WorkflowFollowUpState {
+  content?: string;
+  content_hash: string;
+}
+
+export interface WorkflowGuard {
+  type: string;
+  relation?: string;
+  entity?: string;
+  field?: string;
+  value: string;
+}
+
+export interface WorkflowLayout {
+  positions?: Record<string, WorkflowPoint>;
+  edges?: WorkflowEdge[];
+}
+
+export interface WorkflowPauseRequest {
+  root: string;
+  workflow_id: string;
+  causation_id: string;
+  record_id: string;
+  paused: boolean;
+}
+
+export interface WorkflowPlan {
+  matched: string[];
+  actions: WorkflowRecord[];
+}
+
+export interface WorkflowPoint {
+  x: number;
+  y: number;
+}
+
+export interface WorkflowRecord {
+  id?: string;
+  parent_id?: string;
+  workflow_id: string;
+  causation_id: string;
+  depth: number;
+  path: string;
+  trigger?: string;
+  target?: string;
+  action: WorkflowAction;
+  status: string;
+  error?: string;
+  terminal?: string;
+  output?: string;
+  note_path?: string;
+  time: string;
+  finished_at?: string;
+  acknowledged?: boolean;
+  duration_ms?: number;
+}
+
+export interface WorkflowRecordTarget {
+  note?: string;
+  relation?: string;
+  folder?: string;
+  entity?: string;
+}
+
+export interface WorkflowReviewRequest {
+  root: string;
+  causation_id?: string;
+  causation_ids?: string[];
+  acknowledged: boolean;
+}
+
+export interface WorkflowRule {
+  id: string;
+  name?: string;
+  description?: string;
+  enabled?: boolean;
+  mode?: string;
+  trigger: WorkflowTrigger;
+  guard?: WorkflowGuard;
+  record?: WorkflowRecordTarget;
+  actions: WorkflowAction[];
+  ui?: WorkflowLayout;
+}
+
+export interface WorkflowRunRequest {
+  root?: string;
+  workflow_id: string;
+  skip_next?: boolean;
+}
+
+export interface WorkflowSave {
+  root?: string;
+  expected_hash?: string;
+  yaml?: string;
+  max_depth?: number;
+  workflows?: WorkflowRule[];
+}
+
+export interface WorkflowSimulation {
+  root?: string;
+  yaml?: string;
+  workflow_id?: string;
+  path?: string;
+  entity?: string;
+  type?: string;
+  field?: string;
+  from?: string;
+  to?: string;
+  properties?: Record<string, string>;
+}
+
+export interface WorkflowTrigger {
+  type?: string;
+  entity?: string;
+  field?: string;
+  from?: string;
+  to?: string;
+  cron?: string;
+}
+
+export interface WorkflowView {
+  max_depth?: number;
+  workflows: WorkflowRule[];
+  yaml: string;
+  content_hash: string;
+  error?: string;
+  recent: WorkflowRecord[];
+  scheduled: ScheduledJob[];
+}
+
 export interface Workspace {
   views: ViewRule[];
   views_error?: string;
@@ -642,11 +839,18 @@ export const Library = {
   renameFolder: bind<[string, string, string], ArchiveResult>("Library.RenameFolder", (root: string, from: string, to: string) => [root, from, to]),
   renameNote: bind<[string, ArchiveRequest], ArchiveResult>("Library.RenameNote", (root: string, req: ArchiveRequest) => [root, req]),
   replace: bind<[string, string, string, string], ReplaceResult>("Library.Replace", (root: string, find: string, replacement: string, token: string) => [root, find, replacement, token]),
+  runWorkflow: bind<[WorkflowRunRequest], WorkflowPlan>("Library.RunWorkflow", (req: WorkflowRunRequest) => [req]),
   saveAsset: bind<[string, string, string, string], string>("Library.SaveAsset", (root: string, folder: string, name: string, data: string) => [root, folder, name, data]),
+  saveWorkflows: bind<[WorkflowSave], WorkflowView>("Library.SaveWorkflows", (req: WorkflowSave) => [req]),
+  setWorkflowAcknowledged: bind<[WorkflowReviewRequest], WorkflowView>("Library.SetWorkflowAcknowledged", (req: WorkflowReviewRequest) => [req]),
+  setWorkflowPaused: bind<[WorkflowPauseRequest], WorkflowView>("Library.SetWorkflowPaused", (req: WorkflowPauseRequest) => [req]),
+  simulateWorkflow: bind<[WorkflowSimulation], WorkflowPlan>("Library.SimulateWorkflow", (req: WorkflowSimulation) => [req]),
   status: bind<[], unknown>("Library.Status", () => []),
   trashNote: bind<[string, string, string], ArchiveResult>("Library.TrashNote", (root: string, path: string, hash: string) => [root, path, hash]),
   vectors: bind<[], void>("Library.Vectors", () => []),
   viewPaths: bind<[string, ViewRequest], string[]>("Library.ViewPaths", (root: string, view: ViewRequest) => [root, view]),
+  workflowFollowUp: bind<[WorkflowFollowUpRequest], WorkflowFollowUpState>("Library.WorkflowFollowUp", (req: WorkflowFollowUpRequest) => [req]),
+  workflows: bind<[string], WorkflowView>("Library.Workflows", (root: string) => [root]),
   workspace: bind<[string], Workspace>("Library.Workspace", (root: string) => [root]),
 } as const;
 
@@ -680,6 +884,7 @@ export const Agent = {
   externalHerdr: bind<[string, string], HerdrTerminal[]>("Agent.ExternalHerdr", (vaultRoot: string, groupID: string) => [vaultRoot, groupID]),
   focusHerdr: bind<[string, string], void>("Agent.FocusHerdr", (terminal: string, mode: string) => [terminal, mode]),
   herdr: bind<[string, string], HerdrStatus>("Agent.Herdr", (vaultRoot: string, groupID: string) => [vaultRoot, groupID]),
+  herdrModels: bind<[string], ModelChoice[]>("Agent.HerdrModels", (provider: string) => [provider]),
   killHerdr: bind<[string], void>("Agent.KillHerdr", (terminal: string) => [terminal]),
   mcpInfo: bind<[], MCPInfo | null>("Agent.MCPInfo", () => []),
   prompt: bind<[PromptRequest], void>("Agent.Prompt", (req: PromptRequest) => [req]),
