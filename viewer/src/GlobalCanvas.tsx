@@ -355,7 +355,7 @@ export default function GlobalCanvas(props: Props) {
     overviewCanvas.addEventListener('pointerdown', navMini, opt)
     overviewCanvas.addEventListener('pointermove', navMini, opt)
     const ro = new ResizeObserver(() => resize()); ro.observe(el)
-    const theme = new MutationObserver(refreshTheme); theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']})
+    const theme = new MutationObserver(refreshTheme); theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'data-palette']})
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshTheme, opt)
     controller.current = {action, update}
     resize(true); update(); cancelAnimationFrame(frame); render()

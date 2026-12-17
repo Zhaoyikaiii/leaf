@@ -39,21 +39,22 @@ function Dialog({title, children, submit, label, wide = false, disabled = false}
   )
 }
 
-export type SettingsTab = 'writing' | 'machines' | 'mcp'
+export type SettingsTab = 'writing' | 'appearance' | 'machines' | 'mcp'
 
-const settingsTabs = (): {id: SettingsTab; label: string; icon: string}[] => [
-  {id: 'writing', label: tr('写作与搜索'), icon: 'edit'},
-  {id: 'machines', label: tr('机器与终端'), icon: 'terminal'},
-  {id: 'mcp', label: tr('Herdr 与 MCP'), icon: 'link'},
+const settingsTabs = (): {id: SettingsTab; label: string}[] => [
+  {id: 'writing', label: tr('写作与搜索')},
+  {id: 'appearance', label: tr('外观')},
+  {id: 'machines', label: tr('机器与终端')},
+  {id: 'mcp', label: tr('Herdr 与 MCP')},
 ]
 
 function isSettingsTab(v: string | undefined): v is SettingsTab {
-  return v === 'writing' || v === 'machines' || v === 'mcp'
+  return v === 'writing' || v === 'appearance' || v === 'machines' || v === 'mcp'
 }
 
-export function WorkspaceDialogs({moved, onAgentConfigSaved}: {moved: (from: string, to: string) => void; onAgentConfigSaved?: () => void}) {
+export function WorkspaceDialogs({moved, onAgentConfigSaved, appearance}: {moved: (from: string, to: string) => void; onAgentConfigSaved?: () => void; appearance: ReactNode}) {
   const {job} = useDesk()
-  return !job ? null : job.action === 'settings' ? <SettingsPanel initialTab={job.path === 'agent' ? 'mcp' : isSettingsTab(job.path) ? job.path : 'writing'} onAgentConfigSaved={onAgentConfigSaved} />
+  return !job ? null : job.action === 'settings' ? <SettingsPanel initialTab={job.path === 'agent' ? 'mcp' : isSettingsTab(job.path) ? job.path : 'writing'} onAgentConfigSaved={onAgentConfigSaved} appearance={appearance} />
     : job.action === 'replace' ? <ReplacePanel find={job.path} /> : <FileDialog job={job} moved={moved} />
 }
 
@@ -234,7 +235,7 @@ function ReplacePanel({find}: {find: string}) {
   )
 }
 
-function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab?: SettingsTab; onAgentConfigSaved?: () => void}) {
+function SettingsPanel({initialTab = 'writing', onAgentConfigSaved, appearance}: {initialTab?: SettingsTab; onAgentConfigSaved?: () => void; appearance: ReactNode}) {
   const desk = useDesk(), [tab, setTab] = useState<SettingsTab>(initialTab)
   const [prefs, setPrefs] = useState(desk.prefs), [model, setModel] = useState(''), [message, setMessage] = useState(''), [cli, setCli] = useState('leaf')
   const [agentConfig, setAgentConfig] = useState<Config | null>(null), [agentError, setAgentError] = useState('')
@@ -300,7 +301,7 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab
 
   return (
     <Modal title={tr('设置')} close={close} className="vault-modal wide settings-modal">
-      <form className="settings-form" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+      <form className="settings-form" onSubmit={(e) => { e.preventDefault(); if (tab !== 'appearance') void submit() }}>
         <div className="modal-head">
           <h2>{tr('设置')}</h2>
           <LanguageSelect />
@@ -316,13 +317,13 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab
               className="settings-tab"
               onClick={() => { setTab(item.id); setMessage('') }}
             >
-              <Icon name={item.icon} />
               <span>{item.label}</span>
               {item.id === 'machines' && herdrInfo?.machines?.length ? <small>{herdrInfo.machines.length}</small> : null}
             </button>
           ))}
         </div>
         <fieldset className="settings-body" disabled={busy}>
+          {tab === 'appearance' && appearance}
           {tab === 'writing' && (
             <div className="settings-pane" role="tabpanel" aria-label={tr('写作与搜索')}>
               <section className="settings-section">
@@ -466,7 +467,7 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab
           )}
         </fieldset>
         {error && <p className="inline-error" role="alert">{error}</p>}
-        <div className="modal-actions settings-footer">
+        <div className="modal-actions settings-footer" hidden={tab === 'appearance'}>
           {message && <span className="settings-status" role="status">{message}</span>}
           <button type="button" className="plain-button" disabled={busy} onClick={close}>{tr('取消')}</button>
           <button className="primary-button" disabled={busy}>{busy ? tr('处理中…') : tr('保存设置')}</button>

@@ -2,10 +2,9 @@ import {useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, t
 import {createPortal} from 'react-dom'
 import {defaultKeymap, history, historyKeymap, indentWithTab} from '@codemirror/commands'
 import {yaml as yamlLang} from '@codemirror/lang-yaml'
-import {HighlightStyle, syntaxHighlighting} from '@codemirror/language'
+import {editorHighlight} from './editorHighlight.ts'
 import {Compartment, EditorState} from '@codemirror/state'
 import {EditorView, highlightActiveLine, keymap, lineNumbers} from '@codemirror/view'
-import {tags} from '@lezer/highlight'
 import {agentApi, copyText, errorText, readStorage, workflowApi} from './api'
 import {useDesk} from './desk'
 import {Icon} from './Icon'
@@ -31,14 +30,6 @@ const windowStorageKey = 'leaf.workflow.window'
 const resizeEdges: ResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 const yamlReadOnly = new Compartment()
-const yamlHighlight = HighlightStyle.define([
-  {tag: [tags.propertyName, tags.attributeName], color: 'light-dark(#0f766e, #5eead4)'},
-  {tag: [tags.string, tags.special(tags.string)], color: 'light-dark(#1d4ed8, #93c5fd)'},
-  {tag: [tags.number, tags.integer, tags.float], color: 'light-dark(#b45309, #fbbf24)'},
-  {tag: [tags.bool, tags.null, tags.atom, tags.keyword], color: 'light-dark(#7c3aed, #c4b5fd)'},
-  {tag: tags.comment, color: 'var(--faint)', fontStyle: 'italic'},
-  {tag: [tags.punctuation, tags.bracket, tags.brace], color: 'var(--muted)'},
-])
 
 function boundsOf(el: HTMLElement | null) {
   const parent = el?.parentElement
@@ -87,7 +78,7 @@ function YamlEditor({value, disabled, onChange}: {value: string; disabled: boole
           highlightActiveLine(),
           history(),
           yamlLang(),
-          syntaxHighlighting(yamlHighlight),
+          editorHighlight,
           keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
           EditorView.lineWrapping,
           yamlReadOnly.of(EditorState.readOnly.of(disabled)),
@@ -1004,22 +995,21 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
         <div className="wf-brand">
           {viewMode === 'canvas' && <button className="icon-button" aria-pressed={leftOpen} title={leftOpen ? tr('收起左侧列表') : tr('展开左侧列表')} aria-label={tr('切换左侧列表')}
             onClick={() => setLeftOpen(v => !v)}><Icon name="menu" /></button>}
-          <span className="wf-brand-icon"><Icon name="workflow" /></span>
           <h2>{tr('工作流设计器')}</h2>
           {dirty ? <span className="wf-status-pill" data-state="dirty">{tr('未保存')}</span>
             : synced ? <span className="wf-status-pill" data-state="saved"><Icon name="refresh" />{tr('已从磁盘同步')}</span>
             : saved ? <span className="wf-status-pill" data-state="saved"><Icon name="check" />{tr('已保存')}</span> : null}
         </div>
         <div className="wf-mode-switch" role="tablist" aria-label={tr('编辑模式')}>
-          <button role="tab" aria-selected={viewMode === 'canvas'} disabled={!view || busy} onClick={() => switchMode('canvas')}>
+          <button role="tab" aria-label={tr('画布')} aria-selected={viewMode === 'canvas'} disabled={!view || busy} onClick={() => switchMode('canvas')}>
             <Icon name="workflow" /><span>{tr('画布')}</span>
           </button>
-          <button role="tab" aria-selected={viewMode === 'runs'} disabled={!view || busy} onClick={() => switchMode('runs')}>
+          <button role="tab" aria-label={tr('运行')} aria-selected={viewMode === 'runs'} disabled={!view || busy} onClick={() => switchMode('runs')}>
             {liveStatus ? <i className="wf-live-dot" data-status={liveStatus} /> : <Icon name="list" />}
             <span>{tr('运行')}</span>
             {alertCount > 0 && <small className="wf-mode-count" title={tr('提醒、警告和异常')}>{alertCount}</small>}
           </button>
-          <button role="tab" aria-selected={viewMode === 'yaml'} disabled={!view || busy} onClick={() => switchMode('yaml')}>
+          <button role="tab" aria-label="YAML" aria-selected={viewMode === 'yaml'} disabled={!view || busy} onClick={() => switchMode('yaml')}>
             <Icon name="code" /><span>YAML</span>
           </button>
         </div>
@@ -1038,7 +1028,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
               onClick={() => setRightOpen(v => !v)}><Icon name="panelRight" /></button>
           </>}
           <i className="divider" />
-          <button className="primary-button" disabled={!view || busy || !dirty} onClick={save}><Icon name="check" /><span>{tr('保存')}</span></button>
+          <button className="primary-button" aria-label={tr('保存')} disabled={!view || busy || !dirty} onClick={save}><Icon name="check" /><span>{tr('保存')}</span></button>
           <button className="icon-button" title={tr('最小化窗口')} aria-label={tr('最小化窗口')} onClick={onMinimize}><Icon name="minus" /></button>
           <button className="icon-button" title={maximized ? tr('还原窗口大小') : tr('最大化窗口')} aria-label={maximized ? tr('还原窗口大小') : tr('最大化窗口')}
             onClick={() => setMaximized(v => !v)}><Icon name={maximized ? 'shrink' : 'expand'} /></button>
@@ -1133,7 +1123,6 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
               <WorkflowCanvas key={canvasKey} flow={flow} change={change} selected={selected} select={select} add={add} plan={plan} warn={setError} />
             ) : (
               <div className="wf-empty">
-                <div className="wf-empty-icon"><Icon name="workflow" /></div>
                 <b>{tr('创建第一个工作流')}</b>
                 <p>{tr('选择一个实体变化，连接要自动执行的动作。')}</p>
                 <div className="wf-empty-actions">
@@ -1165,8 +1154,8 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
                 onClick={() => { setPanel('simulate'); setSelected(null) }}>
                 {tr('模拟')}
               </button>
-              <button role="tab" className="wf-tab-ai" aria-selected={panel === 'ai'} onClick={() => setPanel('ai')}>
-                <Icon name="sparkles" /><span>AI</span>
+              <button role="tab" aria-selected={panel === 'ai'} onClick={() => setPanel('ai')}>
+                AI
               </button>
             </div>
             <WorkflowAIChat active={panel === 'ai'} flow={flow} error={error} dirty={dirty} />

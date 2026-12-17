@@ -1,5 +1,7 @@
 import {herdrSummary} from './agentLabels'
 import {LanguageSelect, useLanguage} from './Language'
+import {Appearance} from './Appearance'
+import {palettes, parsePalette, type Theme} from './palettes.ts'
 import {tr} from './i18n.ts'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
@@ -25,7 +27,6 @@ import {Desktop} from './mygo'
 import type {SchemaView} from './vault'
 
 const empty: GlobalData = {nodes: [], edges: []}
-type Theme = 'system' | 'light' | 'dark'
 const resetFilters = {query: '', kind: '', relation: '', connected: false}
 
 const sameGraph = (a: GlobalData, b: GlobalData) =>
@@ -66,6 +67,7 @@ export default function App() {
   const [libraryOpen, setLibraryOpen] = useState(() => window.innerWidth >= 800)
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [theme, setTheme] = useState<Theme>(() => { const v = document.documentElement.dataset.theme; return v === 'dark' || v === 'light' ? v : 'system' })
+  const [palette, setPalette] = useState(() => parsePalette(document.documentElement.dataset.palette))
   const filterInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -81,6 +83,10 @@ export default function App() {
   }, [locale, status?.name])
 
   useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('leaf.theme', theme) } catch {} }, [theme])
+  useEffect(() => {
+    document.documentElement.dataset.palette = palette
+    try { localStorage.setItem('leaf.palette', palette) } catch {}
+  }, [palette])
   useEffect(() => {
     const mq = matchMedia('(prefers-reduced-motion: reduce)'), update = () => setMotion(!mq.matches)
     const narrow = matchMedia('(min-width:800px)'), reflow = () => setLibraryOpen(narrow.matches)
@@ -359,6 +365,7 @@ export default function App() {
                   <div className="popover settings" role="group" aria-label={tr('视图选项')}>
                     <header><strong>{tr('视图选项')}</strong></header>
                     <label>{tr('外观')}<select aria-label={tr('视图外观')} value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>{Object.entries(themeNames).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+                    <label>{tr('配色方案')}<select value={palette} onChange={e => setPalette(parsePalette(e.target.value))}>{Object.entries(palettes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
                     <label>{tr('显示标题')}<input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /></label>
                     <label>{tr('背景点阵')}<input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} /></label>
                     <label>{tr('导航缩略图')}<input type="checkbox" checked={minimap} onChange={(e) => setMinimap(e.target.checked)} /></label>
@@ -429,7 +436,8 @@ export default function App() {
         {schemaModal && !!status?.root && <SchemaOverview explainPath={schemaModal.explainPath} close={() => setSchemaModal(null)} filterEntity={setKind} runView={openView} />}
         {dialog === 'library' && <VaultModal choose={(pick) => void changeLibrary(pick)} submitPath={() => void changeLibrary()} path={libraryPath} setPath={setLibraryPath} busy={switchBusy} error={libraryError} close={() => setDialog(null)} />}
         {dialog === 'index' && <IndexModal status={status} data={data} submitting={submitting} indexBusy={indexBusy} issue={actionError || indexIssue} submit={(act) => void submitIndex(act)} close={() => setDialog(null)} />}
-        {desk.job && <WorkspaceDialogs moved={walk.relocate} onAgentConfigSaved={() => { void agents.reloadConfig(); void agents.refreshHerdr() }} />}
+        {desk.job && <WorkspaceDialogs moved={walk.relocate} onAgentConfigSaved={() => { void agents.reloadConfig(); void agents.refreshHerdr() }}
+          appearance={<Appearance theme={theme} setTheme={setTheme} themeNames={themeNames} palette={palette} setPalette={setPalette} />} />}
         {desk.issue && <div className="workspace-message" role="alert">{desk.issue}<button className="icon-button" aria-label={tr('关闭提示')} onClick={() => desk.setIssue('')}><Icon name="close" /></button></div>}
       </div>
     </Desk>

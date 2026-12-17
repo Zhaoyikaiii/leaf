@@ -418,7 +418,6 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
         chooseTargets={next => { setAutoScope(false); setTargets(next) }} />}
       {!viewing && !reviewing && !card.messages.length && (
         <div className="wf-ai-empty">
-          <div className="wf-ai-empty-icon"><Icon name="terminal" /></div>
           <strong>{tr('用自然语言设计工作流')}</strong>
           <p>{tr('直接描述触发条件和动作，AI 会结合当前库 Schema 修改并校验工作流，左侧画布实时同步。')}</p>
           <div className="agent-starters">

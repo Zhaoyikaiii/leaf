@@ -200,7 +200,6 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
         {viewing ? null : !card.messages.length ? (
           <div className="agent-empty">
             <div className="agent-empty-head">
-              <Icon name="terminal" />
               <strong>{card.sendContext && card.selection ? tr('聊聊这段选文') : source ? tr('一起读这篇笔记') : tr('从知识库开始')}</strong>
               <p>{source || tr('搜索笔记、梳理关系，或直接提问。')}</p>
             </div>

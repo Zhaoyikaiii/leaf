@@ -7,7 +7,13 @@
   <meta name="theme-color" content="#f8faf9">
   <link rel="icon" href="./assets/leaf.svg" type="image/svg+xml">
   <title>Leaf</title>
-  <script>try{document.documentElement.dataset.theme=localStorage.getItem('leaf.theme')||'system'}catch{}</script>
+  <script>
+    try {
+      const root = document.documentElement
+      root.dataset.theme = localStorage.getItem('leaf.theme') || 'system'
+      root.dataset.palette = localStorage.getItem('leaf.palette') || 'leaf'
+    } catch {}
+  </script>
   <link rel="stylesheet" href="./assets/app.css">
   <script type="module" src="./assets/app.js"></script>
 </head>

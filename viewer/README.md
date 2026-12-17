@@ -8,6 +8,12 @@ Leaf Viewer 可以在 MyGo 桌面应用或浏览器中浏览 Markdown 图谱、�
 
 `just lint` 还会检查 Go 格式并运行 `go vet`。`just test` 会运行 Go 测试、前端 lint 和前端测试。
 
+## 外观
+
+在「设置 → 外观」选择 Leaf、GitHub、One Light / Dark、Nord 或 Solarized 风格的配色。每套配色都能跟随系统或固定使用浅色、深色。右上角「视图选项」也可以直接切换。
+
+更改会立即应用到工作区、画布、Markdown 和工作流 YAML 编辑器。明暗模式与配色分别保存在当前浏览器或桌面 WebView 的 `leaf.theme` 和 `leaf.palette` 中，不写入笔记库。
+
 ## 界面语言
 
 在「设置」顶部或打开笔记库时，用「语言」选择「跟随系统语言」（默认）、「简体中文」或「English」。选择后立即生效，无需点「保存设置」。桌面版通过 MyGo 保存偏好，网页版按站点保存在浏览器的 `localStorage`（`leaf.language`）中。切换语言会保留笔记内容和自定义名称。

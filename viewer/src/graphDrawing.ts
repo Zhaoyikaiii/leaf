@@ -2,17 +2,17 @@ import {bounds, type Rect} from './boardGeometry'
 import type {GlobalLayout} from './globalLayout'
 import {nodeColor, type GlobalNode, type GlobalEdge} from './globalTypes'
 
-export interface ThemePalette { bg: string; paper: string; ink: string; wire: string; accent: string; grid: string }
+export interface ThemePalette { bg: string; ink: string; wire: string; accent: string; grid: string }
 
 export function readPalette(canvas: HTMLElement): ThemePalette {
-  const s = getComputedStyle(canvas), root = getComputedStyle(document.documentElement)
+  // Read resolved colors. Raw CSS variables can still contain light-dark() or color-mix().
+  const s = getComputedStyle(canvas)
   return {
     bg: s.backgroundColor || '#f2f4f7',
-    paper: root.getPropertyValue('--paper').trim() || s.backgroundColor || '#ffffff',
     ink: s.color || '#1e293b',
     wire: s.borderTopColor || 'rgba(100,116,139,0.35)',
     accent: s.caretColor || '#0d7a5f',
-    grid: root.getPropertyValue('--grid-dot').trim() || 'rgba(100,116,139,0.22)',
+    grid: s.borderBottomColor || 'rgba(100,116,139,0.22)',
   }
 }
 
