@@ -37,3 +37,7 @@ npm --prefix viewer start -- examples/Atlas
 打开 [Leaf](http://127.0.0.1:5173/)，按 `⌘ K`（Windows/Linux 为 `Ctrl K`）即可搜索。将 `examples/Atlas` 替换为自己的 Markdown 目录即可使用本地知识库；桌面端构建与运行方式见 [桌面版文档](docs/reference.zh-CN.md#桌面版)。
 
 [画布指南](viewer/README.md) · [完整参考](docs/reference.zh-CN.md)
+
+## 提交前检查
+
+安装上述依赖后，在每个新克隆的仓库运行一次 `git config --local core.hooksPath .githooks`。提交时会自动对已暂存的 Go 文件运行 `gofmt`。如果文件只暂存了部分修改且需要格式化，提交会暂停，方便你格式化后重新选择要暂存的内容。修改 `viewer/` 下的非 Markdown 文件时，还会对暂存版本运行前端 lint。

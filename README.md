@@ -37,3 +37,7 @@ npm --prefix viewer start -- examples/Atlas
 Open [Leaf](http://127.0.0.1:5173/) and press `⌘ K` (`Ctrl K` on Windows/Linux) to search. Replace `examples/Atlas` with your own Markdown folder to use your vault; see the [Desktop app guide](docs/reference.md#desktop-app) to build and run the desktop client.
 
 [Viewer guide](viewer/README.md) · [Full reference](docs/reference.md)
+
+## Pre-commit checks
+
+After installing the dependencies above, run `git config --local core.hooksPath .githooks` once per clone. The hook runs `gofmt` on staged Go files. If a partially staged file needs formatting, the hook stops so you can format it and restage the intended changes. Changes to non-Markdown files under `viewer/` also run the frontend linter against the staged snapshot.
