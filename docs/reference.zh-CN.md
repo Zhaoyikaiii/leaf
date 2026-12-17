@@ -23,24 +23,23 @@
 
 在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Leaf/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](../viewer/README.md#在画布中写作)。
 
-从源码构建时，安装 [go.mod](../go.mod) 指定的 Go 版本和 Node.js 24，再从仓库根目录运行以下命令。
+从源码构建时，安装 [go.mod](../go.mod) 指定的 Go 版本、Node.js 24 和 [just](https://github.com/casey/just)，再从仓库根目录运行以下命令。每次克隆后只需运行一次 `just setup`。
 
 ```sh
 go install github.com/egoist/mygo/cmd/mygo@v0.11.1
-npm --prefix viewer ci
-mygo build -skip-dmg
+just setup
+just desktop
 ```
 
 Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Leaf.app`。MyGo 会从 [Go 入口](../cmd/desktop/main.go) 生成前端绑定并嵌入 `viewer/dist-desktop`。桌面版在用户缓存目录的 `Leaf/desktop` 单独保存每个库的索引，在用户配置目录的 `Leaf/desktop.json` 记录最近打开的 10 个文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
 
 ## 网页版
 
-在 macOS 或 Linux 上，从仓库根目录运行以下命令，在浏览器中体验 Atlas 示例库。
+从仓库根目录运行以下命令，在浏览器中体验 Atlas 示例库。如果已在这个仓库运行过 `just setup`，可跳过第一步。
 
 ```sh
-go build -o bin/leaf .
-npm --prefix viewer ci
-npm --prefix viewer start -- examples/Atlas
+just setup
+just web examples/Atlas
 ```
 
 打开 [本地 Viewer](http://127.0.0.1:5173/)。启动命令会同时运行 HTTP API 和 Viewer。画布操作、端口设置和 Windows 启动方式见 [Viewer 指南](../viewer/README.md)。

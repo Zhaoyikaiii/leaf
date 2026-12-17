@@ -4,9 +4,9 @@ Leaf Viewer 可以在 MyGo 桌面应用或浏览器中浏览 Markdown 图谱、�
 
 ## 前端检查
 
-使用 Node.js 24，在仓库根目录运行 `npm --prefix viewer ci` 安装依赖。运行 `just lint` 或 `npm --prefix viewer run lint` 可检查 TypeScript 类型、React Hooks 用法、构建和测试脚本以及 CSS。警告也会使检查失败。
+按[快速开始](../README.zh-CN.md#快速开始)安装工具，在仓库根目录运行一次 `just setup` 安装依赖并启用提交钩子。`just lint-viewer` 检查 TypeScript 类型、React Hooks 用法、构建和测试脚本以及 CSS。警告也会使检查失败。
 
-`npm --prefix viewer test` 会先运行 lint，再执行前端测试。`just test` 还会运行 Go 测试。
+`just lint` 还会检查 Go 格式并运行 `go vet`。`just test` 会运行 Go 测试、前端 lint 和前端测试。
 
 ## 界面语言
 
@@ -70,9 +70,7 @@ Leaf Viewer 可以在 MyGo 桌面应用或浏览器中浏览 Markdown 图谱、�
 在 macOS 或 Linux 上，从 Leaf 仓库根目录运行以下命令。
 
 ```sh
-go build -o bin/leaf .
-npm --prefix viewer ci
-npm --prefix viewer start -- examples/Atlas
+just web examples/Atlas
 ```
 
 访问 [Leaf Viewer](http://127.0.0.1:5173/)。省略路径时，点击顶部的“打开文件夹”选择知识库。按 Ctrl+C 停止本次启动的两个服务。服务只监听本机回环地址。
@@ -114,16 +112,14 @@ npm --prefix viewer start -- examples/Atlas
 在一个 PowerShell 终端，从 Leaf 仓库根目录启动 HTTP API。
 
 ```powershell
-go build -o bin/leaf.exe .
+just build
 ./bin/leaf.exe -root examples/Atlas -viewer-origin http://127.0.0.1:5173
 ```
 
 在另一个终端，从同一目录运行 Viewer，然后打开 [本地预览](http://127.0.0.1:5173/)。
 
 ```powershell
-npm --prefix viewer ci
-npm --prefix viewer run build
-npm --prefix viewer run preview
+just preview
 ```
 
 分开运行时默认连接 4317 端口。若 Leaf 使用其他端口，构建前将 `LEAF_API_ORIGIN` 设为该 HTTP 来源。

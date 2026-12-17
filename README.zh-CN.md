@@ -26,12 +26,11 @@ Leaf 是面向大型本地 Markdown 知识库的阅读与协作工作台：以 S
 
 ## 快速开始
 
-安装 [Go](go.mod) 和 Node.js 24，从仓库根目录运行以下命令启动 Web 预览版：
+安装 [Go](go.mod)、Node.js 24 和 [just](https://github.com/casey/just)，从仓库根目录运行以下命令启动 Web 预览版。
 
 ```sh
-go build -o bin/leaf .
-npm --prefix viewer ci
-npm --prefix viewer start -- examples/Atlas
+just setup
+just web examples/Atlas
 ```
 
 打开 [Leaf](http://127.0.0.1:5173/)，按 `⌘ K`（Windows/Linux 为 `Ctrl K`）即可搜索。将 `examples/Atlas` 替换为自己的 Markdown 目录即可使用本地知识库；桌面端构建与运行方式见 [桌面版文档](docs/reference.zh-CN.md#桌面版)。
@@ -40,4 +39,8 @@ npm --prefix viewer start -- examples/Atlas
 
 ## 提交前检查
 
-安装上述依赖后，在每个新克隆的仓库运行一次 `git config --local core.hooksPath .githooks`。提交时会自动对已暂存的 Go 文件运行 `gofmt`。如果文件只暂存了部分修改且需要格式化，提交会暂停，方便你格式化后重新选择要暂存的内容。修改 `viewer/` 下的非 Markdown 文件时，还会对暂存版本运行前端 lint。
+每次克隆后运行一次 `just setup`，即可下载 Go 依赖、安装前端依赖并为当前仓库启用 Git 钩子。之后启动只需运行 `just web examples/Atlas`。
+
+提交时 Git 会自动运行 `just pre-commit`，格式化已暂存的 Go 文件，并在 `viewer/` 下的非 Markdown 文件有改动时检查暂存版本。如果部分暂存的 Go 文件需要格式化，提交会暂停，方便你格式化后重新选择要暂存的内容。
+
+运行 `just fmt` 格式化 Git 跟踪的 Go 文件，`just lint` 检查 Go 格式、运行 `go vet` 和前端 lint，`just test` 运行前后端测试。用 `just --list` 查看全部命令。

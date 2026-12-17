@@ -26,12 +26,11 @@ Leaf is a local Markdown reading and collaboration workbench built for large kno
 
 ## Quick start
 
-With [Go](go.mod) and Node.js 24 installed, run these commands from the repository root to start the local web viewer:
+Install [Go](go.mod), Node.js 24 and [just](https://github.com/casey/just). Run these commands from the repository root to start the local web viewer.
 
 ```sh
-go build -o bin/leaf .
-npm --prefix viewer ci
-npm --prefix viewer start -- examples/Atlas
+just setup
+just web examples/Atlas
 ```
 
 Open [Leaf](http://127.0.0.1:5173/) and press `⌘ K` (`Ctrl K` on Windows/Linux) to search. Replace `examples/Atlas` with your own Markdown folder to use your vault; see the [Desktop app guide](docs/reference.md#desktop-app) to build and run the desktop client.
@@ -40,4 +39,8 @@ Open [Leaf](http://127.0.0.1:5173/) and press `⌘ K` (`Ctrl K` on Windows/Linux
 
 ## Pre-commit checks
 
-After installing the dependencies above, run `git config --local core.hooksPath .githooks` once per clone. The hook runs `gofmt` on staged Go files. If a partially staged file needs formatting, the hook stops so you can format it and restage the intended changes. Changes to non-Markdown files under `viewer/` also run the frontend linter against the staged snapshot.
+Run `just setup` once per clone to download Go modules, install viewer dependencies and enable Git hooks locally. For subsequent launches, use `just web examples/Atlas`.
+
+Git runs `just pre-commit` to format staged Go files and lint the staged viewer when non-Markdown files under `viewer/` change. If a partially staged Go file needs formatting, the hook stops so you can format it and restage the intended changes.
+
+Use `just fmt` to format tracked Go files, `just lint` to check Go formatting and run `go vet` and frontend lint, and `just test` to run both test suites. Run `just --list` for all commands.

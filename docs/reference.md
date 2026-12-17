@@ -23,24 +23,23 @@ A blank vault needs no configuration. Press `⌘ N` or double-click blank canvas
 
 Choose **Related notes → ＋ Link new note** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
 
-To build from source, install the Go version specified in [go.mod](../go.mod) and Node.js 24. Run these commands from the repository root.
+To build from source, install the Go version specified in [go.mod](../go.mod), Node.js 24 and [just](https://github.com/casey/just). Run these commands from the repository root. You only need `just setup` once per clone.
 
 ```sh
 go install github.com/egoist/mygo/cmd/mygo@v0.11.1
-npm --prefix viewer ci
-mygo build -skip-dmg
+just setup
+just desktop
 ```
 
 On Apple silicon the output is `build/darwin-arm64/Leaf.app`. MyGo generates TypeScript bindings from the [desktop entry point](../cmd/desktop/main.go) and embeds `viewer/dist-desktop`. The app keeps per-vault indexes in `Leaf/desktop` under the user cache directory. It stores up to ten recent folders and the optional model path in `Leaf/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
 
 ## Web viewer
 
-On macOS and Linux, run these commands from the repository root to open the Atlas sample vault in the browser.
+Run these commands from the repository root to open the Atlas sample vault in the browser. Skip `just setup` if you have already run it for this clone.
 
 ```sh
-go build -o bin/leaf .
-npm --prefix viewer ci
-npm --prefix viewer start -- examples/Atlas
+just setup
+just web examples/Atlas
 ```
 
 Open [the local viewer](http://127.0.0.1:5173/). The start command launches the HTTP API and viewer together. See the [Viewer guide](../viewer/README.md) for controls, port overrides, and separate startup on Windows.
