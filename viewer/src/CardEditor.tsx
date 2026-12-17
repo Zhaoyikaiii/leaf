@@ -20,7 +20,7 @@ function completions(get: () => ReturnType<typeof useWorkspace>) {
   return autocompletion({
     override: [(ctx: CompletionContext) => {
       const {nodes, info, schema} = get()
-      const wiki = ctx.matchBefore(/\[\[[^\[\]\n|#]*$/)
+      const wiki = ctx.matchBefore(/\[\[[^[\]\n|#]*$/)
       if (wiki) {
         return {
           from: wiki.from + 2, filter: false,

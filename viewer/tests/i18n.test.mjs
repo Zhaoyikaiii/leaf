@@ -60,7 +60,7 @@ test('web preference survives reload and follows browser changes only in system 
   assert.equal(updates, 1)
   web.setLanguage('system')
   assert.equal(web.getLocale(), 'zh-CN')
-  window.navigator.language = 'en-US'
+  events.navigator.language = 'en-US'
   events.dispatchEvent(new Event('languagechange'))
   assert.equal(web.getLocale(), 'en')
   events.dispatchEvent(Object.assign(new Event('storage'), {key: 'leaf.language', newValue: 'zh-CN'}))

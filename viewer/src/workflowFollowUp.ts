@@ -213,7 +213,7 @@ export function followUpTargets(report: string): FollowUpTarget[] {
   for (const [, num] of text.matchAll(/(?:\bPR\s*|(?:^|[^\w#]))#(\d+)\b/gi)) {
     if (!numbers.has(num)) add('#' + num, '#' + num, 'code')
   }
-  for (const [, path] of text.matchAll(/(?:^|[\s(`"'\[（：])([^\s`"'<>|\[\]（）()，。；：、]+\.md)(?![\w.-])/gim)) {
+  for (const [, path] of text.matchAll(/(?:^|[\s(`"'[（：])([^\s`"'<>|[\]（）()，。；：、]+\.md)(?![\w.-])/gim)) {
     const parts = path.split('/')
     const label = /^readme\.md$/i.test(parts.at(-1)!) ? parts.slice(-2).join('/') : parts.at(-1)!
     add(path, label, 'file')

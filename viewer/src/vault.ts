@@ -53,7 +53,7 @@ export const basename = (path: string) => path.split('/').at(-1)!.replace(ext, '
 
 export function wikiPath(target: string, origin: string) {
   const name = target.split(/[|#]/)[0].trim()
-  if (!name || /^[a-z]+:|^\/\/|[\[\]\\]/i.test(name)) return ''
+  if (!name || /^[a-z]+:|^\/\/|[[\]\\]/i.test(name)) return ''
   const parts = name.startsWith('./') || name.startsWith('../') ? origin.split('/').slice(0, -1) : []
   for (const part of name.split('/')) {
     if (part === '..') { if (!parts.length) return ''; parts.pop() }

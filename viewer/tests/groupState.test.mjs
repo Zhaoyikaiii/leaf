@@ -28,7 +28,6 @@ const {
   saveGroups,
   current,
   createGroup,
-  openGroup,
   applyWorkspaceAction,
   snapshotGroups,
   editGroup,

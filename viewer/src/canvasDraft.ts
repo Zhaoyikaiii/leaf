@@ -23,7 +23,10 @@ export function canvasDrafts(root: string, services: Services) {
     if (!s) sessions.set(path, (s = createSession(root, path, services, () => sessions.delete(path))))
     return s
   }
-  const unsaved = () => { for (const [p, s] of sessions) if (s.pending()) return p }
+  const unsaved = () => {
+    for (const [p, s] of sessions) if (s.pending()) return p
+    return undefined
+  }
   async function sourceHash(path: string) {
     const src = sessions.get(path)
     if (src) {
@@ -71,6 +74,7 @@ function createSession(root: string, path: string, services: Services, release: 
       const s = JSON.parse(localStorage.getItem(cache) || 'null') as Recovery | null
       if (s && typeof s.content === 'string' && s.content !== doc.content) return s
     } catch {}
+    return undefined
   }
   const check = () => {
     clearTimeout(lintTimer); checking?.abort()

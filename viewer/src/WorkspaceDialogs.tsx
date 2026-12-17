@@ -280,7 +280,7 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved}: {initialTab
     setBusy(true); setError('')
     try {
       const folder = prefs.folder.trim()
-      if (!folder || folder.split('/').some((p) => !p || p === '.' || p === '..') || /[\[\]|#\\]/.test(folder)) {
+      if (!folder || folder.split('/').some((p) => !p || p === '.' || p === '..') || /[[\]|#\\]/.test(folder)) {
         setTab('writing')
         throw Error(tr('请使用有效的库内附件目录'))
       }

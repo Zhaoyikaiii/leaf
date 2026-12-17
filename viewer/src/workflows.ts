@@ -596,7 +596,7 @@ export interface AgentTraceNode {
 
 const isRuleLine = (s: string) => {
   const t = s.trim()
-  return t.length >= 6 && /^[─━═\-]+$/.test(t)
+  return t.length >= 6 && /^[─━═-]+$/.test(t)
 }
 
 const isFooterChrome = (s: string) => {
@@ -680,7 +680,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
   const lines = bodyLines.slice(start)
   if (!lines.some(l => l.trim() && !isRuleLine(l))) return []
   const nodes: AgentTraceNode[] = []
-  let seq = 0
+  const nextId = () => `n${nodes.length + 1}`
 
   // Detect trailing approval prompt block so it shows as an approval leaf node
   const approvalStart = lines.findIndex(l => /^(Requesting permission for:|Do you trust the contents of this project)/i.test(l.trim()))
@@ -711,7 +711,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
       const stepsSpinner = /^(\d+\/\d+\s+steps?)\s*·\s*(.+)$/i.exec(noBullet)
       if (stepsSpinner) {
         nodes.push({
-          id: `n${++seq}`,
+          id: nextId(),
           kind: 'command',
           title: tr('执行步骤'),
           meta: stepsSpinner[1],
@@ -723,7 +723,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
       const dur = durTail?.[1]
       const thoughtText = durTail ? noBullet.slice(0, durTail.index).trim() : noBullet
       nodes.push({
-        id: `n${++seq}`,
+        id: nextId(),
         kind: 'thought',
         title: tr('思考中'),
         meta: dur,
@@ -735,7 +735,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
     const thoughtMatch = /^Thought\s+for\s+([^\s(]+)/i.exec(head)
     if (thoughtMatch) {
       nodes.push({
-        id: `n${++seq}`,
+        id: nextId(),
         kind: 'thought',
         title: tr('思考'),
         meta: thoughtMatch[1],
@@ -748,7 +748,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
     if (ranMatch) {
       const children = inner ? inner.split(/\s*·\s*/).map(s => s.trim()).filter(Boolean) : undefined
       nodes.push({
-        id: `n${++seq}`,
+        id: nextId(),
         kind: 'command',
         title: tr('执行命令'),
         meta: tr('{0} 条', ranMatch[1]),
@@ -761,7 +761,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
     if (mcpMatch) {
       const children = inner ? inner.split(/\s*·\s*/).map(s => s.trim()).filter(Boolean) : undefined
       nodes.push({
-        id: `n${++seq}`,
+        id: nextId(),
         kind: 'mcp',
         title: tr('调用 MCP'),
         meta: children?.length === 1 ? children[0] : tr('{0} 个', mcpMatch[1]),
@@ -774,7 +774,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
     if (fileMatch) {
       const children = inner ? inner.split(/\s*·\s*/).map(s => s.trim()).filter(Boolean) : undefined
       nodes.push({
-        id: `n${++seq}`,
+        id: nextId(),
         kind: 'file',
         title: tr('文件操作'),
         meta: fileMatch[2],
@@ -785,7 +785,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
 
     const children = inner && inner.includes('·') ? inner.split(/\s*·\s*/).map(s => s.trim()).filter(Boolean) : undefined
     nodes.push({
-      id: `n${++seq}`,
+      id: nextId(),
       kind: 'tool',
       title: head,
       detail: children ? undefined : (inner || undefined),
@@ -800,7 +800,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
     const cleanedRest = approvalStart >= 0 ? restText.replace(/\n*Command\s*$/i, '').trim() : restText
     if (cleanedRest) {
       nodes.push({
-        id: `n${++seq}`,
+        id: nextId(),
         kind: 'result',
         title: tr('执行结论'),
         detail: cleanedRest,
@@ -812,7 +812,7 @@ export function parseAgentTrace(output?: string, prompt?: string): AgentTraceNod
   if (approvalStart >= 0) {
     const appr = parseApprovalPrompt(lines.slice(approvalStart).join('\n'))
     nodes.push({
-      id: `n${++seq}`,
+      id: nextId(),
       kind: 'approval',
       title: appr.title,
       meta: appr.selected || undefined,

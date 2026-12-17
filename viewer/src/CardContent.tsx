@@ -65,7 +65,11 @@ function CanvasReading({session, open, children, cursor, fresh}: {session: Canva
 
 function CopyPath({path}: {path: string}) {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle')
-  useEffect(() => { if (state === 'done' || state === 'error') { const t = window.setTimeout(() => setState('idle'), 2200); return () => window.clearTimeout(t) } }, [state])
+  useEffect(() => {
+    if (state !== 'done' && state !== 'error') return
+    const t = window.setTimeout(() => setState('idle'), 2200)
+    return () => window.clearTimeout(t)
+  }, [state])
   return (
     <button className="icon-button copy-path" data-state={state} disabled={state === 'busy'}
       aria-label={state === 'done' ? tr('已复制路径') : state === 'error' ? tr('复制路径失败') : tr('复制笔记路径')}

@@ -568,6 +568,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
   const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(null)
   const [pendingRunJob, setPendingRunJob] = useState<{root: string; job: ScheduledJob} | null>(null)
   const [launchedRunId, setLaunchedRunId] = useState<string>()
+  const [runRevision, setRunRevision] = useState(0)
   const flow = draft.workflows[index]
   const runs = useMemo(() => buildTraces(view?.recent ?? []).map(describeRun)
     .sort((a, b) => b.rank - a.rank || Date.parse(b.trace.time) - Date.parse(a.trace.time)), [view?.recent])
@@ -732,7 +733,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
     const ctl = new AbortController()
     workflowApi.load(root, ctl.signal).then(v => { if (!ctl.signal.aborted) refresh(v) }).catch(e => { if (!ctl.signal.aborted) setError(errorText(e)) })
     return () => ctl.abort()
-  }, [root, revision])
+  }, [root, revision, runRevision])
 
   useEffect(() => {
     if (!liveStatus) return
@@ -919,10 +920,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
       setPlan(res)
       setLaunchedRunId(res.actions?.[0]?.causation_id)
       switchMode('runs')
-      const ctl = new AbortController()
-      workflowApi.load(targetRoot, ctl.signal).then(v => {
-        if (rootRef.current === targetRoot) refresh(v)
-      }).catch(() => {})
+      setRunRevision(n => n + 1)
     } catch (e) {
       if (rootRef.current === targetRoot) setError(errorText(e))
     } finally {

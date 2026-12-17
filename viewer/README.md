@@ -2,6 +2,12 @@
 
 Leaf Viewer 可以在 MyGo 桌面应用或浏览器中浏览 Markdown 图谱、检索笔记、直接在画布上写作。
 
+## 前端检查
+
+使用 Node.js 24，在仓库根目录运行 `npm --prefix viewer ci` 安装依赖。运行 `just lint` 或 `npm --prefix viewer run lint` 可检查 TypeScript 类型、React Hooks 用法、构建和测试脚本以及 CSS。警告也会使检查失败。
+
+`npm --prefix viewer test` 会先运行 lint，再执行前端测试。`just test` 还会运行 Go 测试。
+
 ## 界面语言
 
 在「设置」顶部或打开笔记库时，用「语言」选择「跟随系统语言」（默认）、「简体中文」或「English」。选择后立即生效，无需点「保存设置」。桌面版通过 MyGo 保存偏好，网页版按站点保存在浏览器的 `localStorage`（`leaf.language`）中。切换语言会保留笔记内容和自定义名称。

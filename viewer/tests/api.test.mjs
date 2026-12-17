@@ -55,7 +55,7 @@ test('web events recover after a closed subscription and stay connected when reo
   assert.equal(sources.length, 4)
   sources[3].readyState = 1
   assert.equal(await openFolder('other'), 'other')
-  assert.equal(sources[3].readyState, EventSource.CLOSED)
+  assert.equal(sources[3].readyState, globalThis.EventSource.CLOSED)
   assert.equal(sources.length, 5)
   sources[4].readyState = 1
   // Another tab switches back to the original vault.
@@ -84,7 +84,7 @@ test('web events recover after a closed subscription and stay connected when reo
   assert.equal(sources.length, 6)
   offAgent()
   offIndex()
-  assert.equal(sources[5].readyState, EventSource.CLOSED)
+  assert.equal(sources[5].readyState, globalThis.EventSource.CLOSED)
 })
 
 test('web agent commands discard JSON acknowledgements and errors retain their status', async t => {

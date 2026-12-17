@@ -7,6 +7,9 @@ default: build
 build:
     go build -o bin/leaf{{ if os_family() == "windows" { ".exe" } else { "" } }} .
 
+lint:
+    npm --prefix viewer run lint
+
 test:
     go test ./...
     npm --prefix viewer test

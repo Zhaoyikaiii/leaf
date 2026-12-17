@@ -96,6 +96,7 @@ const unresolved = new Map<string, Message>([
 ])
 function webURL(target: string) {
   if (/^https?:\/\//i.test(target)) try { return new URL(target) } catch {}
+  return undefined
 }
 
 function Embed({path, line, ancestors, open}: {path: string; line?: number; ancestors: string[]; open: Props['open']}) {

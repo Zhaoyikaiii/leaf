@@ -5,9 +5,15 @@ export function lex(source: string) {
   return new Lexer({
     gfm: true,
     extensions: {
-      inline: [(src: string) => { const raw = src.match(inline)?.[0]; if (raw) return {type: raw.startsWith('$') ? 'formula' : 'wiki', raw} }],
+      inline: [(src: string) => {
+        const raw = src.match(inline)?.[0]
+        return raw ? {type: raw.startsWith('$') ? 'formula' : 'wiki', raw} : undefined
+      }],
       startInline: [(src: string) => src.search(/!?\[\[|\$/)],
-      block: [(src: string) => { const raw = src.match(/^\$\$[\s\S]+?\$\$[ \t]*(?:\n|$)/)?.[0]; if (raw) return {type: 'formula', raw} }],
+      block: [(src: string) => {
+        const raw = src.match(/^\$\$[\s\S]+?\$\$[ \t]*(?:\n|$)/)?.[0]
+        return raw ? {type: 'formula', raw} : undefined
+      }],
       startBlock: [(src: string) => src.search(/^\$\$/m)],
       renderers: {},
       childTokens: {},

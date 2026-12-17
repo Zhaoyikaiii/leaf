@@ -35,6 +35,7 @@ export class CanvasViews {
     for (const layers of this.scenes.values())
       for (const {drawing} of Object.values(layers))
         if (same(drawing.graph.nodes, nodes) && same(drawing.edges, edges)) return drawing
+    return undefined
   }
   enter(id: string, layer: Layer, drawing: Drawing): Scene {
     const layers = this.scenes.get(id) || {}

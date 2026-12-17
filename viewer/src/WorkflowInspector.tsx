@@ -258,7 +258,7 @@ function PromptEditor({value = '', placeholder, set}: {value?: string; placehold
       const end = el.selectionEnd ?? value.length
       const before = value.slice(0, start)
       const after = value.slice(end)
-      const padBefore = before && !/[\s\-_/:(\[{「【]$/.test(before) ? ' ' : ''
+      const padBefore = before && !/[\s\-_/:([{「【]$/.test(before) ? ' ' : ''
       const next = before + padBefore + token + after
       set(next)
       const pos = start + padBefore.length + token.length

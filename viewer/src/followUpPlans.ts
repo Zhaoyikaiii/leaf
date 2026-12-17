@@ -14,7 +14,7 @@ export function followUpPlans(markdown: string): FollowUpPlan[] {
     if (!match || (!match[1] && !/^[A-Z]$/.test(match[2]))) return
     const id = match[2].toUpperCase()
     const title = match[3]?.trim() ?? plain(tableTitle ?? '')
-    if (!title || title.length > 160 || /^[\/／]/.test(title)) return
+    if (!title || title.length > 160 || /^[/／]/.test(title)) return
     if (!match[1] && tableTitle === undefined && !/^[A-Z]\s*[：:、.．)）—-]/.test(clean)) return
     const group = match[1] ? prefixed : bare
     group.push({id, title})
