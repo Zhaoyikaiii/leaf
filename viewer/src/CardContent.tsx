@@ -215,7 +215,7 @@ function NotePanels({note, cards, links, revision, open, active}: NoteContentPro
         <div className="card-meta" role="status">
           {chip && <button className="status-chip" data-tone={chip.tone} disabled={busy || !dirty || !!conflict || !!recover} onClick={() => void session.save()} title={tr('点击立即保存')}>{chip.text}</button>}
           {!!issues?.length && <button className="status-chip" data-tone="danger" disabled={!!recover} onClick={() => { setTab('document'); setSource(true); setLintPanel((v) => v + 1) }} title={issues.map((i) => tr('第 {0} 行 · {1}', i.line, i.message)).join('\n')}>Lint · {issues.length}</button>}
-          <button type="button" className="card-entity-badge" title={tr('查看分类规则与生效属性')} onClick={() => desk.openSchema(note.path)}>
+          <button type="button" className="card-entity-badge" aria-label={nodeTypeLabel(note.node_type || 'note')} title={tr('查看分类规则与生效属性')} onClick={() => desk.openSchema(note.path)}>
             <i className="note-dot" aria-hidden="true" style={{background: nodeColor(note)}} /><span>{nodeTypeLabel(note.node_type || 'note')}</span>
           </button>
           {doc && <span className="card-chars">{tr('{0} 字', format(doc.content.replace(/\s/g, '').length))}</span>}

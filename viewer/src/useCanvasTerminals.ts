@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {agentApi, errorText, native, type HerdrInfo, type HerdrTerminal} from './api'
 import {place, type Rect} from './boardGeometry'
 import type {Point} from './graphDrawing'
@@ -119,7 +119,10 @@ export function useCanvasTerminals(
   const scopeKey = `${root}\0${groupId}`
   const [byGroup, setByGroup] = useState<Record<string, CanvasTerminalCard[]>>(() => (root ? {[gKey]: loadStored(root, groupId)} : {}))
   const [activeByGroup, setActiveByGroup] = useState<Record<string, string | null>>({})
-  const prevRoot = useRef(root)
+  // Returning to a vault starts a new lifetime, even when the path matches.
+  const vault = useMemo(() => ({root}), [root])
+  const currentVault = useRef(vault)
+  const switchingVault = currentVault.current !== vault
   const byGroupRef = useRef(byGroup)
   byGroupRef.current = byGroup
   const connecting = useRef(new Set<string>())
@@ -127,21 +130,21 @@ export function useCanvasTerminals(
   // Keep canvas terminal sessions alive when switching workspace groups inside the same vault;
   // only tear them down when switching to a different vault root.
   useEffect(() => {
-    if (prevRoot.current === root) return
+    if (currentVault.current === vault) return
     for (const list of Object.values(byGroupRef.current)) {
       for (const c of list) void agentApi.close(c.id).catch(() => {})
     }
     connecting.current.clear()
-    prevRoot.current = root
+    currentVault.current = vault
     setByGroup(root ? {[gKey]: loadStored(root, groupId)} : {})
     setActiveByGroup({})
-  }, [root, groupId, gKey])
+  }, [root, groupId, gKey, vault])
 
   // Lazily load a workspace group's stored terminal cards the first time it is visited.
   useEffect(() => {
-    if (!root || prevRoot.current !== root) return
+    if (!root || switchingVault) return
     setByGroup((prev) => (gKey in prev ? prev : {...prev, [gKey]: loadStored(root, groupId)}))
-  }, [root, groupId, gKey])
+  }, [root, groupId, gKey, switchingVault])
 
   // Close all canvas terminal sessions on unmount.
   useEffect(() => () => {
@@ -150,25 +153,27 @@ export function useCanvasTerminals(
     }
   }, [])
 
-  const items = byGroup[gKey] || []
-  const activeId = activeByGroup[gKey] ?? null
+  const items = switchingVault ? [] : byGroup[gKey] || []
+  const activeId = switchingVault ? null : activeByGroup[gKey] ?? null
 
   const updateGroup = useCallback((targetGroup: string, updater: (prev: CanvasTerminalCard[]) => CanvasTerminalCard[]) => {
     setByGroup((prev) => {
+      if (currentVault.current !== vault) return prev
       const cur = prev[targetGroup] || []
       const next = updater(cur)
       if (next === cur) return prev
-      if (prevRoot.current) saveStored(prevRoot.current, targetGroup, next)
+      if (vault.root) saveStored(vault.root, targetGroup, next)
       return {...prev, [targetGroup]: next}
     })
-  }, [])
+  }, [vault])
 
   const connectCard = useCallback(async (targetGroup: string, cardId: string, address: string) => {
-    if (!root || connecting.current.has(cardId)) return
+    if (!root || currentVault.current !== vault || connecting.current.has(cardId)) return
     connecting.current.add(cardId)
     updateGroup(targetGroup, (prev) => prev.map((c) => (c.id === cardId ? {...c, status: 'connecting', error: ''} : c)))
     try {
-      const info = await agentApi.start({vault_root: root, card_id: cardId, provider: 'herdr:terminal', terminal: address})
+      const info = await agentApi.start({vault_root: root, group_id: targetGroup, card_id: cardId, provider: 'herdr:terminal', terminal: address})
+      if (currentVault.current !== vault) { await agentApi.close(cardId); return }
       updateGroup(targetGroup, (prev) =>
         prev.map((c) =>
           c.id === cardId
@@ -190,11 +195,11 @@ export function useCanvasTerminals(
     } finally {
       connecting.current.delete(cardId)
     }
-  }, [root, updateGroup])
+  }, [root, vault, updateGroup])
 
   // Auto-connect restored canvas terminals when matching scope Herdr info reports them live, and refresh metadata.
   useEffect(() => {
-    if (!root || !herdr?.terminals || herdrScope !== scopeKey) return
+    if (!root || switchingVault || !herdr?.terminals || herdrScope !== scopeKey) return
     const liveMap = new Map(herdr.terminals.map((t) => [t.address, t]))
     const currentCards = byGroupRef.current[gKey] || []
     if (!currentCards.length) return
@@ -228,10 +233,10 @@ export function useCanvasTerminals(
     for (const card of toConnect) {
       void connectCard(gKey, card.id, card.terminal)
     }
-  }, [herdr, herdrScope, scopeKey, root, gKey, items.length, updateGroup, connectCard])
+  }, [herdr, herdrScope, scopeKey, switchingVault, root, gKey, items.length, updateGroup, connectCard])
 
   const placeCard = useCallback(async (term: HerdrTerminal, point?: Point) => {
-    if (!root) return
+    if (!root || currentVault.current !== vault || (term.group_id && term.group_id !== gKey)) return
     const currentCards = byGroupRef.current[gKey] || []
     const existing = currentCards.find((c) => c.terminal === term.address)
     if (existing) {
@@ -268,7 +273,7 @@ export function useCanvasTerminals(
     updateGroup(gKey, (prev) => [...prev, card])
     setActiveByGroup((prev) => ({...prev, [gKey]: id}))
     await connectCard(gKey, id, term.address)
-  }, [root, gKey, noteRects, viewportCenter, updateGroup, connectCard])
+  }, [root, vault, gKey, noteRects, viewportCenter, updateGroup, connectCard])
 
   const move = useCallback((id: string, rect: Rect) => {
     updateGroup(gKey, (prev) => prev.map((c) => (c.id === id ? {...c, x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h)} : c)))
@@ -326,5 +331,5 @@ export function useCanvasTerminals(
   const visible = items.filter((c) => !c.minimized)
   const docked = items.filter((c) => c.minimized)
 
-  return {items, groups: byGroup, currentGroupId: gKey, visible, docked, activeId, place: placeCard, move, activate, minimize, restore, minimizeAll, restoreAll, remove, removeByAddress, hasTerminal, isMinimized, hideByAddress}
+  return {items, groups: switchingVault ? {} : byGroup, currentGroupId: gKey, visible, docked, activeId, place: placeCard, move, activate, minimize, restore, minimizeAll, restoreAll, remove, removeByAddress, hasTerminal, isMinimized, hideByAddress}
 }

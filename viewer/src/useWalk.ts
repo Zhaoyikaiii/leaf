@@ -30,12 +30,18 @@ export function useWalk(root: string) {
     if (!v) return
     pending.current = null
     try { store().setItem(keyOf(v.root), groups.saveGroups(v)) } catch {}
-    if (v.root) void syncWorkspaceState({...groups.snapshotGroups(v), ...runtimeMeta.current}).catch(() => {})
   }, [])
   const syncRuntimeMeta = useCallback((machines?: HerdrMachine[], terminals?: WorkspaceTerminalSnapshot[]) => {
     runtimeMeta.current = {machines, terminals}
     if (!state.root) return
     void syncWorkspaceState({...groups.snapshotGroups(state), machines, terminals}).catch(() => {})
+  }, [state])
+  useEffect(() => {
+    if (!state.root) return
+    const publish = () => void syncWorkspaceState({...groups.snapshotGroups(state), ...runtimeMeta.current}).catch(() => {})
+    const heartbeat = window.setInterval(publish, 30000)
+    window.addEventListener('pageshow', publish)
+    return () => { window.clearInterval(heartbeat); window.removeEventListener('pageshow', publish) }
   }, [state])
   useEffect(() => {
     if (!state.root) return
@@ -77,8 +83,8 @@ export function useWalk(root: string) {
       setScope: (patch: Partial<Scope>) => update((p) => groups.setScope(p, patch)),
       setDockCollapsed: (collapsed: boolean) => update((p) => groups.setDockCollapsed(p, collapsed)),
       selectGroup: (id: string) => update((p) => groups.selectGroup(p, id)),
-      createGroup: (name: string, color: number, paths?: string[], copy?: boolean) =>
-        update((p) => groups.createGroup(p, crypto.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), name, color, paths, copy)),
+      createGroup: (name: string, color: number, paths: string[], copy: boolean, sourceId: string) =>
+        update((p) => groups.createGroup(p, crypto.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), name, color, paths, copy, sourceId)),
       applyWorkspaceAction: (req: WorkspaceActionRequest) => {
         const w = Math.max(282, Math.min(396, window.innerWidth - 32)), h = Math.max(270, Math.min(470, window.innerHeight - 190))
         const id = crypto.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
@@ -87,7 +93,7 @@ export function useWalk(root: string) {
       },
       editGroup: (id: string, name: string, color: number) => update((p) => groups.editGroup(p, id, name, color)),
       removeGroup: (id: string) => update((p) => groups.removeGroup(p, id)),
-      transfer: (paths: string[], targetId: string, copy: boolean) => update((p) => groups.transfer(p, paths, targetId, copy)),
+      transfer: (paths: string[], targetId: string, copy: boolean, sourceId: string) => update((p) => groups.transfer(p, paths, targetId, copy, sourceId)),
     }
   }, [root, selected])
 

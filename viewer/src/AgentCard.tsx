@@ -4,7 +4,7 @@ import {tr} from './i18n.ts'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {Icon} from './Icon'
 import {Reading} from './Reading'
-import {copyText, type AgentProvider, type Document, type NoteLink} from './api'
+import {copyText, type AgentProvider, type HerdrTerminal, type Document, type NoteLink} from './api'
 import {useDesk} from './desk'
 import type {GlobalNode} from './globalTypes'
 import type {ToolEvent} from './mygo'
@@ -133,16 +133,15 @@ export function providerDisplayName(id: string, list: AgentProvider[]) {
   return id || tr('未找到可用的 Herdr 智能体')
 }
 
-export function AgentCard({card, active, vaultRoot, controller, cards, activeNote, openNotes, openNote, openSettings}: {
-  card: AgentCardState; active: boolean; vaultRoot: string; controller: AgentController; cards: Map<string, GlobalNode>; activeNote: string | null
-  openNotes: string[]; openNote: (path: string) => void; openSettings: () => void
+export function AgentCard({card, liveTerm, active, vaultRoot, controller, cards, activeNote, openNotes, openNote}: {
+  card: AgentCardState; liveTerm?: HerdrTerminal; active: boolean; vaultRoot: string; controller: AgentController; cards: Map<string, GlobalNode>; activeNote: string | null
+  openNotes: string[]; openNote: (path: string) => void
 }) {
   const desk = useDesk(), [input, setInput] = useState('')
   const feedRef = useRef<HTMLDivElement>(null), inputRef = useRef<HTMLTextAreaElement>(null)
   const list = controller.providers
   const providerInfo = list.find((p) => p.id === card.provider), providerLabel = providerDisplayName(card.provider, list)
   const terminals = useMemo(() => [...(controller.herdr?.terminals || [])].sort((a, b) => Number(!!b.in_vault) - Number(!!a.in_vault)), [controller.herdr?.terminals])
-  const liveTerm = card.terminal ? terminals.find((t) => t.address === card.terminal) : undefined
   const isBlocked = !!card.terminal && (card.status === 'blocked' || liveTerm?.status === 'blocked')
   const busy = !!card.turnId, contextPath = card.sourcePath || activeNote
 
@@ -165,33 +164,25 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
     setInput((draft) => draft ? draft + '\n' + text : text)
     inputRef.current?.focus()
   }
-  const statusLabel = isBlocked ? tr('等待终端确认') : card.permissions.length ? tr('等待确认') : {
+  const statusLabel = card.permissions.length ? tr('等待确认') : {
     connecting: tr('正在连接 Herdr…'), running: tr('生成中…'), blocked: tr('等待终端确认'), cancelling: tr('正在停止…'),
     ready: card.mcpVerified ? tr('Leaf MCP 已调用') : tr('Herdr 会话就绪'),
     error: tr('请求失败'), disconnected: tr('会话已断开'), idle: tr('发送后接入 Herdr'),
   }[card.status]
   return (
     <section className="agent-session" aria-label={tr('AI 助手 · {0}', providerLabel)} hidden={!active}>
-      <div className="agent-subbar">
-        <div className="agent-status" title={card.error || statusLabel}><i data-state={isBlocked ? 'blocked' : card.status} /><span>{statusLabel}</span></div>
-        {card.terminal ? (
-          <div className="herdr-live-bar">
-            <span className="herdr-badge" data-status={liveTerm?.status || card.status} title={liveTerm?.cwd || card.terminal}>{card.terminal}{liveTerm?.status ? ' · ' + liveTerm.status : ''}</span>
-            {controller.herdr?.app_available !== false && (
-              <>
-                <button type="button" className="herdr-action-chip" title={tr('在 Herdr 中悬停预览该终端 (Peek)')} onClick={() => void controller.focusHerdr(card.id, card.terminal!, 'peek')}><Icon name="eye" /><span>{tr('预览')}</span></button>
-                <button type="button" className="herdr-action-chip" title={tr('切换到 Herdr 打开该终端')} onClick={() => void controller.focusHerdr(card.id, card.terminal!, 'focus')}><Icon name="outgoing" /><span>{tr('打开 Herdr')}</span></button>
-              </>
-            )}
-          </div>
-        ) : controller.herdr?.available && terminals.length > 0 ? (
-          <select className="herdr-attach-select" aria-label={tr('接入 Herdr 终端')} disabled={locked} value="" onFocus={() => void controller.refreshHerdr()}
-            onChange={(e) => { const t = terminals.find((x) => x.address === e.target.value); if (t) void controller.attachTerminal(card.id, t) }}>
-            <option value="">{tr('接入 Herdr 终端 ({0})…', terminals.length)}</option>
-            {terminals.map((t) => <option key={t.address} value={t.address}>{t.in_vault ? '★ ' : ''}{[t.address, t.title || t.agent, t.cwd].filter(Boolean).join(' · ')}</option>)}
-          </select>
-        ) : null}
-      </div>
+      {!card.terminal && (
+        <div className="agent-subbar">
+          <div className="agent-status" title={card.error || statusLabel}><i data-state={card.status} /><span>{statusLabel}</span></div>
+          {controller.herdr?.available && terminals.length > 0 && (
+            <select className="herdr-attach-select" aria-label={tr('接入 Herdr 终端')} disabled={locked} value="" onFocus={() => void controller.refreshHerdr()}
+              onChange={(e) => { const t = terminals.find((x) => x.address === e.target.value); if (t) void controller.attachTerminal(card.id, t) }}>
+              <option value="">{tr('接入 Herdr 终端 ({0})…', terminals.length)}</option>
+              {terminals.map((t) => <option key={t.address} value={t.address}>{t.in_vault ? '★ ' : ''}{[t.address, t.title || t.agent, t.cwd].filter(Boolean).join(' · ')}</option>)}
+            </select>
+          )}
+        </div>
+      )}
       {viewing && active && (
         <HerdrScreen key={card.generation} id={card.id} generation={card.generation!} live={liveTerm}
           save={(body) => desk.saveAINote({body, sourcePath: card.messages.at(-1)?.sourcePath || card.sourcePath, provider: card.agentName || providerLabel})} />
@@ -210,7 +201,7 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
               <div className="agent-provider-note" data-ok="false">
                 <span>{providerDetail(providerInfo) || tr('当前 Agent 不可用')}</span>
                 {providerInfo.install_hint && <code>{providerInfo.id === 'herdr:agy' ? tr('安装 Antigravity CLI (agy)') : providerInfo.install_hint}</code>}
-                <button type="button" className="text-button" onClick={openSettings}>{tr('AI 设置')}</button>
+                <button type="button" className="text-button" onClick={() => desk.openSettings('mcp')}>{tr('AI 设置')}</button>
               </div>
             )}
           </div>
@@ -259,7 +250,7 @@ export function AgentCard({card, active, vaultRoot, controller, cards, activeNot
               {list.map(p => <option key={p.id} value={p.id}>{providerName(p)}</option>)}
             </select>
             {!card.terminal && <AgentModelPicker root={vaultRoot} provider={card.provider} disabled={locked} />}
-            {!card.provider && <button type="button" className="text-button" onClick={() => desk.file('settings', 'mcp')}>{tr('AI 设置')}</button>}
+            {!card.provider && <button type="button" className="text-button" onClick={() => desk.openSettings('mcp')}>{tr('AI 设置')}</button>}
             {busy ? <button type="button" className="agent-stop-btn" title={tr('停止生成')} aria-label={tr('停止生成')} disabled={card.status === 'cancelling'} onClick={() => controller.cancel(card.id)}><Icon name="stop" /></button>
               : <button type="submit" className="primary-button agent-send-btn" disabled={!input.trim() || locked || !card.provider} title={tr('Enter 发送，Shift + Enter 换行')} aria-label={tr('发送')}><Icon name="arrowUp" /></button>}
           </div>

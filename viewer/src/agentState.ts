@@ -10,6 +10,7 @@ export interface AgentMessage {
 }
 
 export interface AgentCardState {
+  workspaceScope?: string
   id: string; tabId: string; selection?: string
   sourcePath?: string; focusNonce?: number; provider: string; runtime?: AgentRuntime; terminal?: string
   agentName: string; policy: PermissionPolicy; sendContext: boolean

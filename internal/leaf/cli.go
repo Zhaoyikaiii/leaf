@@ -59,6 +59,9 @@ func Run(args []string) error {
 	mcpMode := len(args) > 0 && args[0] == "mcp"
 	command := "leaf"
 	if mcpMode {
+		if os.Getenv("LEAF_WORKSPACE_ID") != "" || os.Getenv("LEAF_CONTEXT_URL") != "" {
+			return errors.New("工作组终端请使用 LEAF_MCP_URL，无法启动全库 MCP")
+		}
 		args, command = args[1:], "leaf mcp"
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -256,6 +259,7 @@ func StartDynamicMCP(ctx context.Context, l *Library) (*acp.MCPInfo, error) {
 	l.host.setMCPInfo(actualPort, token)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", dynamicMCPHandler(l.host.activeApp, token))
+	l.host.workspaceRoutes(mux)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()

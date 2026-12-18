@@ -13,7 +13,7 @@ import {WorkflowAIChat} from './WorkflowAIChat'
 import {WorkflowCanvas, blockIcon, blockLabel, type Selection} from './WorkflowCanvas'
 import {WorkflowInspector, entities, Field, relations, values} from './WorkflowInspector'
 import {WorkflowRunDialog} from './WorkflowRunDialog'
-import {useWorkflowApprovalRecords, useWorkflowRoot, WorkflowApprovalButtons} from './WorkflowControls'
+import {useWorkflowApprovalRecords, useWorkflowRoot, useWorkflowSnapshot, WorkflowApprovalButtons} from './WorkflowControls'
 import {WorkflowRunsView} from './WorkflowRunsView'
 import {
   buildTraces, buildWorkflowAIPrompt, clampWindowFrame, copyPositions, defaultWindowFrame, describeCron, describeRun, dragWindowFrame, duplicateFlow,
@@ -35,10 +35,10 @@ function boundsOf(el: HTMLElement | null) {
   const parent = el?.parentElement
   return parent && parent.clientWidth > 0 && parent.clientHeight > 0
     ? {w: parent.clientWidth, h: parent.clientHeight}
-    : {w: Math.max(480, window.innerWidth - 260), h: Math.max(360, window.innerHeight - 44)}
+    : {w: window.innerWidth, h: Math.max(360, window.innerHeight - 104)}
 }
 
-function initialWindowFrame(bw = Math.max(480, window.innerWidth - 260), bh = Math.max(360, window.innerHeight - 44)): WindowFrame {
+function initialWindowFrame(bw = window.innerWidth, bh = Math.max(360, window.innerHeight - 104)): WindowFrame {
   const saved = readStorage<Partial<WindowFrame> | null>(windowStorageKey, null)
   if (saved && typeof saved.x === 'number' && typeof saved.y === 'number' && typeof saved.w === 'number' && typeof saved.h === 'number') {
     return clampWindowFrame({x: saved.x, y: saved.y, w: saved.w, h: saved.h}, bw, bh)
@@ -523,7 +523,8 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
   onDirtyChange: (dirty: boolean) => void
   close: () => void
 }) {
-  const {root, schema, revision} = useDesk()
+  const {root, groupId, schema} = useDesk()
+  const snapshot = useWorkflowSnapshot(root)
   const rootRef = useWorkflowRoot(root)
   const winRef = useRef<HTMLDivElement>(null)
   const [frame, setFrame] = useState<WindowFrame>(() => initialWindowFrame())
@@ -559,7 +560,6 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
   const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(null)
   const [pendingRunJob, setPendingRunJob] = useState<{root: string; job: ScheduledJob} | null>(null)
   const [launchedRunId, setLaunchedRunId] = useState<string>()
-  const [runRevision, setRunRevision] = useState(0)
   const flow = draft.workflows[index]
   const runs = useMemo(() => buildTraces(view?.recent ?? []).map(describeRun)
     .sort((a, b) => b.rank - a.rank || Date.parse(b.trace.time) - Date.parse(a.trace.time)), [view?.recent])
@@ -705,6 +705,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
   }
   // The button retains the callback from the render that started its save.
   function scheduleSaved(v: WorkflowView) {
+    snapshot.setView(v)
     if (dirty || editVersion.current !== renderedVersion) {
       updateMetadata(v)
       setExternalUpdate(v)
@@ -721,20 +722,9 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
     }
   })
   useEffect(() => {
-    const ctl = new AbortController()
-    workflowApi.load(root, ctl.signal).then(v => { if (!ctl.signal.aborted) refresh(v) }).catch(e => { if (!ctl.signal.aborted) setError(errorText(e)) })
-    return () => ctl.abort()
-  }, [root, revision, runRevision])
-
-  useEffect(() => {
-    if (!liveStatus) return
-    let active = true
-    const timer = window.setInterval(() => {
-      const ctl = new AbortController()
-      workflowApi.load(root, ctl.signal).then(v => { if (active) refresh(v) }).catch(() => {})
-    }, 1500)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [root, liveStatus])
+    if (snapshot.view) refresh(snapshot.view)
+    else if (snapshot.loadError) setError(snapshot.loadError)
+  }, [snapshot.view, snapshot.loadError])
 
   function modified() {
     editVersion.current++
@@ -882,6 +872,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
       const ver = editVersion.current
       const result = await workflowApi.save({root: targetRoot, expected_hash: view.content_hash, yaml: yaml()})
       if (rootRef.current !== targetRoot) return
+      snapshot.setView(result)
       if (editVersion.current !== ver) {
         // The expanded prompt can still be edited while the canvas is inert.
         setView(result)
@@ -911,7 +902,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
       setPlan(res)
       setLaunchedRunId(res.actions?.[0]?.causation_id)
       switchMode('runs')
-      setRunRevision(n => n + 1)
+      void snapshot.refresh(true)
     } catch (e) {
       if (rootRef.current === targetRoot) setError(errorText(e))
     } finally {
@@ -1056,7 +1047,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
             root={root}
             view={view}
             onScheduleSaved={scheduleSaved}
-            onRunUpdated={v => setView(current => current && {...current, recent: v.recent})}
+            onRunUpdated={snapshot.setView}
             onError={setError}
             runs={runs}
             workflowNames={workflowNames}
@@ -1158,7 +1149,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
                 AI
               </button>
             </div>
-            <WorkflowAIChat active={panel === 'ai'} flow={flow} error={error} dirty={dirty} />
+            <WorkflowAIChat key={groupId} active={panel === 'ai'} flow={flow} error={error} dirty={dirty} />
             <div className="wf-details-body" hidden={panel === 'ai'}>
               {!flow ? <section className="wf-inspector">
                 <div className="wf-inspect-head">

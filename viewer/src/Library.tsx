@@ -1,13 +1,49 @@
 import {useLanguage} from './Language'
 import {tr, type Message} from './i18n.ts'
 import {useEffect, useLayoutEffect, memo, useMemo, useRef, useState, type KeyboardEvent} from 'react'
-import {type GlobalNode, type GlobalData, nodeColor, nodeTypeLabel, typeColor, format} from './globalTypes'
+import {type GlobalData, nodeColor, nodeTypeLabel, format} from './globalTypes'
 import {Icon} from './Icon'
 import {viewGroups, type ViewGroup} from './viewGroups'
+import {Desktop} from './mygo'
 import {useDesk} from './desk'
+import {useView} from './store'
 import {errorText, native, viewPaths} from './api'
-import {SidebarWorkflows} from './SidebarWorkflows'
-import type {OpenDesignerTarget} from './workflows'
+
+export function SidebarResize() {
+  const setWidth = useView(state => state.setSidebarWidth)
+  const handleRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const handle = handleRef.current!, sidebar = handle.parentElement!, canvas = sidebar.parentElement!
+    const observer = new ResizeObserver(() => {
+      if (!handle.offsetWidth) return
+      handle.setAttribute('aria-valuenow', String(sidebar.offsetWidth))
+      handle.setAttribute('aria-valuemax', String(canvas.clientWidth - 320))
+    })
+    observer.observe(sidebar)
+    observer.observe(canvas)
+    return () => observer.disconnect()
+  }, [])
+  const drag = useRef<{x: number; width: number} | null>(null)
+  function resize(handle: HTMLElement, width: number) {
+    setWidth(Math.max(320, Math.min(width, handle.parentElement!.parentElement!.clientWidth - 320)))
+  }
+  return <div ref={handleRef} className="panel-resize" role="separator" aria-valuemin={320} aria-orientation="vertical" aria-label={tr('调整侧栏宽度')}
+    tabIndex={0} onDoubleClick={() => setWidth()}
+    onKeyDown={e => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+      e.preventDefault()
+      resize(e.currentTarget, e.currentTarget.parentElement!.offsetWidth + (e.key === 'ArrowRight' ? 24 : -24))
+    }}
+    onPointerDown={e => {
+      if (e.button !== 0) return
+      e.currentTarget.setPointerCapture(e.pointerId)
+      drag.current = {x: e.clientX, width: e.currentTarget.parentElement!.offsetWidth}
+    }}
+    onPointerMove={e => {
+      if (drag.current && e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.currentTarget, drag.current.width + e.clientX - drag.current.x)
+    }}
+    onLostPointerCapture={() => { drag.current = null }} />
+}
 
 const pageSize = 150
 function useNames() {
@@ -30,9 +66,9 @@ function navigateNotes(e: KeyboardEvent<HTMLLIElement>) {
   if (next !== undefined) { e.preventDefault(); next?.querySelector<HTMLButtonElement>(e.key === 'ArrowRight' ? '.sidebar-note-focus' : '.sidebar-note-open')?.focus() }
 }
 
-function NoteList({nodes, edges, groups, active, openNote, focus, filtered, context, view, loading, error}: GlobalData & {
-  groups?: ViewGroup[]; view?: {name: string; days: number; setDays: (days: number) => void; clear: () => void}
-  loading: boolean; error?: string; active: string | null; openNote: (path: string) => void; focus: (path: string) => void; filtered: boolean; context: (e: React.MouseEvent, p: string) => void
+function NoteList({nodes, edges, groups, active, openNote, focus, context, view, loading, error}: GlobalData & {
+  groups?: ViewGroup[]; view?: {name: string; days: number; setDays: (days: number) => void}
+  loading: boolean; error?: string; active: string | null; openNote: (path: string) => void; focus: (path: string) => void; context: (e: React.MouseEvent, p: string) => void
 }) {
   const names = useNames()
   const [order, setOrder] = useState(0), [page, setPage] = useState(0), [selection, setSelection] = useState<{view: string; path: string}>()
@@ -57,12 +93,11 @@ function NoteList({nodes, edges, groups, active, openNote, focus, filtered, cont
   useLayoutEffect(() => { const list = scroll.current!, cur = list.querySelector('[aria-current=true]'); cur ? cur.scrollIntoView({block: 'nearest'}) : (list.scrollTop = 0) }, [items, index, page])
 
   return (
-    <section className="sidebar-notes" aria-label={tr('笔记列表')}>
+    <section className="sidebar-notes" aria-label={tr('查询结果')}>
       <header className="sidebar-note-heading">
         <h2 aria-live="polite">
-          <span title={view?.name}>{view?.name || tr('笔记列表')}</span>
-          {!loading && !error && <small data-filtered={filtered}>{format(items.length)}</small>}
-          {view && <button type="button" className="sidebar-view-clear" onClick={view.clear} title={tr('退出快捷视图')} aria-label={tr('退出快捷视图')}><Icon name="close" /></button>}
+          <span>{tr('查询结果')}</span>
+          {!loading && !error && <small data-filtered={!!view}>{format(items.length)}</small>}
         </h2>
         <label className="sidebar-sort" title={tr('笔记排序')}>
           {tr(sort.label)} {sort.direction < 0 ? '↓' : '↑'}<Icon name="chevrons" />
@@ -84,13 +119,12 @@ function NoteList({nodes, edges, groups, active, openNote, focus, filtered, cont
       <div className="sidebar-note-scroll" ref={scroll} aria-busy={loading}>
         {loading && <p role="status">{tr('正在读取视图…')}</p>}
         {error && <p className="inline-error" role="alert">{error}</p>}
-        {!loading && !error && !items.length && <p>{view?.days ? tr('近 {0} 天没有更新', view.days) : filtered ? tr('没有匹配的笔记') : tr('暂无笔记')}</p>}
+        {!loading && !error && !items.length && <p>{view?.days ? tr('近 {0} 天没有更新', view.days) : view ? tr('没有匹配的笔记') : tr('暂无笔记')}</p>}
         <ul>
           {items.slice(start, start + pageSize).map(({node, title, type, links, group}, i) => {
             const current = node.path === active, linkCount = format(links), tabIndex = current || (i === 0 && (index < start || index >= start + pageSize)) ? 0 : -1
             return (
-              <li key={node.path} draggable={native} onDragStart={(e) => { e.dataTransfer.setData('application/x-leaf-note', node.path); e.dataTransfer.effectAllowed = 'move' }}
-                onContextMenu={(e) => context(e, node.path)} data-active={current} onKeyDown={navigateNotes}>
+              <li key={node.path} onContextMenu={(e) => context(e, node.path)} data-active={current} onKeyDown={navigateNotes}>
                 {group && !selected && (i === 0 || items[start + i - 1].group !== group) && <div className="sidebar-group-title" title={group.path}><span>{group.title}</span><b>{format(group.members.size)}</b></div>}
                 <button className="sidebar-note-open" title={tr('{0} · {1} · {2} 条关联', node.path, type, linkCount)} aria-current={current || undefined} aria-label={tr('{0}，{1}，{2} 条关联', title, type, linkCount)} tabIndex={tabIndex} onClick={() => openNote(node.path)}>
                   <i className="note-dot" style={{background: nodeColor(node)}} /><span>{title}</span>
@@ -113,52 +147,21 @@ function NoteList({nodes, edges, groups, active, openNote, focus, filtered, cont
   )
 }
 
-interface Folder { name: string; path: string; count: number; children: Map<string, Folder> }
-function directories(nodes: GlobalNode[], folders: string[]) {
-  const root: Folder = {name: tr('全部笔记'), path: '', count: nodes.length, children: new Map()}
-  for (const node of [...nodes, ...folders.map((path) => ({path}))]) {
-    let group = root
-    for (const name of node.path.split('/').slice(0, -1)) {
-      const path = group.path + name + '/'
-      let child = group.children.get(name)
-      if (!child) group.children.set(name, (child = {name, path, count: 0, children: new Map()}))
-      if (!node.path.endsWith('/')) child.count++
-      group = child
-    }
-  }
-  return root
-}
-
-function navigateFolders(e: KeyboardEvent<HTMLElement>) {
+function navigateViews(e: KeyboardEvent<HTMLElement>) {
   if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !(e.target instanceof HTMLButtonElement)) return
-  const row = e.target.closest('.folder-row')
-  if (row && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-    const arrow = row.querySelector<HTMLButtonElement>('button.folder-arrow'), right = e.key === 'ArrowRight'
-    if (arrow && right !== (arrow.getAttribute('aria-expanded') === 'true')) arrow.click()
-    else (right ? row.nextElementSibling : row.parentElement!.parentElement!.previousElementSibling)?.querySelector<HTMLButtonElement>('.folder-choice')?.focus()
-    e.preventDefault()
-  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(.folder-arrow)'))
-    buttons[buttons.indexOf(row?.querySelector('.folder-choice') ?? e.target) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
-    e.preventDefault()
-  }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+  const buttons = Array.from(e.currentTarget.querySelectorAll('button'))
+  buttons[buttons.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+  e.preventDefault()
 }
 
 export const Library = memo(function Library({
-  data: {nodes, edges}, folder, select, type, setType, local, visible, active, openNote, focus, filtered, view, viewDays: days, setViewDays: setDays, selectView, onOpenWorkflows,
+  data: {nodes, edges}, active, openNote, focus, view, viewDays: days, setViewDays: setDays, selectView,
 }: {
-  data: GlobalData; folder: string; select: (p: string) => void; type: string; setType: (name: string) => void; local: boolean
-  visible: GlobalData; active: string | null; openNote: (path: string) => void; focus: (path: string) => void; filtered: boolean
-  view?: {name: string; activeNote: string}; viewDays: number; setViewDays: (days: number) => void; selectView: (name: string) => void
-  onOpenWorkflows?: (target?: OpenDesignerTarget) => void
+  data: GlobalData; active: string | null; openNote: (path: string) => void; focus: (path: string) => void
+  view?: {name: string; activeNote: string}; viewDays: number; setViewDays: (days: number) => void; selectView: (name: string | null) => void
 }) {
-  const names = useNames()
-  const [showViews, setShowViews] = useState(true), [showFolders, setShowFolders] = useState(true), [showTypes, setShowTypes] = useState(false)
-  const types = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const n of nodes) { const id = n.node_type || 'note'; counts.set(id, (counts.get(id) || 0) + 1) }
-    return [...counts].sort((a, b) => b[1] - a[1] || names.compare(a[0], b[0]))
-  }, [nodes, names])
+  const {locale} = useLanguage()
   const desk = useDesk(), [result, setResult] = useState<{view?: {name: string; activeNote: string}; days: number; paths: Set<string>; error?: string}>()
 
   useEffect(() => {
@@ -176,105 +179,45 @@ export const Library = memo(function Library({
   }, [desk.root, desk.revision, view, days])
 
   const current = view && result?.view === view && result.days === days ? result : undefined
-  const groups = useMemo(() => viewGroups({nodes, edges}, current?.paths, desk.info.views.find((v) => v.name === view?.name)), [nodes, edges, current, desk.info.views, view, names])
+  const groups = useMemo(() => viewGroups({nodes, edges}, current?.paths, desk.info.views.find((v) => v.name === view?.name)), [nodes, edges, current, desk.info.views, view, locale])
   const matches = useMemo(() => (current ? nodes.filter((n) => current.paths.has(n.path)) : []), [nodes, current])
-  const root = useMemo(() => directories(nodes, desk.info.folders), [nodes, desk.info.folders])
-  const [menu, setMenu] = useState<{x: number; y: number; path: string; folder: boolean}>()
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
-  useEffect(() => {
-    if (!menu) return
-    const close = () => setMenu(undefined), key = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') close() }
-    window.addEventListener('click', close); window.addEventListener('keydown', key)
-    return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', key) }
-  }, [menu])
-
-  const context = (e: React.MouseEvent, path: string, isFolder = false) => {
+  const context = async (e: React.MouseEvent, path: string) => {
     if (!native) return
-    e.preventDefault(); setMenu({path, folder: isFolder, x: Math.min(e.clientX, innerWidth - 190), y: Math.min(e.clientY, innerHeight - 215)})
-  }
-  const drop = (targetFolder: string) => ({
-    onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('application/x-leaf-note')) e.preventDefault() },
-    onDrop: (e: React.DragEvent) => {
-      const path = e.dataTransfer.getData('application/x-leaf-note')
-      if (!native || !nodes.some((n) => n.path === path)) return
-      e.preventDefault()
-      const to = targetFolder + path.split('/').at(-1)
-      if (to !== path) desk.file('move', path, to)
-    },
-  })
-
-  const [open, setOpen] = useState(() => new Set([...folder.matchAll(/\//g)].map((m) => folder.slice(0, m.index + 1))))
-  const children = (g: Folder) => <ul>{[...g.children.values()].sort((a, b) => names.compare(a.name, b.name)).map(branch)}</ul>
-  function branch(g: Folder) {
-    const nested = g.children.size > 0, expanded = nested && open.has(g.path), isCurrent = !view && !local && folder === g.path
-    return (
-      <li key={g.path}>
-        <div className="folder-row" {...drop(g.path)} onContextMenu={(e) => context(e, g.path.slice(0, -1), true)} data-current={isCurrent}>
-          {nested ? (
-            <button className="folder-arrow" aria-expanded={expanded} aria-label={expanded ? tr('收起文件夹 {0}', g.name) : tr('展开文件夹 {0}', g.name)}
-              onClick={() => { const next = new Set(open); expanded ? next.delete(g.path) : next.add(g.path); setOpen(next) }}><Icon name={expanded ? 'down' : 'right'} /></button>
-          ) : <span className="folder-arrow" />}
-          <button className="folder-choice" aria-current={isCurrent ? 'true' : undefined} title={g.path} onClick={() => select(g.path)}>
-            <Icon name={expanded ? 'folderOpen' : 'folder'} /><span>{g.name}</span><small>{format(g.count)}</small>
-          </button>
-        </div>
-        {expanded && children(g)}
-      </li>
-    )
+    e.preventDefault()
+    try {
+      const action = await Desktop.fileMenu(false)
+      if (!mounted.current) return
+      switch (action) {
+        case 'folder': case 'move': case 'archive': case 'trash': desk.file(action, path); break
+      }
+    } catch (error) {
+      if (mounted.current) desk.setIssue(errorText(error))
+    }
   }
 
   return (
     <div className="sidebar-browser">
-      {native && desk.root && (
-        <div className="new-actions">
-          <button className="plain-button" onClick={() => desk.file('create', folder)}><Icon name="plus" />{tr('新建笔记')}</button>
-          <button className="plain-button" onClick={() => desk.file('mkdir', folder)}>{tr('新建文件夹')}</button>
-        </div>
-      )}
-      {menu && (
-        <div className="file-menu" role="menu" style={{left: menu.x, top: menu.y}}>
-          {menu.folder ? (
-            <><button onClick={() => desk.file('create', menu.path + '/')}>{tr('在此新建笔记')}</button><button onClick={() => desk.file('mkdir', menu.path + '/')}>{tr('新建子文件夹')}</button><button onClick={() => desk.file('folder', menu.path)}>{tr('重命名或移动文件夹')}</button></>
-          ) : (
-            <><button onClick={() => desk.file('move', menu.path)}>{tr('重命名或移动')}</button><button onClick={() => desk.file('archive', menu.path)}>{tr('归档')}</button><button className="danger" onClick={() => desk.file('trash', menu.path)}>{tr('移入回收站')}</button></>
-          )}
-        </div>
-      )}
-      <nav className="folders" aria-label={tr('浏览知识库')} onKeyDown={navigateFolders}>
-        <button className="all-notes" {...drop('')} aria-current={!view && !folder && !local && !filtered && !type ? 'true' : undefined} onClick={() => select('')}>
-          <Icon name="layers" /><span>{tr('全部笔记')}</span><small>{format(nodes.length)}</small>
-        </button>
-        {onOpenWorkflows && <SidebarWorkflows key={desk.root} root={desk.root} revision={desk.revision} onOpenDesigner={onOpenWorkflows} />}
+      <nav className="quick-views" aria-label={tr('快捷视图')} onKeyDown={navigateViews}>
+        <h2>{tr('快捷视图')}</h2>
         {desk.info.views_error && <p className="inline-error" role="alert">{desk.info.views_error}</p>}
-        {!!desk.info.views.length && (
-          <section className="quick-views">
-            <h2><button className="sidebar-disclosure" aria-expanded={showViews} onClick={() => setShowViews(!showViews)}><Icon name={showViews ? 'down' : 'right'} />{tr('快捷视图')}</button></h2>
-            {showViews && <ul>{desk.info.views.map((v) => <li key={v.name}><button className="view-choice" aria-pressed={v.name === view?.name} title={v.description || v.name} onClick={() => selectView(v.name === view?.name ? '' : v.name)}><Icon name="funnel" /><span>{v.name}</span></button></li>)}</ul>}
-          </section>
-        )}
-        {root.children.size > 0 && (
-          <section>
-            <h2><button className="sidebar-disclosure" aria-expanded={showFolders} onClick={() => setShowFolders(!showFolders)}><Icon name={showFolders ? 'down' : 'right'} />{tr('文件夹')}</button></h2>
-            {showFolders && children(root)}
-          </section>
-        )}
-        {types.length > 1 && (
-          <section className="types">
-            <h2>
-              <button className="sidebar-disclosure" aria-expanded={showTypes} onClick={() => setShowTypes(!showTypes)}><Icon name={showTypes ? 'down' : 'right'} />{tr('笔记类型')}</button>
-              {type && <button className="sidebar-clear" title={tr('清除类型筛选')} aria-label={tr('清除类型筛选 · {0}', nodeTypeLabel(type))} onClick={() => setType('')}><span>{nodeTypeLabel(type)}</span><Icon name="close" /></button>}
-            </h2>
-            {showTypes && (
-              <ul>{types.map(([name, count]) => (
-                <li key={name}><button className="type-choice" aria-pressed={type === name} onClick={() => { selectView(''); setType(type === name ? '' : name) }}><i className="note-dot" style={{background: typeColor(name)}} /><span>{nodeTypeLabel(name)}</span><small>{format(count)}</small></button></li>
-              ))}</ul>
-            )}
-          </section>
-        )}
+        {desk.info.views.map(v => (
+          <button className="type-choice" key={v.name} aria-pressed={view?.name === v.name} onClick={() => selectView(v.name)} title={v.description || v.name}>
+            <span>{v.name}</span>{view?.name === v.name && <Icon name="check" />}
+          </button>
+        ))}
+        <button className="type-choice all-notes" aria-pressed={!view} onClick={() => selectView(null)}>
+          <span>{tr('全部笔记')}</span>{!view && <Icon name="check" />}
+        </button>
       </nav>
-      <NoteList nodes={view ? matches : visible.nodes} edges={view ? edges : visible.edges} groups={groups}
-        view={view && {name: view.name, days, setDays, clear: () => selectView('')}} loading={!!view && !current}
-        error={current?.error} context={context} active={active} openNote={openNote} focus={focus} filtered={!!view || filtered || !!folder || local} />
+      <NoteList nodes={view ? matches : nodes} edges={edges} groups={groups}
+        view={view && {name: view.name, days, setDays}} loading={!!view && !current}
+        error={current?.error} context={context} active={active} openNote={openNote} focus={focus} />
     </div>
   )
 })

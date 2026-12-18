@@ -2,11 +2,40 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import {palettes, parsePalette} from '../src/palettes.ts'
+import {nodeColor, nodeColorIndex, nodeColors, typeColor} from '../src/globalTypes.ts'
 
 test('only known palette IDs are restored from local preferences', () => {
   for (const id of Object.keys(palettes)) assert.equal(parsePalette(id), id)
   for (const id of [undefined, '', 'system', 'dark', 'removed', '__proto__', 'constructor']) {
-    assert.equal(parsePalette(id), 'leaf')
+    assert.equal(parsePalette(id), 'silver35')
+  }
+})
+
+test('sidebar markers and cached graph nodes use the same theme color slots', () => {
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8')
+  for (const name of nodeColors) assert.ok(css.includes('@property ' + name + '{'), name)
+  for (const [path, node_type, key] of [['index.md', 'note', 'note'], ['docs/a.md', 'note', 'docs'], ['docs/b.md', 'task', 'task']]) {
+    const node = {path, node_type}
+    assert.equal(nodeColor(node), typeColor(key))
+    assert.equal(nodeColor(node), `var(${nodeColors[nodeColorIndex(node)]})`)
+  }
+})
+
+test('Silver 35 keeps distinct chromatic node colors on both canvas backgrounds', () => {
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8')
+  const silver = css.match(/\[data-palette=silver35\]\s*\{([^}]+)\}/)[1]
+  const tokens = [...silver.matchAll(/(--[\w-]+):\s*light-dark\(\s*(#\w+),\s*(#\w+)\s*\)/g)]
+  for (const index of [2, 3]) {
+    const colors = Object.fromEntries(tokens.map(token => [token[1], token[index]]))
+    const bg = luminance(colors['--graph'])
+    const nodes = nodeColors.map(name => colors[name])
+    assert.equal(new Set(nodes).size, nodeColors.length)
+    for (const hex of nodes) {
+      const rgb = hex.slice(1).match(/../g).map(pair => parseInt(pair, 16))
+      assert.ok(Math.max(...rgb) - Math.min(...rgb) >= 48, `${hex} is too close to gray`)
+      const fg = luminance(hex)
+      assert.ok((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) >= 3, hex)
+    }
   }
 })
 

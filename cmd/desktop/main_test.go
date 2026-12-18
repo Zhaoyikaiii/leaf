@@ -10,6 +10,25 @@ import (
 	"leaf.local/app/internal/leaf"
 )
 
+func TestDesktopMenuWithoutWindow(t *testing.T) {
+	// 没有关联窗口时，不能把菜单操作发给其他窗口或当前打开的知识库。
+	d := &Desktop{}
+	for _, folder := range []bool{false, true} {
+		if action := d.FileMenu(t.Context(), folder); action != "" {
+			t.Errorf("folder=%v: unexpected action %q", folder, action)
+		}
+	}
+}
+
+func TestDesktopRejectsInvalidTheme(t *testing.T) {
+	d := &Desktop{}
+	for _, mode := range []string{"", "auto", "silver35"} {
+		if err := d.SetTheme(mode); err == nil {
+			t.Errorf("accepted invalid appearance %q", mode)
+		}
+	}
+}
+
 func TestRememberOnlyOpenedFolder(t *testing.T) {
 	dir := t.TempDir()
 	config := filepath.Join(dir, "preferences", "desktop.json")

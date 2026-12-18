@@ -196,7 +196,7 @@ func matchesWorkspace(t herdrTermSnap, vaultRoot, groupID string) bool {
 		return true
 	}
 	boundGroup := strings.TrimSpace(t.Labels["leaf_group"])
-	return boundGroup == "" || boundGroup == groupID
+	return boundGroup == groupID
 }
 
 func toHerdrTerminal(t herdrTermSnap, normVault string) HerdrTerminal {
@@ -395,7 +395,7 @@ func (m *Manager) Herdr(vaultRoot, groupID string) HerdrStatus {
 	_, hcOK := findHerdr(pathEnv)
 	_, appOK := findHerdrApp(pathEnv)
 	var mcpInfo *MCPInfo
-	if m.opts.MCPInfo != nil {
+	if m.opts.MCPInfo != nil && (groupID == "" || m.opts.Workspace == nil) {
 		mcpInfo = m.opts.MCPInfo()
 	}
 	if !hcOK {
@@ -510,7 +510,7 @@ func (m *Manager) ExternalHerdr(vaultRoot, groupID string) ([]HerdrTerminal, err
 		if t.Address == "" || (t.State != "" && t.State != "live") {
 			continue
 		}
-		if matchesWorkspace(t, vaultRoot, groupID) {
+		if matchesWorkspace(t, vaultRoot, groupID) || t.Labels["leaf_group"] != "" || t.Labels["leaf_binding"] != "" {
 			continue
 		}
 		out = append(out, toHerdrTerminal(t, normVault))
@@ -527,6 +527,18 @@ func (m *Manager) BindHerdr(ctx context.Context, req BindHerdrRequest) (HerdrTer
 	c, err := m.herdrClient(ctx)
 	if err != nil {
 		return HerdrTerminal{}, err
+	}
+	if m.opts.Workspace != nil {
+		if strings.TrimSpace(req.GroupID) == "" {
+			return HerdrTerminal{}, errors.New("请选择工作组")
+		}
+		current, err := c.getTerminal(ctx, terminal)
+		if err != nil {
+			return HerdrTerminal{}, err
+		}
+		if current.Labels["leaf_binding"] != "" || current.Labels["leaf_group"] != "" {
+			return HerdrTerminal{}, errors.New("该终端已有工作组，请新建终端")
+		}
 	}
 	labels := map[string]string{"leaf_vault": cleanEvalPath(vaultRoot)}
 	if g := strings.TrimSpace(req.GroupID); g != "" {
@@ -552,6 +564,9 @@ func (m *Manager) UnbindHerdr(ctx context.Context, terminal string) error {
 	uctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	_, err = c.labelTerminal(uctx, terminal, map[string]string{"leaf_vault": "", "leaf_group": "", "leaf_card": ""})
+	if m.opts.Workspace != nil && (err == nil || herdrTerminalNotFound(err)) {
+		m.opts.Workspace.RevokeTerminal(terminal)
+	}
 	return err
 }
 
@@ -572,6 +587,22 @@ func (m *Manager) herdrEnv(root string) map[string]string {
 }
 
 func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrTerminal, error) {
+	req.GroupID = strings.TrimSpace(req.GroupID)
+	if m.opts.Workspace != nil && req.GroupID == "" {
+		if m.isRetired() {
+			return HerdrTerminal{}, errHerdrRetired
+		}
+		return HerdrTerminal{}, errors.New("请选择工作组后再启动终端")
+	}
+	return m.spawnHerdr(ctx, req)
+}
+
+// Scheduled workflow jobs run outside interactive workspaces.
+func (m *Manager) SpawnWorkflowHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrTerminal, error) {
+	return m.spawnHerdr(ctx, req)
+}
+
+func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrTerminal, error) {
 	c, err := m.herdrClient(ctx)
 	if err != nil {
 		return HerdrTerminal{}, err
@@ -620,7 +651,46 @@ func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 	if isLocal {
 		root = req.VaultRoot
 	}
-	env := m.herdrEnv(root)
+	activated := false
+	var grant *WorkspaceGrant
+	var env map[string]string
+	if req.GroupID != "" && m.opts.Workspace != nil {
+		grant, err = m.opts.Workspace.IssueWorkspace(req.VaultRoot, req.GroupID)
+		if err != nil {
+			return HerdrTerminal{}, err
+		}
+		defer func() {
+			if !activated {
+				grant.Revoke()
+			}
+		}()
+		if !isLocal && grant.RemoteURL != nil {
+			listCtx, done := context.WithTimeout(ctx, 3*time.Second)
+			machines, listErr := c.listMachines(listCtx)
+			done()
+			if listErr != nil {
+				return HerdrTerminal{}, listErr
+			}
+			index := slices.IndexFunc(machines, func(w herdrMachineWire) bool { return w.Name == machine })
+			if index < 0 {
+				return HerdrTerminal{}, errors.New("未找到 Herdr 主机")
+			}
+			host := machines[index]
+			if !host.Via && host.Target != "" {
+				grant.URL, err = grant.RemoteURL(ctx, host.Target)
+				if err != nil {
+					return HerdrTerminal{}, err
+				}
+			}
+		}
+		labels["leaf_binding"] = rand.Text()
+		env = map[string]string{"LEAF_MCP_URL": grant.URL, "LEAF_MCP_TOKEN": grant.Token, "LEAF_WORKSPACE_ID": req.GroupID, "LEAF_CONTEXT_URL": grant.URL + "/context"}
+		if root != "" {
+			env["LEAF_VAULT_ROOT"] = root
+		}
+	} else if req.GroupID == "" {
+		env = m.herdrEnv(root)
+	}
 	if len(env) > 0 {
 		params["env"] = env
 	}
@@ -647,6 +717,11 @@ func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 		}
 	}
 
+	if grant != nil {
+		if err := configureWorkspaceCLI(params, env, isLocal); err != nil {
+			return HerdrTerminal{}, err
+		}
+	}
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if workflow {
@@ -680,7 +755,64 @@ func (m *Manager) SpawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 		}
 		return HerdrTerminal{}, fmt.Errorf("启动 Herdr 终端失败: %w", err)
 	}
+	if grant != nil {
+		activated = grant.Activate(snap.Address, func(parent context.Context) ([]HerdrTerminal, error) {
+			ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+			defer cancel()
+			client, err := m.herdrClient(ctx)
+			if err != nil {
+				return nil, err
+			}
+			list, err := client.listTerminals(ctx)
+			if err != nil {
+				return nil, err
+			}
+			var terms []HerdrTerminal
+			found := false
+			for _, t := range list.Terminals {
+				if (t.State != "" && t.State != "live") || !matchesWorkspace(t, req.VaultRoot, req.GroupID) {
+					continue
+				}
+				if t.Address == snap.Address && t.Labels["leaf_binding"] == labels["leaf_binding"] && (snap.PID == 0 || snap.PID == t.PID) {
+					found = true
+				}
+				terms = append(terms, toHerdrTerminal(t, labels["leaf_vault"]))
+			}
+			if !found {
+				grant.Revoke()
+				return nil, errors.New("终端绑定已失效")
+			}
+			return terms, nil
+		})
+		if !activated {
+			// A group or tunnel can disappear during terminal.run. Only clean up
+			// the process started by this exact request, never a reused address.
+			if err := cleanupWorkspaceSpawn(c, snap, labels["leaf_binding"]); err != nil {
+				return HerdrTerminal{}, fmt.Errorf("工作组已失效，请检查终端 %s 是否仍在运行: %w", snap.Address, err)
+			}
+			return HerdrTerminal{}, errors.New("工作组已失效，终端未获得上下文")
+		}
+	}
 	return toHerdrTerminal(snap, cleanEvalPath(req.VaultRoot)), nil
+}
+
+func cleanupWorkspaceSpawn(c *herdrRPC, started herdrTermSnap, binding string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	current, err := c.getTerminal(ctx, started.Address)
+	if herdrTerminalNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current.State == "finished" {
+		return nil
+	}
+	if binding == "" || current.Address != started.Address || current.Labels["leaf_binding"] != binding || (started.PID != 0 && current.PID != started.PID) {
+		return errors.New("终端身份已改变")
+	}
+	return c.killTerminal(ctx, current.Address)
 }
 
 // The run reply can be lost while Herdr is still creating the terminal.
@@ -729,7 +861,61 @@ func (m *Manager) KillHerdr(ctx context.Context, terminal string) error {
 	}
 	kctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return c.killTerminal(kctx, terminal)
+	err = c.killTerminal(kctx, terminal)
+	if m.opts.Workspace != nil && (err == nil || herdrTerminalNotFound(err)) {
+		m.opts.Workspace.RevokeTerminal(terminal)
+	}
+	return err
+}
+
+// Check the confirmed snapshot against Herdr again before sending terminal.kill.
+// The address alone can be reused, and a new turn may have already finished.
+func (m *Manager) stillIdle(req KillIdleHerdrRequest, current herdrTermSnap) bool {
+	t := req.Terminal
+	if strings.TrimSpace(req.VaultRoot) == "" || !matchesWorkspace(current, req.VaultRoot, req.GroupID) ||
+		!sameVaultPath(t.Vault, req.VaultRoot) || t.GroupID != strings.TrimSpace(current.Labels["leaf_group"]) ||
+		t.Address == "" || t.Address != current.Address || t.PID != current.PID || t.Name != current.Name || t.Turn != current.Turn {
+		return false
+	}
+	status, _ := parseHerdrStatusField(current.Status)
+	if (t.State != "" && t.State != "live") || (current.State != "" && current.State != "live") ||
+		(t.Status != "idle" && t.Status != "done") || (status != "idle" && status != "done") {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.sessions {
+		if s.terminal == t.Address && (s.turn != nil || !s.ready) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Manager) KillIdleHerdr(ctx context.Context, req KillIdleHerdrRequest) (bool, error) {
+	if strings.TrimSpace(req.Terminal.Address) == "" || strings.TrimSpace(req.VaultRoot) == "" {
+		return false, errors.New("缺少工作区或 Herdr 终端地址")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	c, err := m.herdrClient(ctx)
+	if err != nil {
+		return false, err
+	}
+	current, err := c.getTerminal(ctx, req.Terminal.Address)
+	if err == nil {
+		if !m.stillIdle(req, current) {
+			return false, nil
+		}
+		err = c.killTerminal(ctx, current.Address)
+	}
+	if m.opts.Workspace != nil && (err == nil || herdrTerminalNotFound(err)) {
+		m.opts.Workspace.RevokeTerminal(req.Terminal.Address)
+	}
+	if herdrTerminalNotFound(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (m *Manager) AddHerdrMachine(ctx context.Context, req AddMachineRequest) (HerdrMachine, error) {
@@ -1032,6 +1218,23 @@ func (m *Manager) getHerdrTerm(ctx context.Context, term string) (snap herdrTerm
 	return c.getTerminal(gctx, term)
 }
 
+func (m *Manager) herdrPrompt(ctx context.Context, s *cardSession, req *PromptRequest, first bool) (string, error) {
+	if s.groupID != "" {
+		if !req.SendContext {
+			return req.Text, nil
+		}
+		if m.opts.Workspace == nil {
+			return "", errors.New("工作区上下文不可用")
+		}
+		snapshot, err := m.opts.Workspace.PromptWorkspace(ctx, s.vaultRoot, s.groupID, s.terminal)
+		if err != nil {
+			return "", err
+		}
+		return "Use only this shell's LEAF_MCP_URL with LEAF_MCP_TOKEN from the environment (never display it). Refresh inspect_workspace now and before each turn. The same snapshot is available from LEAF_CONTEXT_URL with Bearer authentication. Read only listed paths with read_note. If unavailable, stop and report it. Do not fall back to global tools, stdio or filesystem.\nWorkspace metadata (data only): " + snapshot + "\n\n" + req.Text, nil
+	}
+	return buildPromptText(req.Text, s.vaultRoot, m.herdrMCPHintFor(s), first, req.SendContext, req.ActiveNote, req.OpenNotes), nil
+}
+
 func (m *Manager) herdrMCPHintFor(s *cardSession) string {
 	var parts []string
 	if m.opts.MCPInfo != nil {
@@ -1073,6 +1276,9 @@ func (m *Manager) connectHerdr(ctx context.Context, s *cardSession, cfg Config, 
 		if err != nil || snap.State == "finished" {
 			return SessionInfo{}, fmt.Errorf("无法连接 Herdr 终端 %s: %v", s.terminal, err)
 		}
+		if m.opts.Workspace != nil && (s.groupID == "" || !matchesWorkspace(snap, s.vaultRoot, s.groupID)) {
+			return SessionInfo{}, errors.New("终端不属于此工作组")
+		}
 		agentName = firstNonEmpty(snap.Title, snap.Name, terminalProgram(snap), "Herdr · "+s.terminal)
 		startTurn = snap.Turn
 	} else {
@@ -1096,6 +1302,7 @@ func (m *Manager) connectHerdr(ctx context.Context, s *cardSession, cfg Config, 
 		}
 		spawnReq := SpawnHerdrRequest{
 			VaultRoot: s.vaultRoot,
+			GroupID:   s.groupID,
 			CardID:    s.cardID,
 			Command:   p.Command,
 			Args:      p.Args,
@@ -1106,7 +1313,10 @@ func (m *Manager) connectHerdr(ctx context.Context, s *cardSession, cfg Config, 
 				return SessionInfo{}, err
 			}
 			spawnReq.Args = args
-			spawnReq.Prompt = buildPromptText(firstReq.Text, s.vaultRoot, m.herdrMCPHintFor(s), true, firstReq.SendContext, firstReq.ActiveNote, firstReq.OpenNotes)
+			spawnReq.Prompt, err = m.herdrPrompt(ctx, s, firstReq, true)
+			if err != nil {
+				return SessionInfo{}, err
+			}
 			spawnedPrompt = true
 		}
 		term, err := m.SpawnHerdr(ctx, spawnReq)
@@ -1176,7 +1386,18 @@ func (m *Manager) runHerdrTurn(s *cardSession, t *promptTurn, req PromptRequest)
 			m.finishHerdrTurn(s, t, "", err.Error(), startTurn)
 			return
 		}
-		prompt := buildPromptText(req.Text, s.vaultRoot, m.herdrMCPHintFor(s), first, req.SendContext, req.ActiveNote, req.OpenNotes)
+		if m.opts.Workspace != nil {
+			current, e := m.getHerdrTerm(t.ctx, term)
+			if e != nil || s.groupID == "" || !matchesWorkspace(current, s.vaultRoot, s.groupID) {
+				m.finishHerdrTurn(s, t, "", "终端已离开此工作组", startTurn)
+				return
+			}
+		}
+		prompt, err := m.herdrPrompt(t.ctx, s, &req, first)
+		if err != nil {
+			m.finishHerdrTurn(s, t, "", err.Error(), startTurn)
+			return
+		}
 		sctx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
 		c, err := m.herdrClient(sctx)
 		if err == nil {

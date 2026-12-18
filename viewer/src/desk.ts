@@ -5,24 +5,13 @@ import {createWorkflowApprovals} from './workflowApprovals'
 import type {CanvasNoteRequest, Workspace} from './mygo'
 import {agentApi, api, createCanvasNote, createDocument, editDocument, errorText, lintDocument, readStorage, workspaceInfo, type Document} from './api'
 import type {GlobalNode} from './globalTypes'
+import type {SettingsTab} from './store'
 import type {Placement} from './walkState'
 import {ext, readSchema, wikiPath} from './vault'
-
-const defaults = {folder: 'Attachments', font: 16, width: 760, delay: 900}
-export type Preferences = typeof defaults
-const clamp = (v: unknown, min: number, max: number, fallback: number) => {
-  const n = Number(v)
-  return Number.isFinite(n) && n > 0 ? Math.min(max, Math.max(min, Math.round(n))) : fallback
-}
-export const sanitizePrefs = (raw?: Partial<Preferences> | null): Preferences => ({
-  folder: typeof raw?.folder === 'string' && raw.folder.trim() ? raw.folder.trim() : defaults.folder,
-  font: clamp(raw?.font, 12, 32, defaults.font),
-  width: clamp(raw?.width, 360, 1600, defaults.width),
-  delay: clamp(raw?.delay, 250, 30000, defaults.delay),
-})
+import {defaults, sanitizePrefs, type Preferences} from './writingPreferences'
 
 const empty: Workspace = {schema: '', views: [], folders: [], tags: [], relations: [], aliases: {}}
-export type FileAction = 'create' | 'mkdir' | 'move' | 'folder' | 'archive' | 'trash' | 'settings' | 'replace' | 'save_ai'
+export type FileAction = 'create' | 'mkdir' | 'move' | 'folder' | 'archive' | 'trash' | 'replace' | 'save_ai'
 export interface AISavePayload { body: string; sourcePath?: string; provider?: string; suggestedPath?: string; title?: string; onSaved?: (path: string) => void }
 export interface JobPreset { taskFolder?: string; relation?: string; reverse?: boolean; entity?: string; title?: string }
 export interface Job { action: FileAction; path: string; destination?: string; placement?: Placement; missing?: boolean; aiSave?: AISavePayload; preset?: JobPreset }
@@ -30,8 +19,9 @@ export interface Job { action: FileAction; path: string; destination?: string; p
 export const readNote = (path: string, signal?: AbortSignal) => api<Document>('/api/note?' + new URLSearchParams({path}), signal)
 
 export function useWorkspace(
-  root: string, revision: number, nodes: GlobalNode[], refresh: () => void, searchTag: (tag: string) => void,
-  canvasOpen: (path: string) => void, openCreated: (path: string, placement: Placement) => void, openSchema: (explainPath?: string) => void = () => {}
+  root: string, groupId: string, revision: number, nodes: GlobalNode[], refresh: () => void, searchTag: (tag: string) => void,
+  canvasOpen: (path: string) => void, openCreated: (path: string, placement: Placement) => void, openSchema: (explainPath?: string) => void,
+  openSettings: (tab?: SettingsTab) => void
 ) {
   const [info, setInfo] = useState(empty), [created, setCreated] = useState('')
   const [job, setJob] = useState<Job | null>(null), [issue, setIssue] = useState('')
@@ -89,12 +79,14 @@ export function useWorkspace(
     if (schema.entities?.length) return setJob({action: 'create', path, placement, missing: true})
     try { await create({path}, placement) } catch (e) { setIssue(errorText(e)) }
   }
-  const savePrefs = (v: Preferences) => {
-    const c = sanitizePrefs(v)
-    try { localStorage.setItem('leaf.writing', JSON.stringify(c)) } catch {}
-    setPrefs(c)
+  const savePrefs = (change: Partial<Preferences>) => {
+    const next = {...current.current.prefs, ...change}
+    try { localStorage.setItem('leaf.writing', JSON.stringify(next)) }
+    catch (e) { setIssue(tr('设置保存失败 · {0}', errorText(e))); return }
+    current.current.prefs = next
+    setPrefs(next)
   }
-  return {root, revision, info, created, setCreated, schema, nodes, prefs, savePrefs, clean, file, job, dismiss: () => setJob(null), newNote, supersedeNote, saveAINote, openSchema, create, missing, issue, setIssue, refresh, searchTag, drafts, approvals}
+  return {root, groupId, revision, info, created, setCreated, schema, nodes, prefs, savePrefs, clean, file, job, dismiss: () => setJob(null), newNote, supersedeNote, saveAINote, openSchema, openSettings, create, missing, issue, setIssue, refresh, searchTag, drafts, approvals}
 }
 export const Desk = createContext<ReturnType<typeof useWorkspace> | null>(null)
 export const useDesk = () => useContext(Desk)!

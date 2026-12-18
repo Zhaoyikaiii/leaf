@@ -72,6 +72,7 @@ func sseFrame(name string, v any) string {
 }
 
 type application struct {
+	workspace              workspaceState
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	root                   string
@@ -125,6 +126,7 @@ func (d *diagnosticSubscriptions) listen(fn func(context.Context)) func() {
 }
 
 func (a *application) notifyDiagnosticsLocked() {
+	a.workspace.signal()
 	d := a.diagnostics
 	if d == nil {
 		return
@@ -428,6 +430,7 @@ func (h *libraryHost) agentOptions(owner *application) acp.Options {
 		root = owner.root
 	}
 	return acp.Options{
+		Workspace: h,
 		HerdrOnly: true,
 		MCPTarget: func() (string, string, string, error) {
 			exe, err := os.Executable()
@@ -445,6 +448,9 @@ func (h *libraryHost) agentOptions(owner *application) acp.Options {
 			owner.broadcastSSE("agent", ev)
 		},
 		OnHerdrChange: func() {
+			if owner != nil {
+				owner.workspace.signal()
+			}
 			owner.broadcastSSE("herdr", map[string]bool{"changed": true})
 		},
 	}
@@ -772,6 +778,7 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 		tok := h.mcpToken
 		h.agentMu.Unlock()
 		mux.Handle("/mcp", dynamicMCPHandler(h.activeApp, tok))
+		h.workspaceRoutes(mux)
 	}
 	if h.data != "" && h.ctx != nil {
 		h.watchOnce.Do(func() {
@@ -798,7 +805,7 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 		if !agentBody.decode(w, r, &snap) {
 			return
 		}
-		if err := SaveWorkspaceState(h.data, snap); err != nil {
+		if err := h.syncWorkspace(snap); err != nil {
 			apiError(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -878,6 +885,9 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 		Terminal string `json:"terminal"`
 	}) (any, error) {
 		return okMap, m.KillHerdr(ctx, req.Terminal)
+	}))
+	mux.HandleFunc("POST /api/agent/herdr/kill-idle", agentPost(h, http.StatusOK, func(ctx context.Context, m *acp.Manager, req acp.KillIdleHerdrRequest) (any, error) {
+		return m.KillIdleHerdr(ctx, req)
 	}))
 	mux.HandleFunc("POST /api/agent/herdr/machine/add", agentPost(h, http.StatusCreated, func(ctx context.Context, m *acp.Manager, req acp.AddMachineRequest) (any, error) {
 		return m.AddHerdrMachine(ctx, req)

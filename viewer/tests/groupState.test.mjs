@@ -176,6 +176,27 @@ test('batch copy merges hops once and places missing cards clear of existing car
   assert.equal(saveGroups(restoreGroups('vault', saveGroups(copy))), saveGroups(copy))
 })
 
+test('settings for an inactive group use its cards without changing the active group on edit', () => {
+  const state = createGroup(initial(), 'active', 'Active', 1, ['A'], true)
+  const edited = editGroup(state, 'default', 'Research', 3)
+  assert.equal(edited.selected, 'active')
+  assert.equal(current(edited), current(state))
+  assert.equal(edited.groups[0].name, 'Research')
+  assert.equal(edited.groups[0].color, 3)
+
+  const moved = transfer(edited, ['B'], 'active', false, 'default')
+  assert.deepEqual(paths(moved.groups[0].walk), ['A', 'C', 'D'])
+  assert.deepEqual(paths(current(moved).walk), ['A', 'B'])
+  const copied = createGroup(moved, 'new', 'New', 2, ['C'], true, 'default')
+  assert.deepEqual(paths(current(copied).walk), ['C'])
+  assert.deepEqual(paths(copied.groups[0].walk), ['A', 'C', 'D'])
+
+  const removed = removeGroup(edited, 'default')
+  assert.equal(removed.selected, 'active')
+  assert.equal(transfer(removed, ['A'], 'active', false, 'default'), removed)
+  assert.equal(createGroup(removed, 'new', 'New', 2, ['A'], false, 'default'), removed)
+})
+
 test('a single transfer focuses a docked duplicate without replacing its destination layout', () => {
   const start = updateWalk(initial(), (walk) => toggleSize(walk, 'A', 600, 500))
   const two = createGroup(start, 'two', 'Y', 3, ['A'], true)

@@ -53,3 +53,21 @@ test('only installed Herdr agents can handle AI requests or resume legacy traces
   assert.equal(herdrAgentId(list, 'herdr:claude'), '')
   assert.equal(defaultHerdrAgent(list.slice(0, 2)), '')
 })
+
+test('model storage failure is reported while the session keeps the choice', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const key = modelKey('temporary', 'herdr:codex')
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: {
+      setItem() { throw Error('quota') },
+      removeItem() { throw Error('quota') },
+    }})
+    assert.equal(chooseModel(key, 'test-model'), false)
+    assert.equal(selectedModel('temporary', 'herdr:codex'), 'test-model')
+    assert.equal(chooseModel(key, ''), false)
+    assert.equal(selectedModel('temporary', 'herdr:codex'), '')
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  }
+})

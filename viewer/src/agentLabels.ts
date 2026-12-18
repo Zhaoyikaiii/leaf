@@ -1,5 +1,6 @@
-import type {AgentProvider, HerdrInfo} from './api'
+import type {AgentProvider, HerdrInfo, HerdrTerminal} from './api'
 import type {ProxyInfo} from './mygo'
+import type {AgentCardState} from './agentState'
 import {tr} from './i18n.ts'
 
 // Derive UI labels from status fields. Keep terminal content, commands and
@@ -9,6 +10,62 @@ export function herdrSummary(info?: HerdrInfo | null) {
   if (!info.available) return tr('未检测到 Herdr (hc)')
   if (!info.machines) return info.summary || tr('Herdr 已就绪')
   return tr('{0} · {1} 台机器 · 当前工作区 {2} 个会话', info.core_name || 'Herdr', info.machines.length, info.terminals?.length ?? 0)
+}
+
+type TerminalCard = Pick<AgentCardState, 'terminal' | 'status' | 'permissions' | 'turnId'>
+export const terminalOrder = ['blocked', 'working', 'error', 'unknown', 'idle'] as const
+type TerminalGroup = typeof terminalOrder[number]
+
+export function terminalLabels() {
+  return {
+    blocked: tr('等待确认'), working: tr('运行中'), error: tr('异常'), unknown: tr('状态未知'), idle: tr('空闲'),
+    connecting: tr('连接中'), connected: tr('已连接'), disconnected: tr('已断开'), cancelling: tr('停止中'),
+  }
+}
+
+function terminalGroup(status: string | undefined, waiting: boolean, running: boolean): TerminalGroup {
+  if (status === 'blocked' || waiting) return 'blocked'
+  if (status === 'working' || status === 'running' || running) return 'working'
+  if (status === 'error') return 'error'
+  return status === 'idle' || status === 'done' ? 'idle' : 'unknown'
+}
+
+export function terminalHeading(card: TerminalCard & Pick<AgentCardState, 'agentName'>, live?: HerdrTerminal) {
+  const name = live?.title || live?.name || card.agentName || live?.program || card.terminal
+  const group = terminalGroup(live?.status, card.status === 'blocked' || !!card.permissions.length,
+    card.status === 'running' || !!card.turnId)
+  const state = card.status === 'disconnected' || live?.state === 'finished' ? 'disconnected'
+    : group === 'blocked' ? group
+    : card.status === 'connecting' || card.status === 'cancelling' || card.status === 'error' ? card.status
+    : group === 'unknown' && !live?.status && card.status === 'ready' ? 'connected' : group
+  return {name, state, label: terminalLabels()[state]}
+}
+
+// The sidebar and its badge must agree even when a session receives a
+// permission request before the next workspace snapshot arrives.
+export function groupTerminals(terminals: HerdrTerminal[], cards: TerminalCard[]) {
+  const waiting = new Set(cards.filter(c => c.status === 'blocked' || c.permissions.length).map(c => c.terminal))
+  const running = new Set(cards.filter(c => c.turnId || ['running', 'connecting', 'cancelling'].includes(c.status)).map(c => c.terminal))
+  const unique = new Map<string, {group: TerminalGroup; term: HerdrTerminal}>()
+  for (const term of terminals) {
+    const {address, state, status} = term
+    if (!address || (state && state !== 'live')) continue
+    const group = terminalGroup(status, waiting.has(address), running.has(address))
+    const prev = unique.get(address)
+    if (!prev || terminalOrder.indexOf(group) < terminalOrder.indexOf(prev.group)) unique.set(address, {group, term})
+  }
+  const groups: Record<TerminalGroup, HerdrTerminal[]> = {blocked: [], working: [], error: [], unknown: [], idle: []}
+  for (const {group, term} of unique.values()) groups[group].push(term)
+  return groups
+}
+
+export function terminalActivity(info: HerdrInfo | null, cards: TerminalCard[]) {
+  const {working, blocked} = groupTerminals(info?.terminals || [], cards)
+  const summary = [
+    working.length && working.length + ' ' + tr('运行中'),
+    blocked.length && blocked.length + ' ' + tr('等待确认'),
+  ].filter(Boolean).join(' · ')
+  return {running: working.length, pending: blocked.length, summary}
 }
 
 export function proxySummary(info: ProxyInfo) {

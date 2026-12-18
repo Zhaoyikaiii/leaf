@@ -105,6 +105,7 @@ type ProviderInfo struct {
 }
 
 type StartRequest struct {
+	GroupID   string `json:"group_id,omitempty"`
 	VaultRoot string `json:"vault_root,omitempty"`
 	CardID    string `json:"card_id"`
 	Provider  string `json:"provider"`
@@ -137,6 +138,7 @@ type SessionInfo struct {
 }
 
 type PromptRequest struct {
+	GroupID     string   `json:"group_id,omitempty"`
 	HerdrText   bool     `json:"herdr_text,omitempty"`
 	Model       string   `json:"model,omitempty"`
 	VaultRoot   string   `json:"vault_root,omitempty"`
@@ -244,6 +246,12 @@ type HerdrTerminal struct {
 	Cols    int    `json:"cols,omitempty"`
 	Rows    int    `json:"rows,omitempty"`
 	InVault bool   `json:"in_vault,omitempty"`
+}
+
+type KillIdleHerdrRequest struct {
+	VaultRoot string        `json:"vault_root"`
+	GroupID   string        `json:"group_id,omitempty"`
+	Terminal  HerdrTerminal `json:"terminal"`
 }
 
 type HerdrStatus struct {

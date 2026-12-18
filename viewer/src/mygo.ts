@@ -210,6 +210,12 @@ export interface IndexEvent {
   issues?: LintIssue[];
 }
 
+export interface KillIdleHerdrRequest {
+  vault_root: string;
+  group_id?: string;
+  terminal: HerdrTerminal;
+}
+
 export interface LineDifference {
   start_line: number;
   proposed: string;
@@ -298,6 +304,7 @@ export interface PermissionRequest {
 }
 
 export interface PromptRequest {
+  group_id?: string;
   herdr_text?: boolean;
   model?: string;
   vault_root?: string;
@@ -547,6 +554,7 @@ export interface SpawnHerdrRequest {
 }
 
 export interface StartRequest {
+  group_id?: string;
   vault_root?: string;
   card_id: string;
   provider: string;
@@ -861,6 +869,11 @@ export const Desktop = {
   copyPath: bind<[string], void>("Desktop.CopyPath", (path: string) => [path]),
   createVault: bind<[string, string], string>("Desktop.CreateVault", (name: string, template: string) => [name, template]),
   /**
+   * FileMenu only chooses an action. The viewer still owns draft checks and
+   * confirmations, and keeps the path in the vault that opened the menu.
+   */
+  fileMenu: bind<[boolean], string>("Desktop.FileMenu", (folder: boolean) => [folder]),
+  /**
    * Language returns the preference, which can differ from the displayed locale
    * when the user follows the system language.
    */
@@ -869,6 +882,8 @@ export const Desktop = {
   openRecent: bind<[string], string>("Desktop.OpenRecent", (root: string) => [root]),
   preferences: bind<[], Settings>("Desktop.Preferences", () => []),
   setLanguage: bind<[string], void>("Desktop.SetLanguage", (preference: string) => [preference]),
+  /** The viewer owns the saved preference. Match native controls and menus to it. */
+  setTheme: bind<[string], void>("Desktop.SetTheme", (preference: string) => [preference]),
   syncWorkspaceState: bind<[WorkspaceStateSnapshot], void>("Desktop.SyncWorkspaceState", (snap: WorkspaceStateSnapshot) => [snap]),
   tryAtlas: bind<[], string>("Desktop.TryAtlas", () => []),
 } as const;
@@ -886,6 +901,7 @@ export const Agent = {
   herdr: bind<[string, string], HerdrStatus>("Agent.Herdr", (vaultRoot: string, groupID: string) => [vaultRoot, groupID]),
   herdrModels: bind<[string], ModelChoice[]>("Agent.HerdrModels", (provider: string) => [provider]),
   killHerdr: bind<[string], void>("Agent.KillHerdr", (terminal: string) => [terminal]),
+  killIdleHerdr: bind<[KillIdleHerdrRequest], boolean>("Agent.KillIdleHerdr", (req: KillIdleHerdrRequest) => [req]),
   mcpInfo: bind<[], MCPInfo | null>("Agent.MCPInfo", () => []),
   prompt: bind<[PromptRequest], void>("Agent.Prompt", (req: PromptRequest) => [req]),
   providers: bind<[], ProviderInfo[]>("Agent.Providers", () => []),

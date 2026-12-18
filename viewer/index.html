@@ -1,17 +1,18 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-palette="silver35">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f8faf9">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfaf7">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#21211f">
   <link rel="icon" href="./assets/leaf.svg" type="image/svg+xml">
   <title>Leaf</title>
   <script>
     try {
       const root = document.documentElement
       root.dataset.theme = localStorage.getItem('leaf.theme') || 'system'
-      root.dataset.palette = localStorage.getItem('leaf.palette') || 'leaf'
+      root.dataset.palette = localStorage.getItem('leaf.palette') || 'silver35'
     } catch {}
   </script>
   <link rel="stylesheet" href="./assets/app.css">

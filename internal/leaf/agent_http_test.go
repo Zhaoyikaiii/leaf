@@ -280,11 +280,53 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 	call(http.MethodPost, "/api/agent/herdr/bind", `{"terminal":"workspace/t13","group_id":"g1"}`, nil)
 	call(http.MethodPost, "/api/agent/herdr/unbind", `{"terminal":"workspace/t13"}`, nil)
 	var spawned acp.HerdrTerminal
-	call(http.MethodPost, "/api/agent/herdr/spawn", `{"machine":"workspace","cwd":"/data/workspace/app"}`, &spawned)
+	call(http.MethodPost, "/api/agent/herdr/spawn", `{"machine":"workspace","cwd":"/data/workspace/app","group_id":"g1"}`, &spawned)
 	if spawned.Address != "workspace/t9" || spawned.Machine != "workspace" {
 		t.Fatalf("unexpected spawned terminal: %+v", spawned)
 	}
+	// Test the remote shell's actual environment and terminal.list verification.
+	log, err := os.ReadFile(filepath.Join(stateDir, "calls.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run struct {
+		Env    map[string]string `json:"env"`
+		Labels map[string]string `json:"labels"`
+	}
+	for _, line := range strings.Split(string(log), "\n") {
+		if body, ok := strings.CutPrefix(line, "rpc terminal.run "); ok {
+			if err := json.Unmarshal([]byte(body), &run); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	token := run.Env["LEAF_MCP_TOKEN"]
+	if token == "" || token == mcpInfo.Token || run.Env["LEAF_MCP_URL"] != mcpInfo.URL+"/workspace" || run.Env["LEAF_CONTEXT_URL"] != mcpInfo.URL+"/workspace/context" || run.Env["LEAF_WORKSPACE_ID"] != "g1" || run.Env["LEAF_VAULT_ROOT"] != "" || run.Labels["leaf_binding"] == "" {
+		t.Fatal("wrong shell environment")
+	}
+	checkContext := func(status int) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(ctx, "GET", server.URL+"/mcp/workspace/context", nil)
+		req.Host = "127.0.0.1:4317"
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := clientHTTP.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != status {
+			t.Fatalf("context response %d want %d", res.StatusCode, status)
+		}
+		if status == 200 {
+			var view workspaceView
+			if json.NewDecoder(res.Body).Decode(&view) != nil || view.GroupID != "g1" || view.Terminal != "workspace/t9" || len(view.Terminals) != 2 || view.ActiveNote != "Note.md" {
+				t.Fatalf("wrong shell context %+v", view)
+			}
+		}
+	}
+	checkContext(200)
 	call(http.MethodPost, "/api/agent/herdr/kill", `{"terminal":"workspace/t9"}`, nil)
+	checkContext(401)
 	call(http.MethodPost, "/api/agent/herdr/machine/add", `{"target":"box2","name":"box2"}`, nil)
 	call(http.MethodPost, "/api/agent/herdr/machine/connect", `{"name":"box2"}`, nil)
 	call(http.MethodPost, "/api/agent/herdr/machine/remove", `{"name":"box2"}`, nil)
@@ -292,7 +334,7 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 	call(http.MethodPost, "/api/agent/herdr/keys", `{"terminal":"t5","keys":["Enter"]}`, nil)
 
 	var sess acp.SessionInfo
-	call(http.MethodPost, "/api/agent/start", `{"card_id":"web-1","terminal":"t5"}`, &sess)
+	call(http.MethodPost, "/api/agent/start", `{"card_id":"web-1","terminal":"t5","group_id":"g1"}`, &sess)
 	if sess.Runtime != "herdr" || sess.Terminal != "t5" {
 		t.Fatalf("unexpected attached session: %+v", sess)
 	}

@@ -20,6 +20,36 @@ import (
 	"time"
 )
 
+func TestWorkspaceSpawnCleanupChecksBinding(t *testing.T) {
+	_, stateDir := setupHerdrTestEnv(t, t.TempDir())
+	m := NewManager(Options{})
+	defer m.CloseAll()
+	c, err := m.herdrClient(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := herdrTermSnap{Address: "t9"}
+	if _, err := c.labelTerminal(t.Context(), started.Address, map[string]string{"leaf_binding": "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupWorkspaceSpawn(c, started, "old"); err == nil {
+		t.Fatal("accepted a reused address")
+	}
+	if err := cleanupWorkspaceSpawn(c, started, ""); err == nil {
+		t.Fatal("accepted an empty binding")
+	}
+	if err := cleanupWorkspaceSpawn(c, started, "new"); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(filepath.Join(stateDir, "calls.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(log), "rpc terminal.kill"); n != 1 {
+		t.Fatalf("expected exactly one cleanup, got %d", n)
+	}
+}
+
 func TestHerdrMCPHint(t *testing.T) {
 	s := cardSession{mcpCmd: "/Applications/Leaf App/Leaf", vaultRoot: `/My "Notes"`, modelDir: "/local model"}
 	_, encoded, ok := strings.Cut(s.herdrMCPHint(), "{")
@@ -1720,4 +1750,91 @@ func TestHerdrStatusProvidersSpawnAttachAndMachines(t *testing.T) {
 	if strings.Contains(logText, "rpc terminal.kill") {
 		t.Fatalf("Close/Cancel must not kill persistent Herdr terminal:\n%s", logText)
 	}
+}
+
+func TestCleanupRechecksConfirmedIdleTerminal(t *testing.T) {
+	root := t.TempDir()
+	snap := herdrTermSnap{
+		Address: "remote/a", PID: 42, Turn: 1, Name: "agent", State: "live", Status: json.RawMessage(`"idle"`),
+		Labels: map[string]string{"leaf_vault": root, "leaf_group": "g"},
+	}
+	req := KillIdleHerdrRequest{VaultRoot: root, GroupID: "g", Terminal: toHerdrTerminal(snap, root)}
+	m := &Manager{}
+	if !m.stillIdle(req, snap) {
+		t.Fatal("unchanged idle session was skipped")
+	}
+	snap.Status = json.RawMessage(`{"state":"done"}`)
+	if !m.stillIdle(req, snap) {
+		t.Fatal("completed turn is idle")
+	}
+	for name, change := range map[string]func(*herdrTermSnap){
+		"working":     func(s *herdrTermSnap) { s.Status = json.RawMessage(`"working"`) },
+		"approval":    func(s *herdrTermSnap) { s.Status = json.RawMessage(`{"state":"blocked"}`) },
+		"error":       func(s *herdrTermSnap) { s.Status = json.RawMessage(`"error"`) },
+		"unknown":     func(s *herdrTermSnap) { s.Status = nil },
+		"finished":    func(s *herdrTermSnap) { s.State = "finished" },
+		"new turn":    func(s *herdrTermSnap) { s.Turn++ },
+		"new process": func(s *herdrTermSnap) { s.PID++ },
+		"machine":     func(s *herdrTermSnap) { s.Address = "a" },
+		"unbound":     func(s *herdrTermSnap) { s.Labels = nil },
+		"other vault": func(s *herdrTermSnap) { s.Labels = map[string]string{"leaf_vault": t.TempDir(), "leaf_group": "g"} },
+		"other group": func(s *herdrTermSnap) { s.Labels = map[string]string{"leaf_vault": root, "leaf_group": "g2"} },
+	} {
+		current := snap
+		change(&current)
+		if m.stillIdle(req, current) {
+			t.Errorf("must preserve terminal after change: %s", name)
+		}
+	}
+	m.sessions = map[string]*cardSession{"agent": {terminal: snap.Address, ready: true, turn: &promptTurn{}}}
+	if m.stillIdle(req, snap) {
+		t.Fatal("active Leaf turn must be protected even if Herdr still reports idle")
+	}
+}
+
+func TestKillIdleHerdrRPC(t *testing.T) {
+	root := t.TempDir()
+	bin, _ := setupHerdrTestEnv(t, root)
+	m := NewManager(Options{})
+	defer m.CloseAll()
+	current := herdrTermSnap{
+		Address: "t7", PID: 12, State: "live", Status: json.RawMessage(`"idle"`),
+		Labels: map[string]string{"leaf_vault": root},
+	}
+	req := KillIdleHerdrRequest{VaultRoot: root, Terminal: toHerdrTerminal(current, root)}
+	var lookupErr, killErr error
+	var calls []string
+	installHerdrTestResponder(m, bin, func(method string, params json.RawMessage) (any, error) {
+		var in struct{ Terminal string }
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, err
+		}
+		calls = append(calls, method+" "+in.Terminal)
+		switch method {
+		case "terminal.get":
+			return current, lookupErr
+		case "terminal.kill":
+			return nil, killErr
+		}
+		return nil, errors.New("unexpected " + method)
+	})
+	check := func(ended, failed bool, want ...string) {
+		t.Helper()
+		calls = nil
+		got, err := m.KillIdleHerdr(t.Context(), req)
+		if got != ended || (err != nil) != failed || !slices.Equal(calls, want) {
+			t.Fatalf("ended=%v err=%v calls=%v, want ended=%v failed=%v calls=%v", got, err, calls, ended, failed, want)
+		}
+	}
+	check(true, false, "terminal.get t7", "terminal.kill t7")
+	killErr = errors.New("unavailable")
+	check(false, true, "terminal.get t7", "terminal.kill t7")
+	current.Status = json.RawMessage(`"blocked"`)
+	check(false, false, "terminal.get t7")
+	lookupErr = errors.New("terminal not found")
+	check(false, false, "terminal.get t7")
+	lookupErr = errors.New("disconnected")
+	check(false, true, "terminal.get t7")
+	req.VaultRoot = ""
+	check(false, true)
 }

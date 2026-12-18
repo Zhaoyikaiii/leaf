@@ -6,15 +6,14 @@ import {agentApi} from './api'
 import type {ModelChoice} from './mygo'
 
 // Herdr launches the selected CLI with --model. Opening the menu never starts a session.
-export function AgentModelPicker({root, provider, disabled, pendingValue, onSelect}: {
-  root: string; provider: string; disabled?: boolean; pendingValue?: string; onSelect?: (value: string) => void
+export function AgentModelPicker({root, provider, disabled, hint, onStorageError}: {
+  root: string; provider: string; disabled?: boolean; hint?: string; onStorageError?: () => void
 }) {
   const key = modelKey(root, provider)
   const id = useId()
   const anchor = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
-  const saved = useSyncExternalStore(subscribeModels, () => selectedModel(root, provider))
-  const value = pendingValue ?? saved
+  const value = useSyncExternalStore(subscribeModels, () => selectedModel(root, provider))
   const [draft, setDraft] = useState(value)
   const [invalid, setInvalid] = useState(false)
   const [catalog, setCatalog] = useState<{key: string; models?: ModelChoice[]}>()
@@ -37,17 +36,15 @@ export function AgentModelPicker({root, provider, disabled, pendingValue, onSele
       setInvalid(true)
       return
     }
-    if (!disabled) {
-      if (onSelect) onSelect(model)
-      else chooseModel(key, model)
-    }
+    if (!disabled && !chooseModel(key, model)) onStorageError?.()
     menu.current?.hidePopover()
     anchor.current?.focus({preventScroll: true})
   }
   if (!provider?.startsWith('herdr:') || provider === 'herdr:shell' || provider === 'herdr:terminal') return null
   return <>
     <button type="button" className="agent-model-button" disabled={disabled || !root} ref={anchor} onClick={() => { setDraft(value); setInvalid(false) }}
-      aria-label={tr('选择模型') + ' · ' + provider + ' · ' + title} title={provider + ' · ' + title} popoverTarget={id}>
+      aria-label={tr('选择模型') + ' · ' + provider + ' · ' + title} aria-description={hint}
+      title={hint || provider + ' · ' + title} popoverTarget={id}>
       <span>{display}</span><Icon name="down" />
     </button>
     <div id={id} ref={menu} popover="auto" role="dialog" aria-label={tr('选择模型')} className="agent-model-menu" onToggle={e => {
@@ -74,14 +71,14 @@ export function AgentModelPicker({root, provider, disabled, pendingValue, onSele
         <span>{m.label}{m.label !== m.value && <small>{m.value}</small>}</span>
         {value === m.value && <Icon name="check" />}
       </button>)}
-      <div className="herdr-model-entry">
+      <div className="herdr-model-entry" title={hint && tr('实际可用模型取决于智能体和账号。')}>
         <input aria-label={tr('模型 ID')} placeholder={tr('自定义模型 ID')} value={draft} aria-invalid={invalid}
           aria-describedby={invalid ? id + '-error' : undefined} onChange={e => { setDraft(e.target.value); setInvalid(false) }}
           onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); select(draft) } }} />
         <button type="button" className="plain-button" onClick={() => select(draft)}>{tr('应用')}</button>
       </div>
       {invalid && <p id={id + '-error'} role="alert">{tr('模型 ID 最多 128 个字符，须以英文字母或数字开头，只能包含英文字母、数字和 . _ : @ / + -。')}</p>}
-      <p>{tr('实际可用模型取决于智能体和账号。')}</p>
+      {!hint && <p>{tr('实际可用模型取决于智能体和账号。')}</p>}
     </div>
   </>
 }

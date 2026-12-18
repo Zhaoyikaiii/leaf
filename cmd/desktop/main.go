@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -47,6 +48,7 @@ type Agent struct {
 func newAgent(d *Desktop, mcpInfo *acp.MCPInfo) *Agent {
 	a := &Agent{desktop: d, mcpInfo: mcpInfo}
 	a.manager = acp.NewManager(acp.Options{
+		Workspace: leaf.WorkspaceAccess(d.library),
 		HerdrOnly: true,
 		MCPTarget: func() (string, string, string, error) {
 			exe, err := os.Executable()
@@ -74,6 +76,7 @@ func newAgent(d *Desktop, mcpInfo *acp.MCPInfo) *Agent {
 			}
 		},
 		OnHerdrChange: func() {
+			leaf.NotifyWorkspaceTerminals(d.library)
 			a.winMu.RLock()
 			w := a.window
 			a.winMu.RUnlock()
@@ -126,6 +129,9 @@ func (a *Agent) SpawnHerdr(ctx context.Context, req acp.SpawnHerdrRequest) (acp.
 func (a *Agent) KillHerdr(ctx context.Context, terminal string) error {
 	return a.manager.KillHerdr(ctx, terminal)
 }
+func (a *Agent) KillIdleHerdr(ctx context.Context, req acp.KillIdleHerdrRequest) (bool, error) {
+	return a.manager.KillIdleHerdr(ctx, req)
+}
 func (a *Agent) AddHerdrMachine(ctx context.Context, req acp.AddMachineRequest) (acp.HerdrMachine, error) {
 	return a.manager.AddHerdrMachine(ctx, req)
 }
@@ -176,7 +182,7 @@ type Desktop struct {
 }
 
 func (d *Desktop) SyncWorkspaceState(snap leaf.WorkspaceStateSnapshot) error {
-	return leaf.SaveWorkspaceState(d.dataDir, snap)
+	return leaf.SyncWorkspaceState(d.library, snap)
 }
 
 func (d *Desktop) ConsumeWorkspaceActions() []leaf.WorkspaceGroupAction {
@@ -227,6 +233,48 @@ func (d *Desktop) SetLanguage(preference string) error {
 		return errors.New("unsupported language")
 	}
 	return nil
+}
+
+// The viewer owns the saved preference. Match native controls and menus to it.
+func (d *Desktop) SetTheme(preference string) error {
+	switch source := mygo.ThemeSource(preference); source {
+	case mygo.ThemeSystem, mygo.ThemeLight, mygo.ThemeDark:
+		mygo.Theme.SetSource(source)
+		return nil
+	default:
+		return errors.New("unsupported theme")
+	}
+}
+
+// FileMenu only chooses an action. The viewer still owns draft checks and
+// confirmations, and keeps the path in the vault that opened the menu.
+func (d *Desktop) FileMenu(ctx context.Context, folder bool) string {
+	win := mygo.CallerWindow(ctx)
+	if win == nil {
+		return ""
+	}
+	var action string
+	item := func(label, id string) *mygo.MenuItem {
+		return &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { action = id }}
+	}
+	var items []*mygo.MenuItem
+	if folder {
+		items = []*mygo.MenuItem{
+			item(uiText("在此新建笔记…", "New Note Here…"), "create"),
+			item(uiText("新建子文件夹…", "New Subfolder…"), "mkdir"),
+			mygo.Separator(),
+			item(uiText("重命名或移动文件夹…", "Rename or Move Folder…"), "folder"),
+		}
+	} else {
+		items = []*mygo.MenuItem{
+			item(uiText("重命名或移动…", "Rename or Move…"), "move"),
+			item(uiText("归档…", "Archive…"), "archive"),
+			mygo.Separator(),
+			item(uiText("移入回收站…", "Move to Trash…"), "trash"),
+		}
+	}
+	mygo.NewMenu(items).Popup(win)
+	return action
 }
 
 func uiText(zh, en string) string {
@@ -489,13 +537,21 @@ func run() error {
 	app.OnQuit(func() { cancelApp(); d.agent.CloseAll(); leaf.CloseLibrary(d.library) })
 	_ = leaf.WatchWorkspaceActions(appCtx, dataDir, d.flushWorkspaceActions)
 	var window *mygo.Window
-	app.OnSecondInstance(func(_ []string, _ string) {
-		if window != nil {
-			if window.IsMinimized() {
-				window.Restore()
-			}
-			window.Show()
-			window.Focus()
+	var awaitingFirstShow bool
+	focusWindow := func() {
+		if window == nil || awaitingFirstShow || window.IsDestroyed() {
+			return
+		}
+		if window.IsMinimized() {
+			window.Restore()
+		}
+		window.Show()
+		window.Focus()
+	}
+	app.OnSecondInstance(func(_ []string, _ string) { focusWindow() })
+	app.OnActivate(func(visible bool) {
+		if !visible {
+			focusWindow()
 		}
 	})
 	act := func(label, key, name string) *mygo.MenuItem {
@@ -506,8 +562,25 @@ func run() error {
 		}}
 	}
 	setMenu := func() {
+		appMenu := &mygo.MenuItem{Role: mygo.RoleAppMenu}
+		settingsItem := act(uiText("设置…", "Settings…"), ",", "settings")
+		viewItems := []*mygo.MenuItem{}
+		sidebarKey := "\\"
+		if runtime.GOOS == "darwin" {
+			sidebarKey = "Ctrl+S"
+			appMenu.Submenu = []*mygo.MenuItem{
+				{Role: mygo.RoleAbout}, mygo.Separator(), settingsItem, mygo.Separator(),
+				{Role: mygo.RoleServices}, mygo.Separator(),
+				{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide},
+				mygo.Separator(), {Role: mygo.RoleQuit},
+			}
+		} else {
+			viewItems = append(viewItems, settingsItem)
+		}
+		viewItems = append(viewItems, act(uiText("切换侧栏", "Toggle Sidebar"), sidebarKey, "sidebar"),
+			mygo.Separator(), &mygo.MenuItem{Role: mygo.RoleToggleFullScreen})
 		app.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-			{Role: mygo.RoleAppMenu},
+			appMenu,
 			{Label: uiText("文件", "File"), Submenu: []*mygo.MenuItem{
 				act(uiText("知识库…", "Vault…"), "O", "open"),
 				act(uiText("新建笔记…", "New note…"), "N", "new"),
@@ -516,7 +589,7 @@ func run() error {
 				mygo.Separator(), {Role: mygo.RoleClose},
 			}},
 			{Role: mygo.RoleEditMenu},
-			{Label: uiText("显示", "View"), Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
+			{Label: uiText("显示", "View"), Submenu: viewItems},
 			{Role: mygo.RoleWindowMenu},
 		}))
 	}
@@ -533,9 +606,13 @@ func run() error {
 		}
 		window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "Leaf", URL: "/", StateKey: "workspace", Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
-			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 44, TrafficLightPosition: &mygo.Point{X: 18, Y: 24},
-			BackgroundColor: "light-dark(#fbfcfd, #16191e)",
+			TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: 48,
+			Hidden: true, Transparent: true, Vibrancy: mygo.VibrancySidebar,
+			BackgroundColor: "light-dark(#fbfaf7, #21211f)",
 		})
+		awaitingFirstShow = true
+		window.OnShow(func() { awaitingFirstShow = false })
+		window.OnReadyToShow(window.Show)
 		d.uiMu.Lock()
 		d.window = window
 		d.uiMu.Unlock()

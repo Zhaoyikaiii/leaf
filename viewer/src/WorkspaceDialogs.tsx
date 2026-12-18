@@ -1,14 +1,15 @@
 import {herdrSummary, providerName} from './agentLabels'
-import {LanguageSelect} from './Language'
+import type {SettingsTab} from './store'
 import {tr} from './i18n.ts'
-import {useEffect, useState, type ReactNode} from 'react'
+import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import {Modal} from './Search'
 import {Icon} from './Icon'
-import {readNote, sanitizePrefs, useDesk, type Job} from './desk'
-import {Desktop, Library, type Config, type ReplaceResult, type Settings} from './mygo'
-import {chooseModel, defaultHerdrAgent, herdrAgents, modelKey} from './agentModels'
+import {readNote, useDesk, type Job} from './desk'
+import {Desktop, Library, type ReplaceResult} from './mygo'
+import type {AgentController} from './useAgentCards'
+import {writingChange, writingLimits, type Preferences} from './writingPreferences'
 import {AgentModelPicker} from './AgentModelPicker'
-import {agentApi, copyText, errorText, native, type AgentProvider, type HerdrInfo, type Status} from './api'
+import {agentApi, copyText, errorText, native, openFolder, readStorage, type HerdrInfo, type Status} from './api'
 import {format, type GlobalData} from './globalTypes'
 import {markdownPath} from './vault'
 import {Field} from './Properties'
@@ -39,26 +40,30 @@ function Dialog({title, children, submit, label, wide = false, disabled = false}
   )
 }
 
-export type SettingsTab = 'writing' | 'appearance' | 'machines' | 'mcp'
-
-const settingsTabs = (): {id: SettingsTab; label: string}[] => [
-  {id: 'writing', label: tr('写作与搜索')},
-  {id: 'appearance', label: tr('外观')},
-  {id: 'machines', label: tr('机器与终端')},
-  {id: 'mcp', label: tr('Herdr 与 MCP')},
+const settingsTabs = (): {id: SettingsTab; label: string; icon: string}[] => [
+  {id: 'vault', label: tr('知识库'), icon: 'database'},
+  {id: 'writing', label: tr('写作与搜索'), icon: 'edit'},
+  {id: 'appearance', label: tr('外观'), icon: 'sun'},
+  {id: 'machines', label: tr('机器与终端'), icon: 'terminal'},
+  {id: 'mcp', label: tr('Herdr 与 MCP'), icon: 'sparkles'},
 ]
 
-function isSettingsTab(v: string | undefined): v is SettingsTab {
-  return v === 'writing' || v === 'appearance' || v === 'machines' || v === 'mcp'
+type SettingsProps = {
+  tab: SettingsTab
+  setTab: (tab: SettingsTab) => void
+  agents: Pick<AgentController, 'providers' | 'configError' | 'configLoaded' | 'reloadConfig' | 'refreshHerdr'>
+  provider: string
+  setProvider: (provider: string) => void
+  appearance: ReactNode
+  vault: VaultProps
 }
 
-export function WorkspaceDialogs({moved, onAgentConfigSaved, appearance}: {moved: (from: string, to: string) => void; onAgentConfigSaved?: () => void; appearance: ReactNode}) {
+export function WorkspaceDialogs({moved}: {moved: (from: string, to: string) => void}) {
   const {job} = useDesk()
-  return !job ? null : job.action === 'settings' ? <SettingsPanel initialTab={job.path === 'agent' ? 'mcp' : isSettingsTab(job.path) ? job.path : 'writing'} onAgentConfigSaved={onAgentConfigSaved} appearance={appearance} />
-    : job.action === 'replace' ? <ReplacePanel find={job.path} /> : <FileDialog job={job} moved={moved} />
+  return !job ? null : job.action === 'replace' ? <ReplacePanel find={job.path} /> : <FileDialog job={job} moved={moved} />
 }
 
-const titles = () => ({create: tr('新建笔记'), mkdir: tr('新建文件夹'), move: tr('重命名或移动笔记'), folder: tr('重命名或移动文件夹'), archive: tr('归档笔记'), trash: tr('移入回收站'), replace: '', settings: '', save_ai: tr('保存 AI 解释到知识库')})
+const titles = () => ({create: tr('新建笔记'), mkdir: tr('新建文件夹'), move: tr('重命名或移动笔记'), folder: tr('重命名或移动文件夹'), archive: tr('归档笔记'), trash: tr('移入回收站'), replace: '', save_ai: tr('保存 AI 解释到知识库')})
 const todayISO = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-') }
 
 function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) => void}) {
@@ -235,39 +240,85 @@ function ReplacePanel({find}: {find: string}) {
   )
 }
 
-function SettingsPanel({initialTab = 'writing', onAgentConfigSaved, appearance}: {initialTab?: SettingsTab; onAgentConfigSaved?: () => void; appearance: ReactNode}) {
-  const desk = useDesk(), [tab, setTab] = useState<SettingsTab>(initialTab)
-  const [prefs, setPrefs] = useState(desk.prefs), [model, setModel] = useState(''), [message, setMessage] = useState(''), [cli, setCli] = useState('leaf')
-  const [agentConfig, setAgentConfig] = useState<Config | null>(null), [agentError, setAgentError] = useState('')
-  const [providers, setProviders] = useState<AgentProvider[]>([]), [herdrInfo, setHerdrInfo] = useState<HerdrInfo | null>(null)
-  const [models, setModels] = useState<Record<string, string>>({})
-  const provider = agentConfig?.default_provider || ''
-  const [mTarget, setMTarget] = useState(''), [mName, setMName] = useState(''), [mVia, setMVia] = useState(''), [mBusy, setMBusy] = useState(false)
-  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+function WritingInput({field, label}: {field: keyof Preferences; label: string}) {
+  const {prefs, savePrefs} = useDesk()
+  const [draft, setDraft] = useState(String(prefs[field]))
+  const pending = useRef<{timer: number; save: () => void} | null>(null)
+  const flush = useCallback(() => {
+    if (!pending.current) return
+    clearTimeout(pending.current.timer)
+    pending.current.save()
+    pending.current = null
+  }, [])
+  useEffect(() => {
+    window.addEventListener('pagehide', flush)
+    return () => { window.removeEventListener('pagehide', flush); flush() }
+  }, [flush])
 
-  useEffect(() => { setTab(initialTab) }, [initialTab])
+  function edit(value: string, composing: boolean) {
+    setDraft(value)
+    clearTimeout(pending.current?.timer)
+    const change = writingChange(field, value)
+    pending.current = change && !composing ? {timer: window.setTimeout(flush, 350), save: () => savePrefs(change)} : null
+  }
+  const limits = field === 'folder' ? undefined : writingLimits[field]
+  const invalid = !writingChange(field, draft)
+  return <label>{label}
+    <input required type={limits ? 'number' : 'text'} min={limits?.[0]} max={limits?.[1]} value={draft}
+      aria-invalid={invalid} onChange={e => edit(e.target.value, (e.nativeEvent as InputEvent).isComposing)}
+      onCompositionEnd={e => edit(e.currentTarget.value, false)} onBlur={flush}
+      onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) flush() }} />
+    {invalid && <small role="alert">{limits ? tr('请输入 {0} 到 {1} 之间的整数', ...limits) : tr('请使用有效的库内附件目录')}</small>}
+  </label>
+}
+
+export function SettingsPanel({tab, setTab, agents, provider, setProvider, appearance, vault}: SettingsProps) {
+  const desk = useDesk()
+  const tabs = settingsTabs()
+  const modelHint = tr('模型按知识库和智能体保存。留空使用智能体默认模型，已连接的终端保持原配置。')
+  const bgeHint = tr('下载 tokenizer.json 和 onnx/model.onnx，选择模型目录后，在「索引管理」中建立向量。')
+  const machineHint = tr('安装并启动 Herdr（hc）后，可管理本机和远端 SSH 终端。')
+  const {providers, configLoaded, configError, reloadConfig} = agents
+  const [model, setModel] = useState(''), [message, setMessage] = useState('')
+  const [recent, setRecent] = useState<string[]>([])
+  const [defaultCli, setDefaultCli] = useState('leaf')
+  const [customCli, setCustomCli] = useState(() => {
+    const value = readStorage<unknown>('leaf.mcp.command', null)
+    return typeof value === 'string' && value.trim() ? value : null
+  })
+  const cli = customCli ?? defaultCli
+  const [herdrInfo, setHerdrInfo] = useState<HerdrInfo | null>(null)
+  const [herdrError, setHerdrError] = useState('')
+  const [mTarget, setMTarget] = useState(''), [mName, setMName] = useState(''), [mVia, setMVia] = useState(''), [mBusy, setMBusy] = useState(false)
+
+  useEffect(() => { setMessage('') }, [tab])
 
   const refreshHerdrSettings = async () => {
-    const hd = await agentApi.herdr(desk.root || '').catch(() => null)
-    setHerdrInfo(hd)
-    onAgentConfigSaved?.()
+    const hd = await agentApi.herdr(desk.root || '')
+    setHerdrInfo(hd); setHerdrError('')
+    await Promise.all([reloadConfig(), agents.refreshHerdr()])
   }
 
   useEffect(() => {
     if (!native) return
-    Desktop.mcpCommand().then((v) => setCli(v || 'leaf')).catch((e) => setMessage(errorText(e)))
-    Desktop.preferences().then((p) => setModel(p.model || '')).catch((e) => setMessage(errorText(e)))
+    Desktop.mcpCommand().then((v) => setDefaultCli(v || 'leaf')).catch((e) => setMessage(errorText(e)))
+    Desktop.preferences().then(p => { setModel(p.model || ''); setRecent(p.recent || []) }).catch((e) => setMessage(errorText(e)))
   }, [])
   useEffect(() => {
     let alive = true
-    void agentApi.herdr(desk.root || '').then(hd => { if (alive) setHerdrInfo(hd) }).catch(() => {})
-    Promise.all([agentApi.config(), agentApi.providers()]).then(([cfg, list]) => {
-      if (!alive) return
-      setAgentConfig({...cfg, default_provider: defaultHerdrAgent(list, cfg?.default_provider)})
-      setProviders(herdrAgents(list))
-    }).catch(e => { if (alive) setAgentError(errorText(e)) })
+    void agentApi.herdr(desk.root || '').then(hd => { if (alive) setHerdrInfo(hd) })
+      .catch(e => { if (alive) setHerdrError(tr('读取 Herdr 设置失败 · {0}', errorText(e))) })
+    void reloadConfig()
     return () => { alive = false }
-  }, [desk.root])
+  }, [desk.root, reloadConfig])
+
+  function changeCli(value: string) {
+    setCustomCli(value)
+    try {
+      if (value.trim() && value !== defaultCli) localStorage.setItem('leaf.mcp.command', JSON.stringify(value))
+      else localStorage.removeItem('leaf.mcp.command')
+    } catch (e) { desk.setIssue(tr('设置保存失败 · {0}', errorText(e))) }
+  }
 
   const copyMcp = async (client: string) => {
     const args = ['mcp', '-root', desk.root, ...(model ? ['-model', model] : [])]
@@ -275,88 +326,48 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved, appearance}:
     try { await copyText(payload); setMessage(tr('已复制 {0} 配置', client)) } catch (e) { setMessage(errorText(e)) }
   }
 
-  const close = () => { if (!busy) desk.dismiss() }
-  const submit = async () => {
-    if (busy) return
-    setBusy(true); setError('')
-    try {
-      const folder = prefs.folder.trim()
-      if (!folder || folder.split('/').some((p) => !p || p === '.' || p === '..') || /[[\]|#\\]/.test(folder)) {
-        setTab('writing')
-        throw Error(tr('请使用有效的库内附件目录'))
-      }
-      if (agentConfig && provider) {
-        await agentApi.saveConfig(agentConfig)
-        if (desk.root) for (const [id, value] of Object.entries(models)) chooseModel(modelKey(desk.root, id), value.trim())
-        onAgentConfigSaved?.()
-      }
-      desk.savePrefs(sanitizePrefs({...prefs, folder}))
-      desk.dismiss()
-    } catch (err) {
-      setError(errorText(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return (
-    <Modal title={tr('设置')} close={close} className="vault-modal wide settings-modal">
-      <form className="settings-form" onSubmit={(e) => { e.preventDefault(); if (tab !== 'appearance') void submit() }}>
-        <div className="modal-head">
-          <h2>{tr('设置')}</h2>
-          <LanguageSelect />
-          <button type="button" className="icon-button" aria-label={tr('关闭')} onClick={close}><Icon name="close" /></button>
-        </div>
-        <div className="settings-tabs" role="tablist" aria-label={tr('设置分组')}>
-          {settingsTabs().map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.id}
-              className="settings-tab"
-              onClick={() => { setTab(item.id); setMessage('') }}
-            >
-              <span>{item.label}</span>
-              {item.id === 'machines' && herdrInfo?.machines?.length ? <small>{herdrInfo.machines.length}</small> : null}
-            </button>
-          ))}
-        </div>
-        <fieldset className="settings-body" disabled={busy}>
+    <aside id="settings-panel" className="settings-sidebar" aria-label={tr('设置')}>
+      <div className="settings-form">
+        <div key={tab} className="settings-body">
+          {tab === 'vault' && <VaultSettings {...vault} recent={recent} />}
           {tab === 'appearance' && appearance}
           {tab === 'writing' && (
-            <div className="settings-pane" role="tabpanel" aria-label={tr('写作与搜索')}>
+            <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('写作与搜索')}>
               <section className="settings-section">
                 <h3>{tr('写作与阅读')}</h3>
-                <label>{tr('附件目录')}<input required value={prefs.folder} onChange={(e) => setPrefs({...prefs, folder: e.target.value})} /></label>
+                <WritingInput field="folder" label={tr('附件目录')} />
                 <div className="settings-grid">
-                  {([['font', tr('字号 · px'), 12, 32], ['width', tr('行宽 · px'), 360, 1600], ['delay', tr('自动保存 · ms'), 250, 30000]] as const).map(([k, l, min, max]) => (
-                    <label key={k}>{l}<input type="number" min={min} max={max} required value={prefs[k]} onChange={(e) => setPrefs({...prefs, [k]: Number(e.target.value)})} /></label>
-                  ))}
+                  <WritingInput field="font" label={tr('字号 · px')} />
+                  <WritingInput field="width" label={tr('行宽 · px')} />
+                  <WritingInput field="delay" label={tr('自动保存 · ms')} />
                 </div>
               </section>
               {native && (
                 <section className="settings-section">
                   <h3>{tr('本地语义搜索')}</h3>
-                  <p>{tr('从 ')}<a href="https://huggingface.co/BAAI/bge-small-zh-v1.5/tree/main" target="_blank" rel="noopener noreferrer">{tr('BGE 中文模型')}</a>{tr(' 下载 tokenizer.json 和 onnx/model.onnx。选好目录后在索引管理中建立向量。')}</p>
-                  <p className="index-root">{model || tr('使用默认模型目录')}</p>
-                  <button className="plain-button" type="button" onClick={async () => { try { const p = await Desktop.chooseModel(); if (p) setModel(p) } catch (e) { setMessage(errorText(e)) } }}>{tr('选择模型目录')}</button>
+                  <div className="flex-row">
+                    <button className="plain-button" type="button" title={[model || tr('使用默认模型目录'), bgeHint].join('\n')}
+                      onClick={async () => { try { const p = await Desktop.chooseModel(); if (p) setModel(p) } catch (e) { setMessage(errorText(e)) } }}>{tr('选择模型目录')}</button>
+                    <a href="https://huggingface.co/BAAI/bge-small-zh-v1.5/tree/main" target="_blank" rel="noopener noreferrer"
+                      title={bgeHint} aria-description={bgeHint}>{tr('BGE 中文模型')}</a>
+                  </div>
                 </section>
               )}
             </div>
           )}
 
           {tab === 'machines' && (
-            <div className="settings-pane" role="tabpanel" aria-label={tr('机器与终端')}>
+            <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('机器与终端')}>
               <section className="settings-section">
-                <h3>{tr('远端机器与 Herdr 终端')}</h3>
-                {herdrInfo && (
-                  <div className="agent-provider-note" data-ok={herdrInfo.available}>
+                <h3 title={machineHint}>{tr('远端机器与 Herdr 终端')}</h3>
+                {!herdrInfo ? <p role="status">{herdrError || tr('正在读取状态…')}</p> : (
+                  <div className="agent-provider-note" title={machineHint} data-ok={herdrInfo.available}>
                     <Icon name="terminal" />
                     <span>{herdrSummary(herdrInfo)}</span>
                   </div>
                 )}
-                {herdrInfo?.available ? (
+                {herdrInfo?.available && (
                   <div className="settings-machines">
                     <div className="settings-machine-list">
                       {(herdrInfo.machines || []).map((m) => (
@@ -385,11 +396,11 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved, appearance}:
                       ))}
                     </div>
                     <div className="settings-grid two">
-                      <label>{tr('SSH 目标')}<input placeholder={tr('如 workspace 或 user@10.0.0.7')} value={mTarget} onChange={(e) => setMTarget(e.target.value)} /></label>
-                      <label>{tr('显示名称（可选）')}<input placeholder={tr('留空默认主机名')} value={mName} onChange={(e) => setMName(e.target.value)} /></label>
+                      <label>{tr('SSH 目标')}<input title={tr('如 workspace 或 user@10.0.0.7')} value={mTarget} onChange={(e) => setMTarget(e.target.value)} /></label>
+                      <label>{tr('显示名称（可选）')}<input title={tr('留空默认主机名')} value={mName} onChange={(e) => setMName(e.target.value)} /></label>
                     </div>
                     <div className="flex-row">
-                      <input placeholder={tr('--via 自定义连接命令（可选，如 wsl.exe -d Ubuntu -e sh -c）')} value={mVia} onChange={(e) => setMVia(e.target.value)} />
+                      <input aria-label={tr('自定义连接命令')} placeholder={tr('自定义连接命令')} title={tr('--via 自定义连接命令（可选，如 wsl.exe -d Ubuntu -e sh -c）')} value={mVia} onChange={(e) => setMVia(e.target.value)} />
                       <button type="button" className="plain-button" disabled={mBusy || (!mTarget.trim() && !mVia.trim())} onClick={async () => {
                         setMBusy(true); setMessage('')
                         try {
@@ -402,31 +413,28 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved, appearance}:
                       }}>{tr('添加机器')}</button>
                     </div>
                   </div>
-                ) : (
-                  <p>{tr('安装并启动 Herdr（')}<code>hc</code>{tr('）后，可在此管理本机与远端 SSH 机器并在画布中并排操作终端。')}</p>
                 )}
               </section>
             </div>
           )}
 
           {tab === 'mcp' && (
-            <div className="settings-pane" role="tabpanel" aria-label={tr('Herdr 与 MCP')}>
+            <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('Herdr 与 MCP')}>
               <section className="settings-section">
                 <h3>{tr('Herdr 智能体')}</h3>
-                {!agentConfig ? <p role="status">{agentError ? tr('读取设置失败 · {0}', agentError) : tr('正在读取设置…')}</p>
+                {configError || !configLoaded ? <p role="status">{configError || tr('正在读取设置…')}</p>
                   : !providers.length ? <p role="status">{tr('未找到可用的 Herdr 智能体')}</p> : <>
                     <div className="settings-grid two">
                       <label>{tr('默认智能体')}
-                        <select value={provider} onChange={e => setAgentConfig({...agentConfig, default_provider: e.target.value})}>
+                        <select value={provider} onChange={e => setProvider(e.target.value)}>
                           {providers.map(p => <option key={p.id} value={p.id}>{providerName(p)}</option>)}
                         </select>
                       </label>
-                      <div className="herdr-settings-model">{tr('当前知识库的模型')}
-                        <AgentModelPicker root={desk.root || ''} provider={provider} pendingValue={models[provider]}
-                          onSelect={value => setModels({...models, [provider]: value})} />
+                      <div className="herdr-settings-model" title={modelHint}>{tr('当前知识库的模型')}
+                        <AgentModelPicker root={desk.root || ''} provider={provider} hint={modelHint}
+                          onStorageError={() => desk.setIssue(tr('无法保存模型选择，仅在本次会话中生效'))} />
                       </div>
                     </div>
-                    <small>{tr('模型按知识库和智能体保存。留空使用智能体默认模型，已连接的终端保持原配置。')}</small>
                   </>}
                 <button type="button" className="text-button" onClick={() => setTab('machines')}><Icon name="terminal" />{tr('管理机器与终端')}</button>
               </section>
@@ -435,9 +443,9 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved, appearance}:
                 {desk.root ? (
                   <>
                     {herdrInfo?.mcp?.url && (
-                      <div className="herdr-mcp-box">
+                      <div className="herdr-mcp-box" title={tr('此配置可读取整个知识库。工作组终端请使用环境变量中的专用地址和令牌。')}>
                         <div className="herdr-mcp-head">
-                          <span><strong>{tr('动态 HTTP MCP')}</strong>{tr(' · 随当前工作区自动切换')}</span>
+                          <strong>{tr('全库 HTTP MCP')}</strong>
                           <code>{herdrInfo.mcp.url}</code>
                         </div>
                         <div className="herdr-mcp-actions">
@@ -456,102 +464,168 @@ function SettingsPanel({initialTab = 'writing', onAgentConfigSaved, appearance}:
                         </div>
                       </div>
                     )}
-                    <label>{tr('Leaf 可执行文件')}<input value={cli} onChange={(e) => setCli(e.target.value)} /></label>
-                    <div className="flex-row">{['Claude', 'Cursor', 'Codex'].map((c) => <button type="button" key={c} className="plain-button" disabled={!cli} onClick={() => void copyMcp(c)}>{tr('复制 {0} stdio 配置', c)}</button>)}</div>
+                    <label>{tr('Leaf 可执行文件')}<input value={cli} onChange={e => changeCli(e.target.value)} onBlur={() => { if (!cli.trim()) setCustomCli(null) }} /></label>
+                    <div className="flex-row">{['Claude', 'Cursor', 'Codex'].map((c) => <button type="button" key={c} className="plain-button" disabled={!cli.trim()} onClick={() => void copyMcp(c)}>{tr('复制 {0} stdio 配置', c)}</button>)}</div>
                   </>
                 ) : (
-                  <p>{tr('请先打开一个知识库，随后即可在此复制动态 HTTP MCP 或各客户端 stdio 接入配置。')}</p>
+                  <button type="button" className="text-button" title={tr('请先打开一个知识库，随后即可在此复制动态 HTTP MCP 或各客户端 stdio 接入配置。')}
+                    onClick={() => setTab('vault')}>{tr('知识库')}<Icon name="right" /></button>
                 )}
               </section>
             </div>
           )}
-        </fieldset>
-        {error && <p className="inline-error" role="alert">{error}</p>}
-        <div className="modal-actions settings-footer" hidden={tab === 'appearance'}>
-          {message && <span className="settings-status" role="status">{message}</span>}
-          <button type="button" className="plain-button" disabled={busy} onClick={close}>{tr('取消')}</button>
-          <button className="primary-button" disabled={busy}>{busy ? tr('处理中…') : tr('保存设置')}</button>
         </div>
-      </form>
-    </Modal>
+        {tab === 'vault' && vault.error && <p className="inline-error" role="alert">{vault.error}</p>}
+        {message && <div className="settings-status" role="status">{message}</div>}
+        <div className="settings-tabs" role="tablist" aria-label={tr('设置分组')}
+          onKeyDown={e => {
+            const index = tabs.findIndex(item => item.id === tab)
+            const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1
+              : e.key === 'ArrowRight' ? (index + 1) % tabs.length
+              : e.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : -1
+            if (next < 0) return
+            e.preventDefault()
+            setTab(tabs[next].id)
+            e.currentTarget.querySelectorAll('button')[next].focus()
+          }}>
+          {tabs.map(item => (
+            <button key={item.id} type="button" role="tab" aria-selected={tab === item.id}
+              className="settings-tab" title={item.label} aria-label={item.label}
+              aria-controls="settings-content" tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)}>
+              <Icon name={item.icon} />
+            </button>
+          ))}
+        </div>
+      </div>
+    </aside>
   )
 }
 
 const vaultPresets = () => [
-  {id: 'workspace', name: tr('项目与任务工作区（推荐）'), desc: tr('在项目卡片上创建任务，按状态查看进度。也可以直接写普通笔记。')},
+  {id: 'workspace', name: tr('项目与任务'), desc: tr('在项目卡片上创建任务，按状态查看进度。也可以直接写普通笔记。')},
   {id: 'research', name: tr('科研与实验记录'), desc: tr('主题 / 项目 / 实验记录 + 优先级与置信度数值筛选 + 实验视图')},
-  {id: 'atlas', name: tr('Atlas 架构阅读示例'), desc: tr('16 篇互相链接的缓存架构笔记，适合体验无限画布沿链阅读')},
+  {id: 'atlas', name: tr('Atlas 架构示例'), desc: tr('16 篇互相链接的缓存架构笔记，适合体验无限画布沿链阅读')},
   {id: 'blank', name: tr('极简空白库'), desc: tr('创建空文件夹，直接写 Markdown，随时添加自己的规则。')},
 ] as const
 
-export function VaultModal({choose, submitPath, path, setPath, busy, error, close}: {
-  choose: (open: () => Promise<string>) => void; submitPath: () => void; path: string; setPath: (v: string) => void; busy: boolean; error: string; close: () => void
-}) {
-  const [settings, setSettings] = useState<Settings>(), [name, setName] = useState(''), [template, setTemplate] = useState('workspace'), [problem, setProblem] = useState('')
-  useEffect(() => { if (native) Desktop.preferences().then(setSettings).catch((e) => setProblem(errorText(e))) }, [])
+type VaultProps = IndexProps & {
+  choose: (open: (signal: AbortSignal) => Promise<string>) => void
+  busy: boolean
+  error: string
+  openSchema: () => void
+  openHelp: () => void
+}
 
-  if (!native) {
-    return (
-      <Modal title={tr('打开文件夹')} close={() => { if (!busy) close() }}>
-        <form onSubmit={(e) => { e.preventDefault(); submitPath() }}>
-          <div className="modal-head"><div><Icon name="folderOpen" /><h2>{tr('打开文件夹')}</h2></div><LanguageSelect /><button type="button" className="icon-button" aria-label={tr('关闭打开文件夹')} disabled={busy} onClick={close}><Icon name="close" /></button></div>
-          <label className="path-field">{tr('Markdown 文件夹路径')}<input autoFocus required spellCheck={false} placeholder={tr('输入本机文件夹的绝对路径')} value={path} onChange={(e) => setPath(e.target.value)} /></label>
-          {error && <p className="inline-error" role="alert">{error}</p>}
-          <div className="modal-actions">
-            <button type="button" className="plain-button" disabled={busy} onClick={close}>{tr('取消')}</button>
-            <button className="primary-button" disabled={busy || !path.trim()}>{busy ? tr('正在打开…') : tr('打开并索引')}</button>
+function VaultControls({root, recent, busy, choose}: Pick<VaultProps, 'busy' | 'choose'> & {root: string; recent: string[]}) {
+  const [path, setPath] = useState(root)
+  const [name, setName] = useState(''), [template, setTemplate] = useState('workspace')
+  const folderName = (r: string) => r.split(/[\\/]/).at(-1) || r
+  return (
+    <fieldset className="vault-controls" disabled={busy} aria-busy={busy}>
+      {native ? <>
+        <div className="flex-row">
+          <button type="button" className="plain-button" onClick={() => choose(() => Desktop.chooseFolder())}>{tr('打开文件夹…')}</button>
+          <button type="button" className="text-button" onClick={() => choose(() => Desktop.tryAtlas())}>{tr('体验 Atlas 示例库')}</button>
+        </div>
+        {recent.length > 0 && <section>
+          <h3>{tr('最近打开')}</h3>
+          <div className="vault-recent">
+            {recent.map(r => (
+              <button type="button" key={r} title={r} aria-description={r} aria-current={r === root}
+                onClick={() => choose(() => Desktop.openRecent(r))}>
+                <span>{recent.some(other => other !== r && folderName(other) === folderName(r)) ? r : folderName(r)}</span>
+                {r === root && <Icon name="check" />}
+              </button>
+            ))}
+          </div>
+        </section>}
+        <form className="vault-create" onSubmit={e => {
+          e.preventDefault()
+          if (name.trim()) choose(() => Desktop.createVault(name.trim(), template))
+        }}>
+          <h3>{tr('新建知识库')}</h3>
+          <div className="vault-presets" role="group" aria-label={tr('选择知识库套件')}>
+            {vaultPresets().map(p => (
+              <button type="button" key={p.id} title={p.desc} aria-description={p.desc} aria-pressed={template === p.id}
+                onClick={() => setTemplate(p.id)}>{p.name}</button>
+            ))}
+          </div>
+          <div className="flex-row">
+            <input required aria-label={tr('知识库名称')} placeholder={tr('知识库名称')} value={name} onChange={e => setName(e.target.value)} />
+            <button className="plain-button" disabled={!name.trim()}>{tr('选择位置并创建…')}</button>
           </div>
         </form>
-      </Modal>
-    )
-  }
-  return (
-    <Modal title={tr('知识库')} close={() => { if (!busy) close() }} className="vault-modal">
-      <div className="modal-head"><h2>{tr('知识库')}</h2><LanguageSelect /><button className="icon-button" onClick={close} aria-label={tr('关闭')}><Icon name="close" /></button></div>
-      <fieldset disabled={busy}>
-        <div className="flex-row">
-          <button className="primary-button" onClick={() => choose(() => Desktop.chooseFolder())}>{tr('打开文件夹…')}</button>
-          <button className="plain-button" onClick={() => choose(() => Desktop.tryAtlas())}>{tr('体验 Atlas 示例库')}</button>
-        </div>
-        {!!settings?.recent?.length && <><h3>{tr('最近打开')}</h3>{settings.recent.map((r) => <button className="recent" key={r} onClick={() => choose(() => Desktop.openRecent(r))}><strong>{r.split(/[\\/]/).at(-1)}</strong><small>{r}</small></button>)}</>}
-        <hr /><h3>{tr('新建知识库')}</h3>
-        <div className="preset-grid" role="group" aria-label={tr('选择知识库套件')}>
-          {vaultPresets().map((p) => <button type="button" key={p.id} className="preset-card" aria-pressed={template === p.id} onClick={() => setTemplate(p.id)}><strong>{p.name}</strong><small>{p.desc}</small></button>)}
-        </div>
-        <div className="flex-row">
-          <input aria-label={tr('知识库名称')} placeholder={tr('输入新知识库名称')} value={name} onChange={(e) => setName(e.target.value)} />
-          <button className="primary-button" disabled={!name.trim()} onClick={() => choose(() => Desktop.createVault(name.trim(), template))}>{tr('选择位置并创建…')}</button>
-        </div>
-      </fieldset>
-      {(error || problem) && <p role="alert" className="inline-error">{error || problem}</p>}
-    </Modal>
+      </> : (
+        <form className="vault-open" onSubmit={e => {
+          e.preventDefault()
+          if (path.trim()) choose(signal => openFolder(path.trim(), signal))
+        }}>
+          <label>{tr('Markdown 文件夹路径')}
+            <input required spellCheck={false} title={path || tr('输入本机文件夹的绝对路径')} placeholder={tr('输入本机文件夹的绝对路径')}
+              value={path} onChange={e => setPath(e.target.value)} />
+          </label>
+          <button className="plain-button" disabled={!path.trim()}>{busy ? tr('正在打开…') : tr('打开并索引')}</button>
+        </form>
+      )}
+    </fieldset>
   )
 }
 
-export function IndexModal({status, data, submitting, indexBusy, issue, submit, close}: {
-  status: Status | null; data: GlobalData; submitting: boolean; indexBusy: boolean; issue?: string; submit: (action: 'reindex' | 'vectors') => void; close: () => void
-}) {
+interface IndexProps {
+  status: Status | null; data: GlobalData; submitting: boolean; indexBusy: boolean; issue?: string; submit: (action: 'reindex' | 'vectors') => void
+}
+
+function IndexControls({status, data, submitting, indexBusy, issue, submit}: IndexProps) {
   const vectors = status?.vectors
   return (
-    <Modal title={tr('索引管理')} close={close}>
-      <div className="modal-head"><div><Icon name="database" /><h2>{tr('索引管理')}</h2></div><button autoFocus className="icon-button" aria-label={tr('关闭索引管理')} onClick={close}><Icon name="close" /></button></div>
-      {status?.root && <p className="index-root">{status.root}</p>}
+    <>
       <div className="index-row">
         <div><h3>{tr('笔记与链接')}</h3><p>{status?.indexing ? tr('正在更新索引…') : tr('{0} 篇笔记 · {1} 条链接', format(data.nodes.length), format(data.edges.length))}</p></div>
-        <button className="plain-button" disabled={!status?.root || submitting || indexBusy} onClick={() => submit('reindex')}><Icon name="refresh" />{tr('刷新索引')}</button>
+        <button type="button" className="plain-button" disabled={!status?.root || submitting || indexBusy} onClick={() => submit('reindex')}><Icon name="refresh" />{tr('刷新索引')}</button>
       </div>
       <div className="index-row">
         <div><h3>{tr('语义搜索')}</h3><p>{!vectors ? tr('正在读取状态…') : !vectors.enabled ? tr('尚未配置向量模型') : vectors.busy ? tr('正在建立向量索引…') : !vectors.indexed ? tr('模型已配置，尚未建立向量索引') : tr('{0} / {1} 已索引', format(vectors.indexed), format(vectors.total))}</p></div>
-        <button className="plain-button" disabled={!vectors?.enabled || submitting || indexBusy} onClick={() => submit('vectors')}>{vectors?.indexed ? tr('更新向量') : tr('建立向量')}</button>
+        <button type="button" className="plain-button" disabled={!vectors?.enabled || submitting || indexBusy} onClick={() => submit('vectors')}>{vectors?.indexed ? tr('更新向量') : tr('建立向量')}</button>
       </div>
       {issue && <p className="inline-error" role="alert">{issue}</p>}
+    </>
+  )
+}
+
+function VaultSettings({openSchema, openHelp, choose, busy, recent, ...index}: VaultProps & {recent: string[]}) {
+  const root = index.status?.root || ''
+  return (
+    <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('知识库')}>
+      <VaultControls root={root} recent={recent} choose={choose} busy={busy} />
+      {root && <section>
+        <h3 title={root}>{tr('索引管理')}</h3>
+        <IndexControls {...index} />
+      </section>}
+      {!root && index.issue && <p className="inline-error" role="alert">{index.issue}</p>}
+      <section className="vault-links">
+        <button type="button" disabled={!index.status?.root} onClick={openSchema}>{tr('知识库结构（Schema）')}<Icon name="right" /></button>
+        <button type="button" onClick={openHelp}>{tr('操作指南')}<kbd>?</kbd></button>
+      </section>
+    </div>
+  )
+}
+
+export function IndexModal({close, ...index}: IndexProps & {close: () => void}) {
+  return (
+    <Modal title={tr('索引管理')} close={close}>
+      <div className="modal-head"><h2>{tr('索引管理')}</h2><button autoFocus className="icon-button" aria-label={tr('关闭索引管理')} onClick={close}><Icon name="close" /></button></div>
+      {index.status?.root && <p className="index-root">{index.status.root}</p>}
+      <IndexControls {...index} />
     </Modal>
   )
 }
 
 export function HelpModal({command, close}: {command: string; close: () => void}) {
+  const alt = command === '⌘' ? '⌥' : 'Alt '
   const shortcuts = [
-    [tr('在画布打开笔记'), tr('点节点、侧栏笔记或搜索结果')], [tr('切换工作组'), tr('点组名或 ⌥ 1–9')], [tr('组内笔记 / 整理卡片'), tr('点当前组名 / 点卡片工作组图标')],
+    [tr('在画布打开笔记'), tr('点节点、侧栏笔记或搜索结果')], [tr('切换工作组'), alt + '1–9'], [tr('新建工作组'), alt + '0'],
+    [tr('组内笔记 / 整理卡片'), tr('点当前组名 / 点卡片工作组图标')], [tr('工作组设置'), tr('右键组名或按 Shift + F10')],
+    ...(native ? [[tr('新建文件夹'), command + 'Shift N']] : []),
     [tr('保留固定笔记'), tr('点图钉固定，批量关闭未固定卡片')], [tr('沿链接展开 / 后退前进'), tr('点正文双链 / ⌥ ← · ⌥ →')], [tr('移动 / 调整大小 / 展开阅读'), tr('拖标题栏 / 拖右下角 / 双击标题栏')],
     [tr('收进 Dock / 查看局部关系'), tr('点卡片 − / 点连线图标')], [tr('平移画布 / 缩放'), tr('拖空白处或按住空格 / 滚轮或双指捏合')], [tr('选择与平移工具 / 适应全图'), 'V · H / F · 0'],
     [tr('搜索与关联查询'), command + 'K'], [tr('筛选画布与列表'), '/'], [tr('新建笔记'), tr('双击空白处 / {0}N', command)], [tr('切换 AI 面板 / 新建会话'), command + 'J / ' + command + 'Shift J'],

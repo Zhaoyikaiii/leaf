@@ -1,9 +1,10 @@
-import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
-import {errorText, onIndexEvent, workflowApi} from './api'
+import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
+import {errorText, workflowApi} from './api'
 import {Icon} from './Icon'
 import {tr} from './i18n.ts'
 import type {ScheduledJob, WorkflowRecord, WorkflowView} from './mygo'
-import {setScheduleEnabled} from './workflows'
+import {liveRun, setScheduleEnabled} from './workflows'
 import {WorkflowRunDialog} from './WorkflowRunDialog'
 import {useDesk} from './desk'
 import {approvalKey} from './workflowApprovals'
@@ -19,35 +20,38 @@ export function useWorkflowRoot(root: string) {
   return rootRef
 }
 
-export function useWorkflowJobs(root: string, revision: number, onLaunched?: (id: string) => void) {
+// The launcher polls for new runs even when the designer is closed. Both
+// surfaces subscribe to the same snapshot, independently of unsaved edits.
+export function useWorkflowSnapshot(root: string, monitor?: 'open' | 'closed') {
+  const client = useQueryClient()
+  const {data: view, error, refetch} = useQuery({
+    queryKey: ['workflows', root],
+    queryFn: ({signal}) => workflowApi.load(root, signal),
+    enabled: !!root,
+    gcTime: 0,
+    refetchInterval: monitor ? query => {
+      if (query.state.data?.recent?.some(liveRun)) return 2000
+      return monitor === 'open' || query.state.error ? 4000 : 12000
+    } : false,
+  })
+  const refresh = useCallback(async (afterMutation = false) => {
+    if (root) await refetch({cancelRefetch: afterMutation})
+  }, [root, refetch])
+
+  function setView(next: WorkflowView) {
+    const queryKey = ['workflows', root]
+    void client.cancelQueries({queryKey})
+    client.setQueryData(queryKey, next)
+  }
+  return {view, setView, refresh, loadError: error ? errorText(error) : ''}
+}
+
+export function useWorkflowJobs(root: string, open: boolean) {
   const rootRef = useWorkflowRoot(root)
-  const [view, setView] = useState<WorkflowView | null>(null)
+  const snapshot = useWorkflowSnapshot(root, open ? 'open' : 'closed')
   const [error, setError] = useState('')
   const [runningId, setRunningId] = useState<string | null>(null)
   const [pendingRunJob, setPendingRunJob] = useState<{root: string; job: ScheduledJob} | null>(null)
-  const reqRef = useRef<AbortController | null>(null)
-
-  const refresh = useCallback(async () => {
-    if (!root || rootRef.current !== root) return
-    reqRef.current?.abort()
-    const ctl = (reqRef.current = new AbortController())
-    try {
-      const next = await workflowApi.load(root, ctl.signal)
-      if (!ctl.signal.aborted && rootRef.current === root) setView(next)
-    } catch {
-      // Keep the last view on transient background refresh failures.
-    } finally {
-      if (reqRef.current === ctl) reqRef.current = null
-    }
-  }, [root, rootRef])
-
-  useEffect(() => {
-    void refresh()
-    return () => { reqRef.current?.abort() }
-  }, [refresh, revision])
-
-  useEffect(() => onIndexEvent(() => { void refresh() }), [refresh])
-
   async function executeJob(job: ScheduledJob, skipNext: boolean, origin: string) {
     const targetRoot = root
     if (!targetRoot || runningId || origin !== targetRoot || rootRef.current !== targetRoot) return
@@ -57,8 +61,7 @@ export function useWorkflowJobs(root: string, revision: number, onLaunched?: (id
     try {
       await workflowApi.run({root: targetRoot, workflow_id: job.workflow_id, skip_next: skipNext})
       if (rootRef.current !== targetRoot) return
-      await refresh()
-      if (rootRef.current === targetRoot) onLaunched?.(job.workflow_id)
+      await snapshot.refresh(true)
     } catch (e) {
       if (rootRef.current === targetRoot) setError(errorText(e))
     } finally {
@@ -77,7 +80,7 @@ export function useWorkflowJobs(root: string, revision: number, onLaunched?: (id
       onConfirm={skipNext => void executeJob(pendingRunJob.job, skipNext, pendingRunJob.root)}
       onClose={() => setPendingRunJob(null)} />
   )
-  return {view, setView, refresh, error, setError, runningId, requestRun, runDialog}
+  return {...snapshot, error, setError, runningId, requestRun, runDialog}
 }
 
 export function useWorkflowApprovalRecords(source: 'menu' | 'designer', records?: WorkflowRecord[]) {
