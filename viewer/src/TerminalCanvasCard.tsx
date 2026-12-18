@@ -27,7 +27,7 @@ export function TerminalCanvasCard({card, liveTerm, active, overview, onMove, on
   const desk = useDesk()
   const cardRef = useRef<HTMLElement>(null)
   const [menu, setMenu] = useState<MenuPoint | null>(null)
-  const frame = useCardDrag(cardRef, card, {minW: 360, maxW: 1400, minH: 240, maxH: 1200}, onMove)
+  const frame = useCardDrag(cardRef, card, {minW: 360, maxW: Math.max(3200, Math.ceil(card.w)), minH: 240, maxH: Math.max(3200, Math.ceil(card.h))}, onMove)
   const color = machineAccent(card.machine, !card.machine)
   const status = liveTerm?.status || (card.status === 'ready' ? 'idle' : card.status)
   const title = liveTerm?.title || liveTerm?.name || card.title || card.terminal

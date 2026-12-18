@@ -251,6 +251,22 @@ test('缓存的是当前字体下的文本宽度，标签命中区域仍随平�
   }
 })
 
+test('底部标签沿整行避开工具栏和向右延伸的 Dock', () => {
+  const g = graph(1), p = projection(1)
+  p.width = 1600; p.height = 800
+  // 半径 6px 的节点与标签中心相距 18px，标签中心最下方可到 800 - 64 = 736。
+  for (const [name, x, y, expected] of [
+    ['左侧仍能向下排', 120, 718, 736],
+    ['中部翻到节点上方', 800, 719, 701],
+    ['长 Dock 右端也翻到上方', 1300, 750, 732],
+    ['两侧都放不下时不生成命中框', 1300, 755, undefined],
+  ]) {
+    const view = graphView(p, {zoom: 1, x: x - 800, y: y - 400})
+    const boxes = layoutLabels(g, p, view, -1, true, () => 30)
+    assert.equal(boxes[0]?.y, expected, name)
+  }
+})
+
 test('同名标签共享测量结果，缩放后按实际显示的文字和间距排布', () => {
   const g = graph(30), p = projection(30), el = canvas()
   const title = '12345678901234🌲同名笔记'

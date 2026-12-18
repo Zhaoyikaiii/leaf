@@ -295,6 +295,8 @@ export function layoutLabels(g: Geometry, p: Projection, view: Viewport, focus: 
   boxes.length = 0
   const budget = g.count < 25 ? g.count : Math.min(maxLabels, Math.max(4, Math.floor(((w * h) / 61000) * Math.pow(z, 0.95))))
   const minDistanceSquared = (Math.min(w, h) * 0.133) ** 2 / z
+  // Dock 可沿整行伸展。工具栏高 36px，距底边 16px，再留出标签半高和间隙。
+  const bottom = h - 64
 
   const title = (i: number) => {
     const cx = x(i), cy = y(i)
@@ -308,9 +310,8 @@ export function layoutLabels(g: Geometry, p: Projection, view: Viewport, focus: 
     let width = g.labelWidths.get(text)
     if (width === undefined) { width = measureText(text); g.labelWidths.set(text, width) }
     const naturalWidth = width + 14, pad = Math.min(naturalWidth / 2, w * 0.44), tx = Math.max(pad, Math.min(w - pad, cx))
-    const toolbar = tx - pad < 188 || Math.abs(tx - w / 2) < pad + 216
-    const ty = cy + (cy > h - (toolbar ? 100 : 39) ? -1 : 1) * (r(i) + 12)
-    if (ty < 9 || ty > h - 9 || (ty > h - 75 && toolbar)) return
+    const offset = r(i) + 12, ty = cy + offset > bottom ? cy - offset : cy + offset
+    if (ty < 9 || ty > bottom) return
     for (const b of boxes) {
       const dx = b.x - tx, dy = b.y - ty
       if (Math.abs(dy) < 22 && Math.abs(dx) < b.pad + pad) return

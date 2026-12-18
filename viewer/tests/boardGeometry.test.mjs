@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {bounds, canvasPoint, connector, noteLimits, place, tile} from '../src/boardGeometry.ts'
-import {cardCamera, tilingArea} from '../src/boardViewport.ts'
+import {cardCamera, readingArea, tilingArea} from '../src/boardViewport.ts'
 
 test('center the first card and continue from the last card by default', () => {
   const first = place([], undefined, 300, 200)
@@ -75,14 +75,19 @@ test('tiling and camera fit share all four screen edges at any zoom', () => {
   const cases = [
     {
       // 无顶栏的 4K 画布只留 12px 外沿。右下角缩略图和左下角操作区不占整行。
-      name: '4K split with corner overlays', width: 3840, height: 2160, toolbar: 2108,
+      name: '4K split with corner overlays', width: 3840, height: 2160, toolbar: 2108, readingBottom: 2094,
       expected: [{x: 12, y: 12, w: 1900, h: 2086}, {x: 1928, y: 12, w: 1900, h: 2086}],
     },
     {
-      // 侧栏右沿 328，顶栏 40，筛选工具再留 44。Dock 高于工具栏，卡片应止于 1327。
-      name: 'sidebar, scope tools and dock', width: 2561, height: 1441, header: 40, scope: true,
-      library: {offsetLeft: 8, offsetWidth: 320}, toolbar: 1389, dock: 1337, locks: [{w: 360, h: 300}], hops: [[0, 1]],
-      expected: [{x: 340, y: 84, w: 360, h: 300}, {x: 756, y: 84, w: 1793, h: 1243}],
+      // Dock 与工具栏共用上沿 1389。平铺留 10px，普通阅读留 14px，不再扣第二行。
+      name: 'sidebar, scope tools and inline dock', width: 2561, height: 1441, header: 40, scope: true,
+      library: {offsetLeft: 8, offsetWidth: 320}, toolbar: 1389, readingBottom: 1375, locks: [{w: 360, h: 300}], hops: [[0, 1]],
+      expected: [{x: 340, y: 84, w: 360, h: 300}, {x: 756, y: 84, w: 1793, h: 1295}],
+    },
+    {
+      // 用非默认高度验证两种取景都读取工具栏的实际位置。
+      name: 'raised toolbar', width: 1280, height: 800, toolbar: 720, readingBottom: 706,
+      expected: [{x: 12, y: 12, w: 620, h: 698}, {x: 648, y: 12, w: 620, h: 698}],
     },
     {
       // 800px 视口容不下 1268 + 56 + 276，取景缩至一半。矮卡贴顶，右卡放大到 1400px 后正好铺满屏高。
@@ -148,11 +153,10 @@ test('tiling and camera fit share all four screen edges at any zoom', () => {
     },
   ]
   for (const tc of cases) {
-    const {name, width, height, header = 0, library, scope, toolbar, dock, locks, hops, count = 2, columns, zoom = 1, expected} = tc
+    const {name, width, height, header = 0, library, scope, toolbar, readingBottom, locks, hops, count = 2, columns, zoom = 1, expected} = tc
     const parent = {'.library:not([hidden])': library, '.scope-tools': scope}
     const panels = {
       '.canvas-toolbar': toolbar && {offsetTop: toolbar},
-      '.dock-space': dock && {offsetTop: dock},
       '.minimap': {offsetTop: height - 112, offsetLeft: width - 164, offsetHeight: 96},
     }
     const plot = {
@@ -160,10 +164,14 @@ test('tiling and camera fit share all four screen edges at any zoom', () => {
       parentElement: {querySelector: key => parent[key], getBoundingClientRect: () => ({top: header})},
       getBoundingClientRect: () => ({top: 0, left: 0}),
       querySelector: key => panels[key],
-      querySelectorAll: () => [panels['.minimap']],
-      closest: () => ({querySelector: () => ({getBoundingClientRect: () => ({top: height - 90, right: 180})})}),
+      closest: () => ({querySelector: () => ({getBoundingClientRect: () => ({top: height - 52, right: 187})})}),
     }
     const area = tilingArea(plot)
+    if (toolbar) {
+      assert.equal(readingArea(plot, 320).bottom, readingBottom, name)
+      // 只有普通阅读的卡片延伸到缩略图时，才需避开右下角。
+      assert.equal(readingArea(plot, area.width).bottom, height - 112 - 14, name)
+    }
     const cards = tile(count, area.width, area.height, hops, locks)
     const rect = bounds(cards), cam = cardCamera(plot, rect, true)
     assert.equal(cards.length, count, name)

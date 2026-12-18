@@ -4,9 +4,9 @@ import {memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type Poin
 import {CardContent, type Connections} from './CardContent'
 import {Icon} from './Icon'
 import {nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
-import {connector, noteLimits, noteSize, type Rect} from './boardGeometry'
+import {connector, noteLimits, type Rect} from './boardGeometry'
 import {beginCardDrag, type CardLimits} from './cardDrag.ts'
-import {libraryInset, readingArea, tilingArea} from './boardViewport'
+import {tilingArea} from './boardViewport'
 import {shortcutKeys} from './shortcuts'
 import type {Card, Group, Walk} from './useWalk'
 import type {AgentController} from './useAgentCards'
@@ -43,7 +43,10 @@ export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, 
     if (next) onCommit(next)
   }
   const {x, y, w, h} = rect
-  return {down, bind: {onPointerMove, onPointerUp: finish, onPointerCancel: finish, onLostPointerCapture: finish}, style: {width: Math.round(w), height: Math.round(h), transform: `translate(${Math.round(x)}px,${Math.round(y)}px)`}}
+  // 展开时与 planeTransform 反向取整，避免奇数宽高下两个半像素叠成 1px 偏移。
+  const dpr = 'originalSize' in rect && rect.originalSize ? window.devicePixelRatio : 0
+  const snap = (v: number) => dpr ? -Math.round(-v * dpr) / dpr : Math.round(v)
+  return {down, bind: {onPointerMove, onPointerUp: finish, onPointerCancel: finish, onLostPointerCapture: finish}, style: {width: Math.round(w), height: Math.round(h), transform: `translate(${snap(x)}px,${snap(y)}px)`}}
 }
 
 const Content = memo(CardContent)
@@ -65,8 +68,8 @@ const Sheet = memo(function Sheet({walk, links, revision, cards, organize, local
   const frame = useCardDrag(sheetRef, card, noteLimits(card.w, card.h), (next) => walk.change(path, next), (next) => onLive(path, next))
 
   const toggleSize = (el: HTMLElement) => {
-    const vp = el.closest('.global-plot')!, width = Math.min(1120, Math.max(282, vp.clientWidth - libraryInset(vp) - 48))
-    walk.toggleSize(path, width, Math.max(noteSize.minH, readingArea(vp, width).height))
+    const area = tilingArea(el.closest('.global-plot')!)
+    walk.toggleSize(path, area.width, area.height)
   }
   const [visited, setVisited] = useState(!card.minimized)
   if (!visited) { if (card.minimized) return null; setVisited(true) }
@@ -239,38 +242,36 @@ export function WalkDock({board}: {board: Board}) {
   const dockedTerminals = terminals?.docked || []
   const count = walk.docked.length + dockedTerminals.length, label = collapsed ? tr('展开 Dock') : tr('折叠 Dock')
   return (
-    <div className="dock-space">
-      <nav className="walk-dock" aria-label={tr('Dock，已收起 {0} 张卡片', count)}>
-        <button className="dock-toggle" title={label} aria-label={label} aria-expanded={!collapsed} onClick={() => walk.setDockCollapsed(!collapsed)}><Icon name="layers" /><span>{count}</span><Icon name="down" /></button>
-        <div className="dock-items" hidden={collapsed} onWheel={(e) => { if (!e.deltaX && !e.ctrlKey && !e.metaKey) e.currentTarget.scrollLeft += e.deltaY }}>
-          {walk.docked.map(({path, pinned}) => {
-            const note = cards.get(path), title = note?.title || path
-            return (
-              <div className="dock-item" key={path}>
-                <button className="dock-note" title={tr('{0}展开 · {1}', (pinned ? tr('已固定 · ') : ''), path)} aria-label={tr('展开 {0}', title)} onClick={() => walk.open(path)}>
-                  <i style={{color: note ? nodeColor(note) : 'var(--muted)'}}><Icon name={pinned ? 'pin' : 'file'} /></i><span>{title}</span>
-                </button>
-                <button className="dock-close" title={tr('关闭卡片')} aria-label={tr('关闭 {0}', title)} onClick={() => walk.close(path)}><Icon name="close" /></button>
-              </div>
-            )
-          })}
-          {dockedTerminals.map((card) => {
-            const title = card.title || card.terminal
-            const color = machineAccent(card.machine, !card.machine)
-            return (
-              <div className="dock-item" key={card.id}>
-                <button className="dock-note" title={tr('展开终端 · {0} · {1}', card.machine || tr('本机'), card.terminal)} aria-label={tr('展开终端 {0}', title)}
-                  onClick={() => terminals!.restore(card.id)}>
-                  <i style={{color}}><Icon name="terminal" /></i><span>{card.machine ? `${card.machine} · ` : ''}{title}</span>
-                </button>
-                <button className="dock-close" title={tr('移出画布（保留后台终端）')} aria-label={tr('移出终端 {0}', title)} onClick={() => terminals!.remove(card.id)}><Icon name="close" /></button>
-              </div>
-            )
-          })}
-        </div>
-        {!collapsed && count > 1 && <button className="dock-restore" aria-label={tr('全部展开')} title={tr('全部展开并查看所有卡片')}
-          onClick={() => { walk.restoreAll(); terminals?.restoreAll() }}><Icon name="expand" /><span>{tr('全部展开')}</span></button>}
-      </nav>
-    </div>
+    <nav className="walk-dock" aria-label={tr('Dock，已收起 {0} 张卡片', count)}>
+      <button className="dock-toggle" title={label} aria-label={label} aria-expanded={!collapsed} onClick={() => walk.setDockCollapsed(!collapsed)}><Icon name="layers" /><span>{count}</span><Icon name="down" /></button>
+      <div className="dock-items" hidden={collapsed} onWheel={(e) => { if (!e.deltaX && !e.ctrlKey && !e.metaKey) e.currentTarget.scrollLeft += e.deltaY }}>
+        {walk.docked.map(({path, pinned}) => {
+          const note = cards.get(path), title = note?.title || path
+          return (
+            <div className="dock-item" key={path}>
+              <button className="dock-note" title={tr('{0}展开 · {1}', (pinned ? tr('已固定 · ') : ''), path)} aria-label={tr('展开 {0}', title)} onClick={() => walk.open(path)}>
+                <i style={{color: note ? nodeColor(note) : 'var(--muted)'}}><Icon name={pinned ? 'pin' : 'file'} /></i><span>{title}</span>
+              </button>
+              <button className="dock-close" title={tr('关闭卡片')} aria-label={tr('关闭 {0}', title)} onClick={() => walk.close(path)}><Icon name="close" /></button>
+            </div>
+          )
+        })}
+        {dockedTerminals.map((card) => {
+          const title = card.title || card.terminal
+          const color = machineAccent(card.machine, !card.machine)
+          return (
+            <div className="dock-item" key={card.id}>
+              <button className="dock-note" title={tr('展开终端 · {0} · {1}', card.machine || tr('本机'), card.terminal)} aria-label={tr('展开终端 {0}', title)}
+                onClick={() => terminals!.restore(card.id)}>
+                <i style={{color}}><Icon name="terminal" /></i><span>{card.machine ? `${card.machine} · ` : ''}{title}</span>
+              </button>
+              <button className="dock-close" title={tr('移出画布（保留后台终端）')} aria-label={tr('移出终端 {0}', title)} onClick={() => terminals!.remove(card.id)}><Icon name="close" /></button>
+            </div>
+          )
+        })}
+      </div>
+      {!collapsed && count > 1 && <button className="dock-restore" aria-label={tr('全部展开')} title={tr('全部展开并查看所有卡片')}
+        onClick={() => { walk.restoreAll(); terminals?.restoreAll() }}><Icon name="expand" /><span>{tr('全部展开')}</span></button>}
+    </nav>
   )
 }

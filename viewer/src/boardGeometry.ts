@@ -9,7 +9,7 @@ export interface Rect {
 
 const gapX = 72, gapY = 36
 const tileGap = 16, wireGapX = 56, wireGapY = 40
-export const noteSize = {minW: 276, maxW: 1440, minH: 224, maxH: 1600}
+export const noteSize = {minW: 276, maxW: 3200, minH: 224, maxH: 3200}
 
 export function noteLimits(width: number, height: number) {
   return {...noteSize, maxW: Math.max(noteSize.maxW, Math.ceil(width)), maxH: Math.max(noteSize.maxH, Math.ceil(height))}

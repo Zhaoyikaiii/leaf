@@ -3,20 +3,22 @@ import {createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, 
 import {createPortal, flushSync} from 'react-dom'
 import {headingTargets, measureSections, sectionAt, type Headings, type Section} from './outline.ts'
 import {Icon} from './Icon'
+import type {Card} from './walkState'
 
 interface Host { target: HTMLDivElement | null; compact: boolean; expanded: boolean; setExpanded: (open: boolean) => void; locate: () => void }
 const OutlineContext = createContext<Host | null>(null)
 export const ActiveReader = createContext<(() => void) | null>(null)
 
-export function OutlineHost({children, locate, cardWidth}: {children: ReactNode; locate: () => void; cardWidth: number}) {
+export function OutlineHost({children, locate, card}: {children: ReactNode; locate: () => void; card: Card | undefined}) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null)
-  const [compact, setCompact] = useState(false)
+  const [narrow, setNarrow] = useState(false)
+  const cardWidth = card?.w ?? 0, compact = !!card?.originalSize || narrow
   const [wideOpen, setWideOpen] = useState(true)
   const [compactOpen, setCompactOpen] = useState(false)
   useLayoutEffect(() => {
     if (!target) return
     const plot = target.parentElement!
-    const measure = () => setCompact(plot.clientHeight < 400 || plot.clientWidth < cardWidth + 588)
+    const measure = () => setNarrow(plot.clientHeight < 400 || plot.clientWidth < cardWidth + 588)
     measure()
     const ro = new ResizeObserver(measure); ro.observe(plot)
     return () => ro.disconnect()

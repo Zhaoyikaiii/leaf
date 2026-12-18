@@ -1,4 +1,4 @@
-import {tile, type Rect, type TileHop} from './boardGeometry.ts'
+import {noteSize, tile, type Rect, type TileHop} from './boardGeometry.ts'
 
 export interface Placement { point?: {x: number; y: number}; from?: string; reverse?: boolean }
 export interface Card extends Rect { path: string; pinned?: boolean; minimized?: boolean; lockedSize?: boolean; originalSize?: {w: number; h: number} }
@@ -133,7 +133,8 @@ export const activate = (state: WalkState, path: string): WalkState =>
 export function toggleSize(state: WalkState, path: string, width: number, height: number): WalkState {
   const card = state.items.find((c) => c.path === path)
   if (!card) return state
-  const {originalSize, lockedSize, ...visible} = show(card), {w, h} = originalSize ?? {w: width, h: height}
+  const {originalSize, lockedSize, ...visible} = show(card)
+  const {w, h} = originalSize ?? {w: Math.max(noteSize.minW, width), h: Math.max(noteSize.minH, height)}
   const resized: Card = {...visible, w, h, x: card.x + (card.w - w) / 2, y: card.y + (card.h - h) / 2}
   if (!originalSize) resized.originalSize = {w: card.w, h: card.h}
   return {...visit(state, path), items: state.items.map((c) => (c === card ? resized : c)), jump: {to: path}}

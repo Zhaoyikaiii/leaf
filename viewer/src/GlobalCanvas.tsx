@@ -417,13 +417,12 @@ export default function GlobalCanvas(props: Props) {
   )
   const hasDockedCards = !!(walk.docked.length || props.board.terminals?.docked.length)
   return (
-    <div className="global-plot" data-graph={showGraph} data-reading={hasVisibleCards} data-docked={hasDockedCards} data-overview={overview} data-mode={mode} data-busy={busy} aria-busy={busy}>
+    <div className="global-plot" data-graph={showGraph} data-reading={hasVisibleCards} data-overview={overview} data-mode={mode} data-busy={busy} aria-busy={busy}>
       <canvas className="global-gl" ref={surface} aria-hidden="true" />
       <canvas className="global-stage" width={0} tabIndex={-1} ref={canvas} role="img" aria-label={showGraph ? tr('{0} 个节点、{1} 条关系的图谱', nodes.length, edges.length) : tr('无限画布')} />
-      <OutlineHost locate={locate} cardWidth={walk.visible.find((c) => c.path === walk.active)?.w ?? 0}>
+      <OutlineHost locate={locate} card={walk.visible.find((c) => c.path === walk.active)}>
         <WalkLayer board={props.board} plane={plane} overview={overview} />
       </OutlineHost>
-      {hasDockedCards && <WalkDock board={props.board} />}
       {busy && <div className="global-progress" role={error ? 'alert' : 'status'}>{error || tr('正在布局…')}</div>}
       <div className="canvas-toolbar">
         <div className="global-camera" role="toolbar" aria-label={tr('画布工具')}>
@@ -441,6 +440,7 @@ export default function GlobalCanvas(props: Props) {
           {props.filterControls}
           <WalkBar board={props.board} />
         </div>
+        {hasDockedCards && <WalkDock board={props.board} />}
       </div>
       <div className="minimap" hidden={!minimap || busy}>
         <canvas ref={mini} aria-label={tr('图谱导航缩略图')} title={tr('点击或拖动，快速定位')} />

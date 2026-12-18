@@ -3,7 +3,7 @@ import test from 'node:test'
 import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {canvasViewport, connector, place} from '../src/boardGeometry.ts'
-import {walkCamera} from '../src/boardViewport.ts'
+import {cardCamera, tilingArea, walkCamera} from '../src/boardViewport.ts'
 import {useWalk} from '../src/useWalk.ts'
 import {
   activate,
@@ -84,7 +84,7 @@ test('explicit reading and framing actions target the selected card or all visib
   const plot = {
     clientWidth: 1000, clientHeight: 800, getBoundingClientRect: () => ({top: 0}),
     parentElement: {querySelector: () => null, getBoundingClientRect: () => ({top: 0})},
-    querySelector: () => null, querySelectorAll: () => [], closest: () => null,
+    querySelector: () => null, closest: () => null,
   }
   // 两张卡片中心在 ±770。单卡上沿留 20px，适应全部时留 72px 并缩至一半。
   const left = {x: 770, y: -27, zoom: 1}, right = {x: -770, y: -27, zoom: 1}
@@ -98,8 +98,9 @@ test('explicit reading and framing actions target the selected card or all visib
     ['locate docked group note', 'jump', w => { w.minimize('A'); w.locate('A') }, left],
     ['back', 'jump', w => w.step(-1), left],
     ['forward', 'jump', w => { w.step(-1); w.step(1) }, right],
-    ['expand', 'jump', w => w.toggleSize('A', 750, 600), left],
-    ['restore size', 'jump', w => { w.toggleSize('A', 750, 600); w.toggleSize('A', 750, 600) }, left],
+    // 展开只对齐选中的卡片，另一张可见卡片不参与取景。还原后重新使用阅读边距。
+    ['expand', 'jump', w => w.toggleSize('A', 976, 724), {x: 770, y: -26, zoom: 1}],
+    ['restore size', 'jump', w => { w.toggleSize('A', 976, 724); w.toggleSize('A', 976, 724) }, left],
     ['restore all', 'jump', w => { w.minimizeAll(); w.restoreAll() }, all],
     ['tile', 'jump', w => w.tile(976, 724), {x: 0, y: -26, zoom: 1}],
   ]
@@ -235,6 +236,42 @@ test('v1 layouts need no migration and only paths and layout data are saved', ()
     {items: items.map((c) => ({...c, originalSize: {w: 0, h: 300}}))},
   ]) {
     assert.deepEqual(restoreWalk('vault', JSON.stringify({...legacy, ...bad})).items, [])
+  }
+})
+
+test('expanded reading fills the tiling area and restores the original reading frame', () => {
+  const start = open(restoreWalk('vault'), 'A.md')
+  for (const [name, width, height, sidebar, w, h, expectedZoom = 1] of [
+    // 顶栏 48px，工具栏高 36px、距底边 16px。宽屏展开不受旧的 1120px 上限影响。
+    ['wide', 2500, 1200, 0, 2476, 1078],
+    ['wide with sidebar', 2500, 1200, 640, 1828, 1078],
+    ['odd dimensions', 1281, 801, 320, 929, 679],
+    // 空间不足时仍保留可操作的最小尺寸，取景按较短的一边缩小。
+    ['minimum size', 280, 302, 0, 276, 224, 180 / 224],
+  ]) {
+    const plot = {
+      clientWidth: width, clientHeight: height, getBoundingClientRect: () => ({top: 0}),
+      parentElement: {
+        querySelector: key => key === '.library:not([hidden])' && sidebar ? {offsetLeft: 8, offsetWidth: sidebar} : null,
+        getBoundingClientRect: () => ({top: 48}),
+      },
+      querySelector: key => key === '.canvas-toolbar' ? {offsetTop: height - 52} : null,
+      closest: () => null,
+    }
+    const area = tilingArea(plot), expanded = toggleSize(start, 'A.md', area.width, area.height)
+    const [card] = expanded.items, walk = {active: card.path, visible: expanded.items, jump: expanded.jump}
+    assert.deepEqual([card.w, card.h], [w, h], name)
+    assert.deepEqual(card.originalSize, {w: 320, h: 250}, name)
+    for (const action of ['jump', 'locate', 'reset', 'fit']) {
+      const {x, y, zoom} = walkCamera(plot, walk, action)
+      const left = width / 2 + x + card.x * zoom, top = height / 2 + y + card.y * zoom
+      assert.equal(zoom, expectedZoom, name)
+      assert.deepEqual([left, top], [area.left, area.top], name)
+      if (zoom === 1) assert.deepEqual([left + w, top + h], [area.left + area.width, area.bottom], name)
+    }
+    const restored = toggleSize(expanded, 'A.md', area.width, area.height)
+    assert.deepEqual(restored.items, start.items, name)
+    assert.deepEqual(walkCamera(plot, {...walk, visible: restored.items, jump: restored.jump}, 'jump'), cardCamera(plot, start.items[0]), name)
   }
 })
 

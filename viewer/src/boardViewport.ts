@@ -1,9 +1,9 @@
 import {bounds, cardFitZoom, type Rect} from './boardGeometry.ts'
-import type {Walk} from './useWalk.ts'
+import type {Card, Walk} from './useWalk.ts'
 
 // Only explicit framing reserves space for the overlay. Toggling the
 // directory itself must not move the graph or the user's camera.
-export function libraryInset(plot: Element) {
+function libraryInset(plot: Element) {
   const library = plot.parentElement!.querySelector<HTMLElement>('.library:not([hidden])')
   return library && plot.clientWidth >= 800 ? library.offsetLeft + library.offsetWidth : 0
 }
@@ -16,7 +16,7 @@ function headerHeight(plot: Element) {
 export function tilingArea(plot: Element) {
   const left = libraryInset(plot) + 12
   const top = Math.round(headerHeight(plot)) + (plot.parentElement!.querySelector('.scope-tools') ? 44 : 12)
-  const controls = plot.querySelector<HTMLElement>('.dock-space') ?? plot.querySelector<HTMLElement>('.canvas-toolbar')
+  const controls = plot.querySelector<HTMLElement>('.canvas-toolbar')
   const bottom = controls ? controls.offsetTop - 10 : plot.clientHeight - 64
   return {left, top, bottom, width: plot.clientWidth - left - 12, height: bottom - top}
 }
@@ -25,17 +25,17 @@ export function readingArea(plot: Element, cardWidth: number) {
   const {clientHeight: height, clientWidth: width} = plot
   const left = libraryInset(plot)
   const top = headerHeight(plot) + (width - left - cardWidth < 144 ? 72 : plot.parentElement!.querySelector('.scope-tools') ? 54 : 20)
-  let bottom = height - 74
-  for (const panel of plot.querySelectorAll<HTMLElement>('.dock-space,.minimap')) {
-    if (panel.offsetHeight && panel.offsetLeft <= (width + left + cardWidth) / 2 + 10) bottom = Math.min(bottom, panel.offsetTop - 14)
-  }
+  const controls = plot.querySelector<HTMLElement>('.canvas-toolbar')
+  let bottom = controls ? controls.offsetTop - 14 : height - 74
+  const mini = plot.querySelector<HTMLElement>('.minimap')
+  if (mini?.offsetHeight && mini.offsetLeft <= (width + left + cardWidth) / 2 + 10) bottom = Math.min(bottom, mini.offsetTop - 14)
   const actions = plot.closest('.workspace-body')?.querySelector('.canvas-actions')?.getBoundingClientRect()
   const bounds = plot.getBoundingClientRect()
   if (actions && actions.right > bounds.left) bottom = Math.min(bottom, actions.top - bounds.top - 12)
   return {left: left + 16, top, bottom, width: width - left - 32, height: Math.max(80, bottom - top)}
 }
 
-export function cardCamera(plot: Element, rect: Rect, tiled = false) {
+export function cardCamera(plot: Element, rect: Rect & Pick<Card, 'originalSize'>, tiled = !!rect.originalSize) {
   const area = tiled ? tilingArea(plot) : readingArea(plot, rect.w)
   const zoom = cardFitZoom(area.width, area.height, rect.w, rect.h)
   // Keep the first row against the top edge even when minimum widths force a zoom-out.
@@ -59,6 +59,6 @@ export function walkCamera(plot: Element, {visible, active, jump}: Pick<Walk, 'v
     action = jump.fit ? 'fit' : 'locate'
   }
   return action === 'fit'
-    ? cardCamera(plot, bounds(visible), jump?.tiled)
+    ? cardCamera(plot, visible.length === 1 ? visible[0] : bounds(visible), jump?.tiled)
     : cardCamera(plot, visible.find(c => c.path === active)!)
 }
