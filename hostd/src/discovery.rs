@@ -30,7 +30,7 @@ pub fn collect_host_info(
 ) -> pb::HostInfo {
     pb::HostInfo {
         machine_id: machine_id.to_string(),
-        hostname: System::host_name().unwrap_or_else(|| machine_id.into()),
+        hostname: System::host_name().unwrap_or_else(|_| machine_id.into()),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         hostd_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -135,14 +135,14 @@ pub fn classify_agent_process(proc_name: &str, argv: &[String]) -> Option<String
 pub fn scan_unmanaged_agents(
     machine_name: &str,
     managed_pids: &HashSet<u32>,
-) -> Vec<pb::AgentInstance> {
+) -> Result<Vec<pb::AgentInstance>, sysinfo::Error> {
     let system = System::new_with_specifics(
         RefreshKind::nothing().with_processes(
             ProcessRefreshKind::nothing()
                 .with_cmd(UpdateKind::Always)
                 .with_cwd(UpdateKind::Always),
         ),
-    );
+    )?;
     let mut agents = Vec::new();
     for (pid, process) in system.processes() {
         let pid = pid.as_u32();
@@ -184,7 +184,7 @@ pub fn scan_unmanaged_agents(
         });
     }
     agents.sort_unstable_by_key(|a| a.pid);
-    agents
+    Ok(agents)
 }
 
 #[cfg(test)]
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn scan_reports_live_read_only_processes_and_skips_managed_pids() {
-        let agents = scan_unmanaged_agents("test", &HashSet::new());
+        let agents = scan_unmanaged_agents("test", &HashSet::new()).unwrap();
         let mut excluded = HashSet::new();
         for a in agents {
             assert_ne!(a.pid, std::process::id());
@@ -302,6 +302,7 @@ mod tests {
         }
         assert!(
             scan_unmanaged_agents("test", &excluded)
+                .unwrap()
                 .iter()
                 .all(|a| !excluded.contains(&a.pid))
         );

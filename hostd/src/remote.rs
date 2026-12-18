@@ -859,18 +859,23 @@ mod tests {
         }
         let root = env::current_dir().unwrap();
         let exe = root.join("app/leaf-hostd");
+        let check = |platform: &str, file: PathBuf| {
+            fs::write(&file, []).unwrap();
+            let found = find_dist_binary(platform, &exe).unwrap();
+            // macOS 的临时目录可能经由 /var 链接访问，而当前目录使用 /private/var。
+            assert_eq!(found.canonicalize().unwrap(), file.canonicalize().unwrap());
+        };
         let platform = "linux-x86_64";
         assert!(find_dist_binary(platform, &exe).is_none());
         for dir in ["bin/hostd-dist", "app/hostd-dist", "override"] {
             let dir = root.join(dir);
             fs::create_dir_all(&dir).unwrap();
-            let file = dir.join("leaf-hostd-linux-x86_64");
-            fs::write(&file, []).unwrap();
-            assert_eq!(find_dist_binary(platform, &exe), Some(file));
+            check(platform, dir.join("leaf-hostd-linux-x86_64"));
         }
-        let windows = root.join("override/leaf-hostd-windows-x86_64.exe");
-        fs::write(&windows, []).unwrap();
-        assert_eq!(find_dist_binary("windows-x86_64", &exe), Some(windows));
+        check(
+            "windows-x86_64",
+            root.join("override/leaf-hostd-windows-x86_64.exe"),
+        );
     }
 
     #[test]
