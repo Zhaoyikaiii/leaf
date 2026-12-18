@@ -19,9 +19,9 @@ interface Props extends GlobalData {
 }
 type Action = 'in' | 'out' | 'fit' | 'locate' | 'reset'
 function planeTransform(c: Camera, width = 0, height = 0, moving = false) {
-  if (moving) return `translate3d(${c.x}px,${c.y}px,0) scale(${c.zoom})`
   const dpr = window.devicePixelRatio || 1
   const snap = (v: number, size: number) => {
+    if (moving) return v
     const half = size / 2
     return Math.round((half + v) * dpr) / dpr - half
   }
@@ -51,7 +51,8 @@ export default function GlobalCanvas(props: Props) {
   const {walk, cards} = props.board, {id, scope} = walk.group
   const layer = center ? 'local' : scope.relation || nodes.length !== cards.size ? 'filtered' : 'global'
   const {views, save} = useMemo(() => createSnapshot(walk), [walk.root])
-  const prevCards = useRef(cards), overviewRef = useRef(false)
+  const prevCards = useRef(cards), zoomPct = useRef(100)
+  const hasVisibleCards = !!(walk.visible.length || props.board.terminals?.visible.length)
   const cached = useMemo(() => views.find(nodes, edges), [views, nodes, edges])
   const graph = useMemo(() => cached?.graph ?? geometry(nodes, edges), [cached, nodes, edges])
   const [layout, setLayout] = useState<Drawing | null>(null)
@@ -59,20 +60,22 @@ export default function GlobalCanvas(props: Props) {
   const [error, setError] = useState('')
   const [mode, setMode] = useState<'cursor' | 'hand'>('cursor')
   const [overview, setOverview] = useState(false)
-  const live = useRef({...props, mode, grid, showGraph})
+  const live = useRef({...props, mode, grid, showGraph, hasVisibleCards})
   const controller = useRef<{update: () => void; action: (a: Action) => void} | null>(null)
   const locate = useCallback(() => controller.current?.action('locate'), [])
 
   const syncZoomUI = (z: number) => {
-    const pct = Math.round(z * 100), isOv = pct < 50
+    const pct = Math.round(z * 100), previous = zoomPct.current
+    if (pct === previous) return
+    zoomPct.current = pct
     if (zoomBtn.current) zoomBtn.current.textContent = pct + '%'
-    if (isOv !== overviewRef.current) { overviewRef.current = isOv; setOverview(isOv) }
+    if ((pct < 50) !== (previous < 50)) setOverview(pct < 50)
   }
 
   useLayoutEffect(() => { if (prevCards.current !== cards) { prevCards.current = cards; views.invalidate(walk.groups) } }, [views, cards])
   useLayoutEffect(() => { views.prune(walk.groups); save() }, [views, save, id, walk.groups.length])
-  useLayoutEffect(() => { live.current = {...props, mode, grid, showGraph} })
-  useLayoutEffect(() => { controller.current?.update() }, [center, mode, showGraph, labels, minimap, grid, walk.visible, walk.jump, walk.active])
+  useLayoutEffect(() => { live.current = {...props, mode, grid, showGraph, hasVisibleCards} })
+  useLayoutEffect(() => { controller.current?.update() }, [center, mode, showGraph, labels, minimap, grid, walk.visible, walk.jump, walk.active, hasVisibleCards])
 
   useEffect(() => {
     let cancelled = false, timer: ReturnType<typeof setTimeout>, worker: Worker | undefined
@@ -105,7 +108,6 @@ export default function GlobalCanvas(props: Props) {
       canvas.current!.width = 0
       const waiting = views.camera(id) ?? initial()
       if (plane.current) {
-        delete plane.current.dataset.moving
         plane.current.style.transform = planeTransform(waiting, canvas.current?.clientWidth || 0, canvas.current?.clientHeight || 0, false)
       }
       syncZoomUI(waiting.zoom)
@@ -120,62 +122,65 @@ export default function GlobalCanvas(props: Props) {
     const sheets = () => live.current.board.walk.visible
     const pin = () => graph.index.get(live.current.board.walk.active || live.current.center || '') ?? -1
     let pinned = saved?.pinned ?? (restored ? pin() : -1), space = false, destination: Camera | null = null, wheelZooming = false
-    let timer: ReturnType<typeof setTimeout>, settleTimer: ReturnType<typeof setTimeout> | undefined, moving = false
+    let timer: ReturnType<typeof setTimeout>, settleTimer: ReturnType<typeof setTimeout> | undefined
     let drag: {start: Point; id: number; moved: boolean} | null = null, pinchScale = 1
     const points = new Map<number, Point>(), moved = saved?.moved ?? new Set<number>()
 
-    const applyPlane = (isMoving: boolean) => {
-      if (!plane.current) return
-      if (isMoving) plane.current.dataset.moving = 'true'
-      else delete plane.current.dataset.moving
-      plane.current.style.transform = planeTransform(cam, p.width, p.height, isMoving)
+    let lastTransform = ''
+    const moving = () => !!(animation || settleTimer || (drag?.moved && drag.id < 0))
+    const applyPlane = () => {
+      if (!plane.current || !live.current.hasVisibleCards) return
+      const transform = planeTransform(cam, p.width, p.height, moving())
+      if (lastTransform === transform) return
+      plane.current.style.transform = transform
+      lastTransform = transform
     }
-    const setMoving = (next: boolean) => {
+    const stop = () => {
+      cancelAnimationFrame(animation)
+      animation = 0; destination = null; wheelZooming = false
       clearTimeout(settleTimer)
       settleTimer = undefined
-      if (moving === next) return
-      moving = next
-      if (!next) applyPlane(false)
-    }
-    const pulseMoving = () => {
-      moving = true
-      clearTimeout(settleTimer)
-      settleTimer = setTimeout(() => {
-        settleTimer = undefined
-        if (!animation && !drag?.moved) { moving = false; applyPlane(false) }
-      }, 140)
     }
     const persist = () => { clearTimeout(timer); views.remember(id, destination ?? cam, home); save() }
     const schedule = () => { clearTimeout(timer); timer = setTimeout(persist, 350) }
-    const stop = () => { cancelAnimationFrame(animation); animation = 0; destination = null; wheelZooming = false }
     const local = (e: MouseEvent): Point => { const b = el.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top} }
-    const cursor = () => { el.style.cursor = drag?.moved ? 'grabbing' : space || live.current.mode === 'hand' ? 'grab' : live.current.showGraph && hover >= 0 ? 'pointer' : 'default' }
+    const cursor = () => {
+      const next = drag?.moved ? 'grabbing' : space || live.current.mode === 'hand' ? 'grab' : live.current.showGraph && hover >= 0 ? 'pointer' : 'default'
+      if (el.style.cursor !== next) el.style.cursor = next
+    }
 
     function render() {
       frame = 0
       const openCards = sheets(), graphVisible = live.current.showGraph
       walk.viewportCenter.current = canvasPoint(cam)
-      applyPlane(moving)
-      el.dataset.hovered = String(graphVisible && hover >= 0)
-      paint(el, graph, p, cam, graphVisible ? (hover >= 0 ? hover : pinned) : -1, graphVisible && live.current.labels && !openCards.length, palette, live.current.grid, graphVisible)
+      // Read the minimap dimensions before changing the plane or toolbar styles.
       if (live.current.minimap) drawMini(overviewCanvas, graph, p, cam, openCards, palette, graphVisible)
+      paint(el, graph, p, cam, graphVisible ? (hover >= 0 ? hover : pinned) : -1, graphVisible && live.current.labels && !openCards.length, palette, live.current.grid, graphVisible)
+      applyPlane()
+      const hovered = String(graphVisible && hover >= 0)
+      if (el.dataset.hovered !== hovered) el.dataset.hovered = hovered
       syncZoomUI(cam.zoom)
     }
-    const draw = () => { if (!frame) frame = requestAnimationFrame(render) }
+    const draw = () => { if (!frame && !animation) frame = requestAnimationFrame(render) }
     const refreshTheme = () => { palette = readPalette(el); draw() }
 
     function move(next: Camera, animate = true) {
       stop(); schedule()
-      if (!animate || !live.current.motion) { cam = next; pulseMoving(); draw(); return }
-      setMoving(true)
+      if (!animate || !live.current.motion) {
+        cam = next
+        // Wheel and trackpad events have no pointerup. Snap only after the last delta.
+        if (!drag) settleTimer = setTimeout(() => { settleTimer = undefined; applyPlane() }, 140)
+        draw(); return
+      }
+      cancelAnimationFrame(frame); frame = 0
       destination = next
       const from = cam, start = performance.now()
       const tick = (t: number) => {
         const v = 1 - (1 - Math.min(1, Math.max(0, t - start) / 175)) ** 3
         cam = {zoom: from.zoom + (next.zoom - from.zoom) * v, x: from.x + (next.x - from.x) * v, y: from.y + (next.y - from.y) * v}
-        draw()
         if (v < 1) animation = requestAnimationFrame(tick)
-        else { cam = next; animation = 0; destination = null; setMoving(false); draw() }
+        else { cam = next; animation = 0; destination = null }
+        render()
       }
       animation = requestAnimationFrame(tick)
     }
@@ -190,19 +195,18 @@ export default function GlobalCanvas(props: Props) {
       if (!wheelZooming && next.zoom === base.zoom && next.x === base.x && next.y === base.y) return
       if (!wheelZooming) stop()
       schedule()
-      setMoving(true)
       destination = next
       wheelZooming = true
       if (animation) return
+      cancelAnimationFrame(frame); frame = 0
       let last = 0
       const tick = (now: number) => {
-        if (!destination || !wheelZooming) { animation = 0; setMoving(false); return }
+        if (!destination || !wheelZooming) { animation = 0; return }
         const dt = last ? now - last : 16
         last = now
         const step = stepCameraZoom(cam, destination, dt)
         cam = step.cam
-        if (frame) { cancelAnimationFrame(frame); frame = 0 }
-        if (step.done) { animation = 0; destination = null; wheelZooming = false; moving = false }
+        if (step.done) { animation = 0; destination = null; wheelZooming = false }
         render()
         if (!step.done) animation = requestAnimationFrame(tick)
       }
@@ -241,7 +245,8 @@ export default function GlobalCanvas(props: Props) {
       if (!live.current.showGraph) hover = -1
       const i = pin()
       if (i !== pinned) { hover = -1; pinned = i; reveal(false) }
-      cursor(); draw()
+      // A previously empty plane needs the current camera before its first visible frame.
+      applyPlane(); cursor(); draw()
     }
     function resize(restoring = false) {
       const w = el.clientWidth, h = el.clientHeight
@@ -283,6 +288,7 @@ export default function GlobalCanvas(props: Props) {
       hover = -1; cursor(); draw()
     }, opt)
     el.addEventListener('pointermove', (e) => {
+      if (!drag && moving()) return
       const pos = local(e), prev = points.get(e.pointerId)
       if (!prev || !drag) {
         if (!drag && e.pointerType !== 'touch') {
@@ -300,14 +306,15 @@ export default function GlobalCanvas(props: Props) {
         if (before > 0) scale(after / before, {x: (prev.x + other.x) / 2, y: (prev.y + other.y) / 2})
         cam.x += dx / 2; cam.y += dy / 2; drag.id = -1
       } else if (drag.id >= 0) {
-        p.x[drag.id] += dx / cam.zoom; p.y[drag.id] += dy / cam.zoom; moved.add(drag.id); hover = drag.id
-      } else { setMoving(true); cam.x += dx; cam.y += dy; schedule() }
+        p.x[drag.id] += dx / cam.zoom; p.y[drag.id] += dy / cam.zoom
+        p.revision++; moved.add(drag.id); hover = drag.id
+      } else { cam.x += dx; cam.y += dy; schedule() }
       cursor(); draw()
     }, opt)
     const up = (e: PointerEvent) => {
       if (!points.delete(e.pointerId) || points.size || !drag) return
       const {id: nodeId, moved: wasMoved} = drag
-      drag = null; hover = -1; setMoving(false); cursor(); draw()
+      drag = null; hover = -1; cursor(); draw()
       if (!wasMoved && e.type === 'pointerup' && !space && live.current.mode === 'cursor' && e.button === 0 && live.current.showGraph && nodeId >= 0)
         live.current.board.walk.open(graph.nodes[nodeId].path, undefined, {x: p.x[nodeId], y: p.y[nodeId]})
     }
@@ -328,6 +335,7 @@ export default function GlobalCanvas(props: Props) {
       const g = ev as MouseEvent & {scale: number}
       if (!(g.scale > 0)) return
       ev.preventDefault()
+      if (ev.type === 'gesturestart') { hover = -1; cursor(); draw() }
       if (ev.type === 'gesturechange') scale(g.scale / pinchScale, local(g))
       pinchScale = g.scale
     }, {...opt, passive: false})
@@ -355,7 +363,7 @@ export default function GlobalCanvas(props: Props) {
     }
     window.addEventListener('keydown', key, opt)
     window.addEventListener('keyup', key, opt)
-    window.addEventListener('blur', () => { space = false; delete plot.dataset.space; points.clear(); drag = null; setMoving(false); leave() }, opt)
+    window.addEventListener('blur', () => { space = false; delete plot.dataset.space; points.clear(); drag = null; leave() }, opt)
     window.addEventListener('pagehide', persist, opt)
     const navMini = (e: PointerEvent) => {
       if (e.type === 'pointerdown') overviewCanvas.setPointerCapture(e.pointerId)
@@ -373,8 +381,7 @@ export default function GlobalCanvas(props: Props) {
     return () => {
       persist()
       scene.view = {p, cam: destination ?? cam, home, moved, lastJump, docked, pinned}
-      clearTimeout(settleTimer)
-      delete plot.dataset.space; if (plane.current) delete plane.current.dataset.moving; controller.current = null
+      delete plot.dataset.space; controller.current = null
       evs.abort(); ro.disconnect(); theme.disconnect(); cancelAnimationFrame(frame); stop()
     }
   }, [drawing, graph, views, save, id, layer])
@@ -382,7 +389,6 @@ export default function GlobalCanvas(props: Props) {
   const control = (act: Action, icon: string, title: string) => (
     <button title={title} aria-label={title} disabled={busy} onClick={() => controller.current?.action(act)}><Icon name={icon} /></button>
   )
-  const hasVisibleCards = !!(walk.visible.length || props.board.terminals?.visible.length)
   const hasDockedCards = !!(walk.docked.length || props.board.terminals?.docked.length)
   return (
     <div className="global-plot" data-graph={showGraph} data-reading={hasVisibleCards} data-docked={hasDockedCards} data-overview={overview} data-mode={mode} data-busy={busy} aria-busy={busy}>

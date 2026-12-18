@@ -37,21 +37,27 @@ export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, 
     const next: Rect = d.resize
       ? {x: b.x, y: b.y, w: Math.round(Math.max(limits.minW, Math.min(limits.maxW, b.w + dx))), h: Math.round(Math.max(limits.minH, Math.min(limits.maxH, b.h + dy)))}
       : {x: Math.round(b.x + dx), y: Math.round(b.y + dy), w: b.w, h: b.h}
+    const prev = d.current
+    if (next.x === prev.x && next.y === prev.y && next.w === prev.w && next.h === prev.h) return
+    if (!d.moved) el.dataset.dragging = 'true'
     d.current = next; d.moved = true
-    el.dataset.dragging = 'true'
-    el.style.transform = `translate3d(${next.x}px,${next.y}px,0)`
-    if (d.resize) { el.style.width = next.w + 'px'; el.style.height = next.h + 'px' }
+    if (d.resize) {
+      if (next.w !== prev.w) el.style.width = next.w + 'px'
+      if (next.h !== prev.h) el.style.height = next.h + 'px'
+    } else el.style.transform = `translate3d(${next.x}px,${next.y}px,0)`
     onLive?.(next)
   }
   function finish() {
     const d = drag.current, el = cardRef.current
     if (!d) return
-    drag.current = null; onLive?.(null)
+    drag.current = null
+    if (!d.moved) return
+    onLive?.(null)
     if (el) {
       delete el.dataset.dragging
       el.style.transform = `translate(${d.current.x}px,${d.current.y}px)`
     }
-    if (d.moved) onCommit(d.current)
+    onCommit(d.current)
   }
   const r = drag.current?.current ?? rect
   return {down, bind: {onPointerMove, onPointerUp: finish, onLostPointerCapture: finish}, style: {width: Math.round(r.w), height: Math.round(r.h), transform: `translate(${Math.round(r.x)}px,${Math.round(r.y)}px)`}}
@@ -111,10 +117,10 @@ const GroupSheets = memo(
     if (!visited) { if (!current) return null; setVisited(true) }
     return <div hidden={!current}>{group.walk.items.map((card) => <Sheet key={card.path} card={card} board={board} active={current && board.walk.active === card.path} onLive={onLive} />)}</div>
   },
-  (prev, next) => prev.group === next.group && prev.board.walk.group.id !== prev.group.id && next.board.walk.group.id !== next.group.id
+  (prev, next) => prev.board === next.board || (prev.group === next.group && prev.board.walk.group.id !== prev.group.id && next.board.walk.group.id !== next.group.id)
 )
 
-export function WalkLayer({board, plane, overview = false}: {board: Board; plane: RefObject<HTMLDivElement | null>; overview?: boolean}) {
+export const WalkLayer = memo(function WalkLayer({board, plane, overview = false}: {board: Board; plane: RefObject<HTMLDivElement | null>; overview?: boolean}) {
   const {groups, visible, hops, active} = board.walk
   const byPath = useMemo(() => new Map(visible.map((c) => [c.path, c])), [visible])
   const liveTerminals = useMemo(() => new Map((board.agents?.herdr?.terminals || []).map((t) => [t.address, t])), [board.agents?.herdr?.terminals])
@@ -196,14 +202,14 @@ export function WalkLayer({board, plane, overview = false}: {board: Board; plane
       })}
     </div>
   )
-}
+})
 
 export function tileVisibleNotes(plot: Element, walk: Walk) {
   const area = tilingArea(plot)
   walk.tile(area.width, area.height)
 }
 
-export function WalkBar({board}: {board: Board}) {
+export const WalkBar = memo(function WalkBar({board}: {board: Board}) {
   const {walk, terminals} = board, {visible, history, index} = walk
   const visibleCount = visible.length + (terminals?.visible.length || 0)
   if (!visibleCount && history.length < 2) return null
@@ -227,7 +233,7 @@ export function WalkBar({board}: {board: Board}) {
         onClick={() => { walk.minimizeAll(); terminals?.minimizeAll() }}><Icon name="dock" /></button>}
     </div>
   )
-}
+})
 
 export function WalkDock({board}: {board: Board}) {
   const {walk, cards, terminals} = board, collapsed = walk.group.dockCollapsed

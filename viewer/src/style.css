@@ -95,7 +95,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .flex-row{gap:6px}.flex-row button{flex:none}.flex-row :is(input:not([type=checkbox]),select){flex:1;min-width:0}
 
 /* Palette-specific artwork and reading typography. */
-:root[data-palette=silver35] .global-stage{
+:root[data-palette=silver35] .global-plot{
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.86' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath fill='gray' opacity='.065' filter='url(%23n)' d='M0 0h160v160H0z'/%3E%3C/svg%3E");
 }
 :root[data-palette=silver35] .card-content .reading{line-height:1.82}
@@ -223,20 +223,24 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .map-area{--controls-clearance:64px;position:relative;min-width:0;container-type:inline-size;display:flex;flex:1;flex-direction:column;min-height:0;isolation:isolate}
 .scope-tools{position:absolute;top:12px;left:14px;right:14px;display:flex;gap:6px;z-index:2;pointer-events:none}
 .scope-pill{min-width:0;pointer-events:auto;white-space:nowrap;gap:6px;font-size:12px;font-weight:500;border-radius:var(--r-sm);background:var(--raised);box-shadow:var(--float);height:28px;padding:0 10px;color:var(--ink)}
-.global-plot{position:absolute;inset:calc(-1 * var(--bar-height)) 0 0;overflow:clip}
+.global-plot{position:absolute;inset:calc(-1 * var(--bar-height)) 0 0;overflow:clip;background-color:var(--graph)}
 @container (min-width:800px){
   .library:not([hidden])~.scope-tools,.library:not([hidden])~.workflow-space .wf-minimized{left:calc(var(--sidebar-width) + 16px)}
 }
 /* The canvas reads the computed top and bottom border colors for wires and grid dots. */
-.global-stage{position:absolute;inset:0;width:100%;height:100%;z-index:0;touch-action:none;color:var(--text);border-color:var(--wire) transparent var(--grid-dot);background-color:var(--graph);caret-color:var(--accent);
-  /* Keep graph data visible below the transparent title bar. */
-  --title-mask:linear-gradient(to bottom,rgba(0,0,0,.12) var(--bar-height),black calc(var(--bar-height) + 32px));
-  mask-image:var(--title-mask);
+.global-stage{position:absolute;inset:0;width:100%;height:100%;z-index:0;touch-action:none;color:var(--text);border-color:var(--wire) transparent var(--grid-dot);caret-color:var(--accent)}
+/* Fade only the strips behind the window chrome, below the card plane. */
+.global-plot::before,.library:not([hidden])~.global-plot::after{
+  content:"";position:absolute;top:0;left:0;z-index:1;pointer-events:none;
+  --fade:color-mix(in srgb,var(--graph) 88%,transparent);
 }
-.map-area:has(.library:not([hidden])) .global-stage{
-  mask-image:linear-gradient(to right,rgba(0,0,0,.12) var(--sidebar-width),black calc(var(--sidebar-width) + 56px)),
-    var(--title-mask);
-  mask-composite:intersect;
+.global-plot::before{
+  width:100%;height:calc(var(--bar-height) + 32px);
+  background:linear-gradient(to bottom,var(--fade) var(--bar-height),transparent);
+}
+.library:not([hidden])~.global-plot::after{
+  width:calc(var(--sidebar-width) + 56px);height:100%;
+  background:linear-gradient(to right,var(--fade) var(--sidebar-width),transparent);
 }
 .global-stage:focus{outline:none}.global-plot[data-busy=true] .global-stage{opacity:.35;pointer-events:none}
 .global-plot[data-reading=true] .global-stage{opacity:.42}.global-plot[data-reading=true] .global-stage[data-hovered=true]{opacity:.76}
@@ -271,10 +275,10 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 
 /* Walk Plane & Craft-Style Slim Canvas Cards */
 .walk-plane{position:absolute;left:50%;top:50%;width:0;height:0;z-index:2;transform-origin:0 0;pointer-events:none;isolation:isolate}
-.walk-plane[data-moving=true]{will-change:transform}
+.global-plot[data-reading=true] .walk-plane{will-change:transform}
 .walk-wires{position:absolute;inset:0;width:1px;height:1px;overflow:visible;pointer-events:none}
 .walk-edge{stroke:var(--accent);opacity:.44;stroke-width:1.75;fill:none}.walk-edge[data-active=true]{opacity:.95;stroke-width:2.2}
-.walk-card{display:flex;flex-direction:column;position:absolute;top:0;left:0;pointer-events:auto;border-radius:var(--r-md);overflow:hidden;color:var(--ink);background:var(--paper);box-shadow:var(--float)}
+.walk-card{display:flex;flex-direction:column;position:absolute;top:0;left:0;pointer-events:auto;border-radius:var(--r-md);overflow:hidden;contain:layout paint style;color:var(--ink);background:var(--paper);box-shadow:var(--float)}
 .walk-card[data-dragging=true]{will-change:transform}
 .walk-card[data-active=true]{z-index:1;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 55%,var(--line)),var(--shadow)}
 .global-plot:is([data-space=true],[data-mode=hand]) .walk-card{pointer-events:none}
