@@ -46,6 +46,11 @@ test('switching languages preserves paths, handles counts, and leaves external d
 
 test('tile and navigation hints keep the platform shortcut when switching languages', () => {
   // 界面语言只决定文案，快捷键随系统变化；英文单复数只取决于卡片数。
+  // 两种语言都按宽×高展示实际锁定值，按钮同时提示如何解锁。
+  const sizeHints = {
+    en: 'Pinned tile size (400×300), click to unlock',
+    'zh-CN': '已锁定平铺尺寸（400×300），点击取消锁定',
+  }
   const cases = [
     ['en', 'darwin', 2, 'Tile 2 note cards (⌥T)', 'Tile note cards', 'Click a wiki link / ⌥← · ⌥→'],
     ['en', 'win32', 1, 'Tile 1 note card (Alt+T)', 'Tile note cards', 'Click a wiki link / Alt+← · Alt+→'],
@@ -57,6 +62,7 @@ test('tile and navigation hints keep the platform shortcut when switching langua
     const {tile, back, forward} = shortcutKeys(platform)
     assert.equal(tr('平铺 {0} 张笔记卡片 ({1})', count, tile), title)
     assert.equal(tr('平铺笔记卡片'), label)
+    assert.equal(tr('已锁定平铺尺寸（{0}×{1}），点击取消锁定', 400, 300), sizeHints[locale])
     assert.equal(tr('点正文双链 / {0} · {1}', back, forward), history)
   }
 })

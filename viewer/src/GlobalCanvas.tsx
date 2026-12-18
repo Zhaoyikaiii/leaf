@@ -6,9 +6,10 @@ import {native} from './api'
 import {geometry, initial, project, hit, paint, drawMini, miniFrame, readPalette, type Point, type Camera} from './graphDrawing'
 import type {GlobalData} from './globalTypes'
 import {Icon} from './Icon'
-import {WalkLayer, WalkBar, WalkDock, readingArea, tileVisibleNotes, type Board} from './WalkLayer'
+import {WalkLayer, WalkBar, WalkDock, tileVisibleNotes, type Board} from './WalkLayer'
 import {OutlineHost} from './NoteOutline'
 import {bounds, canvasPoint, type Rect} from './boardGeometry'
+import {cardCamera} from './boardViewport'
 import {stepCameraZoom, wheelZoom, zoomAround} from './cameraZoom'
 import {isTileShortcut} from './shortcuts'
 
@@ -207,10 +208,11 @@ export default function GlobalCanvas(props: Props) {
       }
       animation = requestAnimationFrame(tick)
     }
-    function frameCards(rect: Rect, minZoom = 0) {
-      const area = readingArea(plot, rect.w), zoom = Math.max(0.015, Math.min(1, (area.width - 32) / rect.w, area.height / rect.h))
-      if (zoom < minZoom) return false
-      move({zoom, x: area.left / 2 - (rect.x + rect.w / 2) * zoom, y: -(rect.y + rect.h / 2) * zoom + (area.top + area.bottom - p.height) / 2})
+    function frameCards(rect?: Rect, minZoom = 0) {
+      const {visible, jump} = live.current.board.walk
+      const next = cardCamera(plot, rect ?? bounds(visible), !rect && jump?.tiled)
+      if (next.zoom < minZoom) return false
+      move(next)
       return true
     }
     function read(to: string, from?: string) {
@@ -230,7 +232,7 @@ export default function GlobalCanvas(props: Props) {
         if (entering) home = {...cam}
         if (entering || (w.jump && lastJump !== w.jump)) {
           hover = -1
-          if (w.jump?.fit) frameCards(bounds(w.visible))
+          if (w.jump?.fit) frameCards()
           else if (w.active) read(w.active, w.jump?.from)
         } else if (w.docked.length > docked && w.visible.length === 1) frameCards(w.visible[0])
         lastJump = w.jump
@@ -251,13 +253,13 @@ export default function GlobalCanvas(props: Props) {
         if (home) home = scaled(home)
         if (!sheets().length) cam = scaled(cam)
         p = next; schedule()
-        if (!restoring) sheets().length && live.current.board.walk.jump?.fit ? frameCards(bounds(sheets())) : reveal(!!sheets().length)
+        if (!restoring) sheets().length && live.current.board.walk.jump?.fit ? frameCards() : reveal(!!sheets().length)
       }
       draw()
     }
     function action(a: Action) {
       hover = -1
-      if (sheets().length && (a === 'fit' || a === 'reset')) return void (a === 'fit' ? frameCards(bounds(sheets())) : reveal(true))
+      if (sheets().length && (a === 'fit' || a === 'reset')) return void (a === 'fit' ? frameCards() : reveal(true))
       if (a === 'fit' || a === 'reset') {
         if (a === 'reset') { moved.clear(); p = project(result, p.width, p.height) }
         const next = initial()

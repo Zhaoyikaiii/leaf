@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {bounds, canvasPoint, connector, place, tile} from '../src/boardGeometry.ts'
+import {bounds, canvasPoint, connector, noteLimits, place, tile} from '../src/boardGeometry.ts'
+import {cardCamera, tilingArea} from '../src/boardViewport.ts'
 
 test('center the first card and continue from the last card by default', () => {
   const first = place([], undefined, 300, 200)
@@ -56,7 +57,64 @@ test('viewport center and double click positions undo both pan and zoom', () => 
   assert.deepEqual(canvasPoint(camera, 135, -45), {x: 30, y: 20})
 })
 
-test('tile arranges cards into side-by-side splits and balanced grids within size bounds', () => {
+test('tiling and camera fit share the same top-left screen edges at any zoom', () => {
+  const cases = [
+    {
+      // 无顶栏的 4K 画布只留 12px 外沿。右下角缩略图和左下角操作区不占整行。
+      name: '4K split with corner overlays', width: 3840, height: 2160, toolbar: 2108,
+      expected: [{x: 12, y: 12, w: 1900, h: 2086}, {x: 1928, y: 12, w: 1900, h: 2086}],
+    },
+    {
+      // 侧栏右沿 328，顶栏 40，筛选工具再留 44。Dock 高于工具栏，卡片应止于 1327。
+      name: 'sidebar, scope tools and dock', width: 2561, height: 1441, header: 40, scope: true,
+      library: {offsetLeft: 8, offsetWidth: 320}, toolbar: 1389, dock: 1337, locks: [{w: 360, h: 300}], hops: [[0, 1]],
+      expected: [{x: 340, y: 84, w: 360, h: 300}, {x: 756, y: 84, w: 1793, h: 1243}],
+    },
+    {
+      // 800px 视口容不下 1268 + 56 + 276，取景缩至一半。矮卡仍紧贴上沿，不随剩余高度居中。
+      name: 'wide lock forces a zoom-out', width: 824, height: 776, zoom: 0.5,
+      locks: [{w: 1268, h: 300}], hops: [[0, 1]],
+      expected: [{x: 12, y: 12, w: 634, h: 150}, {x: 674, y: 12, w: 138, h: 350}],
+    },
+    {
+      // 尚无工具栏时按底部 64px 计算，不再额外扣一次阅读边距。
+      name: 'without bottom controls', width: 1920, height: 1080, header: 40,
+      expected: [{x: 12, y: 52, w: 940, h: 964}, {x: 968, y: 52, w: 940, h: 964}],
+    },
+  ]
+  for (const {name, width, height, header = 0, library, scope, toolbar, dock, locks, hops, zoom = 1, expected} of cases) {
+    const parent = {'.library:not([hidden])': library, '.scope-tools': scope}
+    const panels = {
+      '.canvas-toolbar': toolbar && {offsetTop: toolbar},
+      '.dock-space': dock && {offsetTop: dock},
+      '.minimap': {offsetTop: height - 112, offsetLeft: width - 164, offsetHeight: 96},
+    }
+    const plot = {
+      clientWidth: width, clientHeight: height,
+      parentElement: {querySelector: key => parent[key], getBoundingClientRect: () => ({top: header})},
+      getBoundingClientRect: () => ({top: 0, left: 0}),
+      querySelector: key => panels[key],
+      querySelectorAll: () => [panels['.minimap']],
+      closest: () => ({querySelector: () => ({getBoundingClientRect: () => ({top: height - 90, right: 180})})}),
+    }
+    const area = tilingArea(plot)
+    const cards = tile(2, area.width, area.height, hops, locks)
+    const cam = cardCamera(plot, bounds(cards), true)
+    assert.equal(cam.zoom, zoom, name)
+    // 画布原点在视口中心。叠加取景位移后，逐张核对真实屏幕坐标和宽高。
+    assert.deepEqual(cards.map(({x, y, w, h}) => ({
+      x: width / 2 + cam.x + x * zoom, y: height / 2 + cam.y + y * zoom, w: w * zoom, h: h * zoom,
+    })), expected, name)
+    assert.ok(cardCamera(plot, bounds(cards)).zoom < 1, name)
+    // 超大卡片开始拖动时不能突然跳回普通卡片的尺寸上限。
+    for (const {w, h} of cards) {
+      const {maxW, maxH} = noteLimits(w, h)
+      assert.ok(maxW >= w && maxH >= h, name)
+    }
+  }
+})
+
+test('tile fills each row and column while respecting minimum sizes and gutters', () => {
   const cases = [
     {
       // 0 张卡片返回空列表
@@ -71,6 +129,270 @@ test('tile arranges cards into side-by-side splits and balanced grids within siz
       expected: [
         {x: -600, y: -350, w: 592, h: 700},
         {x: 8, y: -350, w: 592, h: 700},
+      ],
+    },
+    {
+      // 两张卡片时优先左右分栏。即使左下方也放得下卡片，右卡仍占满全部高度。
+      name: 'a short lock leaves a full-height peer',
+      count: 2, width: 1200, height: 700, lockedSizes: [{w: 400, h: 300}],
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -184, y: -350, w: 784, h: 700},
+      ],
+    },
+    {
+      // 右侧刚好能放最小宽度时，即使下方面积更大，唯一的未锁定卡片仍应靠右铺满高度。
+      name: 'one peer prefers the right strip at the exact minimum width',
+      count: 2, width: 1200, height: 700, lockedSizes: [{w: 908, h: 224}],
+      expected: [
+        {x: -600, y: -350, w: 908, h: 224},
+        {x: 324, y: -350, w: 276, h: 700},
+      ],
+    },
+    {
+      // 锁定卡最后打开，仍按原索引返回。右边只剩 84px，下方卡片应横跨整块画布。
+      name: 'a wide banner leaves a full-width peer',
+      count: 2, width: 1200, height: 700, lockedSizes: [undefined, {w: 1100, h: 300}],
+      expected: [
+        {x: -600, y: -34, w: 1200, h: 384},
+        {x: -600, y: -350, w: 1100, h: 300},
+      ],
+    },
+    {
+      // 两侧都不足最小尺寸，保留锁定卡，右卡取最小宽度，交给画布取景缩放。
+      name: 'a nearly full lock still leaves a readable neighbor',
+      count: 2, width: 1200, height: 700, lockedSizes: [{w: 1100, h: 610}],
+      expected: [
+        {x: -696, y: -350, w: 1100, h: 610},
+        {x: 420, y: -350, w: 276, h: 700},
+      ],
+    },
+    {
+      // 手动缩成 400×300 后，下一张补左下角的 400×384，最后一张填满右侧。
+      name: 'three cards cover both sides of a lock',
+      count: 3, width: 1200, height: 700, lockedSizes: [{w: 400, h: 300}], cover: true,
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -600, y: -34, w: 400, h: 384},
+        {x: -184, y: -350, w: 784, h: 700},
+      ],
+    },
+    {
+      // 右区面积较大，分到两张。右区内部再扣一次间距，列宽均为 384。
+      name: 'four cards split the larger right region',
+      count: 4, width: 1200, height: 700, lockedSizes: [{w: 400, h: 300}], cover: true,
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -600, y: -34, w: 400, h: 384},
+        {x: -184, y: -350, w: 384, h: 700},
+        {x: 216, y: -350, w: 384, h: 700},
+      ],
+    },
+    {
+      // 下方区域占比超过一半，分到两张，右侧窄列单独放一张。
+      name: 'four cards split the larger lower region',
+      count: 4, width: 1200, height: 700, lockedSizes: [{w: 800, h: 240}], cover: true,
+      expected: [
+        {x: -600, y: -350, w: 800, h: 240},
+        {x: -600, y: -94, w: 392, h: 444},
+        {x: -192, y: -94, w: 392, h: 444},
+        {x: 216, y: -350, w: 384, h: 700},
+      ],
+    },
+    {
+      // 下方高度不足，右侧 384px 只能容纳一列，改为上下平分。
+      name: 'a tall lock leaves a narrow stack',
+      count: 3, width: 1200, height: 700, lockedSizes: [{w: 800, h: 600}],
+      expected: [
+        {x: -600, y: -350, w: 800, h: 600},
+        {x: 216, y: -350, w: 384, h: 342},
+        {x: 216, y: 8, w: 384, h: 342},
+      ],
+    },
+    {
+      // 上方通栏占满宽度，下方只够一行，三张卡片均高 284px。
+      name: 'a banner leaves a single shallow row',
+      count: 4, width: 1200, height: 700, lockedSizes: [{w: 1200, h: 400}], cover: true,
+      expected: [
+        {x: -600, y: -350, w: 1200, h: 400},
+        {x: -600, y: 66, w: 390, h: 284},
+        {x: -194, y: 66, w: 389, h: 284},
+        {x: 211, y: 66, w: 389, h: 284},
+      ],
+    },
+    {
+      // 每行左边锁定不同宽高，右边分别吃满各行剩余宽度。
+      name: 'two different locks leave two independent rows',
+      count: 4, width: 1200, height: 700, lockedSizes: [{w: 400, h: 300}, {w: 350, h: 384}], cover: true,
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -600, y: -34, w: 350, h: 384},
+        {x: -184, y: -350, w: 784, h: 300},
+        {x: -234, y: -34, w: 834, h: 384},
+      ],
+    },
+    {
+      // 两列上方分别锁高，下面各自延伸到底部，最后一列独占剩余的 328px。
+      name: 'two locks leave independent lower cells and a full-height column',
+      count: 5, width: 1200, height: 700, lockedSizes: [{w: 400, h: 300}, {w: 440, h: 320}], cover: true,
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -184, y: -350, w: 440, h: 320},
+        {x: -600, y: -34, w: 400, h: 384},
+        {x: -184, y: -14, w: 440, h: 364},
+        {x: 272, y: -350, w: 328, h: 700},
+      ],
+    },
+    {
+      // 同列两把锁的高度正好占满画布，唯一未锁定的笔记应填满右侧整列。
+      name: 'stack two locks to keep the full-height remainder',
+      count: 3, width: 1200, height: 700, lockedSizes: [{w: 400, h: 300}, {w: 400, h: 384}], cover: true,
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -600, y: -34, w: 400, h: 384},
+        {x: -184, y: -350, w: 784, h: 700},
+      ],
+    },
+    {
+      // 两张锁定卡高度不同，下方只有一张可横向延展，需同时覆盖两张锁定卡的宽度和列间距。
+      name: 'a bottom card can grow across both locked columns',
+      count: 4, width: 1200, height: 700, lockedSizes: [{w: 300, h: 350}, {w: 450, h: 450}],
+      expected: [
+        {x: -600, y: -350, w: 300, h: 350},
+        {x: -284, y: -350, w: 450, h: 450},
+        {x: -600, y: 116, w: 766, h: 234},
+        {x: 182, y: -350, w: 418, h: 700},
+      ],
+    },
+    {
+      // 右上卡比左上卡矮 50px，右下卡应向上延伸这 50px，不能被左列的行高限制。
+      name: 'a lower cell expands up to its shorter neighbor',
+      count: 4, width: 1200, height: 700, lockedSizes: [{w: 550, h: 300}, {w: 500, h: 250}],
+      expected: [
+        {x: -600, y: -350, w: 550, h: 300},
+        {x: -34, y: -350, w: 500, h: 250},
+        {x: -600, y: -34, w: 592, h: 384},
+        {x: 8, y: -84, w: 592, h: 434},
+      ],
+    },
+    {
+      // 三张都锁时只保留最后一张焦点卡的宽高，其余两张分别补下方和右侧。
+      name: 'only the active lock survives a fully locked grid',
+      count: 3, width: 1200, height: 700, lockedSizes: [{w: 300, h: 260}, {w: 500, h: 340}, {w: 400, h: 300}], active: 2, cover: true,
+      expected: [
+        {x: -600, y: -34, w: 400, h: 384},
+        {x: -184, y: -350, w: 784, h: 700},
+        {x: -600, y: -350, w: 400, h: 300},
+      ],
+    },
+    {
+      // 没有可见焦点，所有卡片参与均分，不再沿用之前手动调整的比例。
+      name: 'all locks without a focus use the normal grid',
+      count: 2, width: 1200, height: 700, lockedSizes: [{w: 350, h: 400}, {w: 780, h: 310}], cover: true,
+      expected: [
+        {x: -600, y: -350, w: 592, h: 700},
+        {x: 8, y: -350, w: 592, h: 700},
+      ],
+    },
+    {
+      // 只限制最小宽高。大屏上已拖到 1700×1800 的卡片不能缩回普通拖动上限。
+      name: 'clamp only the minimum dimensions',
+      count: 3, width: 2300, height: 1800, lockedSizes: [{w: 175, h: 120}, {w: 1700, h: 1800}],
+      expected: [
+        {x: -1150, y: -900, w: 276, h: 224},
+        {x: -858, y: -900, w: 1700, h: 1800},
+        {x: 858, y: -900, w: 292, h: 1800},
+      ],
+    },
+    {
+      // 连线占用 56px。矮卡贴顶，右卡宽 744px 且占满 700px 高度。
+      name: 'a short source and full-height target',
+      count: 2, width: 1200, height: 700, hops: [[0, 1]], lockedSizes: [{w: 400, h: 300}],
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -144, y: -350, w: 744, h: 700},
+      ],
+    },
+    {
+      // 三张卡片逆序打开，右端不足最小宽度，整行扩到 400 + 520 + 276 + 2 × 56。
+      name: 'two locks push the reversed chain past the viewport',
+      count: 3, width: 1000, height: 700, hops: [[2, 1], [1, 0]], lockedSizes: [undefined, {w: 520, h: 430}, {w: 400, h: 300}],
+      expected: [
+        {x: 378, y: -350, w: 276, h: 700},
+        {x: -198, y: -350, w: 520, h: 430},
+        {x: -654, y: -350, w: 400, h: 300},
+      ],
+    },
+    {
+      // 两张都锁，当前卡片在反向连线右端，左卡补满空白，箭头仍只占 56px。
+      name: 'fully locked pair keeps only the focused size across a reversed hop',
+      count: 2, width: 1200, height: 700, hops: [[1, 0]], lockedSizes: [{w: 360, h: 300}, {w: 410, h: 365}], active: 0,
+      expected: [
+        {x: 240, y: -350, w: 360, h: 300},
+        {x: -600, y: -350, w: 784, h: 700},
+      ],
+    },
+    {
+      // 焦点在右列第二张，整列保持 360px，首张分到 1801 - 400 - 40 的高度。
+      name: 'a focused branch keeps both dimensions in a fully locked fork',
+      count: 3, width: 2300, height: 1801, hops: [[1, 0], [1, 2]],
+      lockedSizes: [{w: 360, h: 250}, {w: 400, h: 300}, {w: 360, h: 400}], active: 2,
+      expected: [
+        {x: 790, y: -900, w: 360, h: 1361},
+        {x: -1150, y: -900, w: 1884, h: 1801},
+        {x: 790, y: 501, w: 360, h: 400},
+      ],
+    },
+    {
+      // 折返后左列两张卡片宽高不同。列宽取最大值，右列保持整条竖直连线通道。
+      name: 'folded chain reserves the wider of two locks in the same column',
+      count: 4, width: 800, height: 700, hops: [[3, 0], [0, 2], [2, 1]],
+      lockedSizes: [undefined, {w: 450, h: 310}, undefined, {w: 300, h: 250}],
+      expected: [
+        {x: 106, y: -350, w: 294, h: 330},
+        {x: -400, y: -60, w: 450, h: 310},
+        {x: 106, y: 20, w: 294, h: 330},
+        {x: -400, y: -350, w: 300, h: 250},
+      ],
+    },
+    {
+      // 来源先锁定，右列的两个分支平分高度，中间留 40px。
+      name: 'two branches span the full height beside a short source',
+      count: 3, width: 1200, height: 700, hops: [[1, 0], [1, 2]], lockedSizes: [undefined, {w: 400, h: 300}],
+      expected: [
+        {x: -144, y: -350, w: 744, h: 330},
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -144, y: 20, w: 744, h: 330},
+      ],
+    },
+    {
+      // 目标之一锁定时，同列另一张补满剩余高度，来源吃满左侧剩余宽度。
+      name: 'a locked branch sets column width and leaves the remaining height to its sibling',
+      count: 3, width: 1200, height: 700, hops: [[0, 1], [0, 2]], lockedSizes: [undefined, {w: 410, h: 250}],
+      expected: [
+        {x: -600, y: -350, w: 734, h: 700},
+        {x: 190, y: -350, w: 410, h: 250},
+        {x: 190, y: -60, w: 410, h: 410},
+      ],
+    },
+    {
+      // 两列都有锁时，仅右下卡片可伸展。它需要同时占满该列的剩余宽高。
+      name: 'a single flexible branch absorbs both dimensions when every column has a lock',
+      count: 3, width: 1200, height: 700, hops: [[0, 1], [0, 2]], lockedSizes: [{w: 400, h: 300}, {w: 335, h: 280}],
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -144, y: -350, w: 335, h: 280},
+        {x: -144, y: -30, w: 744, h: 380},
+      ],
+    },
+    {
+      // 链式访问保留两个独立的 56px 通道，末两列等宽且占满高度。
+      name: 'a short source leaves two full-height columns in a chain',
+      count: 3, width: 1200, height: 700, hops: [[0, 1], [1, 2]], lockedSizes: [{w: 400, h: 300}],
+      expected: [
+        {x: -600, y: -350, w: 400, h: 300},
+        {x: -144, y: -350, w: 344, h: 700},
+        {x: 256, y: -350, w: 344, h: 700},
       ],
     },
     {
@@ -136,17 +458,17 @@ test('tile arranges cards into side-by-side splits and balanced grids within siz
       ],
     },
     {
-      // 宽屏 3 张卡片采用 3 列并排，便于同屏对照阅读
+      // 1200 减去两个间距后不能被 3 整除，首卡多分 1px，左右外沿恰好是 ±600。
       name: 'three cards on wide viewport use three columns',
       count: 3, width: 1200, height: 700,
       expected: [
-        {x: -599, y: -350, w: 389, h: 700},
+        {x: -600, y: -350, w: 390, h: 700},
         {x: -194, y: -350, w: 389, h: 700},
         {x: 211, y: -350, w: 389, h: 700},
       ],
     },
     {
-      // 较窄视口 3 张卡片采用上 2 下 1 网格，底行卡片自动铺满整行宽度
+      // 无锁时底行只有一张卡片也要铺满整行。
       name: 'three cards on narrower viewport wrap with full-width bottom row',
       count: 3, width: 800, height: 700,
       expected: [
@@ -156,14 +478,14 @@ test('tile arranges cards into side-by-side splits and balanced grids within siz
       ],
     },
     {
-      // 4 张卡片按 2×2 网格均匀分布
-      name: 'four cards form a 2x2 grid',
-      count: 4, width: 1200, height: 700,
+      // 2×2 网格的宽高均为奇数，余下的像素不能丢在右侧或底部。
+      name: 'four cards fill an odd-sized wide grid',
+      count: 4, width: 3201, height: 1801,
       expected: [
-        {x: -600, y: -350, w: 592, h: 342},
-        {x: 8, y: -350, w: 592, h: 342},
-        {x: -600, y: 8, w: 592, h: 342},
-        {x: 8, y: 8, w: 592, h: 342},
+        {x: -1600, y: -900, w: 1593, h: 893},
+        {x: 9, y: -900, w: 1592, h: 893},
+        {x: -1600, y: 9, w: 1593, h: 892},
+        {x: 9, y: 9, w: 1592, h: 892},
       ],
     },
     {
@@ -171,11 +493,23 @@ test('tile arranges cards into side-by-side splits and balanced grids within siz
       name: 'five cards balance 3 on top and 2 across the bottom',
       count: 5, width: 1200, height: 700,
       expected: [
-        {x: -599, y: -350, w: 389, h: 342},
+        {x: -600, y: -350, w: 390, h: 342},
         {x: -194, y: -350, w: 389, h: 342},
         {x: 211, y: -350, w: 389, h: 342},
-        {x: -599, y: 8, w: 591, h: 342},
-        {x: 8, y: 8, w: 591, h: 342},
+        {x: -600, y: 8, w: 592, h: 342},
+        {x: 8, y: 8, w: 592, h: 342},
+      ],
+    },
+    {
+      // 4K 下末行两张各宽 1900px，不能沿用首行三列的宽度，也不能在 1440px 处停止拉伸。
+      name: 'five cards share the same outer edges on a 4K workspace',
+      count: 5, width: 3816, height: 2086,
+      expected: [
+        {x: -1908, y: -1043, w: 1262, h: 1035},
+        {x: -630, y: -1043, w: 1261, h: 1035},
+        {x: 647, y: -1043, w: 1261, h: 1035},
+        {x: -1908, y: 8, w: 1900, h: 1035},
+        {x: 8, y: 8, w: 1900, h: 1035},
       ],
     },
     {
@@ -190,6 +524,19 @@ test('tile arranges cards into side-by-side splits and balanced grids within siz
   ]
 
   for (const tc of cases) {
-    assert.deepEqual(tile(tc.count, tc.width, tc.height, tc.hops), tc.expected, tc.name)
+    const cards = tile(tc.count, tc.width, tc.height, tc.hops, tc.lockedSizes, tc.active)
+    assert.deepEqual(cards, tc.expected, tc.name)
+    const [gx, gy] = tc.hops ? [56, 40] : [16, 16]
+    for (const [i, a] of cards.entries()) {
+      for (const b of cards.slice(i + 1)) {
+        assert.ok(a.x + a.w + gx <= b.x || b.x + b.w + gx <= a.x || a.y + a.h + gy <= b.y || b.y + b.h + gy <= a.y, tc.name)
+      }
+    }
+    if (tc.cover) {
+      // 将每张卡片的右边、下边各补一个间距。已验证互不重叠，补齐后总面积等于画布即可排除内部空洞。
+      const {w, h} = bounds(cards)
+      assert.deepEqual([w, h], [tc.width, tc.height], tc.name)
+      assert.equal(cards.reduce((sum, r) => sum + (r.w + gx) * (r.h + gy), 0), (w + gx) * (h + gy), tc.name)
+    }
   }
 })

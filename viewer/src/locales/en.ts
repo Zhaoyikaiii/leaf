@@ -1256,6 +1256,7 @@ export const english = {
   "取消固定": "Unpin",
   "固定": "Pin",
   "固定笔记，批量关闭时保留": "Pin note to keep it open when closing multiple cards",
+  "已锁定平铺尺寸（{0}×{1}），点击取消锁定": "Pinned tile size ({0}×{1}), click to unlock",
   "还原大小": "Restore size",
   "展开阅读": "Expand to read",
   "放大阅读": "Zoom to read",

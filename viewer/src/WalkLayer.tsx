@@ -3,7 +3,8 @@ import {memo, useCallback, useMemo, useRef, useState, type PointerEvent, type Re
 import {CardContent, type Connections} from './CardContent'
 import {Icon} from './Icon'
 import {nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
-import {connector, noteSize, type Rect} from './boardGeometry'
+import {connector, noteLimits, noteSize, type Rect} from './boardGeometry'
+import {libraryInset, readingArea, tilingArea} from './boardViewport'
 import {shortcutKeys} from './shortcuts'
 import type {Card, Group, Walk} from './useWalk'
 import type {AgentController} from './useAgentCards'
@@ -18,28 +19,6 @@ export interface Board {
   organize: (path: string) => void; agents?: AgentController; terminals?: CanvasTerminalsController
 }
 
-// Only explicit framing reserves space for the overlay. Toggling the
-// directory itself must not move the graph or the user's camera.
-function libraryInset(plot: Element) {
-  const library = plot.parentElement?.querySelector<HTMLElement>('.library:not([hidden])')
-  return library && plot.clientWidth >= 800 ? library.offsetLeft + library.offsetWidth : 0
-}
-
-export function readingArea(plot: Element, cardWidth: number) {
-  const {clientHeight: height, clientWidth: width} = plot
-  const left = libraryInset(plot)
-  const header = plot.parentElement!.getBoundingClientRect().top - plot.getBoundingClientRect().top
-  const top = header + (width - left - cardWidth < 144 ? 72 : plot.parentElement?.querySelector('.scope-tools') ? 54 : 20)
-  let bottom = height - 74
-  for (const panel of plot.querySelectorAll<HTMLElement>('.dock-space,.minimap')) {
-    if (panel.offsetHeight && panel.offsetLeft <= (width + left + cardWidth) / 2 + 10) bottom = Math.min(bottom, panel.offsetTop - 14)
-  }
-  const actions = plot.closest('.workspace-body')?.querySelector('.canvas-actions')?.getBoundingClientRect()
-  const bounds = plot.getBoundingClientRect()
-  if (actions && actions.right > bounds.left) bottom = Math.min(bottom, actions.top - bounds.top - 12)
-  return {width: width - left, left, height: Math.max(80, bottom - top), bottom, top}
-}
-
 export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, limits: {minW: number; maxW: number; minH: number; maxH: number}, onCommit: (next: Rect) => void, onLive?: (next: Rect | null) => void) {
   const drag = useRef<{x: number; y: number; scale: number; base: Rect; current: Rect; resize: boolean; moved: boolean} | null>(null)
   function down(e: PointerEvent<HTMLDivElement>, resize = false) {
@@ -48,7 +27,7 @@ export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, 
     const el = cardRef.current, target = e.currentTarget
     target.setPointerCapture(e.pointerId)
     const scale = (el ? el.getBoundingClientRect().width / el.offsetWidth : target.getBoundingClientRect().width / target.offsetWidth) || 1
-    const base = {x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h)}
+    const base = {x: Math.round(rect.x), y: Math.round(rect.y), w: rect.w, h: rect.h}
     drag.current = {x: e.clientX, y: e.clientY, scale, base, current: base, resize, moved: false}
   }
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
@@ -89,7 +68,7 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
   const {walk, links, revision, cards} = board, {path} = card, note = cards.get(path)
   const sheetRef = useRef<HTMLElement>(null)
   const open = useCallback((to: string) => walk.open(to, path), [walk.open, path])
-  const frame = useCardDrag(sheetRef, card, noteSize, (next) => walk.change(path, next), (next) => onLive('note:' + path, next))
+  const frame = useCardDrag(sheetRef, card, noteLimits(card.w, card.h), (next) => walk.change(path, next), (next) => onLive('note:' + path, next))
 
   const toggleSize = (el: HTMLElement) => {
     const vp = el.closest('.global-plot')!, width = Math.min(1120, Math.max(282, vp.clientWidth - libraryInset(vp) - 48))
@@ -98,6 +77,7 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
   const [visited, setVisited] = useState(!card.minimized)
   if (!visited) { if (card.minimized) return null; setVisited(true) }
   const sizeLabel = card.originalSize ? tr('还原大小') : tr('展开阅读')
+  const lockLabel = card.lockedSize && tr('已锁定平铺尺寸（{0}×{1}），点击取消锁定', card.w, card.h)
   const selectCard = (target: EventTarget | null) => {
     if (!active && !(target as Element)?.closest('.card-handle button')) walk.activate(path)
   }
@@ -109,6 +89,8 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
       <div className="card-handle" onPointerDown={(e) => frame.down(e)} {...frame.bind} onDoubleClick={(e) => { if (!(e.target as Element).closest('button')) toggleSize(e.currentTarget) }}>
         <i className="note-dot" style={{background: note ? nodeColor(note) : 'var(--muted)'}} />
         <h2 title={(note?.node_type ? nodeTypeLabel(note.node_type) + ' · ' : '') + path}>{note?.title || path}</h2>
+        {lockLabel && <button className="icon-button card-size-lock" aria-pressed="true" aria-label={lockLabel} title={lockLabel}
+          onClick={() => walk.toggleSizeLock(path)}><Icon name="lock" /></button>}
         <CardPin walk={walk} card={card} title={note?.title || path} />
         <button className="icon-button" aria-label={tr('移到工作组')} title={tr('移动或复制到工作组')} onClick={() => board.organize(path)}><Icon name="groups" /></button>
         <button className="icon-button" disabled={!note} aria-label={tr('查看局部关系')} title={tr('收起卡片，查看这篇笔记的局部关系')} onClick={() => board.local(path)}><Icon name="network" /></button>
@@ -217,8 +199,8 @@ export function WalkLayer({board, plane, overview = false}: {board: Board; plane
 }
 
 export function tileVisibleNotes(plot: Element, walk: Walk) {
-  const area = readingArea(plot, plot.clientWidth)
-  walk.tile(area.width - 32, area.height)
+  const area = tilingArea(plot)
+  walk.tile(area.width, area.height)
 }
 
 export function WalkBar({board}: {board: Board}) {
@@ -235,9 +217,10 @@ export function WalkBar({board}: {board: Board}) {
         </div>
       )}
       {visible.length > 1 && (
-        <button className="icon-button tile-all" title={tr('平铺 {0} 张笔记卡片 ({1})', visible.length, tile)} aria-label={tr('平铺笔记卡片')} aria-keyshortcuts="Alt+T"
+        <button className="icon-button tile-all" aria-label={tr('平铺笔记卡片')} aria-keyshortcuts="Alt+T"
+          aria-description={tr('平铺 {0} 张笔记卡片 ({1})', visible.length, tile)}
           onClick={(e) => tileVisibleNotes(e.currentTarget.closest('.global-plot')!, walk)}>
-          <Icon name="layoutGrid" /><kbd>{tile}</kbd>
+          <Icon name="layoutGrid" />
         </button>
       )}
       {visibleCount > 0 && <button className="icon-button dock-all" title={tr('将 {0} 张卡片收进 Dock', visibleCount)} aria-label={tr('全部收起到 Dock')}

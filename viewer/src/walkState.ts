@@ -1,10 +1,10 @@
 import {tile, type Rect, type TileHop} from './boardGeometry.ts'
 
 export interface Placement { point?: {x: number; y: number}; from?: string; reverse?: boolean }
-export interface Card extends Rect { path: string; pinned?: boolean; minimized?: boolean; originalSize?: {w: number; h: number} }
+export interface Card extends Rect { path: string; pinned?: boolean; minimized?: boolean; lockedSize?: boolean; originalSize?: {w: number; h: number} }
 export interface WalkState {
   root: string; items: Card[]; hops: {from: string; to: string}[]
-  history: string[]; index: number; jump: {to: string; from?: string; fit?: boolean} | null
+  history: string[]; index: number; jump: {to: string; from?: string; fit?: boolean; tiled?: boolean} | null
 }
 
 const blank = (root: string): WalkState => ({root, items: [], hops: [], history: [], index: -1, jump: null})
@@ -42,6 +42,7 @@ export function restoreLayout(root: string, {items, hops, history, index}: WalkS
     !items.every((c) =>
       typeof c.path === 'string' && c.path && Number.isFinite(c.x) && Number.isFinite(c.y) && validSize(c) &&
       (c.originalSize === undefined || validSize(c.originalSize)) &&
+      (c.lockedSize === undefined || typeof c.lockedSize === 'boolean') &&
       (c.pinned === undefined || typeof c.pinned === 'boolean') &&
       (c.minimized === undefined || typeof c.minimized === 'boolean')
     ) ||
@@ -57,7 +58,7 @@ export function restoreWalk(root: string, raw?: string | null): WalkState {
   try { return restoreLayout(root, JSON.parse(raw)) ?? blank(root) } catch { return blank(root) }
 }
 
-export const walkFields = ['items', 'hops', 'history', 'index', 'path', 'x', 'y', 'w', 'h', 'pinned', 'minimized', 'originalSize', 'from', 'to']
+export const walkFields = ['items', 'hops', 'history', 'index', 'path', 'x', 'y', 'w', 'h', 'pinned', 'minimized', 'lockedSize', 'originalSize', 'from', 'to']
 export const saveWalk = ({items, hops, history, index}: WalkState) => (items.length ? JSON.stringify({items, hops, history, index}, walkFields) : null)
 
 export function show(card: Card): Card {
@@ -90,12 +91,17 @@ export function minimize(state: WalkState, path?: string): WalkState {
 export const restoreAll = (state: WalkState): WalkState =>
   state.items.some((c) => c.minimized) ? {...state, items: state.items.map(show), jump: {to: state.history[state.index], fit: true}} : state
 
-export function togglePin(state: WalkState, path: string): WalkState {
+function toggleFlag(state: WalkState, path: string, flag: 'pinned' | 'lockedSize'): WalkState {
   const card = state.items.find((c) => c.path === path)
   if (!card) return state
-  const {pinned, ...rest} = card, next = pinned ? rest : {...rest, pinned: true}
+  const next = {...card}
+  if (next[flag]) delete next[flag]
+  else next[flag] = true
   return {...state, items: state.items.map((c) => (c === card ? next : c))}
 }
+
+export const togglePin = (state: WalkState, path: string) => toggleFlag(state, path, 'pinned')
+export const toggleSizeLock = (state: WalkState, path: string) => toggleFlag(state, path, 'lockedSize')
 
 export const closeUnpinned = (state: WalkState): WalkState => closeCards(state, new Set(state.items.filter((c) => !c.pinned).map((c) => c.path)))
 export const closeCard = (state: WalkState, path: string): WalkState => closeCards(state, new Set([path]))
@@ -121,7 +127,7 @@ export const activate = (state: WalkState, path: string): WalkState =>
 export function toggleSize(state: WalkState, path: string, width: number, height: number): WalkState {
   const card = state.items.find((c) => c.path === path)
   if (!card) return state
-  const {originalSize, ...visible} = show(card), {w, h} = originalSize ?? {w: width, h: height}
+  const {originalSize, lockedSize, ...visible} = show(card), {w, h} = originalSize ?? {w: width, h: height}
   const resized: Card = {...visible, w, h, x: card.x + (card.w - w) / 2, y: card.y + (card.h - h) / 2}
   if (!originalSize) resized.originalSize = {w: card.w, h: card.h}
   return {...visit(state, path), items: state.items.map((c) => (c === card ? resized : c)), jump: {to: path}}
@@ -132,25 +138,37 @@ export function change(state: WalkState, path: string, {x, y, w, h}: Rect): Walk
   if (!card || (x === card.x && y === card.y && w === card.w && h === card.h)) return state
   const items = state.items.slice()
   items[i] = {...card, x, y, w, h}
-  if (w !== card.w || h !== card.h) delete items[i].originalSize
+  if (w !== card.w || h !== card.h) {
+    items[i].lockedSize = true
+    delete items[i].originalSize
+  }
   return {...state, items}
 }
 
 export function tileCards(state: WalkState, width: number, height: number): WalkState {
   const index = new Map<string, number>()
-  for (const card of state.items) if (!card.minimized) index.set(card.path, index.size)
+  const lockedSizes: (Card | undefined)[] = []
+  for (const card of state.items) {
+    if (card.minimized) continue
+    index.set(card.path, index.size)
+    lockedSizes.push(card.lockedSize ? card : undefined)
+  }
   if (!index.size) return state
   const hops: TileHop[] = []
   for (const {from, to} of state.hops) {
     const a = index.get(from), b = index.get(to)
     if (a !== undefined && b !== undefined && a !== b) hops.push([a, b])
   }
-  const rects = tile(index.size, width, height, hops)
+  const to = state.history[state.index]
+  const rects = tile(index.size, width, height, hops, lockedSizes, index.get(to))
+  const allLocked = lockedSizes.every(Boolean)
   const items = state.items.map((card) => {
     const i = index.get(card.path)
     if (i === undefined) return card
     const {originalSize, ...rest} = card
+    // A peer stretched by the all-locked layout no longer has a manually chosen size.
+    if (allLocked && card.path !== to) delete rest.lockedSize
     return {...rest, ...rects[i]}
   })
-  return {...state, items, jump: {to: state.history[state.index], fit: true}}
+  return {...state, items, jump: {to, fit: true, tiled: true}}
 }

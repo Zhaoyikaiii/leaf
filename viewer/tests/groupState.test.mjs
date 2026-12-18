@@ -201,16 +201,20 @@ test('a single transfer focuses a docked duplicate without replacing its destina
   const start = updateWalk(initial(), (walk) => toggleSize(walk, 'A', 600, 500))
   const two = createGroup(start, 'two', 'Y', 3, ['A'], true)
   assert.deepEqual(current(two).walk.items[0].originalSize, {w: 310, h: 245})
-  const rect = {x: 87, y: -131, w: 350, h: 400}
-  const hidden = updateWalk(two, (walk) => minimize(change(walk, 'A', rect)))
-  const moved = transfer(selectGroup(hidden, 'default'), ['A'], 'two', false)
-  const target = current(moved).walk
-  assert.deepEqual(target.items, [{...rect, path: 'A'}])
-  assert.deepEqual(target.history, ['A'])
-  assert.equal(target.jump.to, 'A')
-  assert.ok(!target.jump.fit)
-  assert.deepEqual(paths(moved.groups[0].walk), ['B', 'C', 'D'])
-  assert.deepEqual(moved.groups[0].walk.hops, current(start).walk.hops.slice(1))
+  // 目标组在展开阅读的 600×500 基础上手动改尺寸。移入同名卡片和重载工作组都应保留目标组的宽高和锁。
+  for (const [name, w, h] of [['width only', 350, 500], ['height only', 600, 400], ['both', 350, 400]]) {
+    const rect = {x: 87, y: -131, w, h}
+    const hidden = updateWalk(two, (walk) => minimize(change(walk, 'A', rect)))
+    const moved = transfer(selectGroup(hidden, 'default'), ['A'], 'two', false)
+    const target = current(moved).walk
+    assert.deepEqual(target.items, [{...rect, path: 'A', lockedSize: true}], name)
+    assert.deepEqual(current(restoreGroups('vault', saveGroups(moved))).walk.items, target.items, name)
+    assert.deepEqual(target.history, ['A'], name)
+    assert.equal(target.jump.to, 'A', name)
+    assert.ok(!target.jump.fit, name)
+    assert.deepEqual(paths(moved.groups[0].walk), ['B', 'C', 'D'], name)
+    assert.deepEqual(moved.groups[0].walk.hops, current(start).walk.hops.slice(1), name)
+  }
 })
 
 test('copies keep their initial pin but changing pins and closing unpinned cards is group-local', () => {

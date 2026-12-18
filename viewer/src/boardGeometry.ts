@@ -9,10 +9,8 @@ const gapX = 72, gapY = 36
 const tileGap = 16, wireGapX = 56, wireGapY = 40
 export const noteSize = {minW: 276, maxW: 1440, minH: 224, maxH: 1600}
 
-function track(length: number, count: number, gap: number, min: number, max: number) {
-  const size = Math.max(min, Math.min(max, Math.floor((length - gap * (count - 1)) / count)))
-  const span = count * size + gap * (count - 1)
-  return {size, span, at: (i: number) => Math.round(-span / 2) + i * (size + gap)}
+export function noteLimits(width: number, height: number) {
+  return {...noteSize, maxW: Math.max(noteSize.maxW, Math.ceil(width)), maxH: Math.max(noteSize.maxH, Math.ceil(height))}
 }
 
 export type TileHop = readonly [from: number, to: number]
@@ -57,28 +55,188 @@ function hopColumns(count: number, hops: readonly TileHop[], width: number) {
   return columns
 }
 
-export function tile(count: number, width: number, height: number, hops: readonly TileHop[] = []): Rect[] {
-  if (!count) return []
-  const {minW, maxW, minH, maxH} = noteSize
+type LockedSizes = readonly (Pick<Rect, 'w' | 'h'> | undefined)[]
+
+const span = (sizes: number[], gap: number) => sizes.reduce((sum, size) => sum + size, (sizes.length - 1) * gap)
+
+// Give any odd pixels to the first flexible tracks, keeping both outer edges exact.
+function tracks(length: number, gap: number, sizes: number[], flexible?: boolean[]) {
+  let remaining = Math.max(0, length - span(sizes, gap))
+  let count = flexible ? flexible.filter(Boolean).length : sizes.length
+  return sizes.map((size, i) => {
+    if (flexible && !flexible[i]) return size
+    const extra = Math.min(remaining, Math.ceil(remaining / count--))
+    remaining -= extra
+    return size + extra
+  })
+}
+
+function tileHops(columns: number[][], width: number, height: number, locks: LockedSizes) {
+  const {minW, minH} = noteSize
+  const widths = columns.map(col => Math.max(minW, ...col.map(i => locks[i]?.w ?? 0)))
+  const heights = columns.map(col => col.map(i => locks[i]?.h ?? minH))
+  for (const sizes of heights) height = Math.max(height, span(sizes, wireGapY))
+  // Only mixed columns can take surplus width when every column contains a lock.
+  const free = columns.map(col => col.every(i => !locks[i]))
+  const grow = free.some(Boolean) ? free : columns.map(col => col.some(i => !locks[i]))
   const rects: Rect[] = []
-  if (hops.length) {
-    const columns = hopColumns(count, hops, width)
-    const x = track(width, columns.length, wireGapX, minW, maxW)
-    columns.forEach((column, c) => {
-      const y = track(height, column.length, wireGapY, minH, maxH)
-      column.forEach((i, r) => { rects[i] = {x: x.at(c), y: y.at(r), w: x.size, h: y.size} })
+  let x = 0
+  tracks(width, wireGapX, widths, grow).forEach((w, c) => {
+    const column = columns[c]
+    let y = 0
+    tracks(height, wireGapY, heights[c], column.map(i => !locks[i])).forEach((h, r) => {
+      const i = column[r]
+      rects[i] = {x, y, w: locks[i]?.w ?? w, h}
+      y += h + wireGapY
     })
+    x += w + wireGapX
+  })
+  return rects
+}
+
+const across = (w: number) => Math.floor((w + tileGap) / (noteSize.minW + tileGap))
+const down = (h: number) => Math.floor((h + tileGap) / (noteSize.minH + tileGap))
+const capacity = ({w, h}: Rect) => across(w) * down(h)
+const area = ({w, h}: Rect) => w * h
+
+function fillGrid(rects: Rect[], ids: number[], region: Rect) {
+  const {w, h} = region, count = ids.length
+  let cols = count === 3 && w >= 960 && w > h * 1.3 ? 3 : Math.ceil(Math.sqrt(count))
+  // A narrow strip may need a single stack, a shallow strip a single row.
+  if (capacity(region) >= count) cols = Math.min(across(w), Math.max(cols, Math.ceil(count / down(h))))
+  const rows = Math.ceil(count / cols), rowWidth = Math.max(w, cols * (noteSize.minW + tileGap) - tileGap)
+  let y = region.y, offset = 0
+  for (const height of tracks(h, tileGap, Array(rows).fill(noteSize.minH))) {
+    let x = region.x
+    const n = Math.min(cols, count - offset)
+    for (const width of tracks(rowWidth, tileGap, Array(n).fill(noteSize.minW))) {
+      rects[ids[offset++]] = {x, y, w: width, h: height}
+      x += width + tileGap
+    }
+    y += height + tileGap
+  }
+}
+
+function fillRegions(rects: Rect[], free: number[], regions: Rect[], height: number) {
+  let slots = regions.reduce((sum, r) => sum + capacity(r), 0)
+  if (slots < free.length) {
+    // Extend only the outer edge when the minimum sizes require a zoom-out.
+    const edge = bounds([...rects.filter(Boolean), ...regions]).w
+    let right = regions.find(r => r.x + r.w === edge)
+    if (!right) {
+      right = {x: edge + tileGap, y: 0, w: 0, h: height}
+      regions.push(right)
+    }
+    slots -= capacity(right)
+    const cols = Math.ceil((free.length - slots) / down(right.h))
+    right.w = cols * (noteSize.minW + tileGap) - tileGap
+    slots += capacity(right)
+  }
+  let remaining = regions.reduce((sum, r) => sum + area(r), 0), offset = 0
+  regions.forEach((region, i) => {
+    const count = free.length - offset, room = capacity(region)
+    slots -= room
+    const share = Math.round(count * area(region) / remaining)
+    // Reserve a note for every other region and stay within its readable capacity.
+    const n = Math.max(1, count - slots, Math.min(share, room, count - (regions.length - i - 1)))
+    fillGrid(rects, free.slice(offset, offset + n), region)
+    offset += n
+    remaining -= area(region)
+  })
+}
+
+// Unequal locks can leave a strip too small for another card. Let each adjacent
+// flexible card reach its nearest neighbor, checking the new width before growing vertically.
+function expandIntoGaps(rects: Rect[], free: number[], width: number, height: number) {
+  const axes = [['x', 'w', 'y', 'h', width], ['y', 'h', 'x', 'w', height]] as const
+  for (const i of free) {
+    const a = rects[i]
+    for (const [axis, size, cross, breadth, limit] of axes) {
+      let start = 0, end = limit
+      for (const b of rects) {
+        // Fractional sizes can leave a rounding error at an exact gutter boundary.
+        const gap = Math.max(a[cross] - b[cross] - b[breadth], b[cross] - a[cross] - a[breadth])
+        if (a === b || gap >= tileGap - 1e-7) continue
+        if (b[axis] < a[axis]) start = Math.max(start, b[axis] + b[size] + tileGap)
+        else end = Math.min(end, b[axis] - tileGap)
+      }
+      a[axis] = start
+      a[size] = end - start
+    }
+  }
+}
+
+function tileGrid(width: number, height: number, locks: LockedSizes) {
+  const {minW, minH} = noteSize
+  const fixed: number[] = [], free: number[] = []
+  locks.forEach((size, i) => (size ? fixed : free).push(i))
+  if (!fixed.length) {
+    const rects: Rect[] = []
+    fillGrid(rects, free, {x: 0, y: 0, w: width, h: height})
     return rects
   }
 
-  const cols = count === 3 && width >= 960 && width > height * 1.3 ? 3 : Math.ceil(Math.sqrt(count))
-  const rows = Math.ceil(count / cols)
-  const grid = track(width, cols, tileGap, minW, maxW)
-  const y = track(height, rows, tileGap, minH, maxH)
-  for (let r = 0; r < rows; r++) {
-    const inRow = Math.min(cols, count - r * cols)
-    const x = inRow === cols ? grid : track(grid.span, inRow, tileGap, minW, maxW)
-    for (let c = 0; c < inRow; c++) rects.push({x: x.at(c), y: y.at(r), w: x.size, h: y.size})
+  function partition(vertical: boolean) {
+    const rects: Rect[] = []
+    const regions: Rect[] = []
+    let w = width, h = height
+    for (const i of fixed) {
+      const size = locks[i]!
+      // Prefer a snug width for stacked locks, a snug height for neighboring locks.
+      regions.sort((a, b) => vertical ? a.w - b.w : a.h - b.h)
+      const slot = regions.findIndex(r => r.w >= size.w && r.h >= size.h)
+      let region: Rect
+      if (i === fixed[0]) region = {x: 0, y: 0, w, h}
+      else if (slot >= 0) region = regions.splice(slot, 1)[0]
+      else if (vertical) region = {x: w + tileGap, y: 0, w: size.w, h}
+      else region = {x: 0, y: h + tileGap, w, h: size.h}
+      const {x, y} = region
+      rects[i] = {x, y, ...size}
+      w = Math.max(w, x + size.w)
+      h = Math.max(h, y + size.h)
+      // Cut directly under the lock and keep the full height on the right.
+      // A wide banner instead leaves the full width below it.
+      const remW = region.w - size.w - tileGap, remH = region.h - size.h - tileGap
+      const fullRight = remH < minH || (vertical && remW >= minW)
+      if (remH >= minH) regions.push({x, y: y + size.h + tileGap, w: fullRight ? size.w : region.w, h: remH})
+      if (remW >= minW) regions.push({x: x + size.w + tileGap, y, w: remW, h: fullRight ? region.h : size.h})
+    }
+    // For one lock, the full-height right region takes priority over the lower one.
+    if (fixed.length > 1) regions.sort((a, b) => area(a) - area(b))
+    if (regions.length > free.length) regions.splice(0, regions.length - free.length)
+    fillRegions(rects, free, regions, h)
+    const extent = bounds(rects)
+    w = Math.max(w, extent.w)
+    h = Math.max(h, extent.h)
+    if (fixed.length > 1) expandIntoGaps(rects, free, w, h)
+    const covered = rects.reduce((sum, r) => sum + (r.w + tileGap) * (r.h + tileGap), 0)
+    return {rects, covered, extent: w * h}
+  }
+
+  // With several locks, compare both cut directions before committing to a larger canvas.
+  const columns = partition(true)
+  if (fixed.length === 1) return columns.rects
+  const rows = partition(false)
+  return rows.extent < columns.extent || (rows.extent === columns.extent && rows.covered > columns.covered) ? rows.rects : columns.rects
+}
+
+export function tile(count: number, width: number, height: number, hops: readonly TileHop[] = [], lockedSizes: LockedSizes = [], active = -1): Rect[] {
+  if (!count) return []
+  const {minW, minH} = noteSize
+  const sizes = Array.from({length: count}, (_, i) => lockedSizes[i])
+  const allLocked = sizes.every(Boolean)
+  const locks = sizes.map((size, i) => {
+    if (!size || (allLocked && i !== active)) return undefined
+    return {w: Math.max(minW, size.w), h: Math.max(minH, size.h)}
+  })
+  width = Math.max(minW, Math.floor(width))
+  height = Math.max(minH, Math.floor(height))
+  const rects = hops.length ? tileHops(hopColumns(count, hops, width), width, height, locks) : tileGrid(width, height, locks)
+  const {w, h} = bounds(rects)
+  const left = Math.round(-Math.max(w, width) / 2), top = Math.round(-Math.max(h, height) / 2)
+  for (const rect of rects) {
+    rect.x += left
+    rect.y += top
   }
   return rects
 }
@@ -99,15 +257,29 @@ export function place(cards: readonly Rect[], source: Rect | undefined, w: numbe
 export function connector(a: Rect, b: Rect, cards: readonly Rect[] = []): string {
   const ax = a.x + a.w / 2, ay = a.y + a.h / 2, bx = b.x + b.w / 2, by = b.y + b.h / 2
   const spaceX = Math.abs(bx - ax) - (a.w + b.w) / 2, spaceY = Math.abs(by - ay) - (a.h + b.h) / 2
+  // A narrow lock can end before its column does. Reach the gutter horizontally
+  // before turning so the curve never passes through a wider sibling.
+  if (spaceX > wireGapX) {
+    const [left, right] = ax < bx ? [a, b] : [b, a]
+    const edge = right.x - wireGapX, mid = edge + wireGapX / 2
+    if (cards.some(c => c.x === left.x && c.w > left.w && Math.round(c.x + c.w - edge) === 0)) {
+      return ax < bx
+        ? `M ${a.x + a.w} ${ay} H ${edge} C ${mid} ${ay} ${mid} ${by} ${b.x} ${by}`
+        : `M ${a.x} ${ay} C ${mid} ${ay} ${mid} ${by} ${edge} ${by} H ${b.x + b.w}`
+    }
+  }
   // Keep even the steepest branches inside the open gutter between tiled columns.
-  if (spaceX === wireGapX || spaceX >= spaceY) {
+  if (Math.round(spaceX) === wireGapX || spaceX >= spaceY) {
     const start = bx >= ax ? a.x + a.w : a.x, end = bx >= ax ? b.x : b.x + b.w, mid = (start + end) / 2
     return `M ${start} ${ay} C ${mid} ${ay} ${mid} ${by} ${end} ${by}`
   }
-  // A link that skips a sibling in the same column can use the gutter facing the board center.
-  if (a.x === b.x && a.w === b.w && spaceY >= noteSize.minH &&
-    cards.some(c => c.x === a.x && c.w === a.w && c.y > Math.min(a.y, b.y) && c.y < Math.max(a.y, b.y))) {
-    const side = ax < 0 ? a.x + a.w : a.x, bend = side + (ax < 0 ? wireGapX : -wireGapX) / 2
+  // All siblings share a left edge, including locks of different widths.
+  if (a.x === b.x && spaceY >= noteSize.minH &&
+    cards.some(c => c.x === a.x && c.y > Math.min(a.y, b.y) && c.y < Math.max(a.y, b.y))) {
+    const {x, w} = bounds(cards)
+    const right = ax < 0 && a.w === b.w && !cards.some(c => c.x === a.x && c.w > a.w)
+    const side = right ? a.x + a.w : a.x
+    const bend = right ? Math.min(side + wireGapX / 2, x + w + 8) : Math.max(side - wireGapX / 2, x - 8)
     return `M ${side} ${ay} C ${bend} ${ay} ${bend} ${by} ${side} ${by}`
   }
   const start = by >= ay ? a.y + a.h : a.y, end = by >= ay ? b.y : b.y + b.h, mid = (start + end) / 2
