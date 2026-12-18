@@ -141,18 +141,15 @@ impl HostServiceImpl {
         }
         if scan {
             let local = self.local();
-            let mut pids: HashSet<_> = agents
+            let pids: HashSet<_> = agents
                 .iter()
                 .filter(|a| a.pid != 0 && a.state != "finished" && self.is_local(&a.machine))
                 .map(|a| a.pid)
                 .collect();
             agents.extend(
-                blocking(move || {
-                    let mut found = discovery::scan_unmanaged_agents(&local, &pids);
-                    found.retain(|a| a.pid == 0 || pids.insert(a.pid));
-                    found
-                })
-                .await?,
+                blocking(move || discovery::scan_unmanaged_agents(&local, &pids))
+                    .await?
+                    .map_err(|e| Status::unavailable(format!("process scan failed: {e}")))?,
             );
         }
         agents.retain(|a| {
@@ -692,7 +689,7 @@ pub async fn start_grpc_server(
 }
 
 pub async fn run_daemon(listen: SocketAddr, hook_listen: SocketAddr) -> Result<(), String> {
-    let hostname = sysinfo::System::host_name().unwrap_or_else(|| "local".into());
+    let hostname = sysinfo::System::host_name().unwrap_or_else(|_| "local".into());
     let machine_id = std::env::var("LEAF_MACHINE_ID").unwrap_or_else(|_| hostname.clone());
     let launcher_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let bus = EventBus::new();
