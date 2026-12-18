@@ -5,6 +5,9 @@ on:
     branches: ["main", "master"]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -20,11 +23,12 @@ jobs:
     name: Conventional Commits
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -46,25 +50,70 @@ jobs:
         run: node scripts/check-commits-ci.cjs "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
 
   proto:
-    name: Protobuf Lint
+    name: Protobuf Lint, Compatibility & Bindings
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: bufbuild/buf-setup-action@v1
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Install Go plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
       - run: buf lint
         working-directory: proto
+      - name: Check compatibility with the PR base
+        if: github.event_name == 'pull_request'
+        working-directory: proto
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE_SHA^{commit}"
+          if ! git cat-file -e "$BASE_SHA:proto/leaf/host/v1/host.proto" 2>/dev/null; then
+            echo "No host schema on the PR base yet. Skipping breaking check."
+            exit 0
+          fi
+          # Compare the exact base tree, even if the branch has since moved.
+          git -C .. archive "$BASE_SHA:proto" | buf breaking --against '-#format=tar'
+      - run: buf generate --clean
+        working-directory: proto
+      - name: Verify committed Go bindings
+        run: |
+          git diff --exit-code -- internal/hostpb
+          missing=$(git ls-files --others -- internal/hostpb)
+          if [ -n "$missing" ]; then
+            echo "Commit the generated files:"
+            echo "$missing"
+            exit 1
+          fi
 
   go:
-    name: Go Lint & Test
-    runs-on: ubuntu-latest
+    name: Go Lint, Test & Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: Check gofmt
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          unformatted=$(git ls-files -z -- '*.go' | xargs -0 gofmt -l)
           if [ -n "$unformatted" ]; then
             echo "$unformatted"
             echo "Run just fmt"
@@ -72,12 +121,22 @@ jobs:
           fi
       - run: go vet ./...
       - run: go test -race ./...
+        if: runner.os == 'Linux'
+      - run: go test ./...
+        if: runner.os != 'Linux'
+      - run: go build ./cmd/desktop
 
   rust:
-    name: Rust Lint & Test (hostd)
-    runs-on: ubuntu-latest
+    name: Rust Lint & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -87,14 +146,21 @@ jobs:
           workspaces: hostd -> target
           key: hostd-ci
       - run: cargo fmt --manifest-path hostd/Cargo.toml --all -- --check
-      - run: cargo clippy --manifest-path hostd/Cargo.toml --no-default-features --all-targets -- -D warnings
-      - run: cargo test --manifest-path hostd/Cargo.toml --no-default-features
+        if: runner.os == 'Linux'
+      - run: cargo clippy --manifest-path hostd/Cargo.toml --no-default-features --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path hostd/Cargo.toml --no-default-features --locked
 
   rust-embedded:
-    name: Rust Embedded herdr-core Check
-    runs-on: ubuntu-latest
+    name: Rust Embedded herdr-core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -105,14 +171,19 @@ jobs:
         with:
           workspaces: hostd -> target
           key: hostd-embedded-ci
-      - run: cargo test --manifest-path hostd/Cargo.toml
+      - run: cargo test --manifest-path hostd/Cargo.toml --locked
+        if: runner.os == 'Linux'
+      - run: cargo check --manifest-path hostd/Cargo.toml --all-targets --locked
+        if: runner.os == 'Windows'
 
   viewer:
     name: Viewer Lint, Test & Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -121,3 +192,4 @@ jobs:
       - run: npm --prefix viewer run lint
       - run: npm --prefix viewer test
       - run: npm --prefix viewer run build
+      - run: npm --prefix viewer run build:desktop

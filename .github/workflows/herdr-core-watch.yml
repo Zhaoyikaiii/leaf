@@ -1,0 +1,51 @@
+name: Watch herdr-core releases
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: herdr-core-watch
+
+jobs:
+  check-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Track a new upstream release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pinned=$(python3 -c 'import tomllib; print(tomllib.load(open("hostd/Cargo.toml", "rb"))["dependencies"]["herdr-core"]["tag"])')
+          release=$(gh api repos/herdrdev/herdr-core/releases/latest)
+          latest=$(jq -er '.tag_name' <<< "$release")
+          url=$(jq -er '.html_url' <<< "$release")
+          if [[ "$latest" == "$pinned" ]]; then
+            echo "Already tracking $pinned."
+            exit 0
+          fi
+
+          title="chore(hostd): upstream herdr-core $latest available"
+          exists=$(gh issue list --state open --search "in:title \"$title\"" --json title |
+            jq --arg title "$title" 'any(.[]; .title == $title)')
+          if [[ "$exists" == true ]]; then
+            echo "Already open: $title"
+            exit 0
+          fi
+
+          gh issue create --title "$title" --body-file - <<EOF
+          Leaf pins herdr-core $pinned. [Upstream release $latest]($url)
+
+          - [ ] Update the herdr-core tag in \`hostd/Cargo.toml\` to \`$latest\`.
+          - [ ] Run \`cargo update --manifest-path hostd/Cargo.toml -p herdr-core\` and review the lockfile.
+          - [ ] Verify the Zig version in upstream \`vendor/ghostty/build.zig.zon\` against CI and release builds.
+          - [ ] Run \`just test-hostd\`.
+          EOF
