@@ -704,13 +704,11 @@ export function WorkflowRunsView({
         </div>
       </> : filter !== 'all' ? (
         <div className="wf-empty">
-          <div className="wf-empty-icon"><Icon name="list" /></div>
           <b>{tr('此分类暂无记录')}</b>
           <button type="button" className="plain-button" onClick={() => showFilter('all')}>{tr('全部记录')}</button>
         </div>
       ) : (
         <div className="wf-empty">
-          <div className="wf-empty-icon"><Icon name="list" /></div>
           <b>{tr('暂无运行记录')}</b>
           <p>{tr('触发工作流或点击左侧「立即执行」，此处将大屏实时展示树状执行 Trace 与结论摘要。')}</p>
           {scheduled[0] && (

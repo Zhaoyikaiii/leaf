@@ -13,9 +13,9 @@
 
 ## Desktop app
 
-Choose **Use system language** (the default), **简体中文** or **English** from the **Language** menu at the top of **Settings** or in the vault picker. The change takes effect immediately. The desktop app and browser each remember your choice locally. Note content and custom names stay unchanged.
+Choose **Use system language** (the default), **简体中文** or **English** from the **Language** menu in **Settings → Appearance** or on the welcome screen before opening a vault. The change takes effect immediately. The desktop app and browser each remember your choice locally. Note content and custom names stay unchanged.
 
-Open `Leaf.app` and use `⌘ O` to choose a Markdown folder. Select a view under **Quick views** in the sidebar to browse matching notes. Press `⌘ K` to search by text, property or folder (**Entities**) or follow a hierarchy or relation from a note (**Relations**). Follow a link, backlink, or **Related notes → Relation query** result to open the next note on the canvas. The standalone app embeds Leaf Viewer and calls the Go index directly.
+Open `Leaf.app` and use `⌘ O` to choose a Markdown folder. Open **Quick views** at the lower left and choose a quick view to see matching notes in the sidebar. Press `⌘ K` to search by text, property or folder (**Entities**) or follow a hierarchy or relation from a note (**Relations**). Follow a link, backlink, or **Related notes → Relation query** result to open the next note on the canvas. The standalone app embeds Leaf Viewer and calls the Go index directly.
 
 Click a paragraph to edit it in place or use **Source** to edit the entire note. The **Properties** tab edits frontmatter. Both editors and the property form share autosave, local draft recovery, and disk conflict handling. Double-click the card header to expand it for longer writing sessions. Reading cards also render KaTeX formulas, syntax-highlighted code blocks, Mermaid diagrams, callouts, interactive task checkboxes, clickable `#tags`, note/heading embeds, and local image or PDF assets.
 
@@ -75,11 +75,11 @@ Leaf identifies notes by vault-relative path and takes the title from the first 
 
 ## Shared views
 
-Open the [Workspace preset](../examples/Workspace/README.md), select **Quick views → 进行中的任务** (tasks in progress), then choose **All** (all dates). The list below shows [设计开箱即用的快捷视图](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md). Switching views leaves the open cards on your canvas in place.
+Open the [Workspace preset](../examples/Workspace/README.md), select **Quick views → 进行中的任务** (tasks in progress). The list below shows [设计开箱即用的快捷视图](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md). Switching views leaves the open cards on your canvas in place.
 
 | Where you open a view | What you see |
 | --- | --- |
-| Sidebar **Quick views** | The default, **Last 3 days**, includes today and the previous two local calendar days. Choose **Last 7 days** for seven days or **All** for all dates. |
+| Sidebar **Quick views** | The default is **All**. Choose **Last 3 days** or **Last 7 days** to filter by local calendar day. |
 | `⌘ K` search | Select a shared view to load its filters and refine the query. |
 | MCP `query_vault` and HTTP `POST /api/query` | The saved filters and the scope of your request apply. A [project query](#query-a-shared-view-by-project) can still match older tasks when the sidebar shows only three days. |
 
@@ -100,11 +100,11 @@ views:
     ancestors: true
 ```
 
-Once saved, an MCP client can pass `{"view":"待处理任务"}` to `query_vault`. Editing views does not require reindexing. The sidebar reports configuration errors separately. Run `leaf lint --views --strict` from the vault root to check both notes and views.
+Once saved, an MCP client can pass `{"view":"待处理任务"}` to `query_vault`. Editing views does not require reindexing. **Quick views** shows view configuration errors. Run `leaf lint --views --strict` from the vault root to check both notes and views.
 
 ## Entity workflows
 
-Open **Workflow Designer** beside the schema button in the sidebar or from View options. Try [Workspace](../examples/Workspace/.leaf/workflows.yaml), select the first rule and click **Simulate → Run test**. The highlighted branches plan a task and an agent prompt. To try the cascade in a copy of the sample, change both project tasks to `done`. The last task archives its project, which emits a review prompt.
+Click **Workflows** at the lower left of the canvas to open the status sidebar. Click **Workflow Designer** at the top of the sidebar to edit workflows. A count at the top right of the icon shows running workflows. Amber and red dots below it indicate pending approvals and unresolved failures. Hover for counts by status. The sidebar lists progress and schedules. Select a run to inspect it. Try [Workspace](../examples/Workspace/.leaf/workflows.yaml), select the first rule and click **Simulate → Run test**. The highlighted branches plan a task and an agent prompt. To try the cascade in a copy of the sample, change both project tasks to `done`. The last task archives its project, which emits a review prompt.
 
 Click or drag blocks onto the canvas. Drag an output port to an input port to change the connection, or choose **Previous step** in the inspector. Drag the background to pan. Use **Auto-layout** or **Fit to view** to arrange the graph. Select a node or wire to delete it. Click the workflow name to edit its settings. **YAML** edits the whole file. **Save** validates it against the active vault and checks for concurrent changes.
 
@@ -677,7 +677,22 @@ For a multi-note preview, pass `drafts` to `lint_vault` as a map from vault-rela
 
 In strict mode, unrelated rejected disk changes can remain while Leaf validates checked writes against the last accepted snapshot. Leaf publishes those writes only if the schema is unchanged and the combined snapshot passes validation. `read_note` continues to report an `index_warning`. If a batch fails, Leaf attempts rollback. It preserves files saved or replaced by another editor and reports the backup path when available.
 
-Desktop sessions using dynamic HTTP MCP continue reading and subscribing to the active vault after a switch. Reconnect and call `describe_schema` before writing, even after switching back. Clients launched through Herdr can read the credential from `LEAF_MCP_TOKEN`. The initial prompt includes connection instructions and omits the token value.
+Desktop sessions using dynamic HTTP MCP continue reading and subscribing to the active vault after a switch. Reconnect and call `describe_schema` before writing, even after switching back. The configuration copied from Settings grants vault-wide access. Keep it out of workspace clients.
+
+#### Read-only context for group terminals
+
+Run `codex`, `claude` or `agy` in a new Herdr workspace shell to connect to `leaf_workspace`. The launchers require Python 3.8 or later on the execution host (`python.exe` on Windows, `python3` on macOS and Linux). Normal CLI sign-in and trust prompts still apply.
+
+- Codex uses per-process configuration with `LEAF_MCP_URL` and `LEAF_MCP_TOKEN`. The launcher disables recognized user entries for the full vault, including `leaf` and `theforest`. Avoid separate tools with vault access and keep the server name `leaf_workspace` free.
+- Claude Code uses strict per-session MCP configuration. Antigravity CLI uses an embedded server, a temporary home and a stdio bridge. It reuses existing Antigravity application directories. Other global settings in the regular home directory may be unavailable.
+- Only the new shell's PATH is changed. Absolute paths, aliases or resetting PATH can bypass the launchers. No token is written to arguments or MCP files.
+- For remote Linux and macOS machines with a standard SSH target, Leaf opens a per-terminal reverse forward using the system OpenSSH client. The host must already be trusted and support noninteractive login and forwarding. Custom transports (via) and machines without a target still need a route to the same loopback port.
+
+- Call `inspect_workspace` before each turn. It returns the original group's ID and name, active note, cards, hashes, group terminals and version. Changing the foreground group leaves the binding intact.
+- Subscribe to `leaf://workspace` and fetch the resource again after an update. Compare `version` and each card's `content_hash`. Use `read_note` with the exact path to fetch changed bodies. Clients without subscriptions must refresh explicitly. Reads use saved, indexed content and fail if indexing fails.
+- Pinned and minimized cards remain open. Closing a card removes access on the next sync. A note open in two groups is shared. This endpoint exposes no backlink traversal, global queries or writes.
+- A PowerShell script can fetch the snapshot with `Invoke-RestMethod -Uri $env:LEAF_CONTEXT_URL -Headers @{Authorization="Bearer $env:LEAF_MCP_TOKEN"}`. The UI renews the snapshot every 30 seconds. Reads pause after two minutes without a sync.
+- Deleting a group, unbinding, ending the terminal, switching vaults or exiting Leaf invalidates the binding. Start a fresh shell in the destination group. Existing and externally attached processes keep their original environment. The scope covers Leaf-issued context only. It cannot erase prior messages, change OS file permissions or constrain independently configured tools or vault-wide scheduled workflows.
 
 ## Index operation and development
 

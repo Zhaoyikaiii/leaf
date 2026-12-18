@@ -6,7 +6,7 @@ import {EditorView, keymap, lineNumbers, highlightActiveLine, type Command} from
 import {Compartment, EditorState, Prec} from '@codemirror/state'
 import {defaultKeymap, history, historyKeymap, redo, undo} from '@codemirror/commands'
 import {searchKeymap} from '@codemirror/search'
-import {defaultHighlightStyle, syntaxHighlighting} from '@codemirror/language'
+import {editorHighlight} from './editorHighlight.ts'
 import {markdown} from '@codemirror/lang-markdown'
 import {yamlFrontmatter} from '@codemirror/lang-yaml'
 import {lintGutter, openLintPanel, setDiagnostics} from '@codemirror/lint'
@@ -119,7 +119,7 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
           EditorView.lineWrapping, history(),
           edit ? markdown() : [lineNumbers(), highlightActiveLine(), yamlFrontmatter({content: markdown()}), lintGutter()],
           editorLanguage.of([]),
-          syntaxHighlighting(defaultHighlightStyle, {fallback: true}), completions(() => live.current.desk), formatting,
+          editorHighlight, completions(() => live.current.desk), formatting,
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, {key: 'Mod-s', run: () => { void session.save(); return true }}]),
           Prec.high(EditorView.domEventHandlers({
             blur() { if (edit) requestAnimationFrame(() => { if (!destroyed && !view.hasFocus) live.current.finish?.() }) },

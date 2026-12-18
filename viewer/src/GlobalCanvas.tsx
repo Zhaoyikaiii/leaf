@@ -1,17 +1,18 @@
 import {tr} from './i18n.ts'
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {layoutSteps} from './globalLayout'
 import {CanvasViews, type Drawing} from './canvasViews'
 import {native} from './api'
 import {geometry, initial, project, hit, paint, drawMini, miniFrame, readPalette, type Point, type Camera} from './graphDrawing'
 import type {GlobalData} from './globalTypes'
 import {Icon} from './Icon'
-import {WalkLayer, WalkDock, readingArea, type Board} from './WalkLayer'
+import {WalkLayer, WalkBar, WalkDock, readingArea, type Board} from './WalkLayer'
 import {OutlineHost} from './NoteOutline'
 import {bounds, canvasPoint, type Rect} from './boardGeometry'
 import {stepCameraZoom, wheelZoom, zoomAround} from './cameraZoom'
 
 interface Props extends GlobalData {
+  filterControls: ReactNode
   board: Board; center: string | null; labels: boolean; minimap: boolean; grid?: boolean; motion: boolean
 }
 type Action = 'in' | 'out' | 'fit' | 'locate' | 'reset'
@@ -206,9 +207,9 @@ export default function GlobalCanvas(props: Props) {
       animation = requestAnimationFrame(tick)
     }
     function frameCards(rect: Rect, minZoom = 0) {
-      const area = readingArea(plot, rect.w), zoom = Math.max(0.015, Math.min(1, (p.width - 32) / rect.w, area.height / rect.h))
+      const area = readingArea(plot, rect.w), zoom = Math.max(0.015, Math.min(1, (area.width - 32) / rect.w, area.height / rect.h))
       if (zoom < minZoom) return false
-      move({zoom, x: -(rect.x + rect.w / 2) * zoom, y: -(rect.y + rect.h / 2) * zoom + Math.min(-9, area.bottom - (p.height + rect.h * zoom) / 2)})
+      move({zoom, x: area.left / 2 - (rect.x + rect.w / 2) * zoom, y: -(rect.y + rect.h / 2) * zoom + (area.top + area.bottom - p.height) / 2})
       return true
     }
     function read(to: string, from?: string) {
@@ -355,7 +356,7 @@ export default function GlobalCanvas(props: Props) {
     overviewCanvas.addEventListener('pointerdown', navMini, opt)
     overviewCanvas.addEventListener('pointermove', navMini, opt)
     const ro = new ResizeObserver(() => resize()); ro.observe(el)
-    const theme = new MutationObserver(refreshTheme); theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']})
+    const theme = new MutationObserver(refreshTheme); theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'data-palette']})
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshTheme, opt)
     controller.current = {action, update}
     resize(true); update(); cancelAnimationFrame(frame); render()
@@ -381,16 +382,22 @@ export default function GlobalCanvas(props: Props) {
       </OutlineHost>
       {hasDockedCards && <WalkDock board={props.board} />}
       {busy && <div className="global-progress" role={error ? 'alert' : 'status'}>{error || tr('正在布局…')}</div>}
-      <div className="global-camera" role="toolbar" aria-label={tr('画布工具')}>
-        <button title={tr('选择与拖动节点 (V)')} aria-label={tr('选择节点')} aria-pressed={mode === 'cursor'} onClick={() => setMode('cursor')}><Icon name="cursor" /></button>
-        <button title={tr('平移画布 (H)')} aria-label={tr('平移画布')} aria-pressed={mode === 'hand'} onClick={() => setMode('hand')}><Icon name="hand" /></button>
-        <i />
-        {control('out', 'minus', tr('缩小画布'))}
-        <button ref={zoomBtn} className="zoom-value" title={walk.visible.length ? tr('恢复阅读比例') : tr('重置缩放和节点位置')} disabled={busy} onClick={() => controller.current?.action('reset')}>100%</button>
-        {control('in', 'plus', tr('放大画布'))}
-        <i />
-        {control('fit', 'fit', walk.visible.length ? tr('查看所有卡片') : tr('适应全图'))}
-        {(center || walk.active) && control('locate', 'focus', tr('定位选中笔记'))}
+      <div className="canvas-toolbar">
+        <div className="global-camera" role="toolbar" aria-label={tr('画布工具')}>
+          <button title={tr('选择与拖动节点 (V)')} aria-label={tr('选择节点')} aria-pressed={mode === 'cursor'} onClick={() => setMode('cursor')}><Icon name="cursor" /></button>
+          <button title={tr('平移画布 (H)')} aria-label={tr('平移画布')} aria-pressed={mode === 'hand'} onClick={() => setMode('hand')}><Icon name="hand" /></button>
+          <i />
+          {control('out', 'minus', tr('缩小画布'))}
+          <button ref={zoomBtn} className="zoom-value" title={walk.visible.length ? tr('恢复阅读比例') : tr('重置缩放和节点位置')} disabled={busy} onClick={() => controller.current?.action('reset')}>100%</button>
+          {control('in', 'plus', tr('放大画布'))}
+          <i />
+          {control('fit', 'fit', walk.visible.length ? tr('查看所有卡片') : tr('适应全图'))}
+          {(center || walk.active) && control('locate', 'focus', tr('定位选中笔记'))}
+        </div>
+        <div className="canvas-tools">
+          {props.filterControls}
+          <WalkBar board={props.board} />
+        </div>
       </div>
       <div className="minimap" hidden={!minimap || busy}>
         <canvas ref={mini} aria-label={tr('图谱导航缩略图')} title={tr('点击或拖动，快速定位')} />

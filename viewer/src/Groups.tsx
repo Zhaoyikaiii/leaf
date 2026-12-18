@@ -5,9 +5,9 @@ import {Icon} from './Icon'
 import {Modal} from './Search'
 import {CardPin} from './WalkLayer'
 import {nodeColor, type GlobalNode} from './globalTypes'
-import type {Walk} from './useWalk'
+import type {Group, Walk} from './useWalk'
 
-export type GroupAction = {type: 'new' | 'edit'} | {type: 'transfer'; path?: string}
+export type GroupAction = {type: 'new'} | {type: 'edit'; groupId: string} | {type: 'transfer'; path?: string}
 const colors = [['松绿', '#0d9488'], ['蓝色', '#3b82f6'], ['紫色', '#8b5cf6'], ['琥珀', '#d97706'], ['玫红', '#e11d48'], ['青色', '#0284c7']] as const
 interface GroupProps { walk: Walk; cards: Map<string, GlobalNode> }
 
@@ -61,6 +61,7 @@ export function GroupBar({walk, cards, show, expanded, setExpanded}: GroupProps 
 }) {
   const {groups, group} = walk, list = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null)
   const [overflow, setOverflow] = useState(false)
+  const settingsHint = tr('右键打开工作组设置')
   const selectGroup = (id: string) => { setExpanded(false); walk.selectGroup(id) }
   const closeNotes = () => { setExpanded(false); trigger.current?.focus({preventScroll: true}) }
 
@@ -96,19 +97,24 @@ export function GroupBar({walk, cards, show, expanded, setExpanded}: GroupProps 
         }}>
         {groups.map((item, i) => {
           const current = item.id === group.id, total = item.walk.items.length
+          const edit = () => show({type: 'edit', groupId: item.id})
           return (
             <div className="group-tab" key={item.id} data-current={current}>
               <button className="group-select" ref={current ? trigger : undefined}
                 aria-label={current ? tr('查看「{0}」组内笔记', groupLabel(item)) : tr('切换到工作组「{0}」', groupLabel(item))}
                 aria-current={current} aria-expanded={current ? expanded : undefined} aria-controls={current && expanded ? 'group-notes' : undefined}
-                title={tr('{0} · {1} 张卡片{2}', groupLabel(item), total, (current ? tr(' · 查看组内笔记') : i < 9 ? '   ⌥ ' + (i + 1) : ''))}
-                onClick={() => (current ? setExpanded(!expanded) : selectGroup(item.id))} onDoubleClick={() => show({type: 'edit'})}>
+                title={tr('{0} · {1} 张卡片{2}', groupLabel(item), total, (current ? tr(' · 查看组内笔记') : i < 9 ? '   ⌥ ' + (i + 1) : '')) + '\n' + settingsHint}
+                aria-description={settingsHint} aria-keyshortcuts="Shift+F10"
+                onContextMenu={e => { e.preventDefault(); edit() }}
+                onKeyDown={e => {
+                  if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+                  e.preventDefault()
+                  edit()
+                }}
+                onClick={() => (current ? setExpanded(!expanded) : selectGroup(item.id))} onDoubleClick={edit}>
                 <i style={{background: colors[item.color][1]}} />
                 <span>{groupLabel(item)}</span>
-                {total > 0 && <small>{total}</small>}
-                {current && <Icon name="down" />}
               </button>
-              {current && <button className="icon-button group-edit" title={tr('工作组设置')} aria-label={tr('工作组设置')} onClick={() => show({type: 'edit'})}><Icon name="more" /></button>}
             </div>
           )
         })}
@@ -122,15 +128,22 @@ export function GroupBar({walk, cards, show, expanded, setExpanded}: GroupProps 
           </select>
         </label>
       )}
-      <button className="group-add" aria-label={tr('新建工作组')} title={tr('新建工作组')} onClick={() => show({type: 'new'})}>
-        <Icon name="plus" />{groups.length === 1 && <span>{tr('新建组')}</span>}
-      </button>
     </nav>
   )
 }
 
-export function GroupDialog({action, walk, cards, close}: GroupProps & {action: GroupAction; close: () => void}) {
-  const {group, groups, items} = walk, others = groups.filter((g) => g.id !== group.id)
+type GroupDialogProps = GroupProps & {action: GroupAction; close: () => void}
+
+export function GroupDialog(props: GroupDialogProps) {
+  const {action, walk, close} = props
+  const [sourceId] = useState(action.type === 'edit' ? action.groupId : walk.group.id)
+  const group = walk.groups.find(g => g.id === sourceId)
+  useEffect(() => { if (!group) close() }, [group, close])
+  return group ? <GroupForm {...props} group={group} /> : null
+}
+
+function GroupForm({action, walk, group, cards, close}: GroupDialogProps & {group: Group}) {
+  const {groups} = walk, {items} = group.walk, others = groups.filter((g) => g.id !== group.id)
   const [mode, setMode] = useState<GroupAction['type'] | 'delete'>(action.type)
   const editing = mode === 'edit', removing = mode === 'delete'
   const [target, setTarget] = useState(others[0]?.id || '')
@@ -155,8 +168,8 @@ export function GroupDialog({action, walk, cards, close}: GroupProps & {action: 
     if (disabled) return
     if (removing) walk.removeGroup(group.id)
     else if (editing) walk.editGroup(group.id, trimmed === groupLabel(group) ? group.name : trimmed, color)
-    else if (creating) walk.createGroup(trimmed, color, chosen, copy)
-    else walk.transfer(chosen, target, copy)
+    else if (creating) walk.createGroup(trimmed, color, chosen, copy, group.id)
+    else walk.transfer(chosen, target, copy, group.id)
     close()
   }
   return (

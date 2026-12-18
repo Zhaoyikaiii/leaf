@@ -16,7 +16,23 @@ import (
 	"leaf.local/app/internal/mcptools"
 )
 
+// WorkspaceAccess issues a separate bearer capability for each new shell.
+// No vault-wide MCP credentials should be mixed into that environment.
+type WorkspaceAccess interface {
+	IssueWorkspace(root, group string) (*WorkspaceGrant, error)
+	PromptWorkspace(ctx context.Context, root, group, address string) (string, error)
+	RevokeTerminal(address string)
+}
+
+type WorkspaceGrant struct {
+	URL, Token string
+	RemoteURL  func(ctx context.Context, target string) (string, error)
+	Activate   func(address string, verify func(context.Context) ([]HerdrTerminal, error)) bool
+	Revoke     func()
+}
+
 type Options struct {
+	Workspace     WorkspaceAccess
 	HerdrOnly     bool
 	MCPTarget     func() (command, vaultRoot, modelDir string, err error)
 	MCPInfo       func() *MCPInfo
@@ -43,19 +59,19 @@ type Manager struct {
 }
 
 type cardSession struct {
-	model, modelOption                                                                     string
-	cardID, provider, runtime, terminal, vaultRoot, mcpCmd, modelDir, sessionID, agentName string
-	generation                                                                             uint64
-	ctx                                                                                    context.Context
-	cancel                                                                                 context.CancelFunc
-	conn                                                                                   *connection
-	caps                                                                                   Capabilities
-	policy                                                                                 PermissionPolicy
-	turn                                                                                   *promptTurn
-	firstTurn, ready, spawnedPrompt                                                        bool
-	herdrTurn                                                                              int
-	observer                                                                               *herdrObserver
-	tools                                                                                  map[string]*toolMeta
+	model, modelOption                                                                              string
+	cardID, provider, runtime, terminal, vaultRoot, groupID, mcpCmd, modelDir, sessionID, agentName string
+	generation                                                                                      uint64
+	ctx                                                                                             context.Context
+	cancel                                                                                          context.CancelFunc
+	conn                                                                                            *connection
+	caps                                                                                            Capabilities
+	policy                                                                                          PermissionPolicy
+	turn                                                                                            *promptTurn
+	firstTurn, ready, spawnedPrompt                                                                 bool
+	herdrTurn                                                                                       int
+	observer                                                                                        *herdrObserver
+	tools                                                                                           map[string]*toolMeta
 }
 
 func (s *cardSession) mcpServer() mcpServerStdio {
@@ -203,7 +219,7 @@ func (m *Manager) reserve(req StartRequest, turn *promptTurn) (*cardSession, Con
 		if turn != nil && turn.herdrText && s.terminal != "" {
 			return nil, cfg, errors.New("请新建 Herdr 文本会话")
 		}
-		if turn == nil || root != s.vaultRoot || provider != s.provider || model != s.modelDir || (terminal != "" && terminal != s.terminal) {
+		if turn == nil || root != s.vaultRoot || req.GroupID != s.groupID || provider != s.provider || model != s.modelDir || (terminal != "" && terminal != s.terminal) {
 			m.detachLocked(s)
 			s = nil
 		}
@@ -215,7 +231,7 @@ func (m *Manager) reserve(req StartRequest, turn *promptTurn) (*cardSession, Con
 		if isHerdr {
 			rt = "herdr"
 		}
-		s = &cardSession{cardID: cardID, provider: provider, runtime: rt, terminal: terminal, vaultRoot: root, mcpCmd: exe, modelDir: model, generation: m.seq, ctx: ctx, cancel: cancel, policy: cfg.DefaultPolicy, firstTurn: true}
+		s = &cardSession{cardID: cardID, provider: provider, runtime: rt, terminal: terminal, vaultRoot: root, groupID: req.GroupID, mcpCmd: exe, modelDir: model, generation: m.seq, ctx: ctx, cancel: cancel, policy: cfg.DefaultPolicy, firstTurn: true}
 		m.sessions[cardID] = s
 	}
 	if req.Policy != "" {
@@ -251,14 +267,14 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (SessionInfo, err
 
 func (m *Manager) Prompt(_ context.Context, req PromptRequest) error {
 	req.Provider = strings.TrimSpace(req.Provider)
-	if req.HerdrText && (req.Terminal != "" || !strings.HasPrefix(req.Provider, "herdr:")) {
+	if req.HerdrText && (req.GroupID != "" || req.Terminal != "" || !strings.HasPrefix(req.Provider, "herdr:")) {
 		return errors.New("请选择 Herdr 智能体")
 	}
 	if req.Text = strings.TrimSpace(req.Text); req.Text == "" {
 		return errors.New("请输入要发送的内容")
 	}
 	t := &promptTurn{id: req.TurnID, sent: make(chan struct{}), done: make(chan struct{}), herdrText: req.HerdrText}
-	s, cfg, err := m.reserve(StartRequest{CardID: req.CardID, VaultRoot: req.VaultRoot, Provider: req.Provider, Policy: req.Policy, Terminal: req.Terminal}, t)
+	s, cfg, err := m.reserve(StartRequest{CardID: req.CardID, GroupID: req.GroupID, VaultRoot: req.VaultRoot, Provider: req.Provider, Policy: req.Policy, Terminal: req.Terminal}, t)
 	if err != nil {
 		return err
 	}

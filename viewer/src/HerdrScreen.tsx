@@ -36,6 +36,37 @@ const TERMINAL_FONT_FAMILY = [
   'monospace',
 ].join(', ')
 
+const darkTerminal = {
+  background: '#12151a',
+  foreground: '#e4e8f0',
+  cursor: '#f1f5f9',
+  cursorAccent: '#12151a',
+  selectionBackground: '#335478',
+  black: '#1e242c',
+  red: '#f87171',
+  green: '#6ee7b7',
+  yellow: '#fcd34d',
+  blue: '#7dd3fc',
+  magenta: '#d8b4fe',
+  cyan: '#67e8f9',
+  white: '#e2e8f0',
+  brightBlack: '#8896a8',
+  brightRed: '#fca5a5',
+  brightGreen: '#86efac',
+  brightYellow: '#fde68a',
+  brightBlue: '#93c5fd',
+  brightMagenta: '#e9d5ff',
+  brightCyan: '#a5f3fc',
+  brightWhite: '#f8fafc',
+}
+const lightTerminal = {
+  background: '#00000000', foreground: '#24282c', cursor: '#24282c', cursorAccent: '#ffffff',
+  selectionBackground: '#b7d8fa', black: '#202429', red: '#ae2424', green: '#126744', yellow: '#865000',
+  blue: '#19519d', magenta: '#7d349b', cyan: '#006478', white: '#4e5663', brightBlack: '#626b76',
+  brightRed: '#c42929', brightGreen: '#08734b', brightYellow: '#975700', brightBlue: '#1261ba',
+  brightMagenta: '#963dbc', brightCyan: '#007087', brightWhite: '#414853',
+}
+
 function panelSize(t: Terminal, grid: HTMLElement, box: HTMLElement) {
   if (box.clientWidth < 40 || box.clientHeight < 40 || !grid.offsetWidth || !grid.offsetHeight) {
     return {
@@ -98,37 +129,27 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
     const watch = async () => {
       const {Terminal} = await import('@xterm/xterm')
       if (signal.aborted) return
+      const sidebar = !!grid.closest('.agent-panel')
+      const theme = () => {
+        if (!sidebar) return darkTerminal
+        return getComputedStyle(grid).colorScheme === 'dark' ? {...darkTerminal, background: '#00000000'} : lightTerminal
+      }
       const term = new Terminal({
         disableStdin: true, scrollback: 3000, scrollOnUserInput: false, cursorInactiveStyle: 'outline',
         fontSize: 14, lineHeight: 1.25, fontWeight: '400', fontWeightBold: '600', customGlyphs: true,
         fontFamily: TERMINAL_FONT_FAMILY,
-        theme: {
-          background: '#12151a',
-          foreground: '#e4e8f0',
-          cursor: '#f1f5f9',
-          cursorAccent: '#12151a',
-          selectionBackground: '#335478',
-          black: '#1e242c',
-          red: '#f87171',
-          green: '#6ee7b7',
-          yellow: '#fcd34d',
-          blue: '#7dd3fc',
-          magenta: '#d8b4fe',
-          cyan: '#67e8f9',
-          white: '#e2e8f0',
-          brightBlack: '#8896a8',
-          brightRed: '#fca5a5',
-          brightGreen: '#86efac',
-          brightYellow: '#fde68a',
-          brightBlue: '#93c5fd',
-          brightMagenta: '#e9d5ff',
-          brightCyan: '#a5f3fc',
-          brightWhite: '#f8fafc',
-        },
+        allowTransparency: sidebar, theme: theme(),
       })
       t = term
       for (const code of [8, 52]) term.parser.registerOscHandler(code, () => true)
       term.open(grid)
+      if (sidebar) {
+        const refreshTheme = () => { term.options.theme = theme() }
+        const appearance = new MutationObserver(refreshTheme)
+        appearance.observe(document.documentElement, {attributeFilter: ['data-theme']})
+        signal.addEventListener('abort', () => appearance.disconnect(), {once: true})
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshTheme, {signal})
+      }
       const dimensions = panelSize(term, grid, box)
       let frame = await agentApi.watchHerdr({...request, action: 'open', control: true, ...dimensions}, signal)
       // Slow startup can yield empty responses before the initial size frame.

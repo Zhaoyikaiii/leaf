@@ -103,21 +103,21 @@ function mergeCards(source: WalkState, target: WalkState, cards: Card[], paths: 
   return {...target, items, hops, history: recent, index: recent.length - 1, jump: {to, fit: true}}
 }
 
-export function transfer(state: GroupState, paths: string[], targetId: string, copy: boolean): GroupState {
-  const source = current(state), target = state.groups.find((g) => g.id === targetId)
-  if (!target || source === target || !paths.length) return state
+export function transfer(state: GroupState, paths: string[], targetId: string, copy: boolean, sourceId = state.selected): GroupState {
+  const source = state.groups.find(g => g.id === sourceId), target = state.groups.find(g => g.id === targetId)
+  if (!source || !target || source === target || !paths.length) return state
   const selected = new Set(paths), cards = source.walk.items.filter((c) => selected.has(c.path))
   if (cards.length !== selected.size) return state
   const walk = mergeCards(source.walk, target.walk, cards, selected)
   return {...state, groups: state.groups.map((g) => (g === target ? {...g, walk} : g === source && !copy ? {...g, walk: closeCards(g.walk, selected)} : g)), selected: targetId}
 }
 
-export function createGroup(state: GroupState, id: string, name: string, color: number, paths: string[] = [], copy = false): GroupState {
+export function createGroup(state: GroupState, id: string, name: string, color: number, paths: string[] = [], copy = false, sourceId = state.selected): GroupState {
   name = name.trim()
   if (!id || !valid(name, color) || state.groups.some((g) => g.id === id || g.name === name)) return state
   const next = {...state, groups: [...state.groups, emptyGroup(state.root, id, name, color)]}
   if (!paths.length) return {...next, selected: id}
-  const moved = transfer(next, paths, id, copy)
+  const moved = transfer(next, paths, id, copy, sourceId)
   return moved === next ? state : moved
 }
 

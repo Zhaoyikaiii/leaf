@@ -87,7 +87,7 @@ func main() {
 		turn:     3,
 		screen:   "baseline line\n",
 		machines: []map[string]any{
-			{"name": "workspace", "host": "linux-box", "id": "m-ws", "target": "workspace", "state": "connected", "version": "0.1.23"},
+			{"name": "workspace", "host": "linux-box", "id": "m-ws", "target": "workspace", "via": true, "state": "connected", "version": "0.1.23"},
 		},
 		labels: map[string]map[string]string{
 			"t5": {"leaf_vault": os.Getenv("LEAF_TEST_HERDR_VAULT"), "leaf_group": "g1"},
@@ -212,14 +212,20 @@ func (p *peer) handleRPC(payload []byte) {
 		ms := append([]map[string]any(nil), p.machines...)
 		l5 := mapsClone(p.labels["t5"])
 		l13 := mapsClone(p.labels["workspace/t13"])
+		var spawned []map[string]any
+		for _, addr := range []string{"t9", "workspace/t9"} {
+			if labels := p.labels[addr]; labels["leaf_binding"] != "" {
+				spawned = append(spawned, map[string]any{"address": addr, "state": "live", "labels": mapsClone(labels)})
+			}
+		}
 		p.mu.Unlock()
 		p.reply(req.ID, map[string]any{
 			"hidden_finished": 0,
 			"machines":        ms,
-			"terminals": []map[string]any{
+			"terminals": append(spawned, []map[string]any{
 				{"address": "t5", "agent": "codex", "title": "Vault Codex", "cwd": filepath.Join(p.vault, "sub"), "where": "leaf / 1", "state": "live", "status": "idle", "turn": 3, "cols": 100, "rows": 32, "labels": l5},
 				{"address": "workspace/t13", "agent": "agy", "title": "Linux Agent", "cwd": "/data/workspace/app", "state": "live", "status": "working", "turn": 1, "cols": 120, "rows": 40, "labels": l13},
-			},
+			}...),
 		}, "")
 	case "terminal.label":
 		var in struct {
@@ -264,8 +270,10 @@ func (p *peer) handleRPC(payload []byte) {
 		}
 		p.mu.Lock()
 		st, msg, turn := p.status, p.msg, p.turn
+		labels := mapsClone(p.labels[in.Terminal])
 		p.mu.Unlock()
 		p.reply(req.ID, map[string]any{
+			"labels":  labels,
 			"address": in.Terminal,
 			"agent":   "codex",
 			"title":   "Herdr Codex",
@@ -286,10 +294,11 @@ func (p *peer) handleRPC(payload []byte) {
 		p.reply(req.ID, map[string]any{"code": 0, "stdout": in.Input}, "")
 	case "terminal.run":
 		var in struct {
-			On   string   `json:"on"`
-			Cwd  string   `json:"cwd"`
-			Argv []string `json:"argv"`
-			Name string   `json:"name"`
+			Labels map[string]string `json:"labels"`
+			On     string            `json:"on"`
+			Cwd    string            `json:"cwd"`
+			Argv   []string          `json:"argv"`
+			Name   string            `json:"name"`
 		}
 		_ = json.Unmarshal(req.Params, &in)
 		addr := "t9"
@@ -297,6 +306,7 @@ func (p *peer) handleRPC(payload []byte) {
 			addr = in.On + "/t9"
 		}
 		p.mu.Lock()
+		p.labels[addr] = in.Labels
 		p.status = "blocked"
 		p.msg = "Approve edit Note.md?"
 		p.turn = 1
@@ -382,6 +392,13 @@ func (p *peer) handleRPC(payload []byte) {
 		p.mu.Unlock()
 		p.reply(req.ID, map[string]any{"ok": true}, "")
 	case "terminal.kill":
+		var in struct {
+			Terminal string `json:"terminal"`
+		}
+		_ = json.Unmarshal(req.Params, &in)
+		p.mu.Lock()
+		delete(p.labels, in.Terminal)
+		p.mu.Unlock()
 		p.reply(req.ID, map[string]any{"ok": true}, "")
 	case "events.subscribe":
 		p.mu.Lock()

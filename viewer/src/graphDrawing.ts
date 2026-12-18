@@ -1,25 +1,27 @@
 import {bounds, type Rect} from './boardGeometry'
 import type {GlobalLayout} from './globalLayout'
-import {nodeColor, type GlobalNode, type GlobalEdge} from './globalTypes'
+import {nodeColorIndex, nodeColors, type GlobalNode, type GlobalEdge} from './globalTypes'
 
-export interface ThemePalette { bg: string; paper: string; ink: string; wire: string; accent: string; grid: string }
+export interface ThemePalette { bg: string; ink: string; wire: string; accent: string; grid: string; nodes: string[]; accentOnFocus: boolean }
 
 export function readPalette(canvas: HTMLElement): ThemePalette {
-  const s = getComputedStyle(canvas), root = getComputedStyle(document.documentElement)
+  // Read resolved colors. Raw CSS variables can still contain light-dark() or color-mix().
+  const s = getComputedStyle(canvas)
   return {
     bg: s.backgroundColor || '#f2f4f7',
-    paper: root.getPropertyValue('--paper').trim() || s.backgroundColor || '#ffffff',
     ink: s.color || '#1e293b',
     wire: s.borderTopColor || 'rgba(100,116,139,0.35)',
     accent: s.caretColor || '#0d7a5f',
-    grid: root.getPropertyValue('--grid-dot').trim() || 'rgba(100,116,139,0.22)',
+    grid: s.borderBottomColor || 'rgba(100,116,139,0.22)',
+    nodes: nodeColors.map(name => s.getPropertyValue(name).trim()),
+    accentOnFocus: document.documentElement.dataset.palette === 'silver35',
   }
 }
 
 export function geometry(nodes: GlobalNode[], edges: GlobalEdge[]) {
   const index = new Map(nodes.map((n, i) => [n.path, i])), ends = new Int32Array(edges.length * 2), neighbors = nodes.map(() => new Set<number>())
   edges.forEach((e, i) => { const a = index.get(e.source)!, b = index.get(e.target)!; ends[2 * i] = a; ends[2 * i + 1] = b; neighbors[a].add(b); neighbors[b].add(a) })
-  return {nodes, ends, neighbors, index, byDegree: nodes.map((_, i) => i).sort((a, b) => neighbors[b].size - neighbors[a].size), colors: nodes.map(nodeColor), count: nodes.length}
+  return {nodes, ends, neighbors, index, byDegree: nodes.map((_, i) => i).sort((a, b) => neighbors[b].size - neighbors[a].size), colors: nodes.map(nodeColorIndex), count: nodes.length}
 }
 export type Geometry = ReturnType<typeof geometry>
 export type Camera = {zoom: number; x: number; y: number}
@@ -75,10 +77,11 @@ export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam
   }
   const x = (i: number) => ox + p.x[i] * z, y = (i: number) => oy + p.y[i] * z, r = (i: number) => radius(p.r[i], z)
   const group = g.neighbors[focus], visible = (i: number) => x(i) > -28 && x(i) < w + 28 && y(i) > -28 && y(i) < h + 28
+  const focusColor = palette.accentOnFocus ? accent : palette.nodes[g.colors[focus]]
 
   const wires = (active: boolean) => {
     ctx.lineWidth = active ? 1.4 : g.count < 80 ? 1.15 : Math.min(1.2, 0.8 * Math.pow(z, 0.28))
-    ctx.strokeStyle = active ? g.colors[focus] : wire; ctx.globalAlpha = active ? 0.82 : group ? 0.2 : 0.72; ctx.beginPath()
+    ctx.strokeStyle = active ? focusColor : wire; ctx.globalAlpha = active ? 0.82 : group ? 0.2 : 0.72; ctx.beginPath()
     for (let k = 0; k < g.ends.length; k += 2) {
       const a = g.ends[k], b = g.ends[k + 1]
       if ((a === focus || b === focus) !== active) continue
@@ -95,16 +98,16 @@ export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam
 
   const dot = (i: number) => {
     if (!visible(i)) return
-    const size = r(i), color = g.colors[i]
+    const size = r(i), color = palette.nodes[g.colors[i]]
     ctx.globalAlpha = group && focus !== i && !group.has(i) ? 0.19 : g.neighbors[i].size || g.count < 24 || i === focus ? 1 : 0.42
     if (i === focus || size > 6.2) {
-      ctx.fillStyle = color; ctx.globalAlpha *= i === focus ? 0.22 : 0.13
+      ctx.fillStyle = i === focus ? focusColor : color; ctx.globalAlpha *= i === focus ? 0.22 : 0.13
       ctx.beginPath(); ctx.arc(x(i), y(i), size + (i === focus ? 6 : 3), 0, Math.PI * 2); ctx.fill()
       ctx.globalAlpha = group && focus !== i && !group.has(i) ? 0.19 : 1
     }
     ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x(i), y(i), size, 0, Math.PI * 2); ctx.fill()
     if (size > 3.2) { ctx.strokeStyle = bg; ctx.lineWidth = i === focus ? 2 : Math.min(1.45, size * 0.19); ctx.stroke() }
-    if (i === focus) { ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(x(i), y(i), size + 2.4, 0, Math.PI * 2); ctx.stroke() }
+    if (i === focus) { ctx.strokeStyle = focusColor; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(x(i), y(i), size + 2.4, 0, Math.PI * 2); ctx.stroke() }
   }
   for (let j = g.count - 1; j >= 0; j--) { const i = g.byDegree[j]; if (i !== focus && !group?.has(i)) dot(i) }
   if (group) { for (const i of group) dot(i); dot(focus) }
@@ -122,7 +125,7 @@ export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam
     const name = g.nodes[i].title || g.nodes[i].path, chars = Array.from(name)
     const text = chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : name
     const pad = Math.min(ctx.measureText(text).width / 2 + 7, w * 0.44), tx = Math.max(pad, Math.min(w - pad, x(i)))
-    const toolbar = w <= 620 ? Math.abs(tx - w / 2) < pad + 155 : tx - pad < 336
+    const toolbar = tx - pad < 188 || Math.abs(tx - w / 2) < pad + 216
     const ty = y(i) + (y(i) > h - (toolbar ? 100 : 39) ? -1 : 1) * (r(i) + 12)
     if (ty < 9 || ty > h - 9 || (ty > h - 75 && toolbar) || boxes.some((b) => Math.abs(b.y - ty) < 22 && Math.abs(b.x - tx) < b.pad + pad)) return
     if (!main && g.count > 25 && boxes.some((b) => Math.hypot(b.x - tx, b.y - ty) < (Math.min(w, h) * 0.133) / Math.sqrt(z))) return
@@ -147,7 +150,7 @@ export function drawMini(el: HTMLCanvasElement, g: Geometry, p: Projection, cam:
   const ctx = context(el, w, h), {unit: s, cx, cy} = miniFrame(p, w, h, cards)
   ctx.translate(w / 2 - cx * s, h / 2 - cy * s)
   for (let i = 0; i < g.count; i++) {
-    ctx.fillStyle = g.colors[i]; ctx.globalAlpha = g.neighbors[i].size ? 0.72 : 0.32
+    ctx.fillStyle = palette.nodes[g.colors[i]]; ctx.globalAlpha = g.neighbors[i].size ? 0.72 : 0.32
     ctx.beginPath(); ctx.arc(p.x[i] * s, p.y[i] * s, Math.min(2, Math.max(0.5, p.r[i] * s * 1.6)), 0, Math.PI * 2); ctx.fill()
   }
   if (cards.length) {

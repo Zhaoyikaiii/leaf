@@ -864,6 +864,20 @@ export function liveRun(r: Pick<WorkflowRecord, 'status' | 'terminal' | 'finishe
   return !r.finished_at && (r.status === 'running' || r.status === 'paused' || (r.status === 'blocked' && !!r.terminal))
 }
 
+// One trigger can start multiple workflows. Count each workflow execution
+// once, even while several steps in the same run are live.
+export function liveWorkflowRuns(records: WorkflowRecord[]) {
+  const byRun = new Map<string, WorkflowRecord>()
+  const priority = (r: WorkflowRecord) => r.status === 'blocked' ? 2 : r.status === 'running' ? 1 : 0
+  for (const [i, record] of records.entries()) {
+    if (!liveRun(record)) continue
+    const key = JSON.stringify([record.causation_id || i, record.workflow_id])
+    const prev = byRun.get(key)
+    if (!prev || priority(record) >= priority(prev)) byRun.set(key, record)
+  }
+  return [...byRun.values()].sort((a, b) => priority(b) - priority(a) || b.time.localeCompare(a.time))
+}
+
 // Paused runs still need polling, but should never show a running pulse.
 export function liveRunIndicator(records: WorkflowRecord[]) {
   const live = records.filter(liveRun)

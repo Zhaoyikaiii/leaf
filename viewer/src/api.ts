@@ -5,7 +5,7 @@ import {
   Agent, Desktop, Library, events,
   type AddMachineRequest, type BindHerdrRequest, type CanvasNoteRequest, type Config, type CreateRequest, type EditRequest, type EditResult, type WorkflowPauseRequest, type WorkflowReviewRequest,
   type Event, type HerdrFrame, type HerdrMachine, type HerdrStatus, type HerdrTemplate, type HerdrTerminal, type HerdrWatchRequest,
-  type IndexEvent, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
+  type IndexEvent, type KillIdleHerdrRequest, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
   type ModelChoice, type PromptRequest, type ProviderInfo, type QueryRequest, type SaveResult,
   type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type ViewRequest, type Workspace,
   type WorkspaceTerminalSnapshot, type WorkflowView, type WorkflowPlan, type WorkflowRunRequest, type WorkflowSave, type WorkflowSimulation,
@@ -141,8 +141,12 @@ export const agentApi = {
     await (native ? Agent.saveConfig(cfg) : webPost<void>('agent/config', cfg))
   },
   mcpInfo: () => (native ? Agent.mcpInfo() : request<MCPInfo | null>('/api/mcp')),
-  start: (req: AgentStartRequest) => (native ? (Agent.start(req as StartRequest) as Promise<AgentSessionInfo>) : webPost<AgentSessionInfo>('agent/start', req)),
+  start: async (req: AgentStartRequest) => {
+    if (req.group_id) await workspaceSync
+    return native ? (Agent.start(req as StartRequest) as Promise<AgentSessionInfo>) : webPost<AgentSessionInfo>('agent/start', req)
+  },
   prompt: async (req: AgentPromptRequest) => {
+    if (req.group_id) await workspaceSync
     const model = req.model ?? selectedModel(req.vault_root || '', req.provider || '')
     const prompt = model && !req.terminal ? {...req, model} : req
     await (native ? Agent.prompt(prompt as PromptRequest) : webPost('agent/prompt', prompt))
@@ -160,7 +164,11 @@ export const agentApi = {
     await (native ? Agent.unbindHerdr(terminal) : webPost('agent/herdr/unbind', {terminal}))
   },
   watchHerdr: (req: HerdrWatchRequest, signal?: AbortSignal) => (native ? Agent.watchHerdr.with({signal})(req) : webPost<HerdrFrame>('agent/herdr/watch', req, signal)),
-  spawnHerdr: (req: SpawnHerdrRequest) => (native ? Agent.spawnHerdr(req) : webPost<HerdrTerminal>('agent/herdr/spawn', req)),
+  spawnHerdr: async (req: SpawnHerdrRequest) => {
+    await workspaceSync
+    return native ? Agent.spawnHerdr(req) : webPost<HerdrTerminal>('agent/herdr/spawn', req)
+  },
+  killIdleHerdr: (req: KillIdleHerdrRequest) => native ? Agent.killIdleHerdr(req) : webPost<boolean>('agent/herdr/kill-idle', req),
   killHerdr: async (terminal: string) => {
     await (native ? Agent.killHerdr(terminal) : webPost('agent/herdr/kill', {terminal}))
   },
@@ -240,8 +248,20 @@ export interface WorkspaceStateSync {
   terminals?: WorkspaceTerminalSnapshot[]
 }
 
-export const syncWorkspaceState = (snap: WorkspaceStateSync): Promise<void> =>
-  native ? Desktop.syncWorkspaceState(snap) : webPost<void>('workspace/state', snap).catch(() => {})
+// Preserve publication order even when a previous bridge call is still in flight.
+let workspaceSync = Promise.resolve()
+let lastSnapshot = '', lastPublication = 0
+export function syncWorkspaceState(snap: WorkspaceStateSync): Promise<void> {
+  // Card dragging changes geometry on every frame, but not the context.
+  const snapshot = JSON.stringify(snap), now = performance.now()
+  if (snapshot === lastSnapshot && now - lastPublication < 10000) return workspaceSync
+  lastSnapshot = snapshot
+  lastPublication = now
+  workspaceSync = workspaceSync.catch(() => {}).then(() =>
+    native ? Desktop.syncWorkspaceState(snap) : webPost<void>('workspace/state', snap))
+  void workspaceSync.catch(() => { if (snapshot === lastSnapshot) lastSnapshot = '' })
+  return workspaceSync
+}
 export const consumeWorkspaceActions = (): Promise<WorkspaceGroupEvent[]> =>
   native ? Desktop.consumeWorkspaceActions() : request<WorkspaceGroupEvent[]>('/api/workspace/actions').catch(() => [])
 export function onWorkspaceAction(fn: (ev: WorkspaceGroupEvent) => void) {

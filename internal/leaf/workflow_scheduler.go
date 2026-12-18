@@ -163,7 +163,7 @@ func (h *libraryHost) dispatchWorkflowAgent(a *application, mgr *acp.Manager, ct
 	if err != nil {
 		return index.WorkflowAgentResult{}, err
 	}
-	term, err := mgr.SpawnHerdr(ctx, acp.SpawnHerdrRequest{
+	term, err := mgr.SpawnWorkflowHerdr(ctx, acp.SpawnHerdrRequest{
 		VaultRoot: root,
 		Machine:   strings.TrimSpace(action.Machine),
 		Cwd:       strings.TrimSpace(action.Cwd),

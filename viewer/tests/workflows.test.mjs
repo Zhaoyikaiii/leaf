@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import {approvalKey, createWorkflowApprovals} from '../src/workflowApprovals.ts'
-import {describeRun, findingLevel, latestRuns, liveRunIndicator, runFollowUpContext, setScheduleEnabled} from '../src/workflows.ts'
+import {describeRun, findingLevel, latestRuns, liveRunIndicator, liveWorkflowRuns, runFollowUpContext, setScheduleEnabled} from '../src/workflows.ts'
 import {buildDirectFollowUpPrompt, buildFollowUpPrompt, buildIdeaPrompt, parseFollowUpIdeas, previewFollowUpTitles, combineFollowUpDrafts, followUpActivity, followUpDraftKey, followUpNotePath, toggleFollowUp, followUpDirections, followUpTargets, followUpSpan} from '../src/workflowFollowUp.ts'
 import {buildCron, buildTraces, buildWorkflowAIPrompt, clampWindowFrame, connect, defaultWindowFrame, describeCron, dragWindowFrame, duplicateFlow, extractTraceOutcome, fitView, formatUpcomingRun, freshID, hasTrigger, ids, isValidCron, layout, minWindowWidth, nextCronRuns, nodeHeight, nodeIssues, nodeWidth, parseAgentTrace, parseApprovalPrompt, parseSchedule, placeBlock, readDraft, removeNode, resizeWindowFrame, toFlow, writeDraft} from '../src/workflows.ts'
 
@@ -19,6 +19,16 @@ test('workflow indicators pulse only for active runs and prioritize pending appr
     assert.equal(liveRunIndicator([finished]), undefined)
     assert.notEqual(extractTraceOutcome(finished).verdict, record.status)
   }
+})
+
+test('workflow status counts executions, not steps or future schedules', () => {
+  const base = {time:'2026-12-18T10:00:00Z', workflow_id:'sync', causation_id:'a', status:'running'}
+  const blocked = {...base, status:'blocked', terminal:'t1'}
+  const other = {...base, workflow_id:'report'}
+  const paused = {...base, causation_id:'b', status:'paused'}
+  assert.deepEqual(liveWorkflowRuns([base, other, blocked, {...base}, paused]), [blocked, other, paused])
+  assert.deepEqual(liveWorkflowRuns([{...base, finished_at:base.time}, {...blocked, terminal:''}, {...base, status:'planned'}]), [])
+  assert.equal(liveWorkflowRuns([{...base, causation_id:''}, {...base, causation_id:''}]).length, 2)
 })
 
 test('alerts use the highest level in a run and keep live approvals independent', () => {

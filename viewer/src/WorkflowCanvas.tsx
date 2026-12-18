@@ -387,7 +387,6 @@ export function WorkflowCanvas({flow, change, select, selected, add, plan, warn}
     </div>
 
     {!nodeIDs.length && <div className="wf-empty">
-      <div className="wf-empty-icon"><Icon name="workflow" /></div>
       <b>{tr('从触发器开始')}</b>
       <p>{tr('点击或拖入左侧组件，然后从输出端口拖到输入端口。')}</p>
       <button className="primary-button" onPointerDown={e => e.stopPropagation()} onClick={() => add('trigger')}>

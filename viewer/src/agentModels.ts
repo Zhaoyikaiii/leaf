@@ -74,11 +74,12 @@ export function selectedModel(root: string, provider: string) {
 }
 
 export function chooseModel(key: string, id: string) {
-  if (!validModelId(id)) return
+  if (!validModelId(id)) return false
   try {
     if (id) localStorage.setItem(key, id)
     else localStorage.removeItem(key)
     memory.delete(key)
   } catch { memory.set(key, id) }
   listeners.forEach(fn => fn())
+  return !memory.has(key)
 }

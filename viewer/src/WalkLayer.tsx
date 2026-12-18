@@ -14,17 +14,29 @@ import {TerminalCanvasCard} from './TerminalCanvasCard'
 export interface Board {
   walk: Walk; cards: Map<string, GlobalNode>; links: Connections; revision: number
   search: () => void; local: (path: string) => void; create: (point?: {x: number; y: number}) => void
-  organize: (path: string) => void; agents?: AgentController; terminals?: CanvasTerminalsController; openSettings?: (tab?: string) => void
+  organize: (path: string) => void; agents?: AgentController; terminals?: CanvasTerminalsController
+}
+
+// Only explicit framing reserves space for the overlay. Toggling the
+// directory itself must not move the graph or the user's camera.
+function libraryInset(plot: Element) {
+  const library = plot.parentElement?.querySelector<HTMLElement>('.library:not([hidden])')
+  return library && plot.clientWidth >= 800 ? library.offsetLeft + library.offsetWidth : 0
 }
 
 export function readingArea(plot: Element, cardWidth: number) {
   const {clientHeight: height, clientWidth: width} = plot
-  const top = width - cardWidth < 144 ? 72 : plot.parentElement?.querySelector('.scope-tools') ? 54 : 20
+  const left = libraryInset(plot)
+  const header = plot.parentElement!.getBoundingClientRect().top - plot.getBoundingClientRect().top
+  const top = header + (width - left - cardWidth < 144 ? 72 : plot.parentElement?.querySelector('.scope-tools') ? 54 : 20)
   let bottom = height - 74
   for (const panel of plot.querySelectorAll<HTMLElement>('.dock-space,.minimap')) {
-    if (panel.offsetHeight && panel.offsetLeft <= (width + cardWidth) / 2 + 10) bottom = Math.min(bottom, panel.offsetTop - 14)
+    if (panel.offsetHeight && panel.offsetLeft <= (width + left + cardWidth) / 2 + 10) bottom = Math.min(bottom, panel.offsetTop - 14)
   }
-  return {height: Math.max(80, bottom - top), bottom}
+  const actions = plot.closest('.workspace-body')?.querySelector('.canvas-actions')?.getBoundingClientRect()
+  const bounds = plot.getBoundingClientRect()
+  if (actions && actions.right > bounds.left) bottom = Math.min(bottom, actions.top - bounds.top - 12)
+  return {width: width - left, left, height: Math.max(80, bottom - top), bottom, top}
 }
 
 export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, limits: {minW: number; maxW: number; minH: number; maxH: number}, onCommit: (next: Rect) => void, onLive?: (next: Rect | null) => void) {
@@ -79,7 +91,7 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
   const frame = useCardDrag(sheetRef, card, {minW: 276, maxW: 1440, minH: 224, maxH: 1600}, (next) => walk.change(path, next), (next) => onLive('note:' + path, next))
 
   const toggleSize = (el: HTMLElement) => {
-    const vp = el.closest('.global-plot')!, width = Math.min(1120, Math.max(282, vp.clientWidth - 48))
+    const vp = el.closest('.global-plot')!, width = Math.min(1120, Math.max(282, vp.clientWidth - libraryInset(vp) - 48))
     walk.toggleSize(path, width, Math.max(224, readingArea(vp, width).height))
   }
   const [visited, setVisited] = useState(!card.minimized)
@@ -203,21 +215,21 @@ export function WalkLayer({board, plane, overview = false}: {board: Board; plane
   )
 }
 
-export function WalkBar({board, showSearch}: {board: Board; showSearch: boolean}) {
-  const {walk, search, terminals} = board, {visible, history, index} = walk
+export function WalkBar({board}: {board: Board}) {
+  const {walk, terminals} = board, {visible, history, index} = walk
   const visibleCount = visible.length + (terminals?.visible.length || 0)
+  if (!visibleCount && history.length < 2) return null
   return (
-    <>
-      {showSearch && <button className="icon-button" onClick={search} title={tr('搜索笔记')} aria-label={tr('搜索笔记')}><Icon name="search" /></button>}
+    <div className="walk-controls">
       {history.length > 1 && (
         <div className="walk-history" role="group" aria-label={tr('访问历史')}>
           <button className="icon-button" aria-label={tr('上一个访问的笔记')} title={tr('后退  ⌥ ←')} disabled={index <= 0} onClick={() => walk.step(-1)}><Icon name="left" /></button>
           <button className="icon-button" aria-label={tr('下一个访问的笔记')} title={tr('前进  ⌥ →')} disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
         </div>
       )}
-      {visibleCount > 0 && <button className="dock-all" title={tr('将 {0} 张卡片收进 Dock', visibleCount)} aria-label={tr('全部收起到 Dock')}
-        onClick={() => { walk.minimizeAll(); terminals?.minimizeAll() }}><Icon name="dock" /><span>{tr('全部收起')}</span></button>}
-    </>
+      {visibleCount > 0 && <button className="icon-button dock-all" title={tr('将 {0} 张卡片收进 Dock', visibleCount)} aria-label={tr('全部收起到 Dock')}
+        onClick={() => { walk.minimizeAll(); terminals?.minimizeAll() }}><Icon name="dock" /></button>}
+    </div>
   )
 }
 

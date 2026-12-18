@@ -97,7 +97,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
   resolving?: boolean
 }) {
   const reviewing = followUp !== undefined
-  const {root, schema, file} = useDesk()
+  const {root, groupId, schema, openSettings} = useDesk()
   const [providers, setProviders] = useState<AgentProvider[]>([])
   const [herdr, setHerdr] = useState<HerdrInfo | null>(null)
   const [history] = useState(() => restoredTurns ?? [])
@@ -141,8 +141,8 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
 
   const refreshHerdr = useCallback(async () => {
     if (!root) return
-    try { setHerdr(await agentApi.herdr(root)) } catch {}
-  }, [root])
+    try { setHerdr(await agentApi.herdr(root, groupId)) } catch {}
+  }, [root, groupId])
 
   useEffect(() => {
     if (pick) {
@@ -241,7 +241,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
     setCard(next)
     void agentApi.close(prevId).catch(() => {})
     try {
-      const starting = agentApi.start({vault_root: root, card_id: next.id, provider: prov, policy: next.policy, terminal: term.address})
+      const starting = agentApi.start({vault_root: root, group_id: groupId, card_id: next.id, provider: prov, policy: next.policy, terminal: term.address})
       pendingRef.current = starting
       const info = await starting
       setCard(cur => cur.id === next.id && cur.status === 'connecting' ? {
@@ -284,7 +284,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
     setCard(next)
     try {
       const req = agentApi.prompt({
-        card_id: cur.id, vault_root: root, turn_id: turn, provider: cur.provider, policy: cur.policy,
+        card_id: cur.id, vault_root: root, group_id: reviewing ? undefined : groupId, turn_id: turn, provider: cur.provider, policy: cur.policy,
         terminal: cur.terminal, herdr_text: reviewing, text: payload, send_context: false,
       })
       pendingRef.current = req
@@ -402,7 +402,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
 
     {!card.provider && <div className="agent-provider-note" role="status">
       {tr('未找到可用的 Herdr 智能体')}
-      <button type="button" className="text-button" onClick={() => file('settings', 'mcp')}>{tr('AI 设置')}</button>
+      <button type="button" className="text-button" onClick={() => openSettings('mcp')}>{tr('AI 设置')}</button>
     </div>}
     {dirty && <div className="wf-ai-dirty-tip">
       <Icon name="alert" /><span>{tr('画布有未保存更改，AI 保存后可点击顶部提示加载最新。')}</span>
@@ -418,7 +418,6 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
         chooseTargets={next => { setAutoScope(false); setTargets(next) }} />}
       {!viewing && !reviewing && !card.messages.length && (
         <div className="wf-ai-empty">
-          <div className="wf-ai-empty-icon"><Icon name="terminal" /></div>
           <strong>{tr('用自然语言设计工作流')}</strong>
           <p>{tr('直接描述触发条件和动作，AI 会结合当前库 Schema 修改并校验工作流，左侧画布实时同步。')}</p>
           <div className="agent-starters">
@@ -434,7 +433,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
         <div className="agent-provider-note" data-ok="false">
           <span>{providerDetail(providerInfo) || tr('当前 Agent 不可用')}</span>
           {providerInfo.install_hint && <code>{providerInfo.id === 'herdr:agy' ? tr('安装 Antigravity CLI (agy)') : providerInfo.install_hint}</code>}
-          <button type="button" className="text-button" onClick={() => file('settings', 'mcp')}>{tr('AI 设置')}</button>
+          <button type="button" className="text-button" onClick={() => openSettings('mcp')}>{tr('AI 设置')}</button>
         </div>
       )}
       {!viewing && !reviewing && card.messages.map(m => <WorkflowMsg key={m.id} msg={m} providerLabel={providerLabel} />)}
@@ -464,7 +463,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
     {failed && !mapOpen && <div className="wf-retry" role="group" aria-label={tr('重试')}>
       {card.provider === 'herdr:codex' && /^HTTP (?:400|404) · model_not_found · /.test(failed.reply) && <>
         <span>{tr('当前模型不可用，请选择其他模型后重试。')}</span>
-        <button className="text-button" type="button" onClick={() => file('settings', 'mcp')}>{tr('AI 设置')}</button>
+        <button className="text-button" type="button" onClick={() => openSettings('mcp')}>{tr('AI 设置')}</button>
       </>}
       {retry ? <>
         <button className="plain-button" type="button" disabled={locked || !card.provider} onClick={() => resend(card.provider)}>{tr('重试')}</button>

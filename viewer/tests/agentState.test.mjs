@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {applyAgentEvent, beginAgentTurn, promptContext, canFailOver} from '../src/agentState.ts'
+import {groupTerminals, terminalActivity, terminalHeading} from '../src/agentLabels.ts'
 import {defaultAIProperties} from '../src/queryBuilder.ts'
 
 const card = {id: 'card', provider: 'gemini', policy: 'ask', status: 'idle', messages: [], permissions: []}
@@ -158,4 +159,65 @@ test('preserves sessionId when turn_done omits session_id, propagates Herdr fiel
   assert.equal(sessionLost.status, 'disconnected')
   assert.equal(sessionLost.messages.at(-1).done, true)
   assert.equal(sessionLost.messages.at(-1).error, 'terminal closed')
+})
+
+test('terminal badge counts unique working terminals and excludes idle and finished sessions', () => {
+  const terminals = [
+    {address:'a', status:'working', state:'live'}, {address:'a', status:'working'},
+    {address:'remote/b', status:'running'}, {address:'c', status:'idle'},
+    {address:'d', state:'live'}, {address:'e', status:'done'}, {address:'f', status:'error'},
+    {address:'gone', state:'finished', status:'working'}, {address:'', status:'working'},
+  ]
+  const activity = terminalActivity({available:true, terminals}, [])
+  assert.equal(activity.running, 2)
+  assert.equal(activity.pending, 0)
+  assert.deepEqual(terminalActivity(null, []), {running:0, pending:0, summary:''})
+})
+
+test('pending confirmations take precedence and are scoped to the workspace terminal list', () => {
+  const terminals = [
+    {address:'a', status:'working'}, {address:'a', status:'blocked'},
+    {address:'b', status:'working'}, {address:'c', status:'working'}, {address:'d', status:'working'},
+  ]
+  const cards = [
+    {...card, terminal:'b', permissions:[{request_id:'1'}, {request_id:'2'}]},
+    {...card, terminal:'c', status:'blocked'}, {...card, terminal:'other-group', status:'blocked'},
+  ]
+  const activity = terminalActivity({available:true, terminals}, cards)
+  assert.equal(activity.running, 1)
+  assert.equal(activity.pending, 3)
+  assert.deepEqual(terminalActivity({available:true, terminals:[]}, cards), {running:0, pending:0, summary:''})
+})
+
+test('only explicitly idle live terminals without a pending request or active turn can be cleaned up', () => {
+  const terminals = ['a','b','c','d','e','f','g','h','i','j'].map(address => ({address, status:'idle'}))
+  terminals.push({address:'b', status:'working'}, {address:'d', status:'blocked'}, {address:'d', status:'working'},
+    {address:'e', status:'error'}, {address:'f'}, {address:'k', status:'done'}, {address:'gone', state:'finished', status:'idle'})
+  const cards = [
+    {...card, terminal:'a', permissions:[{request_id:'1'}]}, {...card, terminal:'c', turnId:'turn'},
+    {...card, terminal:'g', status:'cancelling'}, {...card, terminal:'h', status:'connecting'},
+  ]
+  const groups = groupTerminals(terminals, cards)
+  assert.deepEqual(Object.keys(groups), ['blocked','working','error','unknown','idle'])
+  assert.deepEqual(groups.blocked.map(t => t.address), ['a','d'])
+  assert.deepEqual(groups.working.map(t => t.address), ['b','c','g','h'])
+  assert.deepEqual(groups.error.map(t => t.address), ['e'])
+  assert.deepEqual(groups.unknown.map(t => t.address), ['f'])
+  assert.deepEqual(groups.idle.map(t => t.address), ['i','j','k'])
+})
+
+test('terminal header uses the live title and activity instead of session readiness', () => {
+  const c = {...card, terminal:'t1', agentName:'Shell', status:'ready'}
+  const t = {address:'t1', name:'task', title:'Index notes', status:'working'}
+  assert.equal(terminalHeading(c, t).name, t.title)
+  assert.equal(terminalHeading(c, t).state, 'working')
+  assert.equal(terminalHeading({...c,permissions:[{}]}, t).state, 'blocked')
+  assert.equal(terminalHeading(c, {...t, status:'blocked'}).state, 'blocked')
+  assert.equal(terminalHeading(c, {...t, status:'done'}).state, 'idle')
+  assert.equal(terminalHeading({...c, status:'connecting'}, t).state, 'connecting')
+  assert.equal(terminalHeading({...c, status:'disconnected'}, t).state, 'disconnected')
+  assert.equal(terminalHeading(c, {...t, status:'error'}).state, 'error')
+  assert.equal(terminalHeading(c).name, c.agentName)
+  assert.equal(terminalHeading(c).state, 'connected')
+  assert.equal(terminalHeading({...c,agentName:''}).name, 't1')
 })
