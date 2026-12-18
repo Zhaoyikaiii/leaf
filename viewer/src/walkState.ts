@@ -4,7 +4,7 @@ export interface Placement { point?: {x: number; y: number}; from?: string; reve
 export interface Card extends Rect { path: string; pinned?: boolean; minimized?: boolean; lockedSize?: boolean; originalSize?: {w: number; h: number} }
 export interface WalkState {
   root: string; items: Card[]; hops: {from: string; to: string}[]
-  history: string[]; index: number; jump: {to: string; from?: string; fit?: boolean; tiled?: boolean} | null
+  history: string[]; index: number; jump: {to: string; fit?: boolean; tiled?: boolean} | null
 }
 
 const blank = (root: string): WalkState => ({root, items: [], hops: [], history: [], index: -1, jump: null})
@@ -14,7 +14,9 @@ export function splitCards(items: Card[]) {
   return {visible: docked.length ? items.filter((c) => !c.minimized) : items, docked}
 }
 
-function visit(state: WalkState, path: string): WalkState {
+function visit(state: WalkState, path: string, restoring = false): WalkState {
+  const forward = restoring ? state.history.indexOf(path, state.index + 1) : -1
+  if (forward >= 0) return {...state, index: forward}
   if (state.history[state.index] === path) return state
   const history = [...state.history.slice(0, state.index + 1), path].slice(-200)
   return {...state, history, index: history.length - 1}
@@ -77,8 +79,12 @@ export function openCard(state: WalkState, path: string, from: string | undefine
     const hop = reverse ? {from: path, to: source.path} : {from: source.path, to: path}
     if (!hops.some((e) => e.from === hop.from && e.to === hop.to)) hops = [...hops, hop]
   }
-  const forward = card?.minimized ? state.history.indexOf(path, state.index + 1) : -1
-  return {...(forward < 0 ? visit(state, path) : {...state, index: forward}), items, hops, jump: {to: path, from: source?.path}}
+  return {...visit(state, path, card?.minimized), items, hops, jump: null}
+}
+
+export function locateCard(state: WalkState, path: string): WalkState {
+  const card = state.items.find((c) => c.path === path)!
+  return {...visit(state, path, card.minimized), items: reveal(state.items, card), jump: {to: path}}
 }
 
 export function minimize(state: WalkState, path?: string): WalkState {

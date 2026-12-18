@@ -1,7 +1,7 @@
 import {tr} from './i18n.ts'
 import {createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from 'react'
 import {createPortal, flushSync} from 'react-dom'
-import {headingOffset, headingTargets, sectionAt, type Headings, type Section} from './outline'
+import {headingTargets, measureSections, sectionAt, type Headings, type Section} from './outline.ts'
 import {Icon} from './Icon'
 
 interface Host { target: HTMLDivElement | null; compact: boolean; expanded: boolean; setExpanded: (open: boolean) => void; locate: () => void }
@@ -10,17 +10,18 @@ export const ActiveReader = createContext<(() => void) | null>(null)
 
 export function OutlineHost({children, locate, cardWidth}: {children: ReactNode; locate: () => void; cardWidth: number}) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null)
-  const [available, setAvailable] = useState(0)
+  const [compact, setCompact] = useState(false)
   const [wideOpen, setWideOpen] = useState(true)
   const [compactOpen, setCompactOpen] = useState(false)
   useLayoutEffect(() => {
     if (!target) return
-    const plot = target.parentElement!, measure = () => setAvailable(plot.clientHeight < 400 ? 0 : plot.clientWidth - 588)
+    const plot = target.parentElement!
+    const measure = () => setCompact(plot.clientHeight < 400 || plot.clientWidth < cardWidth + 588)
     measure()
     const ro = new ResizeObserver(measure); ro.observe(plot)
     return () => ro.disconnect()
-  }, [target])
-  const compact = available < cardWidth, expanded = compact ? compactOpen : wideOpen, setExpanded = compact ? setCompactOpen : setWideOpen
+  }, [target, cardWidth])
+  const expanded = compact ? compactOpen : wideOpen, setExpanded = compact ? setCompactOpen : setWideOpen
   const value = useMemo(() => ({target, compact, expanded, setExpanded, locate}), [target, compact, expanded, setExpanded, locate])
   return <OutlineContext value={value}>{children}<div ref={setTarget} /></OutlineContext>
 }
@@ -39,20 +40,27 @@ function OutlinePanel({article, headings, title, showDocument, jumpTo}: Props & 
     const body = article.current, viewport = body?.closest<HTMLElement>('.card-body-scroll')
     if (!expanded || !body || !viewport) return
     const targets = headingTargets(body, headings)
-    let sections: Section[] = [], jumpOffset: number | undefined
+    let sections: Section[] = [], jumpOffset: number | undefined, timer: number
     const update = () => {
       if (!viewport.clientHeight || jumpOffset === viewport.scrollTop) return
       jumpOffset = undefined; setCurrent(sectionAt(sections, viewport.scrollTop, viewport.scrollHeight - viewport.clientHeight))
     }
     const measure = () => {
       if (!viewport.clientHeight) return
-      sections = targets.flatMap((node, index) => (node ? [{index, top: headingOffset(viewport, node)}] : [])); update()
+      sections = measureSections(viewport, targets); update()
+    }
+    const schedule = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(measure, 120)
     }
     const focus = (e: FocusEvent) => { const i = targets.indexOf(e.target as HTMLElement); if (i >= 0) { jumpOffset = viewport.scrollTop; setCurrent(i) } }
     measure()
-    const ro = new ResizeObserver(measure); ro.observe(body); ro.observe(viewport)
+    const ro = new ResizeObserver(schedule); ro.observe(body); ro.observe(viewport)
     viewport.addEventListener('scroll', update); body.addEventListener('focusin', focus)
-    return () => { ro.disconnect(); viewport.removeEventListener('scroll', update); body.removeEventListener('focusin', focus) }
+    return () => {
+      clearTimeout(timer); ro.disconnect()
+      viewport.removeEventListener('scroll', update); body.removeEventListener('focusin', focus)
+    }
   }, [article, headings, expanded])
 
   useLayoutEffect(() => { if (expanded) list.current?.querySelector('[aria-current]')?.scrollIntoView({block: 'nearest'}) }, [current, expanded, host?.target])

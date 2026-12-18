@@ -8,8 +8,11 @@ async function reader(desktop) {
     stdin: {
       contents: `
         import {renderToStaticMarkup} from 'react-dom/server.edge'
+        import {Desk} from './src/desk'
         import {Reading} from './src/Reading'
-        export const render = doc => renderToStaticMarkup(<Reading doc={doc} open={() => {}} />)
+        export {default as React} from 'react'
+        export {Library} from './src/mygo'
+        export const render = (doc, desk = null) => renderToStaticMarkup(<Desk value={desk}><Reading doc={doc} open={() => {}} /></Desk>)
       `,
       resolveDir: process.cwd(),
       loader: 'tsx',
@@ -20,12 +23,11 @@ async function reader(desktop) {
     bundle: true,
     write: false,
   })
-  const module = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
-  return module.render
+  return import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 }
 
-const desktop = await reader(true)
-const web = await reader(false)
+const {render: desktop, React, Library} = await reader(true)
+const {render: web} = await reader(false)
 
 test('a GitHub link keeps its query and fragment and identifies the browser destination', () => {
   const doc = {content: '[Sip 主分支](https://github.com/example/sip/commit/56bb799?a=1&b=2#diff)'}
@@ -66,6 +68,39 @@ test('only valid HTTP(S) addresses become external links, including bare URLs', 
   })
   assert.equal(html.match(/<a /g)?.length, 1)
   assert.match(html, /在默认浏览器中打开 · localhost:4318/)
+})
+
+test('local PDFs stay as text while only images reach readAsset', t => {
+  // 静态渲染不会执行 effect，用 useMemo 同步触发读取，并让桌面接口立即返回图片。
+  t.mock.method(React, 'useEffect', React.useMemo)
+  const reads = []
+  t.mock.method(Library.readAsset, 'with', () => (_root, _origin, target, wiki) => {
+    reads.push([target, wiki])
+    return {then: resolve => Promise.resolve(resolve('data:image/png;base64,AA=='))}
+  })
+
+  // PDF 保留显示名，空标签回退到目标路径；远程 PDF 仍交给浏览器。
+  for (const [content, expectedReads, markup] of [
+    ['![封面](cover.png)', [['cover.png', false]], /<img .*alt="封面"/],
+    ['![[photo.JPG|320]]', [['photo.JPG', true]], /<img .*width="320"/],
+    ['[照片](scan.jpeg)', [['scan.jpeg', false]], /<img .*alt="scan\.jpeg"/],
+    ['![](banner.webp?v=2)', [['banner.webp?v=2', false]], /<img .*loading="lazy"/],
+    ['![[loop.gif]]', [['loop.gif', true]], /<img .*alt="loop\.gif"/],
+    ['[手册](guide.pdf)', [], /<span class="unresolved-link" title="暂不支持预览 PDF · guide\.pdf"><span>手册</],
+    ['![[book.PDF#page=3|第三页]]', [], />第三页</],
+    ['![插图](figure.pdf?v=2)', [], />插图</],
+    ['![[paper.pdf]]', [], />paper\.pdf</],
+    ['[](docs/empty.pdf)', [], />docs\/empty\.pdf</],
+    ['[在线](https://example.org/file.pdf)', [], /<a href="https:\/\/example\.org\/file\.pdf"/],
+  ]) {
+    reads.length = 0
+    const html = desktop({path: 'A.md', content}, {root: '/vault', revision: 1})
+    assert.deepEqual(reads, expectedReads, content)
+    assert.doesNotMatch(html, /<object\b/)
+    assert.match(html, markup)
+    if (expectedReads.length) assert.match(html, /<img .*src="data:image\/png;base64,AA=="/)
+    else assert.doesNotMatch(html, /<img\b/)
+  }
 })
 
 test('extended Markdown renders math, callouts, literal code and tag controls', () => {

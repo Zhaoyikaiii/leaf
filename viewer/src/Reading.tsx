@@ -62,7 +62,6 @@ function CodeBlock({language, code}: {language: string; code: string}) {
   return <pre><code dangerouslySetInnerHTML={{__html: highlight.highlight(code, {language: lang, ignoreIllegals: true}).value}} /></pre>
 }
 
-const isMedia = (target: string) => /\.(png|jpe?g|webp|gif|pdf)([?#]|$)/i.test(target)
 function Asset({origin, target, wiki, label}: {origin: string; target: string; wiki: boolean; label: string}) {
   const {root, revision} = useDesk()
   const [src, setSrc] = useState(''), [error, setError] = useState('')
@@ -76,10 +75,7 @@ function Asset({origin, target, wiki, label}: {origin: string; target: string; w
   }, [root, origin, target, wiki, revision])
   if (error) return <span className="unresolved-link" title={error}>{target}</span>
   if (!src) return <span>{label || target}…</span>
-  const page = target.match(/#page=(\d+)/)?.[1]
-  return src.startsWith('data:application/pdf;')
-    ? <object aria-label={target} className="pdf" type="application/pdf" data={src + (page ? '#page=' + page : '')}>{target}</object>
-    : <img loading="lazy" src={src} alt={label || target} width={/^\d+$/.test(label) ? Number(label) : undefined} />
+  return <img loading="lazy" src={src} alt={label || target} width={/^\d+$/.test(label) ? Number(label) : undefined} />
 }
 
 interface Props {
@@ -151,9 +147,13 @@ export function Reading({doc, open, children, change, block, messageLink, ancest
       return path ? <button type="button" className="reading-link" key={key} title={path} onClick={() => open(path)}>{label}</button>
         : <span key={key} title={target}>{label}</span>
     }
+    if ((kind === 'image' || kind === 'embed' || kind === 'markdown') && !/^https?:/i.test(target)) {
+      if (/\.pdf([?#]|$)/i.test(target))
+        return <span className="unresolved-link" key={key} title={tr('暂不支持预览 PDF · {0}', target)}>{label || target}</span>
+      if (/\.(png|jpe?g|webp|gif)([?#]|$)/i.test(target))
+        return <Asset key={key} origin={doc.path} target={target} wiki={kind === 'embed'} label={typeof label === 'string' ? label : ''} />
+    }
     let ref = byRaw.get(kind + '\0' + target.trim()) ?? (kind === 'wikilink' ? byRaw.get('property\0' + target.trim()) : undefined)
-    if (isMedia(target) && (kind === 'image' || kind === 'embed' || kind === 'markdown') && !/^https?:/i.test(target))
-      return <Asset key={key} origin={doc.path} target={target} wiki={kind === 'embed'} label={typeof label === 'string' ? label : ''} />
     if (!ref && desk && (kind === 'wikilink' || kind === 'embed')) {
       const found = resolveWiki(target, doc.path, desk.nodes, desk.info.aliases)
       ref = {kind, raw: target, status: found ? 'resolved' : found === null ? 'ambiguous' : 'missing', target: found || undefined}
@@ -214,7 +214,7 @@ export function Reading({doc, open, children, change, block, messageLink, ancest
         }
         case 'code': return <CodeBlock key={i} code={t.text} language={t.lang || ''} />
         case 'codespan': return <code key={i}>{t.text}</code>
-        case 'link': return link(t.href, nodes(t.tokens, true), i, 'markdown')
+        case 'link': return link(t.href, t.text && nodes(t.tokens, true), i, 'markdown')
         case 'image': return insideLink ? t.text : link(t.href, t.text || t.href, i, 'image')
         case 'br': return <br key={i} />
         case 'hr': return <hr key={i} />

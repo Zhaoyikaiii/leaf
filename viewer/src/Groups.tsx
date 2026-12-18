@@ -14,7 +14,7 @@ interface GroupProps { walk: Walk; cards: Map<string, GlobalNode> }
 
 function GroupNotes({walk, cards, close}: GroupProps & {close: () => void}) {
   const pinned = walk.items.filter((c) => c.pinned).length, unpinned = walk.items.length - pinned
-  const locate = (path: string) => { walk.open(path); close() }
+  const locate = (path: string) => { walk.locate(path); close() }
   return (
     <div className="popover group-notes" id="group-notes" role="group" aria-label={tr('「{0}」组内笔记', groupLabel(walk.group))}>
       <header><strong>{tr('组内笔记')}</strong>{!!walk.items.length && <small>{tr('双击定位')}</small>}</header>

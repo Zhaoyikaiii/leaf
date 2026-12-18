@@ -1,10 +1,10 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {native, syncWorkspaceState, type HerdrMachine, type WorkspaceTerminalSnapshot} from './api'
-import {place, type Rect} from './boardGeometry'
+import {native, syncWorkspaceState, type HerdrMachine, type WorkspaceTerminalSnapshot} from './api.ts'
+import {place, placeInView, type Rect} from './boardGeometry.ts'
 import type {Point} from './graphDrawing'
-import * as groups from './groupState'
+import * as groups from './groupState.ts'
 import type {GroupState, Scope, WorkspaceActionRequest} from './groupState'
-import {activate, change, closeCard, closeUnpinned, minimize, openCard, restoreAll, splitCards, step, tileCards, togglePin, toggleSize, toggleSizeLock, type Placement, type WalkState} from './walkState'
+import {activate, change, closeCard, closeUnpinned, locateCard, minimize, openCard, restoreAll, splitCards, step, tileCards, togglePin, toggleSize, toggleSizeLock, type Placement, type WalkState} from './walkState.ts'
 
 export type {Card} from './walkState'
 export type {Group, Scope} from './groupState'
@@ -22,7 +22,8 @@ export function useWalk(root: string) {
   const group = groups.current(state), {items, history, index} = group.walk
   const cards = useMemo(() => splitCards(items), [items])
   const active = cards.visible.length ? history[index] : null
-  const pending = useRef<GroupState | null>(null), syncNow = useRef(false), viewportCenter = useRef<Point>({x: 0, y: 0})
+  const pending = useRef<GroupState | null>(null), syncNow = useRef(false)
+  const viewportCenter = useRef({x: 0, y: 0, width: window.innerWidth, height: window.innerHeight})
   const runtimeMeta = useRef<{machines?: HerdrMachine[]; terminals?: WorkspaceTerminalSnapshot[]}>({})
 
   const flush = useCallback(() => {
@@ -60,15 +61,20 @@ export function useWalk(root: string) {
   const commands = useMemo(() => {
     const update = (apply: (s: GroupState) => GroupState) => setState(groups.groupUpdate(root, selected, apply))
     const walk = (apply: (s: WalkState) => WalkState) => update((p) => groups.updateWalk(p, apply))
-    const reveal = (path: string, from?: string, anchor?: Point, placement?: Placement) => {
+    const reveal = (path: string, {from, point, reverse}: Placement, anchor?: Point) => {
       const w = Math.max(282, Math.min(396, window.innerWidth - 32)), h = Math.max(270, Math.min(470, window.innerHeight - 190))
-      const pt = placement && (placement.point ?? viewportCenter.current)
-      walk((prev) => openCard(prev, path, from, (list, src) => pt && !src ? {x: pt.x - w / 2, y: pt.y - h / 2, w, h} : anchor && !list.length ? {x: anchor.x + 65, y: anchor.y - h / 2, w, h} : place(list, src, w, h), placement?.reverse))
+      const view = viewportCenter.current
+      walk((prev) => openCard(prev, path, from, (list, src) => {
+        if (src) return place(list, src, w, h)
+        if (point) return {x: point.x - w / 2, y: point.y - h / 2, w, h}
+        return placeInView(list.filter(c => !c.minimized), w, h, view, anchor)
+      }, reverse))
     }
     return {
       viewportCenter,
-      open: (path: string, from?: string, anchor?: Point) => reveal(path, from, anchor),
-      created: (path: string, placement: Placement) => reveal(path, placement.from, undefined, placement),
+      open: (path: string, from?: string, anchor?: Point) => reveal(path, {from}, anchor),
+      created: (path: string, placement: Placement) => reveal(path, placement),
+      locate: (path: string) => walk((p) => locateCard(p, path)),
       relocate: (from: string, to: string) => update((p) => groups.relocate(p, from, to)),
       close: (path: string) => walk((p) => closeCard(p, path)),
       closeUnpinned: () => walk(closeUnpinned),
@@ -99,6 +105,6 @@ export function useWalk(root: string) {
     }
   }, [root, selected])
 
-  return useMemo(() => ({...group.walk, ...cards, active, group, groups: state.groups, syncRuntimeMeta, ...commands}), [group, state.groups, cards, active, syncRuntimeMeta, commands])
+  return useMemo(() => ({...group.walk, ...cards, active, group, groups: state.groups, syncRuntimeMeta, commands, ...commands}), [group, state.groups, cards, active, syncRuntimeMeta, commands])
 }
 export type Walk = ReturnType<typeof useWalk>

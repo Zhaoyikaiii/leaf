@@ -39,7 +39,9 @@ export function zoomAround(
   viewport: {width: number; height: number},
   limits: ZoomLimits,
 ): Camera {
-  const zoom = Math.min(limits.max, Math.max(limits.min, cam.zoom * factor))
+  // 开关卡片会切换缩放范围。保留当前比例，避免第一次按 + 或 - 时反向跳变。
+  const min = Math.min(limits.min, cam.zoom), max = Math.max(limits.max, cam.zoom)
+  const zoom = Math.min(max, Math.max(min, cam.zoom * factor))
   const x = pt.x - viewport.width / 2
   const y = pt.y - viewport.height / 2
   return {

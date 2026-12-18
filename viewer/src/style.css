@@ -104,10 +104,12 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 /* The vault and its shortcuts float over the graph without resizing it. */
 .library{
   position:absolute;inset:4px auto var(--controls-clearance) 8px;z-index:4;
+  contain:layout style paint;
   display:flex;flex-direction:column;width:min(var(--sidebar-width),calc(100% - 16px));min-height:0;
   border-radius:var(--r-md);background:transparent;
   text-shadow:0 0 3px var(--graph),0 0 6px var(--graph);transition:background-color .12s ease-out;
 }
+.library[data-resizing=true]{text-shadow:none}
 .library button:not(.primary-button),.workspace-heading .group-select{text-shadow:inherit}
 .map-area:has(.global-plot[data-reading=true]) .library{
   background:color-mix(in srgb,var(--graph) 86%,transparent);
@@ -144,7 +146,8 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .sidebar-group-title{display:flex;align-items:center;gap:6px;padding:7px 9px 3px;font-size:11px;font-weight:600;color:var(--muted)}.sidebar-group-title b{margin-left:auto;color:var(--accent)}
 .sidebar-note-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:0 8px 6px}
 .sidebar-note-scroll p{text-align:center;color:var(--muted);font-size:12px;padding:16px 0}
-.sidebar-note-scroll li{position:relative;border-radius:var(--r-sm)}
+.sidebar-notes li{position:relative;border-radius:var(--r-sm);content-visibility:auto;contain-intrinsic-size:auto 34px}
+.sidebar-note-open:focus-visible{outline-offset:-2px}
 .sidebar-note-open{width:100%;min-height:32px;padding:4px 8px;gap:12px;text-align:left;border-radius:inherit;font-size:1rem}
 .sidebar-note-scroll li:not([data-active=true]):is(:hover,:focus-within) .sidebar-note-open{background:var(--hover)}
 .sidebar-note-open em{flex:none;max-width:34%;font-size:10.5px;font-style:normal;color:var(--muted)}.sidebar-note-open small{min-width:12px;text-align:right;margin-left:auto}
@@ -227,8 +230,11 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 @container (min-width:800px){
   .library:not([hidden])~.scope-tools,.library:not([hidden])~.workflow-space .wf-minimized{left:calc(var(--sidebar-width) + 16px)}
 }
-/* The canvas reads the computed top and bottom border colors for wires and grid dots. */
-.global-stage{position:absolute;inset:0;width:100%;height:100%;z-index:0;touch-action:none;color:var(--text);border-color:var(--wire) transparent var(--grid-dot);caret-color:var(--accent)}
+.global-gl,.global-stage{position:absolute;z-index:0}
+.global-gl{inset:0 auto auto 0;pointer-events:none}
+.global-stage{inset:0;width:100%;height:100%;touch-action:none;color:var(--text);border-top-color:var(--wire);border-left-color:var(--grid-dot);caret-color:var(--accent)}
+/* Leave one tile of overscan for composited pans. */
+.global-grid{position:absolute;inset:-48px;pointer-events:none;will-change:transform;background:radial-gradient(circle,var(--grid-dot) .64px,transparent 1.04px) center / 24px 24px}
 /* Fade only the strips behind the window chrome, below the card plane. */
 .global-plot::before,.library:not([hidden])~.global-plot::after{
   content:"";position:absolute;top:0;left:0;z-index:1;pointer-events:none;
@@ -242,8 +248,9 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
   width:calc(var(--sidebar-width) + 56px);height:100%;
   background:linear-gradient(to right,var(--fade) var(--sidebar-width),transparent);
 }
-.global-stage:focus{outline:none}.global-plot[data-busy=true] .global-stage{opacity:.35;pointer-events:none}
-.global-plot[data-reading=true] .global-stage{opacity:.42}.global-plot[data-reading=true] .global-stage[data-hovered=true]{opacity:.76}
+.global-stage:focus{outline:none}.global-plot[data-busy=true] :is(.global-gl,.global-stage){opacity:.35;pointer-events:none}
+.global-plot[data-reading=true] :is(.global-gl,.global-stage,.global-grid){opacity:.42}
+.global-plot[data-reading=true][data-hovered=true] :is(.global-gl,.global-stage){opacity:.76}
 .global-camera,.global-progress,.minimap,.note-outline,.walk-dock,.canvas-tools{background:var(--raised);box-shadow:var(--float)}
 .canvas-toolbar,.global-progress,.minimap{position:absolute;border-radius:var(--r-md);z-index:3}
 .canvas-toolbar{display:flex;align-items:center;gap:8px;bottom:16px;left:50%;translate:-50% 0}
@@ -279,6 +286,8 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .walk-wires{position:absolute;inset:0;width:1px;height:1px;overflow:visible;pointer-events:none}
 .walk-edge{stroke:var(--accent);opacity:.44;stroke-width:1.75;fill:none}.walk-edge[data-active=true]{opacity:.95;stroke-width:2.2}
 .walk-card{display:flex;flex-direction:column;position:absolute;top:0;left:0;pointer-events:auto;border-radius:var(--r-md);overflow:hidden;contain:layout paint style;color:var(--ink);background:var(--paper);box-shadow:var(--float)}
+/* Fixed-size reading cards can skip offscreen paint. Editors and terminals need live layout. */
+.walk-card[data-active=false]:not(.terminal-card,:focus-within,[data-dragging],:has(.source-editor,.inline-source,.diagram)){content-visibility:auto}
 .walk-card[data-dragging=true]{will-change:transform}
 .walk-card[data-active=true]{z-index:1;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 55%,var(--line)),var(--shadow)}
 .global-plot:is([data-space=true],[data-mode=hand]) .walk-card{pointer-events:none}
@@ -291,6 +300,14 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .card-handle .close-card:hover,.group-note-close:enabled:hover{color:var(--danger)}
 .card-resize{position:absolute;right:0;bottom:0;display:grid;place-items:center;width:18px;height:18px;color:var(--faint);cursor:nwse-resize;touch-action:none}
 .card-resize .icon{height:12px;width:12px;stroke-width:2}.card-resize:hover{color:var(--accent)}
+.card-resize-guide{
+  position:absolute;top:0;left:0;z-index:2;pointer-events:none;contain:strict;
+  border:1px solid var(--accent);border-radius:var(--r-md);background:color-mix(in srgb,var(--accent) 5%,transparent);
+}
+.card-resize-guide::after{
+  content:attr(data-size);position:absolute;right:8px;bottom:8px;padding:2px 6px;border-radius:var(--r-xs);
+  font:500 11px/16px var(--mono);font-variant-numeric:tabular-nums;color:var(--ink);background:var(--raised);box-shadow:0 0 0 1px var(--line);
+}
 .missing-card{margin:auto;text-align:center;color:var(--muted);padding:20px}
 .dock-space{position:absolute;bottom:64px;left:180px;right:180px;z-index:3;display:flex;justify-content:center;pointer-events:none}
 .library:not([hidden])~.global-plot .dock-space{left:calc(var(--sidebar-width) + 16px)}
@@ -341,8 +358,8 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .reading a>.icon{width:.92em;height:.92em;stroke-width:2;vertical-align:-.06em;margin-left:1px}
 .reading [aria-description]:hover::after,.reading:not(:has([aria-description]:hover)) [aria-description]:focus-visible::after{content:attr(aria-description) / "";position:absolute;bottom:0;left:0;z-index:1;max-width:calc(100% - 24px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none;padding:4px 10px;border-top-right-radius:var(--r-sm);background:var(--sidebar);box-shadow:0 0 0 1px var(--line);color:var(--text);font-size:11.5px}
 .reading-table{overflow:auto}.reading table{border-collapse:collapse;overflow-wrap:normal}.reading th,.reading td{padding:4px 8px;border:1px solid var(--line)}
-.reading :is(img,object){display:block;max-width:100%;border-radius:var(--r-xs);margin-block:8px}
-.reading .diagram{background:var(--soft);border:1px solid var(--line);border-radius:var(--r-sm);padding:10px;margin-inline:auto}.reading .pdf{width:100%;height:460px}
+.reading img{display:block;max-width:100%;border-radius:var(--r-xs);margin-block:8px}
+.reading .diagram{background:var(--soft);border:1px solid var(--line);border-radius:var(--r-sm);padding:10px;margin-inline:auto}
 .reading .callout,.note-embed{display:block;background:var(--soft);border-radius:var(--r-sm);padding:10px 12px;border-left:3px solid var(--accent)}
 .reading .callout:is([data-kind=warning],[data-kind=danger]){border-color:var(--warn);background:color-mix(in srgb,var(--warn) 9%,var(--paper))}
 .reading summary{cursor:pointer;font-weight:600}.reading-tag{padding:0 5px;border-radius:var(--r-xs);background:var(--active);color:var(--accent);font-size:.92em}
@@ -392,8 +409,8 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .agent-launch[data-pending=true]::after{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--warn)}
 .agent-panel{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;background:transparent}
 .library:has(.agent-panel:not([hidden])[data-expanded=true]){right:8px;width:auto;z-index:6}
-.map-area:has(.agent-panel:not([hidden])[data-expanded=true]) .global-stage{opacity:.12}
-.panel-resize{position:absolute;right:-4px;top:0;height:100%;width:8px;touch-action:none;cursor:col-resize;z-index:1}
+.map-area:has(.agent-panel:not([hidden])[data-expanded=true]) :is(.global-gl,.global-stage,.global-grid){opacity:.12}
+.panel-resize{position:absolute;right:0;top:0;height:100%;width:8px;touch-action:none;cursor:col-resize;z-index:1}
 .panel-resize:is(:hover,:active,:focus-visible)::after{content:"";display:block;height:100%;width:2px;margin:auto;background:var(--accent)}
 .library:has(.agent-panel:not([hidden])[data-expanded=true]) .panel-resize{display:none}
 .agent-panel-header,.agent-toolbar,.agent-context,.agent-source,.agent-quote,.herdr-info,.herdr-info button{display:flex;align-items:center}

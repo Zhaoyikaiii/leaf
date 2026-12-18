@@ -2,7 +2,7 @@ import {bounds, type Rect} from './boardGeometry.ts'
 import type {GlobalLayout} from './globalLayout'
 import {nodeColorIndex, nodeColors, type GlobalNode, type GlobalEdge} from './globalTypes.ts'
 
-export interface ThemePalette { bg: string; ink: string; wire: string; accent: string; grid: string; nodes: string[]; accentOnFocus: boolean }
+export interface ThemePalette { bg: string; ink: string; wire: string; grid: string; accent: string; nodes: string[]; accentOnFocus: boolean }
 
 export function readPalette(canvas: HTMLElement): ThemePalette {
   // Read resolved colors. Raw CSS variables can still contain light-dark() or color-mix().
@@ -11,25 +11,36 @@ export function readPalette(canvas: HTMLElement): ThemePalette {
     bg: getComputedStyle(canvas.parentElement!).backgroundColor,
     ink: s.color || '#1e293b',
     wire: s.borderTopColor || 'rgba(100,116,139,0.35)',
+    grid: s.borderLeftColor,
     accent: s.caretColor || '#0d7a5f',
-    grid: s.borderBottomColor || 'rgba(100,116,139,0.22)',
     nodes: nodeColors.map(name => s.getPropertyValue(name).trim()),
     accentOnFocus: document.documentElement.dataset.palette === 'silver35',
   }
 }
 
 export function geometry(nodes: GlobalNode[], edges: GlobalEdge[]) {
-  const index = new Map(nodes.map((n, i) => [n.path, i])), ends = new Int32Array(edges.length * 2), neighbors = nodes.map(() => new Set<number>())
-  edges.forEach((e, i) => { const a = index.get(e.source)!, b = index.get(e.target)!; ends[2 * i] = a; ends[2 * i + 1] = b; neighbors[a].add(b); neighbors[b].add(a) })
+  const index = new Map(nodes.map((n, i) => [n.path, i])), ends = new Int32Array(edges.length * 2)
+  const adjacent = nodes.map(() => new Set<number>()), incident = nodes.map((): number[] => [])
+  edges.forEach((e, i) => {
+    const a = index.get(e.source)!, b = index.get(e.target)!, k = 2 * i
+    ends[k] = a; ends[k + 1] = b
+    adjacent[a].add(b); adjacent[b].add(a)
+    // Keep direction and parallel edges, but visit a self-loop only once.
+    incident[a].push(k)
+    if (a !== b) incident[b].push(k)
+  })
   // Each graph uses one fixed label font. Its measured strings expire with the graph.
   const font = '500 ' + (nodes.length < 25 ? 13 : 12) + 'px -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif'
-  const byDegree = nodes.map((_, i) => i).sort((a, b) => neighbors[b].size - neighbors[a].size)
-  return {nodes, ends, neighbors, index, byDegree, colors: nodes.map(nodeColorIndex), count: nodes.length, font, labelWidths: new Map<string, number>()}
+  const order = (a: number, b: number) => adjacent[b].size - adjacent[a].size || a - b
+  const byDegree = nodes.map((_, i) => i).sort(order), neighbors = adjacent.map(set => [...set].sort(order))
+  return {nodes, ends, neighbors, incident, index, byDegree, colors: nodes.map(nodeColorIndex), count: nodes.length, font, labelWidths: new Map<string, number>()}
 }
 export type Geometry = ReturnType<typeof geometry>
 export type Camera = {zoom: number; x: number; y: number}
 export const initial = (): Camera => ({zoom: 1, x: 0, y: 0})
 export type Point = {x: number; y: number}
+export interface Label extends Point {id: number; text: string; main: boolean; pad: number; naturalWidth: number}
+export const maxLabels = 140
 
 export function project(layout: GlobalLayout, width: number, height: number) {
   const [x0, y0, x1, y1] = layout.bounds, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, count = layout.degree.length
@@ -44,7 +55,7 @@ export function project(layout: GlobalLayout, width: number, height: number) {
     const d = layout.degree[i]
     r[i] = count < 24 ? Math.min(14, 6 + Math.sqrt(d) * 1.6) : d ? Math.min(13, unit * (1.01 + 1.14 * Math.log1p(d))) : unit * 1.45
   }
-  return {width, height, x, y, r, revision: 0, labels: [] as {id: number; x: number; y: number; pad: number}[]}
+  return {width, height, ax, ay, x, y, r, revision: 0, labels: [] as Label[]}
 }
 export type Projection = ReturnType<typeof project>
 
@@ -61,11 +72,12 @@ export function hit(p: Projection, cam: Camera, mouse: Point, slop: number) {
   return best
 }
 
-const pixelRatio = () => Math.min(window.devicePixelRatio || 1, 2)
+export const pixelRatio = () => Math.min(window.devicePixelRatio || 1, 2)
 
 function context(canvas: HTMLCanvasElement, w: number, h: number, ratio: number) {
   const width = Math.round(w * ratio), height = Math.round(h * ratio)
-  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height }
+  if (canvas.width !== width) canvas.width = width
+  if (canvas.height !== height) canvas.height = height
   const ctx = canvas.getContext('2d')!
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0); ctx.clearRect(0, 0, w, h)
   return ctx
@@ -80,60 +92,78 @@ function circle(path: Path2D, x: number, y: number, size: number) {
   path.roundRect(x - size, y - size, 2 * size, 2 * size, size)
 }
 
-export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam: Camera, focus: number, labels: boolean, palette: ThemePalette, showGrid = true, showGraph = true) {
-  const {width: w, height: h} = p, ctx = context(canvas, w, h, pixelRatio()), {bg, ink, wire, accent, grid} = palette
-  const ox = w / 2 + cam.x, oy = h / 2 + cam.y, z = cam.zoom
-  if (showGrid && w > 0 && h > 0) {
-    const gap = 24 * 2 ** (((Math.log2(z) % 1) + 1) % 1)
-    // One dashed stroke for all rows. Square dots stay 1.5 CSS pixels at any zoom.
-    const start = ((ox % gap) + gap) % gap - 0.75
-    ctx.strokeStyle = grid; ctx.globalAlpha = 1; ctx.lineWidth = 1.5
-    ctx.setLineDash([1.5, gap - 1.5]); ctx.beginPath()
-    for (let row = ((oy % gap) + gap) % gap; row < h; row += gap) {
-      ctx.moveTo(start, row); ctx.lineTo(w + 0.75, row)
-    }
-    ctx.stroke(); ctx.setLineDash([])
+export const gridGap = (zoom: number) => 24 * zoom / 2 ** Math.floor(Math.log2(zoom))
+
+export function positionGrid(el: HTMLElement, cam: Camera, previousGap?: number) {
+  const gap = gridGap(cam.zoom)
+  // Center the repeating tile, then move at most one tile in either direction.
+  if (gap !== previousGap) el.style.backgroundSize = `${gap}px ${gap}px`
+  el.style.transform = `translate3d(${cam.x % gap}px,${cam.y % gap}px,0)`
+  return gap
+}
+
+function viewport(p: Projection, z: number, ox: number, oy: number, w: number, h: number) {
+  return {
+    w, h, z,
+    x: (i: number) => ox + p.x[i] * z,
+    y: (i: number) => oy + p.y[i] * z,
+    r: (i: number) => radius(p.r[i], z),
+    visible: (cx: number, cy: number) => cx > -28 && cx < w + 28 && cy > -28 && cy < h + 28,
   }
-  if (!showGraph) {
-    p.labels.length = 0
-    return
-  }
-  const x = (i: number) => ox + p.x[i] * z, y = (i: number) => oy + p.y[i] * z, r = (i: number) => radius(p.r[i], z)
-  const visible = (cx: number, cy: number) => cx > -28 && cx < w + 28 && cy > -28 && cy < h + 28
-  const group = g.neighbors[focus]
+}
+
+type Viewport = ReturnType<typeof viewport>
+
+export function graphView(p: Projection, cam: Camera) {
+  return viewport(p, cam.zoom, p.width / 2 + cam.x, p.height / 2 + cam.y, p.width, p.height)
+}
+
+export const edgeWidth = (count: number, zoom: number) => count < 80 ? 1.15 : Math.min(1.2, 0.8 * Math.pow(zoom, 0.28))
+
+function drawLayer(ctx: CanvasRenderingContext2D, g: Geometry, view: Viewport, palette: ThemePalette,
+  focus: number, layer: 'background' | 'focus', faded?: CanvasRenderingContext2D) {
+  const {x, y, r, visible, w, h, z} = view, {bg, wire, accent} = palette
+  const dim = layer === 'background' && focus >= 0, group = layer === 'focus' ? g.neighbors[focus] : undefined
+  const edges = group && g.incident[focus]
+  // Direct drawing knows the current focus and can omit the overlay from the background.
+  const skip = dim ? new Set(g.neighbors[focus]) : undefined
   const focusColor = palette.accentOnFocus ? accent : palette.nodes[g.colors[focus]]
-
-  const wires = (active: boolean) => {
-    ctx.lineWidth = active ? 1.4 : g.count < 80 ? 1.15 : Math.min(1.2, 0.8 * Math.pow(z, 0.28))
-    ctx.strokeStyle = active ? focusColor : wire; ctx.globalAlpha = active ? 0.82 : group ? 0.2 : 0.72; ctx.beginPath()
-    for (let k = 0; k < g.ends.length; k += 2) {
-      const a = g.ends[k], b = g.ends[k + 1]
-      if ((a === focus || b === focus) !== active) continue
-      const ax = x(a), ay = y(a), bx = x(b), by = y(b)
-      if (Math.max(ax, bx) < -28 || Math.min(ax, bx) > w + 28 || Math.max(ay, by) < -28 || Math.min(ay, by) > h + 28) continue
-      ctx.moveTo(ax, ay); ctx.lineTo(bx, by)
-      if (!active) continue
-      const dx = bx - ax, dy = by - ay, dist = Math.hypot(dx, dy)
-      if (dist < r(a) + r(b) + 13) continue
-      const ux = dx / dist, uy = dy / dist, tipX = bx - (r(b) + 2) * ux, tipY = by - (r(b) + 2) * uy
-      ctx.moveTo(tipX - 5 * ux + 3 * uy, tipY - 5 * uy - 3 * ux); ctx.lineTo(tipX, tipY); ctx.lineTo(tipX - 5 * ux - 3 * uy, tipY - 5 * uy + 3 * ux)
-    }
-    ctx.stroke()
+  ctx.lineWidth = group ? 1.4 : edgeWidth(g.count, z)
+  ctx.strokeStyle = group ? focusColor : wire
+  ctx.globalAlpha = group ? 0.82 : dim ? 0.2 : 0.72
+  ctx.beginPath()
+  const count = edges ? edges.length : g.ends.length / 2
+  for (let j = 0; j < count; j++) {
+    const k = edges ? edges[j] : j * 2, a = g.ends[k], b = g.ends[k + 1]
+    if (skip && (a === focus || b === focus)) continue
+    const ax = x(a), ay = y(a), bx = x(b), by = y(b)
+    if (Math.max(ax, bx) < -28 || Math.min(ax, bx) > w + 28 || Math.max(ay, by) < -28 || Math.min(ay, by) > h + 28) continue
+    ctx.moveTo(ax, ay); ctx.lineTo(bx, by)
+    if (!group) continue
+    const dx = bx - ax, dy = by - ay, dist = Math.hypot(dx, dy)
+    if (dist < r(a) + r(b) + 13) continue
+    const ux = dx / dist, uy = dy / dist, tipX = bx - (r(b) + 2) * ux, tipY = by - (r(b) + 2) * uy
+    ctx.moveTo(tipX - 5 * ux + 3 * uy, tipY - 5 * uy - 3 * ux); ctx.lineTo(tipX, tipY); ctx.lineTo(tipX - 5 * ux - 3 * uy, tipY - 5 * uy + 3 * ux)
   }
-  wires(false); if (group) wires(true)
+  ctx.stroke()
+  if (faded) {
+    // Rasterize the expensive wire path once, before either layer gets its dots.
+    faded.globalAlpha = 0.2 / 0.72
+    faded.drawImage(ctx.canvas, 0, 0, w, h)
+  }
 
-  const dimmed = nodePaths(), normal = nodePaths()
-  for (let j = g.count - 1; j >= 0; j--) {
-    const i = g.byDegree[j], cx = x(i), cy = y(i)
-    if (i === focus || !visible(cx, cy)) continue
+  const dimmed = nodePaths(), normal = nodePaths(), ids = group ?? g.byDegree
+  for (let j = ids.length - 1; j >= 0; j--) {
+    const i = ids[j], cx = x(i), cy = y(i)
+    if (i === focus || skip?.has(i) || !visible(cx, cy)) continue
     const size = r(i), color = g.colors[i]
-    const faint = group ? !group.has(i) : g.count >= 24 && !g.neighbors[i].size
+    const faint = dim || (g.count >= 24 && !g.neighbors[i].length)
     if (size > 6.2) {
       const halos = faint ? dimmed.halos : normal.halos
       circle(halos[color] ??= new Path2D(), cx, cy, size + 3)
     }
     // Large isolated nodes regain their solid core on zoom, unless outside the focus group.
-    const layer = faint && (group || size <= 6.2) ? dimmed : normal
+    const layer = faint && (dim || size <= 6.2) ? dimmed : normal
     circle(layer.fills[color] ??= new Path2D(), cx, cy, size)
     if (size > 3.2) {
       // Equal degrees share a radius. Keep the original outline width even while zooming.
@@ -143,15 +173,19 @@ export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam
       circle(path, cx, cy, size)
     }
   }
-  const fill = (path: Path2D, color: number) => { ctx.fillStyle = palette.nodes[color]; ctx.fill(path) }
-  const drawNodes = (layer: ReturnType<typeof nodePaths>, alpha: number) => {
+  const drawNodes = (ctx: CanvasRenderingContext2D, layer: ReturnType<typeof nodePaths>, alpha: number) => {
+    const fill = (path: Path2D, color: number) => { ctx.fillStyle = palette.nodes[color]; ctx.fill(path) }
     ctx.globalAlpha = alpha * 0.13; layer.halos.forEach(fill)
     ctx.globalAlpha = alpha; layer.fills.forEach(fill)
     ctx.strokeStyle = bg
     for (const [width, path] of layer.outlines) { ctx.lineWidth = width; ctx.stroke(path) }
   }
-  drawNodes(dimmed, group ? 0.19 : 0.42)
-  drawNodes(normal, 1)
+  drawNodes(ctx, dimmed, dim ? 0.19 : 0.42)
+  drawNodes(ctx, normal, 1)
+  if (faded) {
+    drawNodes(faded, dimmed, 0.19)
+    drawNodes(faded, normal, 0.19)
+  }
   if (group && visible(x(focus), y(focus))) {
     const cx = x(focus), cy = y(focus), size = r(focus)
     ctx.fillStyle = focusColor; ctx.globalAlpha = 0.22
@@ -162,13 +196,105 @@ export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam
     ctx.strokeStyle = focusColor; ctx.lineWidth = 1.6
     ctx.beginPath(); ctx.arc(cx, cy, size + 2.4, 0, Math.PI * 2); ctx.stroke()
   }
-  const boxes = p.labels; boxes.length = 0
-  if (!labels && !group) return
+}
 
-  const budget = g.count < 25 ? g.count : Math.min(140, Math.max(4, Math.floor(((w * h) / 61000) * Math.pow(z, 0.95))))
-  const minDistanceSquared = (Math.min(w, h) * 0.133) ** 2 / z
+function graphBounds(p: Projection) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+  for (let i = 0; i < p.x.length; i++) {
+    left = Math.min(left, p.x[i]); right = Math.max(right, p.x[i])
+    top = Math.min(top, p.y[i]); bottom = Math.max(bottom, p.y[i])
+  }
+  return {p, revision: p.revision, left, top, right, bottom}
+}
+
+interface Bitmap {
+  g: Geometry; palette: ThemePalette; ratio: number; zoom: number
+  normal: HTMLCanvasElement; dim: HTMLCanvasElement
+  left: number; top: number; w: number; h: number
+}
+
+// One pair per mounted stage, never per saved view. Wires, isolated dots and
+// connected dots have different dimming factors, so a single globalAlpha won't do.
+export class GraphCache {
+  private bounds?: ReturnType<typeof graphBounds>
+  private bitmap?: Bitmap
+
+  clear() {
+    if (this.bitmap) this.bitmap.normal.width = this.bitmap.dim.width = 0
+    this.bitmap = undefined
+  }
+
+  get(g: Geometry, p: Projection, palette: ThemePalette, ratio: number, zoom: number, moving: boolean) {
+    if (!this.bounds || this.bounds.p !== p || this.bounds.revision !== p.revision) {
+      this.bounds = graphBounds(p)
+      this.clear()
+    }
+    const prev = this.bitmap
+    if (prev && prev.g === g && prev.palette === palette && prev.ratio === ratio &&
+      (prev.zoom === zoom || (moving && zoom >= prev.zoom * 0.7 && zoom <= prev.zoom * 1.4))) return prev
+
+    // Round outwards in device pixels, including the largest radius (25) and halo (3).
+    const b = this.bounds, scale = zoom * ratio, pad = Math.ceil(29 * ratio)
+    const left = Math.floor(b.left * scale) - pad, top = Math.floor(b.top * scale) - pad
+    const width = Math.ceil(b.right * scale) + pad - left, height = Math.ceil(b.bottom * scale) + pad - top
+    // Two RGBA buffers, 80 MiB combined at most. Never allocate a scaled-down graph.
+    if (width > 4096 || height > 4096 || width * height > 10 * 1024 * 1024) {
+      this.clear()
+      return
+    }
+    const normal = prev?.normal ?? document.createElement('canvas'), dim = prev?.dim ?? document.createElement('canvas')
+    const w = width / ratio, h = height / ratio, view = viewport(p, zoom, -left / ratio, -top / ratio, w, h)
+    drawLayer(context(normal, w, h, ratio), g, view, palette, -1, 'background', context(dim, w, h, ratio))
+    this.bitmap = {g, palette, ratio, zoom, normal, dim, left: left / ratio, top: top / ratio, w, h}
+    return this.bitmap
+  }
+}
+
+export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam: Camera, focus: number, labels: boolean, palette: ThemePalette, cache?: GraphCache, moving = false) {
+  const {width: w, height: h} = p, ratio = pixelRatio(), ctx = context(canvas, w, h, ratio)
+  const ox = w / 2 + cam.x, oy = h / 2 + cam.y, z = cam.zoom
+  p.labels.length = 0
+  if (!g.count) return
+  const group = g.neighbors[focus], view = graphView(p, cam)
+  const base = cache?.get(g, p, palette, ratio, z, moving)
+  if (base) {
+    const scale = z / base.zoom
+    const dx = scale === 1 ? Math.round(ox * ratio) / ratio : ox
+    const dy = scale === 1 ? Math.round(oy * ratio) / ratio : oy
+    ctx.globalAlpha = 1
+    // During Retina zoom the source already has two samples per CSS pixel.
+    ctx.imageSmoothingEnabled = scale === 1 || ratio < 2
+    ctx.drawImage(group ? base.dim : base.normal, dx + base.left * scale, dy + base.top * scale, base.w * scale, base.h * scale)
+  } else drawLayer(ctx, g, view, palette, focus, 'background')
+  if (group) drawLayer(ctx, g, view, palette, focus, 'focus')
+  if (labels || group) {
+    prepareLabels(ctx, g)
+    for (const box of layoutLabels(g, p, view, focus, labels, text => ctx.measureText(text).width))
+      drawLabel(ctx, g, palette, box, box.x, box.y, box.pad)
+  }
+}
+
+export function prepareLabels(ctx: CanvasRenderingContext2D, g: Geometry) {
   ctx.lineJoin = 'round'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-  ctx.font = g.font
+  ctx.font = g.font; ctx.globalAlpha = 1
+}
+
+export function drawLabel(ctx: CanvasRenderingContext2D, g: Geometry, palette: ThemePalette, {text, main}: Label, x: number, y: number, pad: number) {
+  if (g.count > 24 || main) {
+    ctx.globalAlpha = main ? 1 : 0.91; ctx.fillStyle = palette.bg
+    ctx.beginPath(); ctx.roundRect(x - pad, y - 10, 2 * pad, 20, 6); ctx.fill(); ctx.globalAlpha = 1
+  } else {
+    ctx.strokeStyle = palette.bg; ctx.lineWidth = 3; ctx.strokeText(text, x, y, 2 * pad)
+  }
+  ctx.fillStyle = main ? palette.accent : palette.ink; ctx.fillText(text, x, y, 2 * pad)
+}
+
+export function layoutLabels(g: Geometry, p: Projection, view: Viewport, focus: number, labels: boolean, measureText: (text: string) => number) {
+  const {x, y, r, visible, w, h, z} = view
+  const boxes = p.labels, group = g.neighbors[focus]
+  boxes.length = 0
+  const budget = g.count < 25 ? g.count : Math.min(maxLabels, Math.max(4, Math.floor(((w * h) / 61000) * Math.pow(z, 0.95))))
+  const minDistanceSquared = (Math.min(w, h) * 0.133) ** 2 / z
 
   const title = (i: number) => {
     const cx = x(i), cy = y(i)
@@ -180,8 +306,8 @@ export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam
       if (chars.length > limit) text = chars.slice(0, limit - 1).join('') + '…'
     }
     let width = g.labelWidths.get(text)
-    if (width === undefined) { width = ctx.measureText(text).width; g.labelWidths.set(text, width) }
-    const pad = Math.min(width / 2 + 7, w * 0.44), tx = Math.max(pad, Math.min(w - pad, cx))
+    if (width === undefined) { width = measureText(text); g.labelWidths.set(text, width) }
+    const naturalWidth = width + 14, pad = Math.min(naturalWidth / 2, w * 0.44), tx = Math.max(pad, Math.min(w - pad, cx))
     const toolbar = tx - pad < 188 || Math.abs(tx - w / 2) < pad + 216
     const ty = cy + (cy > h - (toolbar ? 100 : 39) ? -1 : 1) * (r(i) + 12)
     if (ty < 9 || ty > h - 9 || (ty > h - 75 && toolbar)) return
@@ -190,14 +316,11 @@ export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam
       if (Math.abs(dy) < 22 && Math.abs(dx) < b.pad + pad) return
       if (!main && g.count > 25 && dx * dx + dy * dy < minDistanceSquared) return
     }
-    boxes.push({id: i, x: tx, y: ty, pad})
-    if (g.count > 24 || main) { ctx.globalAlpha = main ? 1 : 0.91; ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(tx - pad, ty - 10, 2 * pad, 20, 6); ctx.fill(); ctx.globalAlpha = 1 }
-    ctx.strokeStyle = bg; ctx.lineWidth = 3; ctx.strokeText(text, tx, ty, w * 0.88)
-    ctx.fillStyle = main ? accent : ink; ctx.fillText(text, tx, ty, w * 0.88)
+    boxes.push({id: i, x: tx, y: ty, pad, text, main, naturalWidth})
   }
   if (group) title(focus)
-  if (!labels) return
-  for (const i of g.byDegree) { if (i === focus || (group && !group.has(i))) continue; if (boxes.length >= budget) break; title(i) }
+  if (labels) for (const i of group ?? g.byDegree) { if (i === focus) continue; if (boxes.length >= budget) break; title(i) }
+  return boxes
 }
 
 export function miniFrame(p: Projection, width: number, height: number, cards: Rect[] = []) {
@@ -208,43 +331,68 @@ export function miniFrame(p: Projection, width: number, height: number, cards: R
 interface MiniBase {
   canvas: HTMLCanvasElement
   g: Geometry; p: Projection; revision: number; cards: Rect[]; palette: ThemePalette; showGraph: boolean
-  w: number; h: number; ratio: number; frame: ReturnType<typeof miniFrame>
+  w: number; h: number; ratio: number; frame: ReturnType<typeof miniFrame>; excluded: number
 }
 const miniBases = new WeakMap<HTMLCanvasElement, MiniBase>()
 
-function paintMiniBase({canvas, g, p, cards, palette, showGraph, w, h, ratio, frame}: MiniBase) {
-  const ctx = context(canvas, w, h, ratio), {unit: s, cx, cy} = frame
-  ctx.translate(w / 2 - cx * s, h / 2 - cy * s)
-  if (showGraph) {
-    for (let i = 0; i < g.count; i++) {
-      ctx.fillStyle = palette.nodes[g.colors[i]]; ctx.globalAlpha = g.neighbors[i].size ? 0.72 : 0.32
-      ctx.beginPath(); ctx.arc(p.x[i] * s, p.y[i] * s, Math.min(2, Math.max(0.5, p.r[i] * s * 1.6)), 0, Math.PI * 2); ctx.fill()
-    }
-  }
-  if (cards.length) {
-    ctx.strokeStyle = palette.accent; ctx.fillStyle = palette.bg; ctx.globalAlpha = 0.92
-    for (const c of cards) { ctx.fillRect(c.x * s, c.y * s, c.w * s, c.h * s); ctx.strokeRect(c.x * s, c.y * s, c.w * s, c.h * s) }
-  }
+function miniCards(ctx: CanvasRenderingContext2D, cards: Rect[], palette: ThemePalette, s: number) {
+  if (!cards.length) return
+  ctx.strokeStyle = palette.accent; ctx.fillStyle = palette.bg; ctx.globalAlpha = 0.92
+  for (const c of cards) { ctx.fillRect(c.x * s, c.y * s, c.w * s, c.h * s); ctx.strokeRect(c.x * s, c.y * s, c.w * s, c.h * s) }
 }
 
-export function drawMini(el: HTMLCanvasElement, g: Geometry, p: Projection, cam: Camera, cards: Rect[], palette: ThemePalette, showGraph = true) {
-  const w = el.clientWidth, h = el.clientHeight, ratio = pixelRatio()
+const miniRadius = (r: number, s: number) => Math.min(2, Math.max(0.5, r * s * 1.6))
+
+function miniDots(ctx: CanvasRenderingContext2D, g: Geometry, p: Projection, palette: ThemePalette, s: number,
+  ids: Iterable<number>, skip?: ReadonlySet<number>) {
+  const solid: Path2D[] = [], faint: Path2D[] = []
+  for (const i of ids) {
+    if (skip?.has(i)) continue
+    const paths = g.neighbors[i].length ? solid : faint
+    circle(paths[g.colors[i]] ??= new Path2D(), p.x[i] * s, p.y[i] * s, miniRadius(p.r[i], s))
+  }
+  const fill = (path: Path2D, color: number) => { ctx.fillStyle = palette.nodes[color]; ctx.fill(path) }
+  ctx.globalAlpha = 0.32; faint.forEach(fill)
+  ctx.globalAlpha = 0.72; solid.forEach(fill)
+}
+
+function paintMiniBase({canvas, g, p, cards, palette, showGraph, w, h, ratio, frame}: MiniBase, moved?: ReadonlySet<number>) {
+  const ctx = context(canvas, w, h, ratio), {unit: s, cx, cy} = frame
+  ctx.translate(w / 2 - cx * s, h / 2 - cy * s)
+  if (showGraph) miniDots(ctx, g, p, palette, s, g.byDegree, moved)
+  miniCards(ctx, cards, palette, s)
+}
+
+export function drawMini(el: HTMLCanvasElement, g: Geometry, p: Projection, cam: Camera, cards: Rect[], palette: ThemePalette, showGraph: boolean,
+  box: Pick<DOMRect, 'width' | 'height'>, moved?: ReadonlySet<number>) {
+  const {width: w, height: h} = box, ratio = pixelRatio()
   if (!w || !h) return
+  // 调整尺寸时原始布局只沿两轴缩放。手动挪过的节点和卡片使用各自的实时坐标。
+  const fixed = moved ? [] : cards, excluded = moved?.size ?? 0
   let base = miniBases.get(el)
-  if (!base || base.g !== g || base.p !== p || base.revision !== p.revision || base.palette !== palette || base.showGraph !== showGraph ||
-    base.w !== w || base.h !== h || base.ratio !== ratio || base.cards.length !== cards.length ||
-    base.cards.some((c, i) => c.x !== cards[i].x || c.y !== cards[i].y || c.w !== cards[i].w || c.h !== cards[i].h)) {
+  if (!base || base.g !== g || base.palette !== palette || base.showGraph !== showGraph ||
+    base.w !== w || base.h !== h || base.ratio !== ratio || base.excluded !== excluded ||
+    (!moved && (base.p !== p || base.revision !== p.revision)) || base.cards.length !== fixed.length ||
+    base.cards.some((c, i) => c.x !== fixed[i].x || c.y !== fixed[i].y || c.w !== fixed[i].w || c.h !== fixed[i].h)) {
     base = {
-      canvas: base?.canvas ?? document.createElement('canvas'), g, p, revision: p.revision, palette, showGraph, w, h, ratio,
-      cards: cards.map(({x, y, w, h}) => ({x, y, w, h})), frame: miniFrame(p, w, h, cards),
+      canvas: base?.canvas ?? document.createElement('canvas'), g, p, revision: p.revision, palette, showGraph, w, h, ratio, excluded,
+      cards: fixed.map(({x, y, w, h}) => ({x, y, w, h})), frame: miniFrame(p, w, h, cards),
     }
-    paintMiniBase(base)
+    paintMiniBase(base, moved)
     miniBases.set(el, base)
   }
-  const ctx = context(el, w, h, ratio), {unit: s, cx, cy} = base.frame
+  const ctx = context(el, w, h, ratio), {unit: s, cx, cy} = moved ? miniFrame(p, w, h, cards) : base.frame
   ctx.globalAlpha = 1
-  ctx.drawImage(base.canvas, 0, 0, w, h)
   ctx.translate(w / 2 - cx * s, h / 2 - cy * s)
+  if (moved) {
+    const {unit, cx: x, cy: y} = base.frame
+    const sx = p.ax * s / (base.p.ax * unit), sy = p.ay * s / (base.p.ay * unit)
+    if (showGraph) {
+      ctx.drawImage(base.canvas, (x * unit - w / 2) * sx, (y * unit - h / 2) * sy, w * sx, h * sy)
+      if (moved.size) miniDots(ctx, g, p, palette, s, moved)
+    }
+    miniCards(ctx, cards, palette, s)
+  } else ctx.drawImage(base.canvas, cx * s - w / 2, cy * s - h / 2, w, h)
   const scale = s / cam.zoom
   ctx.beginPath()
   ctx.roundRect((-p.width / 2 - cam.x) * scale, (-p.height / 2 - cam.y) * scale, p.width * scale, p.height * scale, 3)

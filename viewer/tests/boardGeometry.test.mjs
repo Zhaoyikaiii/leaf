@@ -57,7 +57,21 @@ test('viewport center and double click positions undo both pan and zoom', () => 
   assert.deepEqual(canvasPoint(camera, 135, -45), {x: 30, y: 20})
 })
 
-test('tiling and camera fit share the same top-left screen edges at any zoom', () => {
+function assertSpacing(cards, hops, cover, name) {
+  const [gx, gy] = hops ? [56, 40] : [16, 16]
+  for (const [i, a] of cards.entries()) {
+    for (const b of cards.slice(i + 1)) {
+      assert.ok(a.x + a.w + gx <= b.x || b.x + b.w + gx <= a.x || a.y + a.h + gy <= b.y || b.y + b.h + gy <= a.y, name)
+    }
+  }
+  if (cover) {
+    // 每张卡右、下各补一个间距。已验证互不重叠，补齐后总面积等于外框即可排除内部空洞。
+    const {w, h} = bounds(cards)
+    assert.equal(cards.reduce((sum, r) => sum + (r.w + gx) * (r.h + gy), 0), (w + gx) * (h + gy), name)
+  }
+}
+
+test('tiling and camera fit share all four screen edges at any zoom', () => {
   const cases = [
     {
       // 无顶栏的 4K 画布只留 12px 外沿。右下角缩略图和左下角操作区不占整行。
@@ -71,10 +85,61 @@ test('tiling and camera fit share the same top-left screen edges at any zoom', (
       expected: [{x: 340, y: 84, w: 360, h: 300}, {x: 756, y: 84, w: 1793, h: 1243}],
     },
     {
-      // 800px 视口容不下 1268 + 56 + 276，取景缩至一半。矮卡仍紧贴上沿，不随剩余高度居中。
+      // 800px 视口容不下 1268 + 56 + 276，取景缩至一半。矮卡贴顶，右卡放大到 1400px 后正好铺满屏高。
       name: 'wide lock forces a zoom-out', width: 824, height: 776, zoom: 0.5,
       locks: [{w: 1268, h: 300}], hops: [[0, 1]],
-      expected: [{x: 12, y: 12, w: 634, h: 150}, {x: 674, y: 12, w: 138, h: 350}],
+      expected: [{x: 12, y: 12, w: 634, h: 150}, {x: 674, y: 12, w: 138, h: 700}],
+    },
+    {
+      // 截图中的可用区域为 2500×1200。两张来源连到六张分支，再连到末列，中央列至少高 6×224 + 5×40。
+      name: 'two sources, six branches and one target on a wide screen', count: 9, width: 2524, height: 1276,
+      hops: [[0, 2], [1, 2], [0, 3], [0, 4], [1, 5], [1, 6], [1, 7], [2, 8]], columns: [2, 6, 1], zoom: 1200 / 1544,
+    },
+    {
+      // 窄屏折返为四列，最小总宽为 4×276 + 3×56。缩放后四列都应铺到底边。
+      name: 'four folded hop columns overflow horizontally', count: 16, width: 824, height: 1276,
+      hops: Array.from({length: 15}, (_, i) => [i, i + 1]), columns: [4, 4, 4, 4], zoom: 800 / 1272,
+    },
+    {
+      // 末列整列锁定，只有左列的两张分支可以吸收额外宽度。小数尺寸不能挤占连线间距。
+      name: 'a mixed column grows beside a fixed target', count: 4, width: 1224, height: 776,
+      hops: [[0, 3], [1, 3], [2, 3]], locks: [{w: 353.5, h: 240.5}, undefined, undefined, {w: 399.5, h: 530.5}],
+      columns: [3, 1], zoom: 700 / 768.5,
+    },
+    {
+      // 无锁网格分别由三行的高度和五列的宽度决定缩放比例。
+      name: 'three grid rows overflow vertically', count: 12, width: 1624, height: 576, zoom: 500 / 704,
+    },
+    {
+      name: 'five grid columns overflow horizontally', count: 20, width: 1024, height: 1276, zoom: 1000 / 1444,
+    },
+    {
+      // 视口比一张卡还窄，纵向仍放得下两张。保留单列，避免额外缩小取景。
+      name: 'a viewport narrower than one card keeps a single stack', width: 274, height: 1076, zoom: 250 / 276,
+    },
+    {
+      // 反过来，高度不足一行时保留横排。
+      name: 'a viewport shorter than one card keeps a single row', count: 4, width: 1624, height: 256, zoom: 180 / 224,
+    },
+    {
+      // 锁下方只能放一张，其余十张将右区撑到五列。两块区域都应使用缩放后的高度。
+      name: 'overflow adds columns to the right of a lock', count: 12, width: 1224, height: 776,
+      locks: [{w: 420, h: 300}], zoom: 1200 / 1880, cover: true,
+    },
+    {
+      // 超宽横幅决定缩放比例，下方两张卡片应平分放大后的整行。
+      name: 'oversized banner above a flexible row', count: 3, width: 1224, height: 776,
+      locks: [{w: 1600, h: 300}], zoom: 1200 / 1600, cover: true,
+    },
+    {
+      // 最右侧的高锁决定缩放比例，两把锁之间的卡片应填满新增宽度。
+      name: 'a flexible region between two locks', count: 3, width: 1224, height: 776,
+      locks: [{w: 500, h: 224}, {w: 350, h: 1350}], zoom: 700 / 1350,
+    },
+    {
+      // 即使无需缩放，右侧锁也不能挡住左下方唯一可伸展的卡片，导致右边整列留空。
+      name: 'a trailing lock reaches the right edge at full zoom', count: 3, width: 1224, height: 776,
+      locks: [{w: 550, h: 240}, {w: 340, h: 465}],
     },
     {
       // 尚无工具栏时按底部 64px 计算，不再额外扣一次阅读边距。
@@ -82,7 +147,8 @@ test('tiling and camera fit share the same top-left screen edges at any zoom', (
       expected: [{x: 12, y: 52, w: 940, h: 964}, {x: 968, y: 52, w: 940, h: 964}],
     },
   ]
-  for (const {name, width, height, header = 0, library, scope, toolbar, dock, locks, hops, zoom = 1, expected} of cases) {
+  for (const tc of cases) {
+    const {name, width, height, header = 0, library, scope, toolbar, dock, locks, hops, count = 2, columns, zoom = 1, expected} = tc
     const parent = {'.library:not([hidden])': library, '.scope-tools': scope}
     const panels = {
       '.canvas-toolbar': toolbar && {offsetTop: toolbar},
@@ -98,14 +164,26 @@ test('tiling and camera fit share the same top-left screen edges at any zoom', (
       closest: () => ({querySelector: () => ({getBoundingClientRect: () => ({top: height - 90, right: 180})})}),
     }
     const area = tilingArea(plot)
-    const cards = tile(2, area.width, area.height, hops, locks)
-    const cam = cardCamera(plot, bounds(cards), true)
+    const cards = tile(count, area.width, area.height, hops, locks)
+    const rect = bounds(cards), cam = cardCamera(plot, rect, true)
+    assert.equal(cards.length, count, name)
     assert.equal(cam.zoom, zoom, name)
+    // 世界坐标向下取整后，屏幕上最多只差一个像素，不能靠进一步缩小取景来消除空白。
+    assert.ok(Math.abs(rect.w * cam.zoom - area.width) <= 1, name)
+    assert.ok(Math.abs(rect.h * cam.zoom - area.height) <= 1, name)
+    assertSpacing(cards, hops, tc.cover ?? !locks, name)
+    locks?.forEach((size, i) => {
+      if (size) assert.deepEqual({w: cards[i].w, h: cards[i].h}, size, name)
+    })
+    if (columns) {
+      const groups = Map.groupBy(cards, c => c.x)
+      assert.deepEqual([...groups.values()].map(col => col.length), columns, name)
+    }
     // 画布原点在视口中心。叠加取景位移后，逐张核对真实屏幕坐标和宽高。
-    assert.deepEqual(cards.map(({x, y, w, h}) => ({
+    if (expected) assert.deepEqual(cards.map(({x, y, w, h}) => ({
       x: width / 2 + cam.x + x * zoom, y: height / 2 + cam.y + y * zoom, w: w * zoom, h: h * zoom,
     })), expected, name)
-    assert.ok(cardCamera(plot, bounds(cards)).zoom < 1, name)
+    assert.ok(cardCamera(plot, rect).zoom < 1, name)
     // 超大卡片开始拖动时不能突然跳回普通卡片的尺寸上限。
     for (const {w, h} of cards) {
       const {maxW, maxH} = noteLimits(w, h)
@@ -159,12 +237,12 @@ test('tile fills each row and column while respecting minimum sizes and gutters'
       ],
     },
     {
-      // 两侧都不足最小尺寸，保留锁定卡，右卡取最小宽度，交给画布取景缩放。
+      // 右卡取最小宽度，总宽 1392px。高度同步扩到 700×1392/1200，缩放后填满视口。
       name: 'a nearly full lock still leaves a readable neighbor',
       count: 2, width: 1200, height: 700, lockedSizes: [{w: 1100, h: 610}],
       expected: [
-        {x: -696, y: -350, w: 1100, h: 610},
-        {x: 420, y: -350, w: 276, h: 700},
+        {x: -696, y: -406, w: 1100, h: 610},
+        {x: 420, y: -406, w: 276, h: 812},
       ],
     },
     {
@@ -314,13 +392,13 @@ test('tile fills each row and column while respecting minimum sizes and gutters'
       ],
     },
     {
-      // 三张卡片逆序打开，右端不足最小宽度，整行扩到 400 + 520 + 276 + 2 × 56。
+      // 三张卡片逆序打开，总宽为 400 + 520 + 276 + 2×56。右卡高度按 1308/1000 放大后向下取整。
       name: 'two locks push the reversed chain past the viewport',
       count: 3, width: 1000, height: 700, hops: [[2, 1], [1, 0]], lockedSizes: [undefined, {w: 520, h: 430}, {w: 400, h: 300}],
       expected: [
-        {x: 378, y: -350, w: 276, h: 700},
-        {x: -198, y: -350, w: 520, h: 430},
-        {x: -654, y: -350, w: 400, h: 300},
+        {x: 378, y: -457, w: 276, h: 915},
+        {x: -198, y: -457, w: 520, h: 430},
+        {x: -654, y: -457, w: 400, h: 300},
       ],
     },
     {
@@ -449,12 +527,12 @@ test('tile fills each row and column while respecting minimum sizes and gutters'
       ],
     },
     {
-      // 无起点的双向边按原顺序只排一次，视口过小时交给相机缩放，保留最小卡宽和连线间距。
+      // 双向边只排一次。视口比最小卡高还矮，仍按实际高度 180×608/400 计算。
       name: 'reciprocal hops keep a single readable pair on a tiny viewport',
       count: 2, width: 400, height: 180, hops: [[0, 1], [1, 0]],
       expected: [
-        {x: -304, y: -112, w: 276, h: 224},
-        {x: 28, y: -112, w: 276, h: 224},
+        {x: -304, y: -136, w: 276, h: 273},
+        {x: 28, y: -136, w: 276, h: 273},
       ],
     },
     {
@@ -513,12 +591,12 @@ test('tile fills each row and column while respecting minimum sizes and gutters'
       ],
     },
     {
-      // 极小视口下仍保证每张卡片不小于最小可读尺寸 (276×224)
-      name: 'tiny viewport clamps to minimum card dimensions',
+      // 保留最小卡宽和 16px 间距，按实际视口比例将高度扩到 255px。
+      name: 'tiny viewport preserves minimum widths and fills the scaled height',
       count: 2, width: 400, height: 180,
       expected: [
-        {x: -284, y: -112, w: 276, h: 224},
-        {x: 8, y: -112, w: 276, h: 224},
+        {x: -284, y: -127, w: 276, h: 255},
+        {x: 8, y: -127, w: 276, h: 255},
       ],
     },
   ]
@@ -526,17 +604,10 @@ test('tile fills each row and column while respecting minimum sizes and gutters'
   for (const tc of cases) {
     const cards = tile(tc.count, tc.width, tc.height, tc.hops, tc.lockedSizes, tc.active)
     assert.deepEqual(cards, tc.expected, tc.name)
-    const [gx, gy] = tc.hops ? [56, 40] : [16, 16]
-    for (const [i, a] of cards.entries()) {
-      for (const b of cards.slice(i + 1)) {
-        assert.ok(a.x + a.w + gx <= b.x || b.x + b.w + gx <= a.x || a.y + a.h + gy <= b.y || b.y + b.h + gy <= a.y, tc.name)
-      }
-    }
+    assertSpacing(cards, tc.hops, tc.cover, tc.name)
     if (tc.cover) {
-      // 将每张卡片的右边、下边各补一个间距。已验证互不重叠，补齐后总面积等于画布即可排除内部空洞。
       const {w, h} = bounds(cards)
       assert.deepEqual([w, h], [tc.width, tc.height], tc.name)
-      assert.equal(cards.reduce((sum, r) => sum + (r.w + gx) * (r.h + gy), 0), (w + gx) * (h + gy), tc.name)
     }
   }
 })

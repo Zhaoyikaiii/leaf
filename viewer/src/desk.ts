@@ -49,44 +49,50 @@ export function useWorkspace(
     return () => ctl.abort()
   }, [root, revision])
 
-  function clean() {
-    const path = drafts.unsaved()
-    if (!path) return true
-    canvasOpen(path); setIssue(tr('请先保存或处理未保存的笔记 · {0}', path)); return false
-  }
-  const file = (action: FileAction, path = '', destination?: string) => {
-    if (!['move', 'folder', 'trash', 'archive', 'replace'].includes(action) || clean()) setJob({action, path, destination})
-  }
-  const newNote = (path: string, placement: Placement = {}, preset?: JobPreset) => setJob({action: 'create', path, placement, preset})
-  const supersedeNote = (sourcePath: string, entity?: string) => {
-    const rel = schema.supersession_relation
-    if (!rel) return
-    const stem = sourcePath.replace(ext, ''), m = stem.match(/^(.*)-v(\d+)$/)
-    setJob({action: 'create', path: m ? `${m[1]}-v${Number(m[2]) + 1}.md` : `${stem}-v2.md`, placement: {from: sourcePath}, preset: {relation: rel, reverse: true, entity: entity && entity !== 'note' ? entity : undefined, title: tr('写新版替代旧笔记')}})
-  }
-  const saveAINote = (aiSave: AISavePayload) => setJob({action: 'save_ai', path: aiSave.sourcePath || '', aiSave})
-  async function create(req: CanvasNoteRequest, placement: Placement = {}) {
-    if (req.source) req = {...req, expected_hash: await drafts.sourceHash(req.source)}
-    try {
-      const res = await createCanvasNote(root, req)
-      setCreated(res.path); openCreated(res.path, placement); refresh(); return res.path
-    } catch (e) { if (req.source) void drafts.reloadOpen(req.source); throw e }
-  }
-  async function missing(target: string, origin: string, card = origin) {
-    const path = wikiPath(target, origin)
-    if (!path) return setIssue(tr('链接不在当前库内'))
-    const placement = {from: card}
-    if (schema.entities?.length) return setJob({action: 'create', path, placement, missing: true})
-    try { await create({path}, placement) } catch (e) { setIssue(errorText(e)) }
-  }
-  const savePrefs = (change: Partial<Preferences>) => {
-    const next = {...current.current.prefs, ...change}
-    try { localStorage.setItem('leaf.writing', JSON.stringify(next)) }
-    catch (e) { setIssue(tr('设置保存失败 · {0}', errorText(e))); return }
-    current.current.prefs = next
-    setPrefs(next)
-  }
-  return {root, groupId, revision, info, created, setCreated, schema, nodes, prefs, savePrefs, clean, file, job, dismiss: () => setJob(null), newNote, supersedeNote, saveAINote, openSchema, openSettings, create, missing, issue, setIssue, refresh, searchTag, drafts, approvals}
+  // 卡片位置变化不应通过 Desk 通知每篇正在阅读的笔记。
+  return useMemo(() => {
+    function clean() {
+      const path = drafts.unsaved()
+      if (!path) return true
+      canvasOpen(path); setIssue(tr('请先保存或处理未保存的笔记 · {0}', path)); return false
+    }
+    const file = (action: FileAction, path = '', destination?: string) => {
+      if (!['move', 'folder', 'trash', 'archive', 'replace'].includes(action) || clean()) setJob({action, path, destination})
+    }
+    const newNote = (path: string, placement: Placement = {}, preset?: JobPreset) => setJob({action: 'create', path, placement, preset})
+    const supersedeNote = (sourcePath: string, entity?: string) => {
+      const rel = schema.supersession_relation
+      if (!rel) return
+      const stem = sourcePath.replace(ext, ''), m = stem.match(/^(.*)-v(\d+)$/)
+      setJob({action: 'create', path: m ? `${m[1]}-v${Number(m[2]) + 1}.md` : `${stem}-v2.md`, placement: {from: sourcePath}, preset: {relation: rel, reverse: true, entity: entity && entity !== 'note' ? entity : undefined, title: tr('写新版替代旧笔记')}})
+    }
+    const saveAINote = (aiSave: AISavePayload) => setJob({action: 'save_ai', path: aiSave.sourcePath || '', aiSave})
+    async function create(req: CanvasNoteRequest, placement: Placement = {}) {
+      if (req.source) req = {...req, expected_hash: await drafts.sourceHash(req.source)}
+      try {
+        const res = await createCanvasNote(root, req)
+        setCreated(res.path); openCreated(res.path, placement); refresh(); return res.path
+      } catch (e) { if (req.source) void drafts.reloadOpen(req.source); throw e }
+    }
+    async function missing(target: string, origin: string, card = origin) {
+      const path = wikiPath(target, origin)
+      if (!path) return setIssue(tr('链接不在当前库内'))
+      const placement = {from: card}
+      if (schema.entities?.length) return setJob({action: 'create', path, placement, missing: true})
+      try { await create({path}, placement) } catch (e) { setIssue(errorText(e)) }
+    }
+    const savePrefs = (change: Partial<Preferences>) => {
+      const next = {...current.current.prefs, ...change}
+      try { localStorage.setItem('leaf.writing', JSON.stringify(next)) }
+      catch (e) { setIssue(tr('设置保存失败 · {0}', errorText(e))); return }
+      current.current.prefs = next
+      setPrefs(next)
+    }
+    return {
+      root, groupId, revision, info, created, setCreated, schema, nodes, prefs, savePrefs, clean, file, job, dismiss: () => setJob(null),
+      newNote, supersedeNote, saveAINote, openSchema, openSettings, create, missing, issue, setIssue, refresh, searchTag, drafts, approvals,
+    }
+  }, [root, groupId, revision, info, created, schema, nodes, prefs, job, openSchema, openSettings, issue, refresh, searchTag, drafts, approvals, canvasOpen, openCreated])
 }
 export const Desk = createContext<ReturnType<typeof useWorkspace> | null>(null)
 export const useDesk = () => useContext(Desk)!

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {connector, place} from '../src/boardGeometry.ts'
+import {createElement} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {canvasViewport, connector, place} from '../src/boardGeometry.ts'
+import {walkCamera} from '../src/boardViewport.ts'
+import {useWalk} from '../src/useWalk.ts'
 import {
   activate,
   change,
@@ -29,6 +33,87 @@ function board() {
   return open(second, 'C.md', 'B.md')
 }
 
+// 用真实的打开、创建和定位命令驱动状态，不启动桌面窗口或持久化工作组。
+function runWalk(camera, commands) {
+  let result
+  function Board() {
+    const walk = useWalk('')
+    if (!result) {
+      walk.viewportCenter.current = canvasViewport(camera, globalThis.window.innerWidth, globalThis.window.innerHeight)
+      commands(walk)
+    }
+    result = walk
+    return null
+  }
+  renderToStaticMarkup(createElement(Board))
+  return result
+}
+
+test('opening notes places new cards in the current view and clears camera requests', t => {
+  globalThis.window = {innerWidth: 1400, innerHeight: 800}
+  t.after(() => { delete globalThis.window })
+  // 平移并缩放后，视口中心是 (1200, -600)，卡片尺寸为 396 × 470。
+  const camera = Object.freeze({x: -600, y: 300, zoom: 0.5})
+  const cases = [
+    ['sidebar or search', w => w.open('A'), 1002, -835],
+    ['create', w => w.created('A', {}), 1002, -835],
+    ['double click', w => w.created('A', {point: {x: 800, y: -300}}), 602, -535],
+    ['all other cards docked', w => { w.open('B'); w.minimizeAll(); w.open('A') }, 1002, -835],
+    ['wikilink', w => { w.open('B'); w.open('A', 'B') }, 1470, -835],
+    ['first graph node', w => w.open('A', undefined, {x: 600, y: -700}), 665, -935],
+    ['graph node with another card', w => { w.open('B'); w.open('A', undefined, {x: 1500, y: -400}) }, 1565, -635],
+    ['graph node blocked on the right', w => { w.open('B'); w.open('A', undefined, {x: 950, y: -600}) }, 489, -835],
+    // 视口右沿在 2600，右侧放不下时换到节点左侧。
+    ['graph node near the right edge', w => w.open('A', undefined, {x: 2500, y: -600}), 2039, -835],
+    ['open from Dock', w => { w.open('A'); w.minimize('A'); w.open('A') }, 1002, -835],
+    ['reopen after locate', w => { w.open('A'); w.locate('A'); w.open('A') }, 1002, -835],
+    ['reopen after restore all', w => { w.open('A'); w.minimizeAll(); w.restoreAll(); w.open('A') }, 1002, -835],
+  ]
+  for (const [name, commands, x, y] of cases) {
+    const walk = runWalk(camera, commands)
+    assert.equal(walk.active, 'A', name)
+    assert.deepEqual(walk.visible.at(-1), {path: 'A', x, y, w: 396, h: 470}, name)
+    assert.equal(walk.jump, null, name)
+    for (const action of ['jump', 'resize']) assert.equal(walkCamera(null, walk, action), undefined, name)
+  }
+})
+
+test('explicit reading and framing actions target the selected card or all visible cards', t => {
+  globalThis.window = {innerWidth: 1000, innerHeight: 800}
+  t.after(() => { delete globalThis.window })
+  const plot = {
+    clientWidth: 1000, clientHeight: 800, getBoundingClientRect: () => ({top: 0}),
+    parentElement: {querySelector: () => null, getBoundingClientRect: () => ({top: 0})},
+    querySelector: () => null, querySelectorAll: () => [], closest: () => null,
+  }
+  // 两张卡片中心在 ±770。单卡上沿留 20px，适应全部时留 72px 并缩至一半。
+  const left = {x: 770, y: -27, zoom: 1}, right = {x: -770, y: -27, zoom: 1}
+  const all = {x: 0, y: -1, zoom: 0.5}
+  const cases = [
+    ['F', 'locate', null, right],
+    ['100%', 'reset', null, right],
+    ['0', 'fit', null, all],
+    ['overview click', 'jump', w => w.locate('A'), left],
+    ['overview click on active card', 'jump', w => w.locate('B'), right],
+    ['locate docked group note', 'jump', w => { w.minimize('A'); w.locate('A') }, left],
+    ['back', 'jump', w => w.step(-1), left],
+    ['forward', 'jump', w => { w.step(-1); w.step(1) }, right],
+    ['expand', 'jump', w => w.toggleSize('A', 750, 600), left],
+    ['restore size', 'jump', w => { w.toggleSize('A', 750, 600); w.toggleSize('A', 750, 600) }, left],
+    ['restore all', 'jump', w => { w.minimizeAll(); w.restoreAll() }, all],
+    ['tile', 'jump', w => w.tile(976, 724), {x: 0, y: -26, zoom: 1}],
+  ]
+  for (const [name, action, commands, expected] of cases) {
+    const walk = runWalk({x: 0, y: 0, zoom: 0.4}, w => {
+      for (const [path, x] of [['A', -770], ['B', 770]]) w.created(path, {point: {x, y: 0}})
+      commands?.(w)
+    })
+    assert.deepEqual(walkCamera(plot, walk, action), expected, name)
+    // 仅平铺与全部恢复在调整窗口后重新取景。
+    assert.deepEqual(walkCamera(plot, walk, 'resize'), walk.jump?.fit ? expected : undefined, name)
+  }
+})
+
 test('docking the current note picks the nearest visible visit without dropping forward history', () => {
   const start = board()
   const b = minimize(start, 'B.md')
@@ -47,11 +132,11 @@ test('docking the current note picks the nearest visible visit without dropping 
   const restored = openCard(a, 'B.md', 'A.md', () => assert.fail('recreated a docked card'))
   assert.equal(restored.history, start.history)
   assert.equal(restored.hops, start.hops)
-  assert.deepEqual(restored.jump, {to: 'B.md', from: 'A.md'})
+  assert.equal(restored.jump, null)
   assert.deepEqual(step(restored, 1).items, start.items)
 })
 
-test('opening through another link restores geometry, adds only the new hop and focuses once per request', () => {
+test('opening through another link restores geometry and adds only the new hop without moving the camera', () => {
   const rect = {x: -112, y: 95, w: 453, h: 300}
   const hidden = minimize(change(board(), 'A.md', rect), 'A.md')
   const restored = open(hidden, 'A.md', 'C.md')
@@ -61,7 +146,7 @@ test('opening through another link restores geometry, adds only the new hop and 
   const again = open(restored, 'A.md', 'C.md')
   assert.equal(again.hops, restored.hops)
   assert.equal(again.history, restored.history)
-  assert.notEqual(again.jump, restored.jump)
+  for (const state of [restored, again]) assert.equal(state.jump, null)
 })
 
 test('all-docked boards survive reload, history reveals one card and restore-all requests a fit', () => {
@@ -216,7 +301,7 @@ test('a reverse relation opens the new note on the right and keeps the declared 
   const first = open(restoreWalk('vault'), 'Parent.md')
   const next = openCard(first, 'Child.md', 'Parent.md', (cards, source) => place(cards, source, 320, 250), true)
   assert.ok(next.items[1].x > next.items[0].x + next.items[0].w)
-  assert.deepEqual(next.jump, {from: 'Parent.md', to: 'Child.md'})
+  assert.equal(next.jump, null)
   assert.deepEqual(next.hops, [{from: 'Child.md', to: 'Parent.md'}])
   assert.deepEqual(restoreWalk(next.root, saveWalk(next)).hops, next.hops)
 })
@@ -344,9 +429,9 @@ test('visible hops get unobstructed connectors regardless of note opening order'
     {name: 'short locked source in a chain', paths: 'ABC', edges: ['AB', 'BC'], locks: {A: [400, 300]}, wires: [
       'M -200 -200 C -172 -200 -172 0 -144 0', 'M 200 0 C 228 0 228 0 256 0',
     ]},
-    // 视口容不下两个锁和目标的最小宽度，扩展整行后两段连线仍有独立的间距。
+    // 两把锁紧贴放大后的上沿，目标高度增至 915px，两段连线仍有独立的间距。
     {name: 'overflowing chain', paths: 'CBA', edges: ['AB', 'BC'], locks: {A: [400, 300], B: [520, 430]}, width: 1000, wires: [
-      'M -254 -200 C -226 -200 -226 -135 -198 -135', 'M 322 -135 C 350 -135 350 0 378 0',
+      'M -254 -307 C -226 -307 -226 -242 -198 -242', 'M 322 -242 C 350 -242 350 0.5 378 0.5',
     ]},
     // 左列 D 比 A 窄，C → D 离开通道后水平抵达 D。B → C 只使用右列行间的 40px。
     {name: 'fold to a narrower target', paths: 'ACBD', edges: ['AB', 'BC', 'CD'], locks: {A: [450, 310], D: [300, 250]}, width: 800, wires: [
@@ -359,8 +444,8 @@ test('visible hops get unobstructed connectors regardless of note opening order'
     ]},
     // B、C 同列且宽度不同。B → D 沿共用的左边缘绕过中间的 C。
     {name: 'skip a wide locked sibling', paths: 'ABCD', edges: ['AB', 'AC', 'AD', 'BD'], locks: {B: [410, 275], C: [800, 250]}, wires: [
-      'M -256 0.5 C -228 0.5 -228 -276.5 -200 -276.5', 'M -256 0.5 C -228 0.5 -228 26 -200 26',
-      'M -256 0.5 C -228 0.5 -228 303 -200 303', 'M -200 -276.5 C -228 -276.5 -228 303 -200 303',
+      'M -145 0.5 C -117 0.5 -117 -276.5 -89 -276.5', 'M -145 0.5 C -117 0.5 -117 26 -89 26',
+      'M -145 0.5 C -117 0.5 -117 303 -89 303', 'M -89 -276.5 C -117 -276.5 -117 303 -89 303',
     ]},
     // 两组访问记录交错时，来源与各自的目标同行，互不遮挡。
     {name: 'interleaved components', paths: 'BADC', edges: ['CD', 'AB'], wires: [
@@ -375,8 +460,8 @@ test('visible hops get unobstructed connectors regardless of note opening order'
     ]},
     // B、C、D 同列，B → D 从列间空隙绕过 C，避免连线被 C 盖住。
     {name: 'link across siblings', paths: 'ABCD', edges: ['AB', 'AC', 'AD', 'BD'], wires: [
-      'M -28 0 C 0 0 0 -264 28 -264', 'M -28 0 C 0 0 0 0 28 0',
-      'M -28 0 C 0 0 0 264 28 264', 'M 28 -264 C 0 -264 0 264 28 264',
+      'M -27 0 C 1 0 1 -264 29 -264', 'M -27 0 C 1 0 1 0 29 0',
+      'M -27 0 C 1 0 1 264 29 264', 'M 29 -264 C 1 -264 1 264 29 264',
     ]},
     // 环没有唯一入口，以最早打开的卡片为起点，回边也只跨一个间距。
     {name: 'cycle', paths: 'ABC', edges: ['AB', 'BC', 'CA'], wires: [

@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {fileURLToPath} from 'node:url'
-import {build} from 'esbuild'
 import {place} from '../src/boardGeometry.ts'
 import {
   change,
@@ -15,14 +13,7 @@ import {
   toggleSize,
 } from '../src/walkState.ts'
 
-// Bundle extensionless TypeScript imports without writing a test build to disk.
-const {outputFiles} = await build({
-  entryPoints: [fileURLToPath(new URL('../src/groupState.ts', import.meta.url))],
-  format: 'esm',
-  bundle: true,
-  write: false,
-})
-const {
+import {
   relocate,
   restoreGroups,
   saveGroups,
@@ -38,7 +29,7 @@ const {
   setScope,
   setDockCollapsed,
   transfer,
-} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+} from '../src/groupState.ts'
 
 function open(state, path, from) {
   return openCard(state, path, from, (items, source) => place(items, source, 310, 245))

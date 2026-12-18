@@ -1,6 +1,7 @@
 import {useLanguage} from './Language'
 import {tr, type Message} from './i18n.ts'
-import {useEffect, useLayoutEffect, memo, useMemo, useRef, useState, type KeyboardEvent} from 'react'
+import {useEffect, useLayoutEffect, memo, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent} from 'react'
+import {beginSidebarResize} from './sidebarResize.ts'
 import {type GlobalData, nodeColor, nodeTypeLabel, format} from './globalTypes'
 import {Icon} from './Icon'
 import {viewGroups, type ViewGroup} from './viewGroups'
@@ -12,37 +13,44 @@ import {errorText, native, viewPaths} from './api'
 export function SidebarResize() {
   const setWidth = useView(state => state.setSidebarWidth)
   const handleRef = useRef<HTMLDivElement>(null)
+  const drag = useRef<ReturnType<typeof beginSidebarResize> | null>(null)
   useLayoutEffect(() => {
     const handle = handleRef.current!, sidebar = handle.parentElement!, canvas = sidebar.parentElement!
     const observer = new ResizeObserver(() => {
-      if (!handle.offsetWidth) return
+      if (drag.current || !handle.offsetWidth) return
       handle.setAttribute('aria-valuenow', String(sidebar.offsetWidth))
       handle.setAttribute('aria-valuemax', String(canvas.clientWidth - 320))
     })
     observer.observe(sidebar)
     observer.observe(canvas)
-    return () => observer.disconnect()
+    return () => { observer.disconnect(); drag.current?.cancel() }
   }, [])
-  const drag = useRef<{x: number; width: number} | null>(null)
-  function resize(handle: HTMLElement, width: number) {
-    setWidth(Math.max(320, Math.min(width, handle.parentElement!.parentElement!.clientWidth - 320)))
+  function resize(handle: HTMLElement, width: number, max: number) {
+    const next = Math.max(320, Math.min(width, max))
+    setWidth(next)
+    handle.setAttribute('aria-valuenow', String(Math.round(next)))
+  }
+  function finish(e: PointerEvent) {
+    if (drag.current?.pointerId !== e.pointerId) return
+    drag.current.finish(e.type === 'pointerup' ? e : undefined)
+    drag.current = null
   }
   return <div ref={handleRef} className="panel-resize" role="separator" aria-valuemin={320} aria-orientation="vertical" aria-label={tr('调整侧栏宽度')}
     tabIndex={0} onDoubleClick={() => setWidth()}
     onKeyDown={e => {
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
       e.preventDefault()
-      resize(e.currentTarget, e.currentTarget.parentElement!.offsetWidth + (e.key === 'ArrowRight' ? 24 : -24))
+      const sidebar = e.currentTarget.parentElement!
+      resize(e.currentTarget, sidebar.offsetWidth + (e.key === 'ArrowRight' ? 24 : -24), sidebar.parentElement!.clientWidth - 320)
     }}
     onPointerDown={e => {
-      if (e.button !== 0) return
-      e.currentTarget.setPointerCapture(e.pointerId)
-      drag.current = {x: e.clientX, width: e.currentTarget.parentElement!.offsetWidth}
+      if (drag.current || e.button !== 0) return
+      const handle = e.currentTarget, sidebar = handle.parentElement!, max = sidebar.parentElement!.clientWidth - 320
+      handle.setPointerCapture(e.pointerId)
+      drag.current = beginSidebarResize(e, sidebar, width => resize(handle, width, max))
     }}
-    onPointerMove={e => {
-      if (drag.current && e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.currentTarget, drag.current.width + e.clientX - drag.current.x)
-    }}
-    onLostPointerCapture={() => { drag.current = null }} />
+    onPointerMove={e => { if (drag.current?.pointerId === e.pointerId) drag.current.move(e) }}
+    onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />
 }
 
 const pageSize = 150

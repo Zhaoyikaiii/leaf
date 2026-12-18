@@ -44,6 +44,18 @@ test('zoomAround anchors the cursor point and accumulates across rapid wheel tic
 
   const clamped = zoomAround(start, 10, pt, viewport, limits)
   assert.equal(clamped.zoom, 3)
+
+  // 开卡前已放大到 650%，或关卡前已缩小到 10%，按钮每次仍只走一步。
+  const graph = {min: 0.18, max: 24}
+  for (const [name, zoom, range, factor, expected] of [
+    ['open then zoom out', 6.5, limits, 1 / 1.3, 5],
+    ['open above the reading limit', 6.5, limits, 1.3, 6.5],
+    ['close then zoom in', 0.1, graph, 1.3, 0.13],
+    ['close below the graph limit', 0.1, graph, 1 / 1.3, 0.1],
+  ]) {
+    const next = zoomAround({...start, zoom}, factor, {x: 500, y: 400}, viewport, range)
+    assert.ok(Math.abs(next.zoom - expected) < 1e-9, name)
+  }
 })
 
 test('stepCameraZoom smoothly converges in log space without drifting the focal point', () => {

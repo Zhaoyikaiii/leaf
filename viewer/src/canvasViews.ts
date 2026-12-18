@@ -4,10 +4,9 @@ import type {GlobalData} from './globalTypes'
 import type {Group} from './groupState'
 
 type Jump = Group['walk']['jump']
-type Cameras = {cam: Camera; home: Camera | null}
 type Layer = 'global' | 'filtered' | 'local'
 export interface Drawing { graph: Geometry; edges: GlobalData['edges']; result: GlobalLayout }
-export interface View extends Cameras { p: Projection; moved: Set<number>; lastJump: Jump; pinned: number; docked: number }
+export interface View { cam: Camera; p: Projection; moved: Set<number>; lastJump: Jump; pinned: number; docked: number }
 type Scene = {drawing: Drawing; view?: View}
 
 const same = <T>(a: T[], b: T[]) => a === b || (a.length === b.length && a.every((v, i) => v === b[i]))
@@ -16,7 +15,7 @@ const valid = (c: Camera) => c && Number.isFinite(c.x) && Number.isFinite(c.y) &
 
 export class CanvasViews {
   private scenes = new Map<string, Partial<Record<Layer, Scene>>>()
-  private cameras = new Map<string, Cameras>()
+  private cameras = new Map<string, {cam: Camera}>()
   private startup = new Map<string, Jump>()
 
   constructor(groups: Group[], raw?: string | null) {
@@ -25,8 +24,8 @@ export class CanvasViews {
       const saved = JSON.parse(raw)
       for (const {id, walk} of groups) {
         const entry = saved?.[id]
-        if (valid(entry?.cam) && (entry.home === null || valid(entry.home))) {
-          this.remember(id, entry.cam, entry.home); this.startup.set(id, walk.jump)
+        if (valid(entry?.cam)) {
+          this.remember(id, entry.cam); this.startup.set(id, walk.jump)
         }
       }
     } catch {}
@@ -48,7 +47,7 @@ export class CanvasViews {
     const lastJump = this.startup.get(id)!; this.startup.delete(id)
     return {...this.cameras.get(id)!, lastJump}
   }
-  remember(id: string, cam: Camera, home: Camera | null) { this.cameras.set(id, {cam: copy(cam), home: home && copy(home)}) }
+  remember(id: string, cam: Camera) { this.cameras.set(id, {cam: copy(cam)}) }
   invalidate(groups: Group[]) {
     this.scenes.clear(); this.startup.clear()
     for (const {id, walk} of groups) if (this.cameras.has(id)) this.startup.set(id, walk.jump)

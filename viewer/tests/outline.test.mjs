@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {headingOffset, headingTargets, sectionAt} from '../src/outline.ts'
+import {headingOffset, headingTargets, measureSections, sectionAt} from '../src/outline.ts'
 
 test('the outline follows document order and keeps repeated titles distinct when the renderer skips a heading', () => {
   const rendered = [{textContent: 'Overview'}, {textContent: 'Results'}, {textContent: 'Results'}]
@@ -34,4 +34,28 @@ test('scroll tracking handles insets, missing headings, short notes and the bott
   assert.equal(sectionAt(sections, 528, 650), 2)
   assert.equal(sectionAt(sections, 649.5, 650), 3)
   assert.equal(sectionAt([], 100, 100), 0)
+})
+
+test('同一批标题共享视口几何和缩放比例，缺失标题保留原始索引', t => {
+  let reads
+  globalThis.getComputedStyle = () => { reads.style++; return {height: '200px'} }
+  t.after(() => { delete globalThis.getComputedStyle })
+  // 同层标题用 offsetTop，只有嵌套标题需要把屏幕坐标换回卡片坐标。
+  const parent = {}
+  for (const [name, scale, nested, shared] of [
+    ['无标题', 1, 0, 0], ['同层', 1, 0, 4], ['缩小', 0.5, 100, 0], ['放大并混排', 2, 50, 50],
+  ]) {
+    reads = {style: 0, rect: 0, scroll: 0, top: 0, heading: 0}
+    const viewport = {
+      offsetParent: parent, get offsetTop() { reads.top++; return 40 }, get scrollTop() { reads.scroll++; return 80 },
+      getBoundingClientRect() { reads.rect++; return {height: 200 * scale, top: 25} },
+    }
+    const targets = Array.from({length: nested + shared}, (_, i) => i < nested
+      ? {offsetParent: {}, getBoundingClientRect() { reads.heading++; return {top: 25 + scale * (i * 40 - 80)} }}
+      : {offsetParent: parent, offsetTop: 40 + i * 40})
+    const expected = targets.map((_, i) => ({index: i + 1, top: 40 * i}))
+    assert.deepEqual(measureSections(viewport, [undefined, ...targets]), expected, name)
+    const once = Number(nested > 0)
+    assert.deepEqual(reads, {style: once, rect: once, scroll: once, top: Number(shared > 0), heading: nested}, name)
+  }
 })

@@ -1,3 +1,5 @@
+import type {Camera, Point} from './graphDrawing.ts'
+
 export interface Rect {
   x: number
   y: number
@@ -59,6 +61,18 @@ type LockedSizes = readonly (Pick<Rect, 'w' | 'h'> | undefined)[]
 
 const span = (sizes: number[], gap: number) => sizes.reduce((sum, size) => sum + size, (sizes.length - 1) * gap)
 
+export function cardFitZoom(width: number, height: number, requiredW: number, requiredH: number) {
+  return Math.max(0.015, Math.min(1, width / requiredW, height / requiredH))
+}
+
+// At fit zoom the other axis has more room in board coordinates. Round down
+// so filling it never forces the camera to zoom out a second time.
+function tileSize(width: number, height: number, requiredW: number, requiredH: number) {
+  const zoom = cardFitZoom(width, height, requiredW, requiredH)
+  if (zoom === 1) return {w: width, h: height}
+  return {w: Math.max(requiredW, Math.floor(width / zoom)), h: Math.max(requiredH, Math.floor(height / zoom))}
+}
+
 // Give any odd pixels to the first flexible tracks, keeping both outer edges exact.
 function tracks(length: number, gap: number, sizes: number[], flexible?: boolean[]) {
   let remaining = Math.max(0, length - span(sizes, gap))
@@ -75,16 +89,16 @@ function tileHops(columns: number[][], width: number, height: number, locks: Loc
   const {minW, minH} = noteSize
   const widths = columns.map(col => Math.max(minW, ...col.map(i => locks[i]?.w ?? 0)))
   const heights = columns.map(col => col.map(i => locks[i]?.h ?? minH))
-  for (const sizes of heights) height = Math.max(height, span(sizes, wireGapY))
+  const target = tileSize(width, height, span(widths, wireGapX), Math.max(...heights.map(sizes => span(sizes, wireGapY))))
   // Only mixed columns can take surplus width when every column contains a lock.
   const free = columns.map(col => col.every(i => !locks[i]))
   const grow = free.some(Boolean) ? free : columns.map(col => col.some(i => !locks[i]))
   const rects: Rect[] = []
   let x = 0
-  tracks(width, wireGapX, widths, grow).forEach((w, c) => {
+  tracks(target.w, wireGapX, widths, grow).forEach((w, c) => {
     const column = columns[c]
     let y = 0
-    tracks(height, wireGapY, heights[c], column.map(i => !locks[i])).forEach((h, r) => {
+    tracks(target.h, wireGapY, heights[c], column.map(i => !locks[i])).forEach((h, r) => {
       const i = column[r]
       rects[i] = {x, y, w: locks[i]?.w ?? w, h}
       y += h + wireGapY
@@ -102,14 +116,16 @@ const area = ({w, h}: Rect) => w * h
 function fillGrid(rects: Rect[], ids: number[], region: Rect) {
   const {w, h} = region, count = ids.length
   let cols = count === 3 && w >= 960 && w > h * 1.3 ? 3 : Math.ceil(Math.sqrt(count))
-  // A narrow strip may need a single stack, a shallow strip a single row.
-  if (capacity(region) >= count) cols = Math.min(across(w), Math.max(cols, Math.ceil(count / down(h))))
-  const rows = Math.ceil(count / cols), rowWidth = Math.max(w, cols * (noteSize.minW + tileGap) - tileGap)
+  // Plan at least one track on tiny screens, but fit against the actual viewport.
+  const fitCols = Math.max(1, across(w)), fitRows = Math.max(1, down(h))
+  if (fitCols * fitRows >= count) cols = Math.min(fitCols, Math.max(cols, Math.ceil(count / fitRows)))
+  const rows = Math.ceil(count / cols)
+  const target = tileSize(w, h, cols * (noteSize.minW + tileGap) - tileGap, rows * (noteSize.minH + tileGap) - tileGap)
   let y = region.y, offset = 0
-  for (const height of tracks(h, tileGap, Array(rows).fill(noteSize.minH))) {
+  for (const height of tracks(target.h, tileGap, Array(rows).fill(noteSize.minH))) {
     let x = region.x
     const n = Math.min(cols, count - offset)
-    for (const width of tracks(rowWidth, tileGap, Array(n).fill(noteSize.minW))) {
+    for (const width of tracks(target.w, tileGap, Array(n).fill(noteSize.minW))) {
       rects[ids[offset++]] = {x, y, w: width, h: height}
       x += width + tileGap
     }
@@ -117,21 +133,37 @@ function fillGrid(rects: Rect[], ids: number[], region: Rect) {
   }
 }
 
-function fillRegions(rects: Rect[], free: number[], regions: Rect[], height: number) {
-  let slots = regions.reduce((sum, r) => sum + capacity(r), 0)
-  if (slots < free.length) {
-    // Extend only the outer edge when the minimum sizes require a zoom-out.
-    const edge = bounds([...rects.filter(Boolean), ...regions]).w
-    let right = regions.find(r => r.x + r.w === edge)
+function fitRegions(locked: Rect[], count: number, regions: Rect[], width: number, height: number) {
+  const slots = regions.reduce((sum, r) => sum + capacity(r), 0)
+  const extent = bounds([...locked, ...regions])
+  if (slots < count) {
+    // Make room for the remaining cards at the right edge before computing fit zoom.
+    let right = regions.find(r => r.x + r.w === extent.w)
     if (!right) {
-      right = {x: edge + tileGap, y: 0, w: 0, h: height}
+      right = {x: extent.w + tileGap, y: 0, w: 0, h: Math.max(height, extent.h)}
       regions.push(right)
     }
-    slots -= capacity(right)
-    const cols = Math.ceil((free.length - slots) / down(right.h))
+    const cols = Math.ceil((count - slots + capacity(right)) / down(right.h))
     right.w = cols * (noteSize.minW + tileGap) - tileGap
-    slots += capacity(right)
+    extent.w = right.x + right.w
   }
+  const target = tileSize(width, height, extent.w, extent.h)
+  if (!regions.length) return target
+  // Insert the extra space at the last flexible edge. Locks beyond it move
+  // together so a region sandwiched between locks can still grow.
+  for (const [axis, size] of [['x', 'w'], ['y', 'h']] as const) {
+    const edge = Math.max(...regions.map(r => r[axis] + r[size]))
+    if (edge === target[size]) continue
+    const trailing = locked.filter(r => r[axis] >= edge)
+    const extra = target[size] - Math.max(edge, ...trailing.map(r => r[axis] + r[size]))
+    for (const r of trailing) r[axis] += extra
+    for (const r of regions) if (r[axis] + r[size] === edge) r[size] += extra
+  }
+  return target
+}
+
+function fillRegions(rects: Rect[], free: number[], regions: Rect[]) {
+  let slots = regions.reduce((sum, r) => sum + capacity(r), 0)
   let remaining = regions.reduce((sum, r) => sum + area(r), 0), offset = 0
   regions.forEach((region, i) => {
     const count = free.length - offset, room = capacity(region)
@@ -179,7 +211,7 @@ function tileGrid(width: number, height: number, locks: LockedSizes) {
   function partition(vertical: boolean) {
     const rects: Rect[] = []
     const regions: Rect[] = []
-    let w = width, h = height
+    let w = Math.max(width, minW), h = Math.max(height, minH)
     for (const i of fixed) {
       const size = locks[i]!
       // Prefer a snug width for stacked locks, a snug height for neighboring locks.
@@ -204,13 +236,11 @@ function tileGrid(width: number, height: number, locks: LockedSizes) {
     // For one lock, the full-height right region takes priority over the lower one.
     if (fixed.length > 1) regions.sort((a, b) => area(a) - area(b))
     if (regions.length > free.length) regions.splice(0, regions.length - free.length)
-    fillRegions(rects, free, regions, h)
-    const extent = bounds(rects)
-    w = Math.max(w, extent.w)
-    h = Math.max(h, extent.h)
-    if (fixed.length > 1) expandIntoGaps(rects, free, w, h)
+    const target = fitRegions(fixed.map(i => rects[i]), free.length, regions, width, height)
+    fillRegions(rects, free, regions)
+    if (fixed.length > 1) expandIntoGaps(rects, free, target.w, target.h)
     const covered = rects.reduce((sum, r) => sum + (r.w + tileGap) * (r.h + tileGap), 0)
-    return {rects, covered, extent: w * h}
+    return {rects, covered, extent: target.w * target.h}
   }
 
   // With several locks, compare both cut directions before committing to a larger canvas.
@@ -229,8 +259,8 @@ export function tile(count: number, width: number, height: number, hops: readonl
     if (!size || (allLocked && i !== active)) return undefined
     return {w: Math.max(minW, size.w), h: Math.max(minH, size.h)}
   })
-  width = Math.max(minW, Math.floor(width))
-  height = Math.max(minH, Math.floor(height))
+  width = Math.floor(width)
+  height = Math.floor(height)
   const rects = hops.length ? tileHops(hopColumns(count, hops, width), width, height, locks) : tileGrid(width, height, locks)
   const {w, h} = bounds(rects)
   const left = Math.round(-Math.max(w, width) / 2), top = Math.round(-Math.max(h, height) / 2)
@@ -252,6 +282,28 @@ export function place(cards: readonly Rect[], source: Rect | undefined, w: numbe
   const below = blocked.reduce((y, {top, bottom}) => (top < y && y < bottom ? bottom : y), center)
   const above = blocked.reduceRight((y, {top, bottom}) => (top < y && y < bottom ? top : y), center)
   return {x, y: below - center <= center - above ? below : above, w, h}
+}
+
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+export function placeInView(cards: readonly Rect[], w: number, h: number, view: ReturnType<typeof canvasViewport>, anchor?: Point): Rect {
+  const x = view.x - w / 2, y = view.y - h / 2
+  const dx = Math.max(0, (view.width - w) / 2), dy = Math.max(0, (view.height - h) / 2)
+  const within = (left: number, top: number) => ({
+    x: Math.max(x - dx, Math.min(x + dx, left)), y: Math.max(y - dy, Math.min(y + dy, top)), w, h,
+  })
+  const clear = (r: Rect) => !cards.some(c => overlaps(r, c))
+  if (anchor) {
+    // 点击位置附近先试左右，再试上下。视野已满时仍让新卡片出现在点击处。
+    const {x: ax, y: ay} = anchor, left = ax - w / 2, top = ay - h / 2
+    const sides = [within(ax + 65, top), within(ax - 65 - w, top), within(left, ay + 65), within(left, ay - 65 - h)]
+    return sides.find(r => (r.x > ax || r.x + w < ax || r.y > ay || r.y + h < ay) && clear(r)) ?? within(left, top)
+  }
+  const screen = {x: view.x - view.width / 2, y: view.y - view.height / 2, w: view.width, h: view.height}
+  const last = cards.filter(c => overlaps(c, screen)).at(-1), center = {x, y, w, h}
+  if (!last) return center
+  const next = place(cards, last, w, h)
+  return [within(next.x, next.y), within(last.x - gapX - w, last.y + (last.h - h) / 2), center].find(clear) ?? center
 }
 
 export function connector(a: Rect, b: Rect, cards: readonly Rect[] = []): string {
@@ -296,7 +348,11 @@ export function bounds(cards: readonly Rect[]): Rect {
   return {x, y, w: right - x, h: bottom - y}
 }
 
-export const canvasPoint = (camera: {x: number; y: number; zoom: number}, dx = 0, dy = 0) => ({
+export const canvasPoint = (camera: Camera, dx = 0, dy = 0) => ({
   x: (dx - camera.x) / camera.zoom,
   y: (dy - camera.y) / camera.zoom,
+})
+
+export const canvasViewport = (camera: Camera, width: number, height: number) => ({
+  ...canvasPoint(camera), width: width / camera.zoom, height: height / camera.zoom,
 })

@@ -1,9 +1,11 @@
 import {tr} from './i18n.ts'
-import {memo, useCallback, useMemo, useRef, useState, type PointerEvent, type RefObject} from 'react'
+import {useLanguage} from './Language'
+import {memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject} from 'react'
 import {CardContent, type Connections} from './CardContent'
 import {Icon} from './Icon'
 import {nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {connector, noteLimits, noteSize, type Rect} from './boardGeometry'
+import {beginCardDrag, type CardLimits} from './cardDrag.ts'
 import {libraryInset, readingArea, tilingArea} from './boardViewport'
 import {shortcutKeys} from './shortcuts'
 import type {Card, Group, Walk} from './useWalk'
@@ -19,62 +21,48 @@ export interface Board {
   organize: (path: string) => void; agents?: AgentController; terminals?: CanvasTerminalsController
 }
 
-export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, limits: {minW: number; maxW: number; minH: number; maxH: number}, onCommit: (next: Rect) => void, onLive?: (next: Rect | null) => void) {
-  const drag = useRef<{x: number; y: number; scale: number; base: Rect; current: Rect; resize: boolean; moved: boolean} | null>(null)
+export function useCardDrag(cardRef: RefObject<HTMLElement | null>, rect: Rect, limits: CardLimits, onCommit: (next: Rect) => void, onLive?: (next: Rect | null) => void) {
+  const drag = useRef<ReturnType<typeof beginCardDrag> | null>(null)
+  useLayoutEffect(() => () => { drag.current?.cancel(); drag.current = null }, [])
   function down(e: PointerEvent<HTMLDivElement>, resize = false) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('button,select,option,input')) return
+    if (drag.current || e.button !== 0 || (e.target as HTMLElement).closest('button,select,option,input')) return
     e.preventDefault()
-    const el = cardRef.current, target = e.currentTarget
-    target.setPointerCapture(e.pointerId)
-    const scale = (el ? el.getBoundingClientRect().width / el.offsetWidth : target.getBoundingClientRect().width / target.offsetWidth) || 1
-    const base = {x: Math.round(rect.x), y: Math.round(rect.y), w: rect.w, h: rect.h}
-    drag.current = {x: e.clientX, y: e.clientY, scale, base, current: base, resize, moved: false}
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = beginCardDrag(cardRef.current!, rect, limits, e, resize, onLive)
   }
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    const d = drag.current, el = cardRef.current
-    if (!d || !el || !e.currentTarget.hasPointerCapture(e.pointerId)) return
-    const dx = (e.clientX - d.x) / d.scale, dy = (e.clientY - d.y) / d.scale, b = d.base
-    const next: Rect = d.resize
-      ? {x: b.x, y: b.y, w: Math.round(Math.max(limits.minW, Math.min(limits.maxW, b.w + dx))), h: Math.round(Math.max(limits.minH, Math.min(limits.maxH, b.h + dy)))}
-      : {x: Math.round(b.x + dx), y: Math.round(b.y + dy), w: b.w, h: b.h}
-    const prev = d.current
-    if (next.x === prev.x && next.y === prev.y && next.w === prev.w && next.h === prev.h) return
-    if (!d.moved) el.dataset.dragging = 'true'
-    d.current = next; d.moved = true
-    if (d.resize) {
-      if (next.w !== prev.w) el.style.width = next.w + 'px'
-      if (next.h !== prev.h) el.style.height = next.h + 'px'
-    } else el.style.transform = `translate3d(${next.x}px,${next.y}px,0)`
-    onLive?.(next)
+    if (drag.current?.pointerId === e.pointerId) drag.current.move(e)
   }
-  function finish() {
-    const d = drag.current, el = cardRef.current
-    if (!d) return
+  function finish(e: PointerEvent<HTMLDivElement>) {
+    const d = drag.current
+    if (d?.pointerId !== e.pointerId) return
     drag.current = null
-    if (!d.moved) return
-    onLive?.(null)
-    if (el) {
-      delete el.dataset.dragging
-      el.style.transform = `translate(${d.current.x}px,${d.current.y}px)`
-    }
-    onCommit(d.current)
+    if (e.type !== 'pointerup') return d.cancel()
+    d.move(e)
+    const next = d.finish()
+    if (next) onCommit(next)
   }
-  const r = drag.current?.current ?? rect
-  return {down, bind: {onPointerMove, onPointerUp: finish, onLostPointerCapture: finish}, style: {width: Math.round(r.w), height: Math.round(r.h), transform: `translate(${Math.round(r.x)}px,${Math.round(r.y)}px)`}}
+  const {x, y, w, h} = rect
+  return {down, bind: {onPointerMove, onPointerUp: finish, onPointerCancel: finish, onLostPointerCapture: finish}, style: {width: Math.round(w), height: Math.round(h), transform: `translate(${Math.round(x)}px,${Math.round(y)}px)`}}
 }
 
 const Content = memo(CardContent)
 
-export function CardPin({walk, card, title}: {walk: Walk; card: Card; title: string}) {
+export function CardPin({walk, card, title}: {walk: Pick<Walk, 'togglePin'>; card: Card; title: string}) {
   const label = card.pinned ? tr('取消固定') : tr('固定')
   return <button className="icon-button card-pin" aria-label={label + ' ' + title} aria-pressed={!!card.pinned} title={card.pinned ? label : tr('固定笔记，批量关闭时保留')} onClick={() => walk.togglePin(card.path)}><Icon name="pin" /></button>
 }
 
-function Sheet({board, card, active, onLive}: {board: Board; card: Card; active: boolean; onLive: (id: string, rect: Rect | null) => void}) {
-  const {walk, links, revision, cards} = board, {path} = card, note = cards.get(path)
+type SheetProps = Pick<Board, 'links' | 'revision' | 'cards' | 'organize' | 'local' | 'search'> & {
+  walk: Walk['commands']; card: Card; active: boolean; onLive: (path: string, rect: Rect | null) => void
+}
+
+const Sheet = memo(function Sheet({walk, links, revision, cards, organize, local, search, card, active, onLive}: SheetProps) {
+  useLanguage()
+  const {path} = card, note = cards.get(path)
   const sheetRef = useRef<HTMLElement>(null)
   const open = useCallback((to: string) => walk.open(to, path), [walk.open, path])
-  const frame = useCardDrag(sheetRef, card, noteLimits(card.w, card.h), (next) => walk.change(path, next), (next) => onLive('note:' + path, next))
+  const frame = useCardDrag(sheetRef, card, noteLimits(card.w, card.h), (next) => walk.change(path, next), (next) => onLive(path, next))
 
   const toggleSize = (el: HTMLElement) => {
     const vp = el.closest('.global-plot')!, width = Math.min(1120, Math.max(282, vp.clientWidth - libraryInset(vp) - 48))
@@ -91,61 +79,73 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
   return (
     <article ref={sheetRef} className="walk-card" aria-label={note?.title || path} data-active={active} data-expanded={!!card.originalSize} hidden={!!card.minimized}
       style={frame.style} onPointerDownCapture={(e) => selectCard(e.target)} onFocusCapture={(e) => selectCard(e.target)}>
-      <button className="open-sheet" aria-label={tr('放大阅读')} onClick={() => walk.open(path)} />
+      <button className="open-sheet" aria-label={tr('放大阅读')} onClick={() => walk.locate(path)} />
       <div className="card-handle" onPointerDown={(e) => frame.down(e)} {...frame.bind} onDoubleClick={(e) => { if (!(e.target as Element).closest('button')) toggleSize(e.currentTarget) }}>
         <i className="note-dot" style={{background: note ? nodeColor(note) : 'var(--muted)'}} />
         <h2 title={(note?.node_type ? nodeTypeLabel(note.node_type) + ' · ' : '') + path}>{note?.title || path}</h2>
         {lockLabel && <button className="icon-button card-size-lock" aria-pressed="true" aria-label={lockLabel} title={lockLabel}
           onClick={() => walk.toggleSizeLock(path)}><Icon name="lock" /></button>}
         <CardPin walk={walk} card={card} title={note?.title || path} />
-        <button className="icon-button" aria-label={tr('移到工作组')} title={tr('移动或复制到工作组')} onClick={() => board.organize(path)}><Icon name="groups" /></button>
-        <button className="icon-button" disabled={!note} aria-label={tr('查看局部关系')} title={tr('收起卡片，查看这篇笔记的局部关系')} onClick={() => board.local(path)}><Icon name="network" /></button>
+        <button className="icon-button" aria-label={tr('移到工作组')} title={tr('移动或复制到工作组')} onClick={() => organize(path)}><Icon name="groups" /></button>
+        <button className="icon-button" disabled={!note} aria-label={tr('查看局部关系')} title={tr('收起卡片，查看这篇笔记的局部关系')} onClick={() => local(path)}><Icon name="network" /></button>
         <button className="icon-button" aria-label={tr('最小化到 Dock')} title={tr('最小化到 Dock')} onClick={() => walk.minimize(path)}><Icon name="minus" /></button>
         <button className="icon-button" aria-label={sizeLabel} title={tr('{0} · 双击标题栏', sizeLabel)} onClick={(e) => toggleSize(e.currentTarget)}><Icon name={card.originalSize ? 'shrink' : 'expand'} /></button>
         <button className="icon-button close-card" aria-label={tr('关闭卡片')} title={tr('关闭卡片')} onClick={() => walk.close(path)}><Icon name="close" /></button>
       </div>
       {note ? <Content note={note} cards={cards} links={links} revision={revision} active={active} open={open} />
-        : <div className="missing-card"><p>{tr('当前索引中找不到这篇笔记。')}</p><button className="text-button" onClick={board.search}>{tr('搜索笔记')}</button></div>}
+        : <div className="missing-card"><p>{tr('当前索引中找不到这篇笔记。')}</p><button className="text-button" onClick={() => search()}>{tr('搜索笔记')}</button></div>}
       <div className="card-resize" aria-hidden="true" title={tr('拖动调整大小')} onPointerDown={(e) => frame.down(e, true)} {...frame.bind}><Icon name="resize" /></div>
     </article>
   )
-}
+})
 
 const GroupSheets = memo(
   function GroupSheets({board, group, onLive}: {board: Board; group: Group; onLive: (id: string, rect: Rect | null) => void}) {
     const current = group.id === board.walk.group.id, [visited, setVisited] = useState(current)
     if (!visited) { if (!current) return null; setVisited(true) }
-    return <div hidden={!current}>{group.walk.items.map((card) => <Sheet key={card.path} card={card} board={board} active={current && board.walk.active === card.path} onLive={onLive} />)}</div>
+    const {walk, cards, links, revision, organize, local, search} = board
+    return <div hidden={!current}>{group.walk.items.map((card) => (
+      <Sheet key={card.path} card={card} active={current && walk.active === card.path} onLive={onLive}
+        walk={walk.commands} cards={cards} links={links} revision={revision} organize={organize} local={local} search={search} />
+    ))}</div>
   },
   (prev, next) => prev.board === next.board || (prev.group === next.group && prev.board.walk.group.id !== prev.group.id && next.board.walk.group.id !== next.group.id)
 )
 
 export const WalkLayer = memo(function WalkLayer({board, plane, overview = false}: {board: Board; plane: RefObject<HTMLDivElement | null>; overview?: boolean}) {
   const {groups, visible, hops, active} = board.walk
-  const byPath = useMemo(() => new Map(visible.map((c) => [c.path, c])), [visible])
+  const visibleRef = useRef(visible)
   const liveTerminals = useMemo(() => new Map((board.agents?.herdr?.terminals || []).map((t) => [t.address, t])), [board.agents?.herdr?.terminals])
-  const liveRects = useRef(new Map<string, Rect>()), wireEls = useRef(new Map<string, {el: SVGPathElement; aKey: string; bKey: string}>()), baseRects = useRef(new Map<string, Rect>())
-  baseRects.current.clear()
-  for (const c of visible) baseRects.current.set('note:' + c.path, c)
-  const onLive = useCallback((key: string, rect: Rect | null) => {
-    if (rect) liveRects.current.set(key, rect); else liveRects.current.delete(key)
-    for (const w of wireEls.current.values()) {
-      if (w.aKey !== key && w.bKey !== key) continue
-      const a = liveRects.current.get(w.aKey) || baseRects.current.get(w.aKey), b = liveRects.current.get(w.bKey) || baseRects.current.get(w.bKey)
-      if (a && b) w.el.setAttribute('d', connector(a, b, visible))
+  const liveRects = useRef(new Map<string, Rect>()), wireEls = useRef(new Map<SVGPathElement, {from: string; to: string}>())
+  const route = useCallback(() => {
+    if (!wireEls.current.size) return
+    // 非端点的卡片也会改变平铺列之间的走线路径。
+    const rects = new Map(visibleRef.current.map(c => [c.path, liveRects.current.get(c.path) ?? c]))
+    const obstacles = [...rects.values()]
+    for (const [el, {from, to}] of wireEls.current) {
+      const d = connector(rects.get(from)!, rects.get(to)!, obstacles)
+      if (el.getAttribute('d') !== d) el.setAttribute('d', d)
     }
-  }, [visible])
-  const bindWire = (wireKey: string, aKey: string, bKey: string) => (el: SVGPathElement | null) => {
-    if (el) wireEls.current.set(wireKey, {el, aKey, bKey}); else wireEls.current.delete(wireKey)
-  }
+  }, [])
+  const onLive = useCallback((path: string, rect: Rect | null) => {
+    if (rect) liveRects.current.set(path, rect); else liveRects.current.delete(path)
+    route()
+  }, [route])
   const wires = useMemo(() => {
+    const paths = new Set(visible.map(c => c.path))
     const edges = new Map<string, {from: string; to: string; both: boolean}>()
     for (const {from, to} of hops) {
+      if (!paths.has(from) || !paths.has(to)) continue
       const rev = edges.get(JSON.stringify([to, from]))
       if (rev) rev.both = true; else edges.set(JSON.stringify([from, to]), {from, to, both: false})
     }
-    return Array.from(edges.values())
-  }, [hops])
+    return Array.from(edges, ([key, edge]) => ({...edge, key, bind(el: SVGPathElement | null) {
+      if (!el) return
+      wireEls.current.set(el, edge)
+      return () => { wireEls.current.delete(el) }
+    }}))
+  }, [hops, visible])
+  useLayoutEffect(() => { visibleRef.current = visible; route() }, [visible, wires, route])
 
   return (
     <div ref={plane} className="walk-plane">
@@ -154,10 +154,9 @@ export const WalkLayer = memo(function WalkLayer({board, plane, overview = false
           <marker id="walk-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path fill="var(--accent)" d="M0 0L10 5L0 10L2 5Z" /></marker>
           <marker id="walk-pin" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse"><circle cx="5" cy="5" r="3.6" fill="var(--accent)" /></marker>
         </defs>
-        {wires.map(({from, to, both}) => {
-          const a = byPath.get(from), b = byPath.get(to), k = JSON.stringify([from, to])
-          return a && b ? <path ref={bindWire(k, 'note:' + from, 'note:' + to)} className="walk-edge" data-active={active === to || active === from} key={k} d={connector(a, b, visible)} markerStart={both ? 'url(#walk-arrow)' : 'url(#walk-pin)'} markerEnd="url(#walk-arrow)" /> : null
-        })}
+        {wires.map(({key, from, to, both, bind}) => (
+          <path key={key} ref={bind} className="walk-edge" data-active={active === to || active === from} markerStart={both ? 'url(#walk-arrow)' : 'url(#walk-pin)'} markerEnd="url(#walk-arrow)" />
+        ))}
       </svg>
       {groups.map((group) => <GroupSheets key={group.id} board={board} group={group} onLive={onLive} />)}
       {board.terminals && Object.entries(board.terminals.groups).map(([gid, cards]) => {

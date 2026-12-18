@@ -1,6 +1,6 @@
 import {tr} from './i18n.ts'
-import {bounds, place} from './boardGeometry'
-import {closeCards, closeUnpinned, openCard, restoreLayout, restoreWalk, show, walkFields, type Card, type WalkState} from './walkState'
+import {bounds, place} from './boardGeometry.ts'
+import {closeCards, closeUnpinned, openCard, restoreLayout, restoreWalk, show, walkFields, type Card, type WalkState} from './walkState.ts'
 
 interface Filters { folder: string; query: string; kind: string; relation: string; connected: boolean }
 export interface Scope extends Filters { trail: (Filters & {path: string})[] }
@@ -87,7 +87,8 @@ export function removeGroup(state: GroupState, id: string) {
 function mergeCards(source: WalkState, target: WalkState, cards: Card[], paths: Set<string>): WalkState {
   if (cards.length === 1) {
     const c = cards[0]
-    return openCard(target, c.path, undefined, (items) => ({...show(c), ...place(items, undefined, c.w, c.h)}))
+    const next = openCard(target, c.path, undefined, (items) => ({...show(c), ...place(items, undefined, c.w, c.h)}))
+    return {...next, jump: {to: c.path}}
   }
   const existing = new Set(target.items.map((c) => c.path)), additions = cards.filter((c) => !existing.has(c.path))
   const box = bounds(additions), slot = place(target.items, undefined, box.w, box.h)

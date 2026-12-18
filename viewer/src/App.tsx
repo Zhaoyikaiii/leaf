@@ -1,4 +1,5 @@
 import {useMutation} from '@tanstack/react-query'
+import {useShallow} from 'zustand/react/shallow'
 import {useView, type SettingsTab, type Sidebar} from './store'
 import {herdrSummary, terminalActivity} from './agentLabels'
 import {LauncherBadge} from './LauncherBadge'
@@ -9,6 +10,7 @@ import {shortcutKeys} from './shortcuts'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
 import {useWalk} from './useWalk'
+import type {Placement} from './walkState'
 import {GroupBar, GroupDialog, type GroupAction} from './Groups'
 import {nodeTypeLabel, normalizeGraph, type GlobalData} from './globalTypes'
 import {agentApi, api, consumeWorkspaceActions, errorText, native, onIndexEvent, onMenuCommand, onWorkspaceAction, post, type Status, type WorkspaceGroupEvent} from './api'
@@ -43,6 +45,11 @@ function buildLinks(data: GlobalData) {
   return {incoming: new Map([...incoming].map(([k, v]) => [k, [...v]])), outgoing: new Map([...outgoing].map(([k, v]) => [k, [...v]]))}
 }
 
+function MapArea(props: React.ComponentProps<'section'>) {
+  const width = useView(state => state.sidebarWidth)
+  return <section {...props} className="map-area" style={width ? {'--sidebar-width': `clamp(320px, ${width}px, 100cqw - 320px)`} as React.CSSProperties : undefined} />
+}
+
 export default function App() {
   const {locale} = useLanguage()
   const [data, setData] = useState<GlobalData>(empty), [status, setStatus] = useState<Status | null>(null)
@@ -66,7 +73,8 @@ export default function App() {
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
   const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
   const workflowGuard = useMemo(() => createWorkflowGuard(), [])
-  const {sidebar, setSidebar, toggleSidebar, closeDrawer, sidebarWidth, theme, palette, graph, labels, grid, minimap, setCanvasOption} = useView()
+  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, palette, graph, labels, grid, minimap, setCanvasOption} =
+    useView(useShallow(({sidebarWidth, ...view}) => view))
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const filterInput = useRef<HTMLInputElement>(null)
 
@@ -187,18 +195,19 @@ export default function App() {
     walk.syncRuntimeMeta(agents.herdr?.machines, activeTerms)
   }, [walk.root, agents.herdr?.machines, agents.herdr?.terminals, canvasTerminals.items, walk.syncRuntimeMeta])
   const openSchema = useCallback((explainPath?: string) => { setMenu(null); setSchemaModal({explainPath}) }, [])
-  const search = (tag = '') => { setSearchTag(tag); setSearchView(null); setMenu(null); setDialog('search') }
+  const search = useCallback((tag = '') => { setSearchTag(tag); setSearchView(null); setMenu(null); setDialog('search') }, [])
   const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setMenu(null); setDialog('search'); closeDrawer() }
 
-  const minimizeWorkflows = () => { setWorkflowsMinimized(true); setWorkflowsFocused(false) }
-  const openSettings = (tab?: SettingsTab) => {
+  const minimizeWorkflows = useCallback(() => { setWorkflowsMinimized(true); setWorkflowsFocused(false) }, [])
+  const openSettings = useCallback((tab?: SettingsTab) => {
     setMenu(null)
     if (workflowsOpen && !workflowsMinimized) minimizeWorkflows()
     if (tab) setSettingsTab(tab)
     setSidebar('settings')
-  }
-  const desk = useWorkspace(walk.root, group.id, revision, data.nodes, () => setRevision((v) => v + 1), (tag) => search(tag), walk.open,
-    (path, placement) => { setMenu(null); closeDrawer(); walk.created(path, placement) }, openSchema, openSettings)
+  }, [workflowsOpen, workflowsMinimized, minimizeWorkflows, setSidebar])
+  const refresh = useCallback(() => setRevision(v => v + 1), [])
+  const openCreated = useCallback((path: string, placement: Placement) => { setMenu(null); closeDrawer(); walk.created(path, placement) }, [closeDrawer, walk.created])
+  const desk = useWorkspace(walk.root, group.id, revision, data.nodes, refresh, search, walk.open, openCreated, openSchema, openSettings)
 
   // Keep writes ordered even when the settings sidebar closes between selections.
   const defaultAgent = useMutation({
@@ -348,8 +357,9 @@ export default function App() {
     </>
   )
   const scopeTitle = center ? cards.get(center)?.title || tr('关联笔记') : folder.split('/').at(-2)
-  const showGroup = (action: GroupAction) => { setMenu(null); setGroupAction(action) }
-  const board = {walk, cards, links, revision, search: () => search(), local, create: (point?: {x: number; y: number}) => desk.newNote(folder, {point}), organize: (p: string) => showGroup({type: 'transfer', path: p}), agents, terminals: canvasTerminals}
+  const showGroup = useCallback((action: GroupAction) => { setMenu(null); setGroupAction(action) }, [])
+  const organize = useCallback((path: string) => showGroup({type: 'transfer', path}), [showGroup])
+  const board = {walk, cards, links, revision, search, local, create: (point?: {x: number; y: number}) => desk.newNote(folder, {point}), organize, agents, terminals: canvasTerminals}
 
   return (
     <Desk value={desk}>
@@ -381,7 +391,7 @@ export default function App() {
                   title={graph ? tr('关闭脑图') : tr('开启脑图')}
                   onClick={() => setCanvasOption('graph', !graph)}><Icon name="network" /></button>
               </nav>
-              <section className="map-area" style={sidebarWidth ? {'--sidebar-width': `clamp(320px, ${sidebarWidth}px, 100cqw - 320px)`} as React.CSSProperties : undefined} aria-label={tr('无限画布')} data-grid={grid}
+              <MapArea aria-label={tr('无限画布')} data-grid={grid}
                 onPointerDownCapture={(e) => {
                   if (workflowsOpen && !(e.target as HTMLElement).closest('.wf-window,.wf-minimized,.canvas-toolbar')) setWorkflowsFocused(false)
                 }}>
@@ -449,7 +459,7 @@ export default function App() {
                       close={closeWorkflows} />
                   </div>
                 )}
-              </section>
+              </MapArea>
             </div>
           </main>
         </div>

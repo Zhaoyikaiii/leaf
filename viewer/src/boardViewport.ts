@@ -1,4 +1,5 @@
-import type {Rect} from './boardGeometry'
+import {bounds, cardFitZoom, type Rect} from './boardGeometry.ts'
+import type {Walk} from './useWalk.ts'
 
 // Only explicit framing reserves space for the overlay. Toggling the
 // directory itself must not move the graph or the user's camera.
@@ -36,7 +37,7 @@ export function readingArea(plot: Element, cardWidth: number) {
 
 export function cardCamera(plot: Element, rect: Rect, tiled = false) {
   const area = tiled ? tilingArea(plot) : readingArea(plot, rect.w)
-  const zoom = Math.max(0.015, Math.min(1, area.width / rect.w, area.height / rect.h))
+  const zoom = cardFitZoom(area.width, area.height, rect.w, rect.h)
   // Keep the first row against the top edge even when minimum widths force a zoom-out.
   if (tiled) return {
     zoom,
@@ -48,4 +49,16 @@ export function cardCamera(plot: Element, rect: Rect, tiled = false) {
     x: area.left + (area.width - plot.clientWidth) / 2 - (rect.x + rect.w / 2) * zoom,
     y: (area.top + area.bottom - plot.clientHeight) / 2 - (rect.y + rect.h / 2) * zoom,
   }
+}
+
+export type CardAction = 'locate' | 'fit' | 'reset' | 'jump' | 'resize'
+
+export function walkCamera(plot: Element, {visible, active, jump}: Pick<Walk, 'visible' | 'active' | 'jump'>, action: CardAction) {
+  if (action === 'jump' || action === 'resize') {
+    if (!jump || (action === 'resize' && !jump.fit)) return
+    action = jump.fit ? 'fit' : 'locate'
+  }
+  return action === 'fit'
+    ? cardCamera(plot, bounds(visible), jump?.tiled)
+    : cardCamera(plot, visible.find(c => c.path === active)!)
 }

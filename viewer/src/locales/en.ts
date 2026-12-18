@@ -1079,6 +1079,7 @@ export const english = {
   "公式解析失败": "Could not parse formula",
   "Mermaid 图表": "Mermaid diagram",
   "图表解析失败\n": "Could not parse diagram\n",
+  "暂不支持预览 PDF · {0}": "PDF preview is currently unavailable · {0}",
   "有多篇同名笔记，无法确定链接目标": "Multiple notes share this name. Specify a path.",
   "找不到这篇笔记": "Note not found",
   "链接指向当前笔记库以外的位置": "This link points outside the vault",
