@@ -3,7 +3,7 @@ import {parsePalette, type Palette, type Theme} from './palettes.ts'
 
 export type Sidebar = 'views' | 'workflows' | 'terminal' | 'settings'
 export type SettingsTab = 'vault' | 'writing' | 'appearance' | 'machines' | 'mcp' | 'skill'
-type CanvasOption = 'labels' | 'grid' | 'minimap'
+type CanvasOption = 'graph' | 'labels' | 'grid' | 'minimap'
 
 interface ViewState extends Record<CanvasOption, boolean> {
   setCanvasOption: (key: CanvasOption, enabled: boolean) => void
@@ -27,6 +27,7 @@ function canvasOption(key: CanvasOption) {
 }
 
 export const useView = create<ViewState>(set => ({
+  graph: canvasOption('graph'),
   labels: canvasOption('labels'),
   grid: canvasOption('grid'),
   minimap: canvasOption('minimap'),

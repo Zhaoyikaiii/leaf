@@ -66,7 +66,7 @@ function context(canvas: HTMLCanvasElement, w: number, h: number) {
   return ctx
 }
 
-export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam: Camera, focus: number, labels: boolean, palette: ThemePalette, showGrid = true) {
+export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam: Camera, focus: number, labels: boolean, palette: ThemePalette, showGrid = true, showGraph = true) {
   const {width: w, height: h} = p, ctx = context(canvas, w, h), {bg, ink, wire, accent, grid} = palette
   const ox = w / 2 + cam.x, oy = h / 2 + cam.y, z = cam.zoom
   if (showGrid && w > 0 && h > 0) {
@@ -74,6 +74,10 @@ export function paint(canvas: HTMLCanvasElement, g: Geometry, p: Projection, cam
     ctx.fillStyle = grid; ctx.globalAlpha = 1; ctx.beginPath()
     for (let gx = sx; gx < w; gx += gap) for (let gy = sy; gy < h; gy += gap) ctx.rect(gx - 0.75, gy - 0.75, 1.5, 1.5)
     ctx.fill()
+  }
+  if (!showGraph) {
+    p.labels.length = 0
+    return
   }
   const x = (i: number) => ox + p.x[i] * z, y = (i: number) => oy + p.y[i] * z, r = (i: number) => radius(p.r[i], z)
   const group = g.neighbors[focus], visible = (i: number) => x(i) > -28 && x(i) < w + 28 && y(i) > -28 && y(i) < h + 28
@@ -144,14 +148,16 @@ export function miniFrame(p: Projection, width: number, height: number, cards: R
   return {unit: Math.min((width - 12) / area.w, (height - 12) / area.h), cx: area.x + area.w / 2, cy: area.y + area.h / 2}
 }
 
-export function drawMini(el: HTMLCanvasElement, g: Geometry, p: Projection, cam: Camera, cards: Rect[] = [], palette: ThemePalette) {
+export function drawMini(el: HTMLCanvasElement, g: Geometry, p: Projection, cam: Camera, cards: Rect[] = [], palette: ThemePalette, showGraph = true) {
   const w = el.clientWidth, h = el.clientHeight
   if (!w || !h) return
   const ctx = context(el, w, h), {unit: s, cx, cy} = miniFrame(p, w, h, cards)
   ctx.translate(w / 2 - cx * s, h / 2 - cy * s)
-  for (let i = 0; i < g.count; i++) {
-    ctx.fillStyle = palette.nodes[g.colors[i]]; ctx.globalAlpha = g.neighbors[i].size ? 0.72 : 0.32
-    ctx.beginPath(); ctx.arc(p.x[i] * s, p.y[i] * s, Math.min(2, Math.max(0.5, p.r[i] * s * 1.6)), 0, Math.PI * 2); ctx.fill()
+  if (showGraph) {
+    for (let i = 0; i < g.count; i++) {
+      ctx.fillStyle = palette.nodes[g.colors[i]]; ctx.globalAlpha = g.neighbors[i].size ? 0.72 : 0.32
+      ctx.beginPath(); ctx.arc(p.x[i] * s, p.y[i] * s, Math.min(2, Math.max(0.5, p.r[i] * s * 1.6)), 0, Math.PI * 2); ctx.fill()
+    }
   }
   if (cards.length) {
     ctx.strokeStyle = palette.accent; ctx.fillStyle = palette.bg; ctx.globalAlpha = 0.92

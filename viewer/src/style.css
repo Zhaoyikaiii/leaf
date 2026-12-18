@@ -159,6 +159,8 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 }
 :is(.canvas-actions,.canvas-tools) .icon-button{color:var(--text)}
 :is(.canvas-actions,.canvas-tools) .icon-button:is([aria-pressed=true],[data-active=true]){background:var(--active);color:var(--accent)}
+.canvas-actions .divider{margin:0 1px}
+.canvas-actions .graph-toggle[aria-pressed=false]:not(:hover){color:var(--muted)}
 .canvas-tools .filters{
   inset:auto auto calc(100% + 8px) 50%;translate:-50% 0;width:min(264px,calc(100cqw - 24px));
   max-height:calc(100dvh - 124px);overscroll-behavior:contain;

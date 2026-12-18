@@ -98,13 +98,15 @@ test('canvas preferences restore independently and still work without storage', 
   })
   const {useView} = await import('../src/store.ts?canvas')
   const options = () => {
-    const {labels, grid, minimap} = useView.getState()
-    return [labels, grid, minimap]
+    const {graph, labels, grid, minimap} = useView.getState()
+    return [graph, labels, grid, minimap]
   }
-  assert.deepEqual(options(), [true, false, true])
+  assert.deepEqual(options(), [true, true, false, true])
+  useView.getState().setCanvasOption('graph', false)
+  assert.equal(storage.get('leaf.canvas.graph'), 'false')
   useView.getState().setCanvasOption('labels', false)
   assert.equal(storage.get('leaf.canvas.labels'), 'false')
   local.setItem = () => { throw new Error('storage disabled') }
   useView.getState().setCanvasOption('grid', true)
-  assert.deepEqual(options(), [false, true, true])
+  assert.deepEqual(options(), [false, false, true, true])
 })

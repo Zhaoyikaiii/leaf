@@ -66,7 +66,7 @@ export default function App() {
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
   const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
   const workflowGuard = useMemo(() => createWorkflowGuard(), [])
-  const {sidebar, setSidebar, toggleSidebar, closeDrawer, sidebarWidth, theme, palette, labels, grid, minimap} = useView()
+  const {sidebar, setSidebar, toggleSidebar, closeDrawer, sidebarWidth, theme, palette, graph, labels, grid, minimap, setCanvasOption} = useView()
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const filterInput = useRef<HTMLInputElement>(null)
 
@@ -222,9 +222,10 @@ export default function App() {
   const {open, minimizeAll} = walk
   const chooseFolder = useCallback((f: string) => setScope({...resetFilters, folder: f, trail: []}), [setScope])
   const local = useCallback((path: string) => {
+    setCanvasOption('graph', true)
     minimizeAll(); setScope({...resetFilters, folder: '', trail: center === path ? trail : [...trail, {path, folder, query, kind, relation, connected}]})
     closeDrawer()
-  }, [setScope, minimizeAll, center, trail, folder, query, kind, relation, connected, closeDrawer])
+  }, [setCanvasOption, setScope, minimizeAll, center, trail, folder, query, kind, relation, connected, closeDrawer])
   const addCard = useCallback((path: string) => {
     setMenu(null); setWorkflowsFocused(false); open(path); closeDrawer()
   }, [open, closeDrawer])
@@ -374,6 +375,11 @@ export default function App() {
                 <button className="icon-button settings-launch" aria-pressed={sidebar === 'settings'}
                   aria-controls={sidebar === 'settings' ? 'settings-panel' : undefined} data-index={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'}
                   title={indexIssue || tr('应用设置')} aria-label={tr('设置')} onClick={() => selectSidebar('settings')}><Icon name="settings" /></button>
+                <i className="divider" aria-hidden="true" />
+                <button type="button" className="icon-button graph-toggle" disabled={!desk.root} aria-pressed={graph}
+                  aria-label={graph ? tr('关闭脑图') : tr('开启脑图')}
+                  title={graph ? tr('关闭脑图') : tr('开启脑图')}
+                  onClick={() => setCanvasOption('graph', !graph)}><Icon name="network" /></button>
               </nav>
               <section className="map-area" style={sidebarWidth ? {'--sidebar-width': `clamp(320px, ${sidebarWidth}px, 100cqw - 320px)`} as React.CSSProperties : undefined} aria-label={tr('无限画布')} data-grid={grid}
                 onPointerDownCapture={(e) => {
@@ -423,7 +429,7 @@ export default function App() {
                   </div>
                 ) : (
                   <>
-                    <GlobalCanvas key={walk.root} {...visible} center={center} board={board} filterControls={filterControls} motion={motion} labels={labels} minimap={minimap} grid={grid} />
+                    <GlobalCanvas key={walk.root} {...visible} center={center} board={board} filterControls={filterControls} motion={motion} showGraph={graph} labels={labels} minimap={minimap} grid={grid} />
                     {!visible.nodes.length && !walk.items.length && (
                       <div className="plot-message">
                         <Icon name="network" /><h2>{data.nodes.length ? tr('没有匹配的笔记') : tr('还没有已索引的笔记')}</h2>
