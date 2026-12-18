@@ -73,7 +73,7 @@ func TestWorkspaceCLIBridge(t *testing.T) {
 		}
 	}
 	publish("A.md")
-	grant, err := h.IssueWorkspace(root, "a")
+	grant, err := h.IssueWorkspace(root, "a", "")
 	if err != nil {
 		t.Fatal(err)
 	}

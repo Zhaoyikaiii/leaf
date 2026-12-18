@@ -5,9 +5,114 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestWorkspaceHostdLaunchers(t *testing.T) {
+	cache := t.TempDir()
+	hostdBin := filepath.Join(t.TempDir(), "Leaf Hostd.exe")
+	dir, err := installWindowsHostdCLI(cache, hostdBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(dir) != filepath.Join(cache, "Leaf", "workspace-hostd") || len(filepath.Base(dir)) != 10 {
+		t.Fatalf("unexpected launcher directory %q", dir)
+	}
+	for _, name := range []string{"codex", "claude", "agy"} {
+		data, err := os.ReadFile(filepath.Join(dir, name+".cmd"))
+		want := "@echo off\r\n\"" + hostdBin + "\" launch --agent " + name + " -- %*\r\n"
+		if err != nil || string(data) != want {
+			t.Fatalf("%s shim = %q, %v, want %q", name, data, err, want)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		return
+	}
+	if err := os.WriteFile(hostdBin, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LEAF_HOSTD_BIN", hostdBin)
+	t.Setenv("LEAF_HOSTD_DISABLE", "")
+	t.Setenv("LOCALAPPDATA", cache)
+	t.Run("native", func(t *testing.T) {
+		target := filepath.Join("Program Files", "Claude.cmd")
+		for _, tc := range []struct{ argv, want []string }{
+			{[]string{"codex", "hello"}, []string{hostdBin, "launch", "--agent", "codex", "--target", "codex", "--", "hello"}},
+			{[]string{target, "--", "two words"}, []string{hostdBin, "launch", "--agent", "claude", "--target", target, "--", "--", "two words"}},
+			{[]string{"cmd.exe"}, []string{"cmd.exe"}},
+		} {
+			params := map[string]any{"argv": tc.argv}
+			env := map[string]string{}
+			if err := configureWorkspaceCLI(params, env, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := params["argv"].([]string); !slices.Equal(got, tc.want) {
+				t.Fatalf("argv = %q, want %q", got, tc.want)
+			}
+			if got, want := env["PATH"], dir+";"+os.Getenv("PATH"); got != want {
+				t.Fatalf("PATH = %q, want %q", got, want)
+			}
+		}
+	})
+
+	// Keep the process-wide Python cache from retaining a test-only directory.
+	original := windowsCLIDir
+	t.Cleanup(func() { windowsCLIDir = original })
+	windowsCLIDir = func() (string, error) { return installWindowsCLI(cache) }
+	for _, tc := range []struct{ name, bin, disable string }{
+		{"disabled", hostdBin, "1"},
+		{"missing", filepath.Join(cache, "missing.exe"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LEAF_HOSTD_BIN", tc.bin)
+			t.Setenv("LEAF_HOSTD_DISABLE", tc.disable)
+			params := map[string]any{"argv": []string{"codex", "hello"}}
+			env := map[string]string{}
+			if err := configureWorkspaceCLI(params, env, true); err != nil {
+				t.Fatal(err)
+			}
+			pythonDir, _, _ := strings.Cut(env["PATH"], ";")
+			want := []string{"python.exe", "-I", filepath.Join(pythonDir, "leaf_cli.py"), "codex", "codex", "hello"}
+			if got := params["argv"].([]string); !slices.Equal(got, want) {
+				t.Fatalf("argv = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestWindowsHostdCLICache(t *testing.T) {
+	cache := t.TempDir()
+	install := func(root, bin string) string {
+		t.Helper()
+		dir, err := installWindowsHostdCLI(root, bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	dir := install(cache, "bin/leaf-hostd.exe")
+	if install(cache, "bin/./leaf-hostd.exe") != dir {
+		t.Fatal("equivalent binary paths generated different shims")
+	}
+	if install(cache, "other/leaf-hostd.exe") == dir {
+		t.Fatal("reused shims for a different binary")
+	}
+	other := t.TempDir()
+	if got := install(other, "bin/leaf-hostd.exe"); got != filepath.Join(other, "Leaf", "workspace-hostd", filepath.Base(dir)) {
+		t.Fatalf("unexpected launcher directory for second cache %q", got)
+	}
+}
+
+func TestWindowsHostdCLIRejectsUnsafePaths(t *testing.T) {
+	cache := t.TempDir()
+	for _, ch := range "\r\n\"%&|<>^!" {
+		if _, err := installWindowsHostdCLI(cache, "leaf"+string(ch)+"hostd.exe"); err == nil {
+			t.Errorf("accepted %q in binary path", ch)
+		}
+	}
+}
 
 func TestWorkspaceWindowsLaunchers(t *testing.T) {
 	dir, err := installWindowsCLI(t.TempDir())
@@ -54,6 +159,16 @@ func TestWorkspaceWindowsLaunchers(t *testing.T) {
 }
 
 func TestWorkspaceUnixLaunchers(t *testing.T) {
+	testWorkspaceUnixLaunchers(t, false, false)
+}
+
+func TestWorkspaceUnixLaunchersHostd(t *testing.T) {
+	t.Run("enabled", func(t *testing.T) { testWorkspaceUnixLaunchers(t, true, false) })
+	t.Run("disabled", func(t *testing.T) { testWorkspaceUnixLaunchers(t, true, true) })
+}
+
+func testWorkspaceUnixLaunchers(t *testing.T, installed, disabled bool) {
+	t.Helper()
 	shell := "sh"
 	if runtime.GOOS == "windows" {
 		shell = `C:\Program Files\Git\bin\sh.exe`
@@ -62,12 +177,30 @@ func TestWorkspaceUnixLaunchers(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
+	t.Setenv("HOME", filepath.ToSlash(dir))
+	t.Setenv("LEAF_HOSTD_DISABLE", "")
+	if disabled {
+		t.Setenv("LEAF_HOSTD_DISABLE", "1")
+	}
+	if installed {
+		bin := filepath.Join(dir, ".local", "bin")
+		if err := os.MkdirAll(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "leaf-hostd"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(dir, "python3"), []byte("#!/bin/sh\nprintf '%s\\n' \"$3\" \"$5\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("SHELL", "/bin/sh")
 	for _, name := range []string{"codex", "claude", "agy"} {
+		want := name + "\ntwo words"
+		if installed && !disabled {
+			want = "launch\n--agent\n" + name + "\n--\ntwo words"
+		}
 		for _, params := range []map[string]any{
 			{"argv": []string{name, "two words"}},
 			{"line": name + " 'two words'"},
@@ -79,10 +212,10 @@ func TestWorkspaceUnixLaunchers(t *testing.T) {
 			}
 			args := params["argv"].([]string)
 			cmd := exec.Command(shell, args[1:]...)
-			cmd.Env = append(os.Environ(), "LEAF_CLI_SOURCE="+env["LEAF_CLI_SOURCE"])
+			cmd.Env = append(os.Environ(), "LEAF_CLI_SOURCE="+env["LEAF_CLI_SOURCE"], "LEAF_HOSTD_DISABLE="+env["LEAF_HOSTD_DISABLE"])
 			data, err := cmd.CombinedOutput()
-			if err != nil || strings.TrimSpace(string(data)) != name+"\ntwo words" {
-				t.Fatalf("launcher %s: %s %v", name, data, err)
+			if err != nil || strings.TrimSpace(string(data)) != want {
+				t.Fatalf("launcher %s: got %q %v, want %q", name, data, err, want)
 			}
 		}
 	}

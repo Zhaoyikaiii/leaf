@@ -1,3 +1,5 @@
+import {CapabilityPanel} from './CapabilityPanel'
+import {HostMonitorPanel} from './HostMonitorPanel'
 import {herdrSummary, providerName} from './agentLabels'
 import type {SettingsTab} from './store'
 import {tr} from './i18n.ts'
@@ -40,15 +42,17 @@ function Dialog({title, children, submit, label, wide = false, disabled = false}
   )
 }
 
-const settingsTabs = (): {id: SettingsTab; label: string; icon: string}[] => [
+const settingsTabs = (): {id: SettingsTab; label: string; icon?: string}[] => [
   {id: 'vault', label: tr('知识库'), icon: 'database'},
   {id: 'writing', label: tr('写作与搜索'), icon: 'edit'},
   {id: 'appearance', label: tr('外观'), icon: 'sun'},
   {id: 'machines', label: tr('机器与终端'), icon: 'terminal'},
-  {id: 'mcp', label: tr('Herdr 与 MCP'), icon: 'sparkles'},
+  {id: 'mcp', label: 'MCP'},
+  {id: 'skill', label: 'Skill'},
 ]
 
 type SettingsProps = {
+  groups: {id: string; name: string}[]
   tab: SettingsTab
   setTab: (tab: SettingsTab) => void
   agents: Pick<AgentController, 'providers' | 'configError' | 'configLoaded' | 'reloadConfig' | 'refreshHerdr'>
@@ -272,7 +276,7 @@ function WritingInput({field, label}: {field: keyof Preferences; label: string})
   </label>
 }
 
-export function SettingsPanel({tab, setTab, agents, provider, setProvider, appearance, vault}: SettingsProps) {
+export function SettingsPanel({groups, tab, setTab, agents, provider, setProvider, appearance, vault}: SettingsProps) {
   const desk = useDesk()
   const tabs = settingsTabs()
   const modelHint = tr('模型按知识库和智能体保存。留空使用智能体默认模型，已连接的终端保持原配置。')
@@ -305,12 +309,13 @@ export function SettingsPanel({tab, setTab, agents, provider, setProvider, appea
     Desktop.preferences().then(p => { setModel(p.model || ''); setRecent(p.recent || []) }).catch((e) => setMessage(errorText(e)))
   }, [])
   useEffect(() => {
+    if (tab !== 'machines' && tab !== 'mcp') return
     let alive = true
     void agentApi.herdr(desk.root || '').then(hd => { if (alive) setHerdrInfo(hd) })
       .catch(e => { if (alive) setHerdrError(tr('读取 Herdr 设置失败 · {0}', errorText(e))) })
     void reloadConfig()
     return () => { alive = false }
-  }, [desk.root, reloadConfig])
+  }, [desk.root, reloadConfig, tab])
 
   function changeCli(value: string) {
     setCustomCli(value)
@@ -359,6 +364,24 @@ export function SettingsPanel({tab, setTab, agents, provider, setProvider, appea
 
           {tab === 'machines' && (
             <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('机器与终端')}>
+              <section className="settings-section">
+                <h3>{tr('智能体与模型')}</h3>
+                {configError || !configLoaded ? <p role="status">{configError || tr('正在读取设置…')}</p>
+                  : !providers.length ? <p role="status">{tr('未找到可用的 Herdr 智能体')}</p> : <>
+                    <div className="settings-grid two">
+                      <label>{tr('默认智能体')}
+                        <select value={provider} onChange={e => setProvider(e.target.value)}>
+                          {providers.map(p => <option key={p.id} value={p.id}>{providerName(p)}</option>)}
+                        </select>
+                      </label>
+                      <div className="herdr-settings-model" title={modelHint}>{tr('当前知识库的模型')}
+                        <AgentModelPicker root={desk.root || ''} provider={provider} hint={modelHint}
+                          onStorageError={() => desk.setIssue(tr('无法保存模型选择，仅在本次会话中生效'))} />
+                      </div>
+                    </div>
+                  </>}
+              </section>
+              <HostMonitorPanel root={desk.root || ''} />
               <section className="settings-section">
                 <h3 title={machineHint}>{tr('远端机器与 Herdr 终端')}</h3>
                 {!herdrInfo ? <p role="status">{herdrError || tr('正在读取状态…')}</p> : (
@@ -418,26 +441,16 @@ export function SettingsPanel({tab, setTab, agents, provider, setProvider, appea
             </div>
           )}
 
+          {tab === 'skill' && (
+            <div id="settings-content" className="settings-pane" role="tabpanel" aria-label="Skill">
+              <CapabilityPanel kind="skill" root={desk.root || ''} groups={groups} />
+            </div>
+          )}
+
           {tab === 'mcp' && (
-            <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('Herdr 与 MCP')}>
-              <section className="settings-section">
-                <h3>{tr('Herdr 智能体')}</h3>
-                {configError || !configLoaded ? <p role="status">{configError || tr('正在读取设置…')}</p>
-                  : !providers.length ? <p role="status">{tr('未找到可用的 Herdr 智能体')}</p> : <>
-                    <div className="settings-grid two">
-                      <label>{tr('默认智能体')}
-                        <select value={provider} onChange={e => setProvider(e.target.value)}>
-                          {providers.map(p => <option key={p.id} value={p.id}>{providerName(p)}</option>)}
-                        </select>
-                      </label>
-                      <div className="herdr-settings-model" title={modelHint}>{tr('当前知识库的模型')}
-                        <AgentModelPicker root={desk.root || ''} provider={provider} hint={modelHint}
-                          onStorageError={() => desk.setIssue(tr('无法保存模型选择，仅在本次会话中生效'))} />
-                      </div>
-                    </div>
-                  </>}
-                <button type="button" className="text-button" onClick={() => setTab('machines')}><Icon name="terminal" />{tr('管理机器与终端')}</button>
-              </section>
+            <div id="settings-content" className="settings-pane" role="tabpanel" aria-label="MCP">
+              <CapabilityPanel kind="mcp" root={desk.root || ''} groups={groups} />
+
               <section className="settings-section">
                 <h3>{tr('MCP 接入')}</h3>
                 {desk.root ? (
@@ -492,7 +505,7 @@ export function SettingsPanel({tab, setTab, agents, provider, setProvider, appea
             <button key={item.id} type="button" role="tab" aria-selected={tab === item.id}
               className="settings-tab" title={item.label} aria-label={item.label}
               aria-controls="settings-content" tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)}>
-              <Icon name={item.icon} />
+              {item.icon ? <Icon name={item.icon} /> : item.label}
             </button>
           ))}
         </div>

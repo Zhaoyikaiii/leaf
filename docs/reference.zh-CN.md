@@ -582,6 +582,7 @@ flowchart TD
 | `POST /api/library` | 传入绝对路径 `root` 打开笔记库并启动索引，返回 `202`。 |
 | `GET /api/status` | 查看当前库、索引状态、修订号、错误和向量覆盖。`watchError` 记录文件监听错误。 |
 | `GET /api/events` | 通过 SSE 订阅索引更新和 `agent` 事件。 |
+| `GET /api/agent/capabilities?kind=mcp`、`GET /api/agent/capabilities?kind=skill` | 按智能体列出本机服务名或 Skill 名。 |
 | `GET /api/agent/providers`、`GET /api/agent/proxy`、`GET /api/agent/config` | 查看本机 Agent、代理和配置。用 `POST /api/agent/config` 保存配置。 |
 | `POST /api/agent/start`、`prompt`、`cancel`、`close` | 共用 `/api/agent/` 前缀，分别用于启动会话、提问、取消本轮和关闭会话。提问返回 `202`，可按 `card_id` 和 `turn_id` 匹配流式事件。 |
 | `POST /api/agent/policy`、`POST /api/agent/permission` | 设置会话权限策略或回应 ACP 授权请求。 |
@@ -670,13 +671,31 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 
 桌面版的动态 HTTP MCP 会话在切库后可继续读取和订阅当前库。写入前需要重新连接并调用 `describe_schema`，切回原库也一样。设置中复制的全库配置会授予全库访问权限，请勿将它用于需要隔离的终端。
 
+#### 设置 → MCP
+
+在「全部支持的智能体」下选择工作组访问范围。默认提供卡片信息与正文。「仅卡片信息」会从服务端移除 `read_note`，保留 `inspect_workspace` 和工作组资源。「关闭」会停止提供工作组凭据和提示上下文。该设置仅针对工作组，独立工作流不会获得工作组凭据。
+
+外部服务支持 Codex、Claude Code 和 Antigravity。选择「仅使用所选」后勾选服务，留空会排除所有用户配置中的服务。在 Codex 下还可按服务输入工具名，用逗号分隔。已有的工具限制仍然有效。列表读取本机用户配置中的服务名，不启动服务。远端按执行机器的同名配置匹配。Claude Code 和 Antigravity 将选中的服务定义放入临时配置，进程退出后清理。请只选可信的服务。
+
+#### 设置 → Skill
+
+为 Codex 或 Claude Code 选择「仅使用所选」「禁用所选」或「全部禁用」。列表扫描 Codex 用户目录下的 `skills`、用户及项目的 `.agents/skills` 和 Claude 的用户及项目 `.claude/skills` 中的直接子目录。启动时按执行机器和工作目录重新发现。内置、插件及其他目录的 Skill 不在扫描范围内。Claude Code 的「全部禁用」还会关闭斜杠命令。
+
+#### 批量下发和删除配置
+
+在 MCP 或 Skill 页面选择来源，修改或选用已有配置，点击「下发配置」。每一行对应全局或当前库的一个工作组，每一列对应默认配置或单个智能体。「全选工作组」仅选中该列的工作组，不勾选全局。下发会复制本页明确设置的选项，已有的同类选项会被覆盖。工作组访问权限只写入默认列，工具白名单只可下发到 Codex。未保存的修改也可下发。只有勾选「同时保存来源配置」才会同时保存来源的修改。
+
+下发生成独立副本。展开「已配置的目标」并选择一项，点击「删除配置」并确认即可移除本页的覆盖。删除后按上级配置或默认行为启动，不会删除服务定义、Skill 文件或其他目标的覆盖。两页分别保存和删除。
+
+优先级从低到高为全局、全局指定智能体、当前工作组、工作组指定智能体。工作流节点可分别覆盖对应智能体的全局设置，按本机库路径、工作流 ID、节点 ID 和智能体匹配，不写入 YAML。更改后请新开终端。自定义 Codex 筛选需要 Python 3.11 或更高版本。设置只控制 Leaf 启动器和工作组接口，无法限制文件系统、其他 CLI、插件或项目额外加载的工具。
+
 #### 工作组终端的只读上下文
 
 在工作组新开的 Herdr Shell 中运行 `codex`、`claude` 或 `agy` 即可接入 `leaf_workspace`，无需把设置中的全库 MCP 配置复制给它们。首次使用仍需完成各 CLI 自己的登录和信任确认。启动器需要执行端安装 Python 3.8 或更新版本，Windows 使用 `python.exe`，macOS 和 Linux 使用 `python3`。
 
 - Codex 通过进程级配置读取 `LEAF_MCP_URL` 和 `LEAF_MCP_TOKEN`，并停用用户配置中名为 `leaf`、`theforest` 或指向本机全库服务的条目。不要另外配置使用其他名字的全库工具，也不要占用 `leaf_workspace` 这个名称。
-- Claude Code 在本次会话使用专属 MCP 配置，其他常规 MCP 配置不会加载。Antigravity CLI 使用独立进程、临时主目录及 stdio 桥接，沿用已有的 Antigravity 应用目录。它看不到通常主目录下的其他全局配置。
-- 新终端的 PATH 优先使用 Leaf 启动器。全局 PATH、Shell 初始化文件和项目配置都不会改动。请使用普通命令名，绝对路径、别名或自行重设 PATH 可能绕过启动器。令牌不会写进启动参数或 MCP 文件。
+- Claude Code 在本次会话使用专属 MCP 配置，默认不加载其他常规 MCP 配置。Antigravity CLI 使用独立进程、临时主目录及 stdio 桥接，沿用已有的 Antigravity 应用目录。它看不到通常主目录下的其他全局配置。
+- 新终端的 PATH 优先使用 Leaf 启动器。全局 PATH、Shell 初始化文件和项目配置都不会改动。请使用普通命令名，绝对路径、别名或自行重设 PATH 可能绕过启动器。工作组令牌不会写进启动参数或 MCP 文件。
 - 对于通过标准 SSH 目标连接的远端 Linux 或 macOS，Leaf 自动建立仅服务于该终端的反向转发。系统 OpenSSH 须已信任该主机，允许非交互登录和端口转发。自定义连接方式（via）或未提供 SSH 目标的主机仍需自行提供到同一端口的连接。
 
 - 每轮先调用 `inspect_workspace`。它返回创建终端时绑定的工作组 ID、名称、当前笔记、卡片、内容哈希、本组终端和版本。切换前台工作组不会改变绑定。

@@ -57,7 +57,31 @@ export interface Capabilities {
   auth_methods?: string[];
 }
 
+export interface CapabilityCatalog {
+  servers: string[];
+  skills: string[];
+}
+
+/**
+ * Rules live in operator preferences, never in a vault's workflow YAML.
+ * Each nonempty mode replaces only that part of a less specific rule.
+ */
+export interface CapabilityRule {
+  root?: string;
+  group?: string;
+  agent?: string;
+  workflow?: string;
+  node?: string;
+  workspace?: string;
+  mcp?: string;
+  servers?: string[];
+  tools?: Record<string, string[]>;
+  skills?: string;
+  skill_names?: string[];
+}
+
 export interface Config {
+  capabilities?: CapabilityRule[];
   default_provider?: string;
   default_policy?: PermissionPolicy;
   proxy?: string;
@@ -892,6 +916,7 @@ export const Agent = {
   addHerdrMachine: bind<[AddMachineRequest], HerdrMachine>("Agent.AddHerdrMachine", (req: AddMachineRequest) => [req]),
   bindHerdr: bind<[BindHerdrRequest], HerdrTerminal>("Agent.BindHerdr", (req: BindHerdrRequest) => [req]),
   cancel: bind<[string, string], void>("Agent.Cancel", (cardID: string, turnID: string) => [cardID, turnID]),
+  capabilityCatalog: bind<[string], Record<string, CapabilityCatalog>>("Agent.CapabilityCatalog", (kind: string) => [kind]),
   close: bind<[string], void>("Agent.Close", (cardID: string) => [cardID]),
   closeAll: bind<[], void>("Agent.CloseAll", () => []),
   config: bind<[], Config>("Agent.Config", () => []),

@@ -99,7 +99,7 @@ export function WorkflowPromptAI({chat, apply}: {
     {error && <p role="alert">{error}</p>}
     {providers?.length === 0 && <div className="wf-prompt-decision">
       <span>{tr('未找到可用的 Herdr 智能体')}</span>
-      <button className="text-button" type="button" onClick={() => openSettings('mcp')}>{tr('AI 设置')}</button>
+      <button className="text-button" type="button" onClick={() => openSettings('machines')}>{tr('AI 设置')}</button>
     </div>}
     <div className="wf-prompt-compose">
       <textarea ref={composer} aria-label={tr('提示词修改要求')} rows={2} value={input}

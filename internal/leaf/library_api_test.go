@@ -156,7 +156,7 @@ func TestLibraryWorkflowUsesLiveAgentConfig(t *testing.T) {
 	action := workflow.WorkflowAction{Agent: "custom", Model: "--invalid"}
 	dispatch := func(want string) {
 		t.Helper()
-		_, err := l.host.dispatchWorkflowAgent(l.host.current, l.host.ensureAgent(), t.Context(), root, action)
+		_, err := l.host.dispatchWorkflowAgent(l.host.current, l.host.ensureAgent(), t.Context(), root, "", action)
 		if !errors.Is(err, index.ErrInvalidEdit) || !strings.Contains(err.Error(), want) {
 			t.Fatalf("expected %q, got %v", want, err)
 		}

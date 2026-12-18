@@ -19,7 +19,7 @@ import (
 // WorkspaceAccess issues a separate bearer capability for each new shell.
 // No vault-wide MCP credentials should be mixed into that environment.
 type WorkspaceAccess interface {
-	IssueWorkspace(root, group string) (*WorkspaceGrant, error)
+	IssueWorkspace(root, group, access string) (*WorkspaceGrant, error)
 	PromptWorkspace(ctx context.Context, root, group, address string) (string, error)
 	RevokeTerminal(address string)
 }
@@ -44,6 +44,7 @@ type Options struct {
 type Manager struct {
 	opts             Options
 	mu               sync.Mutex
+	host             *managerHost
 	retired          bool
 	lifetime         context.Context
 	retire           context.CancelFunc
@@ -578,6 +579,8 @@ func (m *Manager) Close(cardID string) error {
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
 	m.epoch++
+	host := m.host
+	m.host = nil
 	var events []Event
 	for _, s := range m.sessions {
 		if ev := m.closeLocked(s); ev.TurnID != "" {
@@ -585,6 +588,7 @@ func (m *Manager) CloseAll() {
 		}
 	}
 	m.mu.Unlock()
+	host.close()
 	m.closeHerdrClient()
 	for _, ev := range events {
 		m.emit(ev)

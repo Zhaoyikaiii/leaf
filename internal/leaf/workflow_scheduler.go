@@ -154,7 +154,7 @@ func workflowAgentArgs(cmd string, args []string, action workflow.WorkflowAction
 	return args, nil
 }
 
-func (h *libraryHost) dispatchWorkflowAgent(a *application, mgr *acp.Manager, ctx context.Context, root string, action workflow.WorkflowAction) (index.WorkflowAgentResult, error) {
+func (h *libraryHost) dispatchWorkflowAgent(a *application, mgr *acp.Manager, ctx context.Context, root, workflowID string, action workflow.WorkflowAction) (index.WorkflowAgentResult, error) {
 	cmd, args, err := workflowAgentCommand(h.getAgentConfig(), action.Agent)
 	if err != nil {
 		return index.WorkflowAgentResult{}, err
@@ -164,13 +164,15 @@ func (h *libraryHost) dispatchWorkflowAgent(a *application, mgr *acp.Manager, ct
 		return index.WorkflowAgentResult{}, err
 	}
 	term, err := mgr.SpawnWorkflowHerdr(ctx, acp.SpawnHerdrRequest{
-		VaultRoot: root,
-		Machine:   strings.TrimSpace(action.Machine),
-		Cwd:       strings.TrimSpace(action.Cwd),
-		Name:      workflowTerminalName(action.ID, time.Now()),
-		Command:   cmd,
-		Args:      args,
-		Prompt:    action.Prompt,
+		WorkflowID: workflowID,
+		NodeID:     action.ID,
+		VaultRoot:  root,
+		Machine:    strings.TrimSpace(action.Machine),
+		Cwd:        strings.TrimSpace(action.Cwd),
+		Name:       workflowTerminalName(action.ID, time.Now()),
+		Command:    cmd,
+		Args:       args,
+		Prompt:     action.Prompt,
 	})
 	if err != nil {
 		return index.WorkflowAgentResult{}, err

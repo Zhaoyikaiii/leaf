@@ -391,7 +391,7 @@ export default function App() {
                   )}
                   {sidebar === 'settings' && (
                     <SettingsPanel key={'settings-' + desk.root} tab={settingsTab} setTab={setSettingsTab}
-                      agents={agents} provider={defaultAgent.isPending ? defaultAgent.variables : agents.config.default_provider ?? ''}
+                      groups={groups} agents={agents} provider={defaultAgent.isPending ? defaultAgent.variables : agents.config.default_provider ?? ''}
                       setProvider={defaultAgent.mutate}
                       vault={{...indexProps, choose: changeLibrary, busy: switchBusy, error: libraryError,
                         openSchema: () => openSchema(), openHelp: () => setDialog('help')}}

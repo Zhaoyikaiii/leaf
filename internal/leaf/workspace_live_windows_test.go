@@ -48,7 +48,7 @@ $ErrorActionPreference='Stop'
 $log=Join-Path $PSScriptRoot 'result.txt'
 foreach ($cli in 'codex','claude','agy') {
  $cmd=Get-Command $cli -ErrorAction Stop
- if ($cmd.Source -notlike '*\Leaf\workspace-cli\*') { throw "missing workspace launcher" }
+ if ($cmd.Source -notlike '*\Leaf\workspace-hostd\*' -and $cmd.Source -notlike '*\Leaf\workspace-cli\*') { throw "missing workspace launcher" }
 }
 for ($i=0; $i -lt 70; $i++) {
  try {

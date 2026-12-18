@@ -94,7 +94,13 @@ func (a *Agent) HerdrModels(ctx context.Context, provider string) ([]acp.ModelCh
 }
 func (a *Agent) Proxy() acp.ProxyInfo { return a.manager.Proxy() }
 func (a *Agent) Config() acp.Config   { return acp.CleanConfig(a.desktop.Preferences().ACP) }
+func (a *Agent) CapabilityCatalog(ctx context.Context, kind string) (map[string]acp.CapabilityCatalog, error) {
+	return acp.DiscoverCapabilities(ctx, kind, a.desktop.Preferences().Root)
+}
 func (a *Agent) SaveConfig(cfg acp.Config) error {
+	if err := cfg.ValidateCapabilities(); err != nil {
+		return err
+	}
 	return a.desktop.saveACPConfig(acp.CleanConfig(cfg))
 }
 func (a *Agent) Herdr(vaultRoot, groupID string) acp.HerdrStatus {

@@ -33,14 +33,14 @@ type workspaceState struct {
 }
 
 type shellGrant struct {
-	app          *application
-	group, token string
-	ctx          context.Context
-	cancel       context.CancelFunc
-	ready        chan struct{}
-	address      string
-	verify       func(context.Context) ([]acp.HerdrTerminal, error)
-	handler      http.Handler
+	app                  *application
+	group, token, access string
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	ready                chan struct{}
+	address              string
+	verify               func(context.Context) ([]acp.HerdrTerminal, error)
+	handler              http.Handler
 }
 
 func NotifyWorkspaceTerminals(l *Library) {
@@ -145,6 +145,10 @@ func (h *libraryHost) PromptWorkspace(ctx context.Context, root, group, address 
 			return "", errWorkspace
 		}
 		w.mu.Lock()
+		if bound.access == "off" {
+			w.mu.Unlock()
+			return "", nil
+		}
 		if bound.ctx.Err() != nil {
 			w.mu.Unlock()
 			return "", errWorkspace
@@ -166,7 +170,7 @@ func (h *libraryHost) PromptWorkspace(ctx context.Context, root, group, address 
 	return string(body), err
 }
 
-func (h *libraryHost) IssueWorkspace(root, group string) (*acp.WorkspaceGrant, error) {
+func (h *libraryHost) IssueWorkspace(root, group, access string) (*acp.WorkspaceGrant, error) {
 	a, err := h.activeApp()
 	info := h.mcpInfo()
 	if err != nil || info == nil || root == "" || !sameRoot(root, a.root) {
@@ -179,7 +183,7 @@ func (h *libraryHost) IssueWorkspace(root, group string) (*acp.WorkspaceGrant, e
 		return nil, errWorkspace
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
-	g := &shellGrant{app: a, group: group, token: rand.Text(), ctx: ctx, cancel: cancel, ready: make(chan struct{})}
+	g := &shellGrant{app: a, access: access, group: group, token: rand.Text(), ctx: ctx, cancel: cancel, ready: make(chan struct{})}
 	// Separate transport per grant so a session ID can never select a different scope.
 	g.handler = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return g.server(r.Context()) }, &mcp.StreamableHTTPOptions{SessionTimeout: 2 * time.Hour, JSONResponse: true})
 	if w.grants == nil {
@@ -223,7 +227,7 @@ func (h *libraryHost) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			a.workspace.mu.Unlock()
 		}
 	}
-	if g != nil {
+	if g != nil && g.access != "off" {
 		// A CLI may initialize before terminal.run has returned its address.
 		select {
 		case <-g.ready:
@@ -363,6 +367,9 @@ func (g *shellGrant) read(ctx context.Context, path string) (workspaceView, work
 
 func (g *shellGrant) server(ctx context.Context) *mcp.Server {
 	instructions := "Read-only Leaf workspace. Call inspect_workspace before each turn. Re-read changed notes by exact path. Subscribe to leaf://workspace for changes. Never fall back to vault-wide tools."
+	if g.access == "metadata" {
+		instructions = "Read-only workspace metadata. Call inspect_workspace before each turn. Note bodies are unavailable. Never fall back to vault-wide tools."
+	}
 	// Some clients only load instructions once, at MCP initialization. Provide
 	// the starting focus there without including any note bodies or credentials.
 	if view, _, _, err := g.read(ctx, ""); err == nil {
@@ -423,6 +430,9 @@ func (g *shellGrant) server(ctx context.Context) *mcp.Server {
 		v, _, _, err := g.read(ctx, "")
 		return nil, v, err
 	})
+	if g.access == "metadata" {
+		return srv
+	}
 	mcp.AddTool(srv, &mcp.Tool{Name: "read_note", Description: "Read a currently open workspace note by exact path."}, func(ctx context.Context, _ *mcp.CallToolRequest, in noteInput) (*mcp.CallToolResult, workspaceNote, error) {
 		if in.Path == "" {
 			return nil, workspaceNote{}, errWorkspace

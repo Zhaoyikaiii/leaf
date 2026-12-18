@@ -1,0 +1,226 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version tag for dry-run / manual release (e.g. v0.2.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: "1.100.1"
+  ZIG_VERSION: "0.16.0"
+  GO_VERSION: "1.27.4"
+  NODE_VERSION: "24"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Build standalone leaf-hostd binaries (with embedded herdr-core) for all
+  #    target platforms so Leaf bundles can auto-provision remote machines
+  #    without external downloads.
+  # ---------------------------------------------------------------------------
+  hostd:
+    name: Build leaf-hostd (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+            ext: ""
+          - platform: linux-aarch64
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+            ext: ""
+          - platform: darwin-arm64
+            target: aarch64-apple-darwin
+            runner: macos-15
+            ext: ""
+          - platform: darwin-x86_64
+            target: x86_64-apple-darwin
+            runner: macos-15
+            ext: ""
+          - platform: windows-x86_64
+            target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            ext: ".exe"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.target }}
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hostd -> target
+          key: hostd-${{ matrix.target }}
+
+      - name: Install musl C toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Build leaf-hostd release binary
+        shell: bash
+        run: |
+          cargo build --release --locked \
+            --manifest-path hostd/Cargo.toml \
+            --target ${{ matrix.target }} \
+            --bin leaf-hostd
+          mkdir -p dist-hostd
+          cp "hostd/target/${{ matrix.target }}/release/leaf-hostd${{ matrix.ext }}" \
+            "dist-hostd/leaf-hostd-${{ matrix.platform }}${{ matrix.ext }}"
+          cp hostd/THIRD-PARTY-NOTICES.md dist-hostd/THIRD-PARTY-NOTICES.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hostd-${{ matrix.platform }}
+          path: dist-hostd/
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 2. Build Leaf CLI + Desktop packages with bundled native leaf-hostd AND
+  #    cross-platform hostd-dist/ for zero-manual-deploy SSH provisioning.
+  # ---------------------------------------------------------------------------
+  leaf:
+    name: Build Leaf (${{ matrix.platform }})
+    needs: hostd
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            goos: windows
+            goarch: amd64
+            runner: windows-latest
+            hostd_bin: leaf-hostd-windows-x86_64.exe
+            ext: ".exe"
+          - platform: darwin-arm64
+            goos: darwin
+            goarch: arm64
+            runner: macos-15
+            hostd_bin: leaf-hostd-darwin-arm64
+            ext: ""
+          - platform: linux-x86_64
+            goos: linux
+            goarch: amd64
+            runner: ubuntu-latest
+            hostd_bin: leaf-hostd-linux-x86_64
+            ext: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+
+      - name: Download all leaf-hostd binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: hostd-*
+          path: hostd-artifacts
+          merge-multiple: true
+
+      - name: Build frontend & Leaf binary
+        shell: bash
+        run: |
+          npm --prefix viewer ci
+          npm --prefix viewer run build
+          mkdir -p "release-pkg/leaf-${{ matrix.platform }}/hostd-dist"
+          go build -trimpath -ldflags="-s -w" \
+            -o "release-pkg/leaf-${{ matrix.platform }}/leaf${{ matrix.ext }}" .
+          cp "hostd-artifacts/${{ matrix.hostd_bin }}" \
+            "release-pkg/leaf-${{ matrix.platform }}/leaf-hostd${{ matrix.ext }}"
+          cp hostd-artifacts/leaf-hostd-linux-* \
+             hostd-artifacts/leaf-hostd-darwin-* \
+             "release-pkg/leaf-${{ matrix.platform }}/hostd-dist/"
+          cp LICENSE hostd/THIRD-PARTY-NOTICES.md "release-pkg/leaf-${{ matrix.platform }}/"
+          if [ "${{ runner.os }}" != "Windows" ]; then
+            chmod 755 "release-pkg/leaf-${{ matrix.platform }}/leaf" \
+              "release-pkg/leaf-${{ matrix.platform }}/leaf-hostd" \
+              "release-pkg/leaf-${{ matrix.platform }}"/hostd-dist/*
+          fi
+
+      - name: Archive release bundle (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist-leaf
+          tar -C release-pkg -czf "dist-leaf/leaf-${{ matrix.platform }}.tar.gz" "leaf-${{ matrix.platform }}"
+
+      - name: Archive release bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist-leaf | Out-Null
+          Compress-Archive -Path "release-pkg/leaf-${{ matrix.platform }}" -DestinationPath "dist-leaf/leaf-${{ matrix.platform }}.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: leaf-${{ matrix.platform }}
+          path: dist-leaf/
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 3. Publish GitHub Release with Leaf bundles + standalone leaf-hostd binaries
+  #    + SHA256SUMS.txt
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Publish GitHub Release
+    needs: [hostd, leaf]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hostd-*
+          path: publish/
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: leaf-*
+          path: publish/
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd publish
+          rm -f THIRD-PARTY-NOTICES.md
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" publish/* \
+            --title "Leaf ${{ github.ref_name }}" \
+            --generate-notes

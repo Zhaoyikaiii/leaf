@@ -251,7 +251,19 @@ func (m *Manager) herdrText(ctx context.Context, cfg Config, root string, req Pr
 		if err != nil {
 			return "", err
 		}
-		params["env"] = m.herdrEnv(root)
+		launchEnv := m.herdrEnv(root)
+		rules, err := cfg.launchRules(root, "", "", "", p.Command)
+		if err != nil {
+			return "", err
+		}
+		if rules != "" {
+			launchEnv["LEAF_CLI_MODE"] = "standalone"
+			launchEnv["LEAF_CLI_RULES"] = rules
+			if err := configureWorkspaceCLI(params, launchEnv, true); err != nil {
+				return "", err
+			}
+		}
+		params["env"] = launchEnv
 		// This dedicated connection bypasses herdrClient. Cover both the
 		// handshake and machine.exec with retirement and turn cancellation.
 		runCtx, stop := context.WithCancel(ctx)

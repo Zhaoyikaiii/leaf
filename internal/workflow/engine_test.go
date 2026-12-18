@@ -63,6 +63,18 @@ func TestMatchingAndGuards(t *testing.T) {
 	}
 }
 
+func TestAgentActionCarriesMatchedWorkflowID(t *testing.T) {
+	cfg := WorkflowConfig{Workflows: []WorkflowRule{{ID: "review", Trigger: WorkflowTrigger{Entity: "task", Field: "phase", To: "done"}, Actions: []WorkflowAction{{ID: "check", Type: "agent_prompt", Agent: "codex", Prompt: "Review"}}}}}
+	var flow, node string
+	Run(t.Context(), cfg, change("", "done"), nil, func(_ context.Context, event EntityChange, a WorkflowAction, _ string) ([]EntityChange, error) {
+		flow, node = event.WorkflowID, a.ID
+		return nil, nil
+	})
+	if flow != "review" || node != "check" {
+		t.Fatalf("dispatched %q/%q", flow, node)
+	}
+}
+
 func TestWorkflowSpans(t *testing.T) {
 	cfg := WorkflowConfig{Workflows: []WorkflowRule{
 		{ID: "start", Trigger: WorkflowTrigger{Entity: "task", Field: "phase", To: "done"},

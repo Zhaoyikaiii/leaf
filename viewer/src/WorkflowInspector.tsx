@@ -1,4 +1,5 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject} from 'react'
+import {NodeCapabilities} from './CapabilityPanel'
 import {createPortal} from 'react-dom'
 import {agentApi, copyText, type HerdrInfo} from './api'
 import {useDesk} from './desk'
@@ -746,6 +747,7 @@ export function WorkflowInspector({flow, change, selected, remove, duplicate, ma
               )}
             </div>
             <Field label={tr('工作目录（可选）')} value={a.cwd} placeholder="/data/workspace/..." set={v => action({cwd: optional(v)})} />
+            <NodeCapabilities key={JSON.stringify([root, flow.id, a.id, a.agent])} root={root || ''} workflow={flow.id} node={a.id} agent={a.agent} />
             <Segmented label={tr('权限审批')} value={a.permission === 'yolo' ? 'yolo' : 'ask'}
               options={[{value: 'ask', label: tr('人工审批')}, {value: 'yolo', label: tr('YOLO 自动允许')}]}
               set={p => action({permission: p === 'yolo' ? 'yolo' : undefined})} />

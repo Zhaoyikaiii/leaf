@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +19,46 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	hostv1 "leaf.local/app/internal/hostpb/leaf/host/v1"
 )
+
+func TestFindHerdrPrefersHostd(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	stub := func(name string) string {
+		t.Helper()
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	override, hostd, hc := stub("custom-herdr"), stub("leaf-hostd"), stub("hc")
+	for _, tc := range []struct{ name, herdr, hostd, disable, want string }{
+		{"override", override, hostd, "", override},
+		{"embedded", "", hostd, "", hostd},
+		{"disabled", "", hostd, "1", hc},
+		{"missing", "", filepath.Join(dir, "missing"), "", hc},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LEAF_HERDR_BIN", tc.herdr)
+			t.Setenv("LEAF_HOSTD_BIN", tc.hostd)
+			t.Setenv("LEAF_HOSTD_DISABLE", tc.disable)
+			if got, ok := findHerdr(dir); !ok || got != tc.want {
+				t.Fatalf("findHerdr = (%q, %v), want (%q, true)", got, ok, tc.want)
+			}
+		})
+	}
+}
 
 func TestWorkspaceSpawnCleanupChecksBinding(t *testing.T) {
 	_, stateDir := setupHerdrTestEnv(t, t.TempDir())
@@ -1552,7 +1592,114 @@ func TestHerdrInteractiveAttach(t *testing.T) {
 	call("read", true)
 }
 
+type machineTestHost struct {
+	hostv1.UnimplementedHostServiceServer
+	requests chan proto.Message
+}
+
+func (s *machineTestHost) GetHostInfo(context.Context, *hostv1.GetHostInfoRequest) (*hostv1.GetHostInfoResponse, error) {
+	return &hostv1.GetHostInfoResponse{Host: &hostv1.HostInfo{MachineId: "desk"}}, nil
+}
+
+func (s *machineTestHost) AddMachine(_ context.Context, r *hostv1.AddMachineRequest) (*hostv1.AddMachineResponse, error) {
+	s.requests <- r
+	if r.Name == "rejected" {
+		return nil, status.Error(codes.Unavailable, "provisioning failed")
+	}
+	return &hostv1.AddMachineResponse{Machine: &hostv1.MachineInfo{
+		Name: r.Name, Host: "remote", Target: r.Target, State: "connected", Version: "v1",
+		Session: r.Session, Temporary: r.Temporary, Via: r.Via != "",
+	}}, nil
+}
+
+func (s *machineTestHost) ConnectMachine(_ context.Context, r *hostv1.ConnectMachineRequest) (*hostv1.ConnectMachineResponse, error) {
+	s.requests <- r
+	return &hostv1.ConnectMachineResponse{Machine: &hostv1.MachineInfo{Name: r.Name, Host: "remote", State: "connected"}}, nil
+}
+
+func (s *machineTestHost) RemoveMachine(_ context.Context, r *hostv1.RemoveMachineRequest) (*hostv1.RemoveMachineResponse, error) {
+	s.requests <- r
+	return &hostv1.RemoveMachineResponse{}, nil
+}
+
+func TestHerdrMachineHostRouting(t *testing.T) {
+	_, stateDir := setupHerdrTestEnv(t, t.TempDir())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &machineTestHost{requests: make(chan proto.Message, 8)}
+	server := grpc.NewServer()
+	hostv1.RegisterHostServiceServer(server, host)
+	go server.Serve(ln)
+	t.Cleanup(server.Stop)
+	t.Setenv("LEAF_HOSTD_ADDR", ln.Addr().String())
+	t.Setenv("LEAF_HOSTD_DISABLE", "")
+	m := NewManager(Options{})
+	t.Cleanup(m.Retire)
+	ctx := t.Context()
+	req := AddMachineRequest{Name: " devbox ", Target: " user@dev ", Session: "work", Temporary: true}
+	added, err := m.AddHerdrMachine(ctx, req)
+	want := HerdrMachine{Name: "devbox", Host: "remote", Target: "user@dev", State: "connected", Version: "v1", Session: "work", Temporary: true}
+	if err != nil || added != want {
+		t.Fatalf("add: %+v %v, want %+v", added, err, want)
+	}
+	connected, err := m.ConnectHerdrMachine(ctx, req.Name)
+	if err != nil || connected != (HerdrMachine{Name: "devbox", Host: "remote", State: "connected"}) {
+		t.Fatalf("connect: %+v %v", connected, err)
+	}
+	if err := m.RemoveHerdrMachine(ctx, req.Name); err != nil {
+		t.Fatal(err)
+	}
+	if via, err := m.AddHerdrMachine(ctx, AddMachineRequest{Name: "custom", Via: " ssh dev "}); err != nil || !via.Via {
+		t.Fatalf("custom transport: %+v %v", via, err)
+	}
+	if _, err := m.AddHerdrMachine(ctx, AddMachineRequest{Name: "rejected", Target: "box"}); status.Code(err) != codes.Unavailable {
+		t.Fatalf("provisioning error should not trigger a second add through Herdr: %v", err)
+	}
+	for _, want := range []proto.Message{
+		&hostv1.AddMachineRequest{Name: "devbox", Target: "user@dev", Session: "work", Temporary: true},
+		&hostv1.ConnectMachineRequest{Name: "devbox"},
+		&hostv1.RemoveMachineRequest{Name: "devbox"},
+		&hostv1.AddMachineRequest{Name: "custom", Via: "ssh dev"},
+		&hostv1.AddMachineRequest{Name: "rejected", Target: "box"},
+	} {
+		select {
+		case got := <-host.requests:
+			if !proto.Equal(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		default:
+			t.Fatalf("missing %T", want)
+		}
+	}
+
+	// Disable an already connected client and verify all three legacy RPCs.
+	t.Setenv("LEAF_HOSTD_DISABLE", "1")
+	if _, err := m.AddHerdrMachine(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ConnectHerdrMachine(ctx, req.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveHerdrMachine(ctx, req.Name); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(filepath.Join(stateDir, "calls.log"))
+	if err != nil || len(host.requests) != 0 {
+		t.Fatalf("expected Herdr fallback: log error %v, unexpected host calls %d", err, len(host.requests))
+	}
+	for _, method := range []string{"machine.add", "machine.connect", "machine.rm"} {
+		if strings.Count(string(log), "rpc "+method) != 1 {
+			t.Fatalf("expected exactly one %s in %s", method, log)
+		}
+	}
+}
+
 func TestHerdrStatusProvidersSpawnAttachAndMachines(t *testing.T) {
+	t.Setenv("LEAF_HOSTD_DISABLE", "")
+	t.Setenv("LEAF_HOSTD_ADDR", "")
+	t.Setenv("LEAF_HOSTD_BIN", filepath.Join(t.TempDir(), "missing"))
 	oldPoll := herdrPollInterval
 	herdrPollInterval = 25 * time.Millisecond
 	defer func() { herdrPollInterval = oldPoll }()

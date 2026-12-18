@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"leaf.local/app/internal/hostclient"
 )
 
 //go:embed workspace_cli.py
@@ -42,6 +44,45 @@ func installWindowsCLI(cache string) (string, error) {
 	return dir, nil
 }
 
+type windowsHostdCLIKey struct{ cache, bin string }
+
+var (
+	windowsHostdCLIMu   sync.Mutex
+	windowsHostdCLIDirs = make(map[windowsHostdCLIKey]string)
+)
+
+func installWindowsHostdCLI(cache, hostdBin string) (string, error) {
+	if strings.TrimSpace(hostdBin) == "" || strings.ContainsAny(hostdBin, "\x00\r\n\"%&|<>^!") {
+		return "", fmt.Errorf("unsafe leaf-hostd path for Windows launcher")
+	}
+	hostdBin = filepath.Clean(hostdBin)
+	key := windowsHostdCLIKey{filepath.Clean(cache), hostdBin}
+	windowsHostdCLIMu.Lock()
+	defer windowsHostdCLIMu.Unlock()
+	if dir, ok := windowsHostdCLIDirs[key]; ok {
+		return dir, nil
+	}
+
+	digest := sha256.New()
+	shims := make(map[string][]byte)
+	for _, name := range []string{"codex", "claude", "agy"} {
+		data := fmt.Appendf(nil, "@echo off\r\n\"%s\" launch --agent %s -- %%*\r\n", hostdBin, name)
+		shims[name+".cmd"] = data
+		digest.Write(data)
+	}
+	dir := filepath.Join(cache, "Leaf", "workspace-hostd", fmt.Sprintf("%x", digest.Sum(nil)[:5]))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	for file, data := range shims {
+		if err := os.WriteFile(filepath.Join(dir, file), data, 0600); err != nil {
+			return "", err
+		}
+	}
+	windowsHostdCLIDirs[key] = dir
+	return dir, nil
+}
+
 func workspaceCommand(command string) string {
 	base := strings.ToLower(filepath.Base(command))
 	switch filepath.Ext(base) {
@@ -63,6 +104,28 @@ func configureWorkspaceCLI(params map[string]any, env map[string]string, local b
 		name = workspaceCommand(target)
 	}
 	if local && runtime.GOOS == "windows" {
+		if os.Getenv("LEAF_HOSTD_DISABLE") != "1" {
+			if hostdBin, ok := hostclient.FindBinary(os.Getenv("PATH")); ok {
+				// A bundled bin/leaf-hostd.exe must also work from the terminal's cwd.
+				hostdBin, err := filepath.Abs(hostdBin)
+				if err != nil {
+					return fmt.Errorf("定位 leaf-hostd: %w", err)
+				}
+				cache, err := os.UserCacheDir()
+				if err != nil {
+					return fmt.Errorf("准备工作组 MCP 启动器: %w", err)
+				}
+				dir, err := installWindowsHostdCLI(cache, hostdBin)
+				if err != nil {
+					return fmt.Errorf("准备工作组 MCP 启动器: %w", err)
+				}
+				env["PATH"] = dir + ";" + os.Getenv("PATH")
+				if name != "" {
+					params["argv"] = append([]string{hostdBin, "launch", "--agent", name, "--target", target, "--"}, argv[1:]...)
+				}
+				return nil
+			}
+		}
 		dir, err := windowsCLIDir()
 		if err != nil {
 			return fmt.Errorf("准备工作组 MCP 启动器: %w", err)
@@ -82,6 +145,9 @@ func configureWorkspaceCLI(params map[string]any, env map[string]string, local b
 		default:
 			return nil
 		}
+	}
+	if os.Getenv("LEAF_HOSTD_DISABLE") == "1" {
+		env["LEAF_HOSTD_DISABLE"] = "1"
 	}
 	env["LEAF_CLI_SOURCE"] = workspaceCLI
 	args := []string{"sh", "-c", workspaceShell, "leaf-shell"}
@@ -110,7 +176,11 @@ unset LEAF_CLI_SOURCE
 for tool in codex claude agy; do
  cat > "$leaf_bin/$tool" <<'LEAF_TOOL'
 #!/bin/sh
-exec python3 -I "${0%/*}/leaf_cli.py" "${0##*/}" "" "$@"
+tool=${0##*/}
+if [ "${LEAF_HOSTD_DISABLE:-}" != "1" ] && [ -n "${HOME:-}" ] && [ -x "$HOME/.local/bin/leaf-hostd" ]; then
+ exec "$HOME/.local/bin/leaf-hostd" launch --agent "$tool" -- "$@"
+fi
+exec python3 -I "${0%/*}/leaf_cli.py" "$tool" "" "$@"
 LEAF_TOOL
  chmod 700 "$leaf_bin/$tool"
 done
@@ -120,7 +190,20 @@ umask "$leaf_mask"
 mode=$1
 shift
 case "$mode" in
- agent) python3 -I "$leaf_bin/leaf_cli.py" "$@" ;;
+ agent)
+  if [ "${LEAF_HOSTD_DISABLE:-}" != "1" ] && [ -n "${HOME:-}" ] && [ -x "$HOME/.local/bin/leaf-hostd" ]; then
+   tool=$1
+   target=$2
+   shift 2
+   # Keep the outer shell's EXIT trap to clean up the temporary launchers.
+   if [ "$target" = "$tool" ]; then
+    (exec "$HOME/.local/bin/leaf-hostd" launch --agent "$tool" -- "$@")
+   else
+    (exec "$HOME/.local/bin/leaf-hostd" launch --agent "$tool" --target "$target" -- "$@")
+   fi
+  else
+   python3 -I "$leaf_bin/leaf_cli.py" "$@"
+  fi ;;
  line) "${SHELL:-/bin/sh}" -c "$1" ;;
  shell)
   if [ "$#" -eq 0 ]; then set -- "${SHELL:-/bin/sh}"; fi

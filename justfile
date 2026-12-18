@@ -4,13 +4,17 @@ goarch := if arch() == "aarch64" { "arm64" } else if arch() == "x86_64" { "amd64
 
 default: build
 
-# Install dependencies and enable this clone's Git hooks.
-setup:
+_ensure-hooks:
+    @node scripts/ensure-hooks.cjs
+
+# Install dependencies, Rust lint components, and enable this clone's Git hooks.
+setup: _ensure-hooks
     go mod download
     npm --prefix viewer ci
-    git config --local core.hooksPath .githooks
+    cargo fetch --manifest-path hostd/Cargo.toml
+    @node -e "const {execFileSync}=require('node:child_process'); try { execFileSync('rustup',['component','add','rustfmt','clippy'],{stdio:'inherit'}) } catch { console.warn('setup: rustup not found; ensure rustfmt and clippy are installed') }"
 
-build:
+build: _ensure-hooks
     go build -o bin/leaf{{ if os_family() == "windows" { ".exe" } else { "" } }} .
 
 # Start the API and web viewer, optionally opening a vault.
@@ -44,18 +48,52 @@ lint-go: (_gofmt "-l")
 lint-viewer:
     npm --prefix viewer run lint
 
-lint: lint-go lint-viewer
+test-viewer:
+    npm --prefix viewer test
+
+fmt-rust:
+    cargo fmt --manifest-path hostd/Cargo.toml --all
+
+lint-rust:
+    cargo fmt --manifest-path hostd/Cargo.toml --all -- --check
+    cargo clippy --manifest-path hostd/Cargo.toml --no-default-features --all-targets -- -D warnings
+
+lint: _ensure-hooks lint-go lint-viewer lint-rust
 
 # Run the same staged checks as git commit.
 pre-commit:
     @node scripts/pre-commit.cjs
 
-test:
+test: _ensure-hooks
     go test ./...
     npm --prefix viewer test
+    cargo test --manifest-path hostd/Cargo.toml --no-default-features
+    node --test scripts/hooks.test.mjs
 
 generate:
     go generate ./internal/dbsql
+
+proto:
+    cd proto && buf lint && buf generate
+
+build-hostd:
+    cargo build --manifest-path hostd/Cargo.toml --bin leaf-hostd
+
+build-hostd-release:
+    cargo build --release --manifest-path hostd/Cargo.toml --bin leaf-hostd
+
+[windows]
+build-hostd-linux:
+    powershell.exe -NoProfile -Command "$zig = if ($env:ZIG) { $env:ZIG } elseif (Test-Path \"$env:LOCALAPPDATA\\leaf-tools\\zig-x86_64-windows-0.16.0\\zig.exe\") { \"$env:LOCALAPPDATA\\leaf-tools\\zig-x86_64-windows-0.16.0\\zig.exe\" } else { 'zig' }; $env:ZIG = $zig; $env:CRATE_CC_NO_DEFAULTS = '1'; $cc = (Resolve-Path scripts/zig-cc-linux-musl.cmd).Path; $ar = (Resolve-Path scripts/zig-ar-linux-musl.cmd).Path; $env:CC_x86_64_unknown_linux_musl = $cc; $env:AR_x86_64_unknown_linux_musl = $ar; $env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = $cc; $env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS = '-C link-self-contained=no'; cargo build --release --manifest-path hostd/Cargo.toml --target x86_64-unknown-linux-musl --bin leaf-hostd; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; New-Item -ItemType Directory -Force bin/hostd-dist | Out-Null; Copy-Item -Force hostd/target/x86_64-unknown-linux-musl/release/leaf-hostd bin/hostd-dist/leaf-hostd-linux-x86_64"
+
+[unix]
+build-hostd-linux:
+    cargo build --release --manifest-path hostd/Cargo.toml --target x86_64-unknown-linux-musl --bin leaf-hostd
+    mkdir -p bin/hostd-dist
+    cp hostd/target/x86_64-unknown-linux-musl/release/leaf-hostd bin/hostd-dist/leaf-hostd-linux-x86_64
+
+test-hostd:
+    cargo test --manifest-path hostd/Cargo.toml
 
 [macos]
 desktop:

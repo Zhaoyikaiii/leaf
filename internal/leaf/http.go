@@ -341,12 +341,22 @@ func (h *libraryHost) getAgentConfig() acp.Config {
 }
 
 func (h *libraryHost) setAgentConfig(cfg acp.Config) (acp.Config, error) {
+	if err := cfg.ValidateCapabilities(); err != nil {
+		return acp.Config{}, err
+	}
 	clean := acp.CleanConfig(cfg)
 	h.agentMu.Lock()
 	defer h.agentMu.Unlock()
-	if h.data != "" && os.MkdirAll(h.data, 0700) == nil {
-		if raw, err := json.Marshal(clean); err == nil {
-			_ = os.WriteFile(filepath.Join(h.data, "agent.json"), raw, 0600)
+	if h.data != "" {
+		if err := os.MkdirAll(h.data, 0700); err != nil {
+			return acp.Config{}, err
+		}
+		raw, err := json.Marshal(clean)
+		if err != nil {
+			return acp.Config{}, err
+		}
+		if err = os.WriteFile(filepath.Join(h.data, "agent.json"), raw, 0600); err != nil {
+			return acp.Config{}, err
 		}
 	}
 	h.acpCfg = &clean
@@ -496,8 +506,8 @@ func (h *libraryHost) open(root string) (string, error) {
 	if old != nil {
 		next.diagnostics = old.subscriptions()
 	}
-	store.SetWorkflowAgentRunner(func(ctx context.Context, root string, _ workflow.EntityChange, action workflow.WorkflowAction) (index.WorkflowAgentResult, error) {
-		return h.dispatchWorkflowAgent(next, mgr, ctx, root, action)
+	store.SetWorkflowAgentRunner(func(ctx context.Context, root string, event workflow.EntityChange, action workflow.WorkflowAction) (index.WorkflowAgentResult, error) {
+		return h.dispatchWorkflowAgent(next, mgr, ctx, root, event.WorkflowID, action)
 	})
 	if next.watchDone, err = index.Watch(ctx, dir, next.scheduleIndex, next.watchStatus); err != nil {
 		next.watchStatus(err)
@@ -822,6 +832,7 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, actions)
 	})
+	h.hostRoutes(mux)
 	mux.HandleFunc("GET /api/agent/providers", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.ensureAgent().Providers()) })
 	mux.HandleFunc("GET /api/agent/herdr/models", func(w http.ResponseWriter, r *http.Request) {
 		provider := r.URL.Query().Get("provider")
@@ -844,6 +855,16 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 		writeJSON(w, http.StatusOK, models)
 	})
 	mux.HandleFunc("GET /api/agent/proxy", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.ensureAgent().Proxy()) })
+	mux.HandleFunc("GET /api/agent/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		ctx := acp.WithHostManager(r.Context(), h.ensureAgent())
+		catalog, err := acp.DiscoverCapabilitiesForMachine(ctx, q.Get("kind"), h.activeRoot(), q.Get("machine"))
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, catalog)
+	})
 	mux.HandleFunc("GET /api/agent/config", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.getAgentConfig()) })
 	mux.HandleFunc("POST /api/agent/config", agentPost(h, http.StatusOK, func(_ context.Context, _ *acp.Manager, req acp.Config) (any, error) { return h.setAgentConfig(req) }))
 	mux.HandleFunc("GET /api/agent/herdr", func(w http.ResponseWriter, r *http.Request) {

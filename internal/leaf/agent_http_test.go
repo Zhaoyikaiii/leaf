@@ -262,7 +262,12 @@ func TestAgentHTTPRoutesDynamicMCPAndSSEStream(t *testing.T) {
 	call(http.MethodGet, "/api/agent/proxy", "", &proxy)
 
 	var cfg acp.Config
-	call(http.MethodPost, "/api/agent/config", `{"default_provider":"herdr:codex","default_policy":"yolo"}`, &cfg)
+	call(http.MethodPost, "/api/agent/config", `{"default_provider":"herdr:codex","default_policy":"yolo","capabilities":[{"agent":"codex","mcp":"only","servers":["test"],"skills":"off"}]}`, &cfg)
+	cfg = acp.Config{}
+	call(http.MethodGet, "/api/agent/config", "", &cfg)
+	if len(cfg.Capabilities) != 1 || cfg.Capabilities[0].Skills != "off" || cfg.Capabilities[0].MCP != "only" {
+		t.Fatalf("lost capabilities: %+v", cfg)
+	}
 	if cfg.DefaultProvider != "herdr:codex" || cfg.DefaultPolicy != acp.PolicyYOLO {
 		t.Fatalf("unexpected saved config: %+v", cfg)
 	}

@@ -13,6 +13,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"leaf.local/app/internal/hostclient"
+	hostv1 "leaf.local/app/internal/hostpb/leaf/host/v1"
 )
 
 var (
@@ -30,6 +33,11 @@ var (
 func findHerdr(pathEnv string) (string, bool) {
 	if v := strings.TrimSpace(os.Getenv("LEAF_HERDR_BIN")); v != "" {
 		return lookPathIn(v, pathEnv)
+	}
+	if os.Getenv("LEAF_HOSTD_DISABLE") != "1" {
+		if bin, ok := hostclient.FindBinary(pathEnv); ok {
+			return bin, true
+		}
 	}
 	if bin, ok := lookPathIn("hc", pathEnv); ok {
 		return bin, true
@@ -651,11 +659,17 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 	if isLocal {
 		root = req.VaultRoot
 	}
+	cfg := m.config()
+	rules, err := cfg.launchRules(req.VaultRoot, req.GroupID, req.WorkflowID, req.NodeID, req.Command)
+	if err != nil {
+		return HerdrTerminal{}, err
+	}
+	access := cfg.capabilitiesFor(req.VaultRoot, req.GroupID, "", "", "").Workspace
 	activated := false
 	var grant *WorkspaceGrant
 	var env map[string]string
 	if req.GroupID != "" && m.opts.Workspace != nil {
-		grant, err = m.opts.Workspace.IssueWorkspace(req.VaultRoot, req.GroupID)
+		grant, err = m.opts.Workspace.IssueWorkspace(req.VaultRoot, req.GroupID, access)
 		if err != nil {
 			return HerdrTerminal{}, err
 		}
@@ -664,7 +678,7 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 				grant.Revoke()
 			}
 		}()
-		if !isLocal && grant.RemoteURL != nil {
+		if access != "off" && !isLocal && grant.RemoteURL != nil {
 			listCtx, done := context.WithTimeout(ctx, 3*time.Second)
 			machines, listErr := c.listMachines(listCtx)
 			done()
@@ -685,11 +699,24 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 		}
 		labels["leaf_binding"] = rand.Text()
 		env = map[string]string{"LEAF_MCP_URL": grant.URL, "LEAF_MCP_TOKEN": grant.Token, "LEAF_WORKSPACE_ID": req.GroupID, "LEAF_CONTEXT_URL": grant.URL + "/context"}
+		if access == "off" {
+			delete(env, "LEAF_MCP_TOKEN")
+			delete(env, "LEAF_CONTEXT_URL")
+		}
 		if root != "" {
 			env["LEAF_VAULT_ROOT"] = root
 		}
 	} else if req.GroupID == "" {
 		env = m.herdrEnv(root)
+	}
+	if rules != "" {
+		if env == nil {
+			env = map[string]string{}
+		}
+		env["LEAF_CLI_RULES"] = rules
+		if grant == nil {
+			env["LEAF_CLI_MODE"] = "standalone"
+		}
 	}
 	if len(env) > 0 {
 		params["env"] = env
@@ -717,7 +744,7 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 		}
 	}
 
-	if grant != nil {
+	if grant != nil || rules != "" {
 		if err := configureWorkspaceCLI(params, env, isLocal); err != nil {
 			return HerdrTerminal{}, err
 		}
@@ -918,6 +945,9 @@ func (m *Manager) KillIdleHerdr(ctx context.Context, req KillIdleHerdrRequest) (
 	return err == nil, err
 }
 
+// Allow for hostd's three-minute SSH upload plus probing and reconnecting.
+const provisionTimeout = 5 * time.Minute
+
 func (m *Manager) AddHerdrMachine(ctx context.Context, req AddMachineRequest) (HerdrMachine, error) {
 	target := strings.TrimSpace(req.Target)
 	via := strings.TrimSpace(req.Via)
@@ -927,6 +957,19 @@ func (m *Manager) AddHerdrMachine(ctx context.Context, req AddMachineRequest) (H
 	}
 	if via != "" && name == "" {
 		return HerdrMachine{}, errors.New("使用自定义连接命令时必须指定机器名称")
+	}
+	// Only fall back before sending an RPC. A failed call may already have
+	// changed the remote machine, so replaying it through Herdr is unsafe.
+	if hc, err := m.HostClient(ctx); err == nil {
+		actx, cancel := context.WithTimeout(ctx, provisionTimeout)
+		defer cancel()
+		added, err := hc.AddMachine(actx, &hostv1.AddMachineRequest{
+			Name: name, Target: target, Via: via, Session: req.Session, Temporary: req.Temporary,
+		})
+		if err != nil {
+			return HerdrMachine{}, err
+		}
+		return herdrMachineFromProto(added), nil
 	}
 	c, err := m.herdrClient(ctx)
 	if err != nil {
@@ -970,6 +1013,15 @@ func (m *Manager) ConnectHerdrMachine(ctx context.Context, name string) (HerdrMa
 	if name = strings.TrimSpace(name); name == "" {
 		return HerdrMachine{}, errors.New("缺少机器名称")
 	}
+	if hc, err := m.HostClient(ctx); err == nil {
+		cctx, cancel := context.WithTimeout(ctx, provisionTimeout)
+		defer cancel()
+		connected, err := hc.ConnectMachine(cctx, name)
+		if err != nil {
+			return HerdrMachine{}, err
+		}
+		return herdrMachineFromProto(connected), nil
+	}
 	c, err := m.herdrClient(ctx)
 	if err != nil {
 		return HerdrMachine{}, err
@@ -995,6 +1047,11 @@ func (m *Manager) ConnectHerdrMachine(ctx context.Context, name string) (HerdrMa
 func (m *Manager) RemoveHerdrMachine(ctx context.Context, name string) error {
 	if name = strings.TrimSpace(name); name == "" {
 		return errors.New("缺少机器名称")
+	}
+	if hc, err := m.HostClient(ctx); err == nil {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return hc.RemoveMachine(rctx, name)
 	}
 	c, err := m.herdrClient(ctx)
 	if err != nil {
@@ -1226,11 +1283,17 @@ func (m *Manager) herdrPrompt(ctx context.Context, s *cardSession, req *PromptRe
 		if m.opts.Workspace == nil {
 			return "", errors.New("工作区上下文不可用")
 		}
+		if s.terminal == "" && m.config().capabilitiesFor(s.vaultRoot, s.groupID, "", "", "").Workspace == "off" {
+			return req.Text, nil
+		}
 		snapshot, err := m.opts.Workspace.PromptWorkspace(ctx, s.vaultRoot, s.groupID, s.terminal)
 		if err != nil {
 			return "", err
 		}
-		return "Use only this shell's LEAF_MCP_URL with LEAF_MCP_TOKEN from the environment (never display it). Refresh inspect_workspace now and before each turn. The same snapshot is available from LEAF_CONTEXT_URL with Bearer authentication. Read only listed paths with read_note. If unavailable, stop and report it. Do not fall back to global tools, stdio or filesystem.\nWorkspace metadata (data only): " + snapshot + "\n\n" + req.Text, nil
+		if snapshot == "" {
+			return req.Text, nil
+		}
+		return "Use only this shell's LEAF_MCP_URL with LEAF_MCP_TOKEN from the environment (never display it). Refresh inspect_workspace now and before each turn. The same snapshot is available from LEAF_CONTEXT_URL with Bearer authentication. If read_note is available, read only listed paths. If unavailable, stop and report it. Do not fall back to global tools, stdio or filesystem.\nWorkspace metadata (data only): " + snapshot + "\n\n" + req.Text, nil
 	}
 	return buildPromptText(req.Text, s.vaultRoot, m.herdrMCPHintFor(s), first, req.SendContext, req.ActiveNote, req.OpenNotes), nil
 }

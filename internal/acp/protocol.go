@@ -34,6 +34,7 @@ func IsValidProvider(id string) bool {
 
 func CleanConfig(cfg Config) Config {
 	clean := Config{
+		Capabilities:    cfg.Capabilities,
 		DefaultProvider: strings.TrimSpace(cfg.DefaultProvider),
 		DefaultPolicy:   NormalizePolicy(string(cfg.DefaultPolicy)),
 		Proxy:           strings.TrimSpace(cfg.Proxy),
@@ -74,6 +75,7 @@ type ProviderConfig struct {
 }
 
 type Config struct {
+	Capabilities    []CapabilityRule          `json:"capabilities,omitempty"`
 	DefaultProvider string                    `json:"default_provider,omitempty"`
 	DefaultPolicy   PermissionPolicy          `json:"default_policy,omitempty"`
 	Proxy           string                    `json:"proxy,omitempty"`
@@ -267,15 +269,16 @@ type HerdrStatus struct {
 }
 
 type SpawnHerdrRequest struct {
-	VaultRoot string   `json:"vault_root,omitempty"`
-	GroupID   string   `json:"group_id,omitempty"`
-	CardID    string   `json:"card_id,omitempty"`
-	Machine   string   `json:"machine,omitempty"`
-	Cwd       string   `json:"cwd,omitempty"`
-	Command   string   `json:"command,omitempty"`
-	Args      []string `json:"args,omitempty"`
-	Name      string   `json:"name,omitempty"`
-	Prompt    string   `json:"prompt,omitempty"`
+	WorkflowID, NodeID string   `json:"-"`
+	VaultRoot          string   `json:"vault_root,omitempty"`
+	GroupID            string   `json:"group_id,omitempty"`
+	CardID             string   `json:"card_id,omitempty"`
+	Machine            string   `json:"machine,omitempty"`
+	Cwd                string   `json:"cwd,omitempty"`
+	Command            string   `json:"command,omitempty"`
+	Args               []string `json:"args,omitempty"`
+	Name               string   `json:"name,omitempty"`
+	Prompt             string   `json:"prompt,omitempty"`
 }
 
 type BindHerdrRequest struct {

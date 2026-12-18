@@ -27,11 +27,11 @@ func TestShellWorkspaceMCP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := h.IssueWorkspace(root, a.ID); err == nil {
+	if _, err := h.IssueWorkspace(root, a.ID, ""); err == nil {
 		t.Fatal("authorized without live workspace")
 	}
 	publish(a, b)
-	if _, err := h.IssueWorkspace(t.TempDir(), a.ID); err == nil {
+	if _, err := h.IssueWorkspace(t.TempDir(), a.ID, ""); err == nil {
 		t.Fatal("authorized different vault")
 	}
 	mux := http.NewServeMux()
@@ -40,9 +40,9 @@ func TestShellWorkspaceMCP(t *testing.T) {
 	srv := httptest.NewTestServer(t, mux)
 	clientHTTP := srv.Client()
 	endpoint := srv.URL + "/mcp/workspace"
-	issue := func(group string) *acp.WorkspaceGrant {
+	issueWithAccess := func(group, access string) *acp.WorkspaceGrant {
 		t.Helper()
-		g, err := h.IssueWorkspace(root, group)
+		g, err := h.IssueWorkspace(root, group, access)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,6 +53,7 @@ func TestShellWorkspaceMCP(t *testing.T) {
 		}
 		return g
 	}
+	issue := func(group string) *acp.WorkspaceGrant { return issueWithAccess(group, "") }
 	ga, gb := issue("a"), issue("b")
 	if ga.Token == gb.Token || ga.Token == "admin" || !strings.HasSuffix(ga.URL, "/mcp/workspace") {
 		t.Fatal("expected distinct credentials")
@@ -124,7 +125,7 @@ func TestShellWorkspaceMCP(t *testing.T) {
 	w.freshUntil = time.Now().Add(-time.Second)
 	w.mu.Unlock()
 	get(endpoint+"/context", ga.Token, 503)
-	if _, err := h.IssueWorkspace(root, a.ID); err == nil {
+	if _, err := h.IssueWorkspace(root, a.ID, ""); err == nil {
 		t.Fatal("expired snapshot allowed spawn")
 	}
 	publish(a, b)
@@ -249,6 +250,19 @@ func TestShellWorkspaceMCP(t *testing.T) {
 	tool(ca, "inspect_workspace", inspectWorkspaceInput{}, nil)
 	if inspect(cb).Name != "Beta" {
 		t.Fatal("unrelated grant revoked")
+	}
+	meta := issueWithAccess("a", "metadata")
+	restricted := client(meta, nil)
+	defer restricted.Close()
+	allowed, err := restricted.ListTools(ctx, nil)
+	if err != nil || len(allowed.Tools) != 1 || allowed.Tools[0].Name != "inspect_workspace" {
+		t.Fatalf("metadata tools: %v %v", allowed, err)
+	}
+	tool(restricted, "read_note", noteInput{Path: "A.md"}, nil)
+	off := issueWithAccess("a", "off")
+	get(endpoint+"/context", off.Token, 401)
+	if prompt, err := h.PromptWorkspace(ctx, root, "a", "t-a"); err != nil || prompt != "" {
+		t.Fatalf("disabled prompt %q %v", prompt, err)
 	}
 	fresh := issue("a")
 	h.RevokeTerminal("t-a")

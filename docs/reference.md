@@ -591,6 +591,7 @@ URL-encode query parameters such as paths. A request that encounters a SQLite lo
 | `POST /api/library` | Open a vault and begin indexing. Pass an absolute `root` path. Returns `202`. |
 | `GET /api/status` | Read the active vault, index status, revision, errors, and vector coverage. `watchError` reports file watcher errors. |
 | `GET /api/events` | Subscribe to index updates and `agent` events over SSE. |
+| `GET /api/agent/capabilities?kind=mcp`, `GET /api/agent/capabilities?kind=skill` | List local server or skill names by agent. |
 | `GET /api/agent/providers`, `GET /api/agent/proxy`, `GET /api/agent/config` | Inspect local agents, proxy details and settings. Use `POST /api/agent/config` to save settings. |
 | `POST /api/agent/start`, `prompt`, `cancel`, `close` | Start a session, send a prompt, cancel a turn or close the session. All paths use the `/api/agent/` prefix. A prompt returns `202`. Match streamed events by `card_id` and `turn_id`. |
 | `POST /api/agent/policy`, `POST /api/agent/permission` | Set a session’s permission policy or answer an ACP permission request. |
@@ -679,13 +680,31 @@ In strict mode, unrelated rejected disk changes can remain while Leaf validates 
 
 Desktop sessions using dynamic HTTP MCP continue reading and subscribing to the active vault after a switch. Reconnect and call `describe_schema` before writing, even after switching back. The configuration copied from Settings grants vault-wide access. Keep it out of workspace clients.
 
+#### Settings → MCP
+
+Select all supported agents to change Leaf workspace access. The default allows card metadata and note bodies. Metadata only removes `read_note` on the server and keeps `inspect_workspace` and the workspace resource. Off withholds workspace credentials and prompt context. Independent workflows do not receive workspace credentials.
+
+Select external servers for Codex, Claude Code or Antigravity with **Use only selected**. An empty selection excludes all user-configured servers. For Codex, optionally enter a comma-separated allowlist of tool names per server. Existing tool restrictions still apply. The list shows local server names without launching servers. Remote sessions resolve names on the execution host. Claude Code and Antigravity use temporary files for selected server definitions. Select only trusted servers.
+
+#### Settings → Skill
+
+For Codex and Claude Code, choose **Use only selected**, **Disable selected** or **Disable all**. Discovery looks for direct child directories containing `SKILL.md` in the Codex home skills folder, user and repository `.agents/skills` and Claude user and project skills folders. Launchers repeat discovery on the execution host in the working directory. Built-ins, plugin skills and other directories are outside this scan. Disable all also turns off Claude Code slash commands.
+
+#### Apply and remove overrides
+
+On the MCP or Skill page, edit or select a source configuration and choose **Apply to…**. Each row represents global settings or a group in this vault. Each column represents defaults or a single agent. **Select groups** leaves the global row unchecked. Explicit settings on this page replace the corresponding options at each selected target. Workspace access only applies to defaults. Tool allowlists only apply to Codex. Unsaved edits can be applied without saving the source unless you select **Also save changes to the source**.
+
+Each copy is independent. Expand **Configured targets**, choose a target and confirm **Delete configuration** to remove just that page’s override. New sessions inherit parent settings or defaults. Server definitions, skill files and other overrides remain intact.
+
+Global settings apply first, followed by agent, group, then agent within group. Workflow nodes can override the agent's global settings separately on this device, keyed by vault path, workflow ID, node ID and agent. These settings stay out of YAML. Open a new terminal to apply changes. Custom Codex filters require Python 3.11 or later. These settings control Leaf launchers and workspace access. Filesystem access, other clients, plugins and project-specific tools are outside their scope.
+
 #### Read-only context for group terminals
 
 Run `codex`, `claude` or `agy` in a new Herdr workspace shell to connect to `leaf_workspace`. The launchers require Python 3.8 or later on the execution host (`python.exe` on Windows, `python3` on macOS and Linux). Normal CLI sign-in and trust prompts still apply.
 
 - Codex uses per-process configuration with `LEAF_MCP_URL` and `LEAF_MCP_TOKEN`. The launcher disables recognized user entries for the full vault, including `leaf` and `theforest`. Avoid separate tools with vault access and keep the server name `leaf_workspace` free.
 - Claude Code uses strict per-session MCP configuration. Antigravity CLI uses an embedded server, a temporary home and a stdio bridge. It reuses existing Antigravity application directories. Other global settings in the regular home directory may be unavailable.
-- Only the new shell's PATH is changed. Absolute paths, aliases or resetting PATH can bypass the launchers. No token is written to arguments or MCP files.
+- Only the new shell's PATH is changed. Absolute paths, aliases or resetting PATH can bypass the launchers. No workspace token is written to arguments or MCP files.
 - For remote Linux and macOS machines with a standard SSH target, Leaf opens a per-terminal reverse forward using the system OpenSSH client. The host must already be trusted and support noninteractive login and forwarding. Custom transports (via) and machines without a target still need a route to the same loopback port.
 
 - Call `inspect_workspace` before each turn. It returns the original group's ID and name, active note, cards, hashes, group terminals and version. Changing the foreground group leaves the binding intact.

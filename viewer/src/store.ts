@@ -2,7 +2,7 @@ import {create} from 'zustand'
 import {parsePalette, type Palette, type Theme} from './palettes.ts'
 
 export type Sidebar = 'views' | 'workflows' | 'terminal' | 'settings'
-export type SettingsTab = 'vault' | 'writing' | 'appearance' | 'machines' | 'mcp'
+export type SettingsTab = 'vault' | 'writing' | 'appearance' | 'machines' | 'mcp' | 'skill'
 type CanvasOption = 'labels' | 'grid' | 'minimap'
 
 interface ViewState extends Record<CanvasOption, boolean> {

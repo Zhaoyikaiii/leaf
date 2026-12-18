@@ -402,7 +402,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
 
     {!card.provider && <div className="agent-provider-note" role="status">
       {tr('未找到可用的 Herdr 智能体')}
-      <button type="button" className="text-button" onClick={() => openSettings('mcp')}>{tr('AI 设置')}</button>
+      <button type="button" className="text-button" onClick={() => openSettings('machines')}>{tr('AI 设置')}</button>
     </div>}
     {dirty && <div className="wf-ai-dirty-tip">
       <Icon name="alert" /><span>{tr('画布有未保存更改，AI 保存后可点击顶部提示加载最新。')}</span>
@@ -433,7 +433,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
         <div className="agent-provider-note" data-ok="false">
           <span>{providerDetail(providerInfo) || tr('当前 Agent 不可用')}</span>
           {providerInfo.install_hint && <code>{providerInfo.id === 'herdr:agy' ? tr('安装 Antigravity CLI (agy)') : providerInfo.install_hint}</code>}
-          <button type="button" className="text-button" onClick={() => openSettings('mcp')}>{tr('AI 设置')}</button>
+          <button type="button" className="text-button" onClick={() => openSettings('machines')}>{tr('AI 设置')}</button>
         </div>
       )}
       {!viewing && !reviewing && card.messages.map(m => <WorkflowMsg key={m.id} msg={m} providerLabel={providerLabel} />)}
@@ -463,7 +463,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
     {failed && !mapOpen && <div className="wf-retry" role="group" aria-label={tr('重试')}>
       {card.provider === 'herdr:codex' && /^HTTP (?:400|404) · model_not_found · /.test(failed.reply) && <>
         <span>{tr('当前模型不可用，请选择其他模型后重试。')}</span>
-        <button className="text-button" type="button" onClick={() => openSettings('mcp')}>{tr('AI 设置')}</button>
+        <button className="text-button" type="button" onClick={() => openSettings('machines')}>{tr('AI 设置')}</button>
       </>}
       {retry ? <>
         <button className="plain-button" type="button" disabled={locked || !card.provider} onClick={() => resend(card.provider)}>{tr('重试')}</button>

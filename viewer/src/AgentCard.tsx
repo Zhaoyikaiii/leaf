@@ -201,7 +201,7 @@ export function AgentCard({card, liveTerm, active, vaultRoot, controller, cards,
               <div className="agent-provider-note" data-ok="false">
                 <span>{providerDetail(providerInfo) || tr('当前 Agent 不可用')}</span>
                 {providerInfo.install_hint && <code>{providerInfo.id === 'herdr:agy' ? tr('安装 Antigravity CLI (agy)') : providerInfo.install_hint}</code>}
-                <button type="button" className="text-button" onClick={() => desk.openSettings('mcp')}>{tr('AI 设置')}</button>
+                <button type="button" className="text-button" onClick={() => desk.openSettings('machines')}>{tr('AI 设置')}</button>
               </div>
             )}
           </div>
@@ -250,7 +250,7 @@ export function AgentCard({card, liveTerm, active, vaultRoot, controller, cards,
               {list.map(p => <option key={p.id} value={p.id}>{providerName(p)}</option>)}
             </select>
             {!card.terminal && <AgentModelPicker root={vaultRoot} provider={card.provider} disabled={locked} />}
-            {!card.provider && <button type="button" className="text-button" onClick={() => desk.openSettings('mcp')}>{tr('AI 设置')}</button>}
+            {!card.provider && <button type="button" className="text-button" onClick={() => desk.openSettings('machines')}>{tr('AI 设置')}</button>}
             {busy ? <button type="button" className="agent-stop-btn" title={tr('停止生成')} aria-label={tr('停止生成')} disabled={card.status === 'cancelling'} onClick={() => controller.cancel(card.id)}><Icon name="stop" /></button>
               : <button type="submit" className="primary-button agent-send-btn" disabled={!input.trim() || locked || !card.provider} title={tr('Enter 发送，Shift + Enter 换行')} aria-label={tr('发送')}><Icon name="arrowUp" /></button>}
           </div>

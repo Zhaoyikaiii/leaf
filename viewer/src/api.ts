@@ -3,7 +3,7 @@ import {selectedModel} from './agentModels.ts'
 import {isMyGo} from 'mygo-runtime'
 import {
   Agent, Desktop, Library, events,
-  type AddMachineRequest, type BindHerdrRequest, type CanvasNoteRequest, type Config, type CreateRequest, type EditRequest, type EditResult, type WorkflowPauseRequest, type WorkflowReviewRequest,
+  type AddMachineRequest, type BindHerdrRequest, type CanvasNoteRequest, type CapabilityCatalog, type Config, type CreateRequest, type EditRequest, type EditResult, type WorkflowPauseRequest, type WorkflowReviewRequest,
   type Event, type HerdrFrame, type HerdrMachine, type HerdrStatus, type HerdrTemplate, type HerdrTerminal, type HerdrWatchRequest,
   type IndexEvent, type KillIdleHerdrRequest, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
   type ModelChoice, type PromptRequest, type ProviderInfo, type QueryRequest, type SaveResult,
@@ -134,6 +134,12 @@ export const uploadAsset = (root: string, folder: string, name: string, data: st
 export const readAsset = (root: string, origin: string, target: string, wiki: boolean, s: AbortSignal) => canvasRpc<string>('asset', root, {origin, target, wiki}, () => Library.readAsset.with({signal: s})(root, origin, target, wiki), s)
 
 export const agentApi = {
+  capabilityCatalog: (kind: 'mcp' | 'skill', machine = '') => {
+    if (native && !machine) return Agent.capabilityCatalog(kind)
+    const query = new URLSearchParams({kind})
+    if (machine) query.set('machine', machine)
+    return request<Record<string, CapabilityCatalog>>('/api/agent/capabilities?' + query)
+  },
   herdrModels: (provider: string) => native ? Agent.herdrModels(provider) : request<ModelChoice[]>('/api/agent/herdr/models?' + new URLSearchParams({provider})),
   providers: () => (native ? (Agent.providers() as Promise<AgentProvider[]>) : request<AgentProvider[]>('/api/agent/providers')),
   config: () => (native ? Agent.config() : request<Config>('/api/agent/config')),

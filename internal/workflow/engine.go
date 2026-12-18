@@ -233,7 +233,11 @@ func Run(ctx context.Context, config WorkflowConfig, root EntityChange, graph Gr
 					rec.Status = "hint"
 				default:
 					started := time.Now()
-					next, err := apply(ctx, e, a, target)
+					dispatch := e
+					if a.Type == "agent_prompt" {
+						dispatch.WorkflowID = r.ID
+					}
+					next, err := apply(ctx, dispatch, a, target)
 					rec.DurationMS = time.Since(started).Milliseconds()
 					rec.Status = "applied"
 					if err != nil {

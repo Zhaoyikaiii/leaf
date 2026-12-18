@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.27.4"
+  NODE_VERSION: "24"
+  RUST_VERSION: "1.100.1"
+  ZIG_VERSION: "0.16.0"
+
+jobs:
+  commit-lint:
+    name: Conventional Commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Check JS scripts syntax & hook unit tests
+        run: |
+          for f in scripts/*.cjs scripts/*.mjs scripts/*.js; do
+            [ -f "$f" ] && node --check "$f"
+          done
+          node --test scripts/hooks.test.mjs
+
+      - name: Validate PR title
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/check-commits-ci.cjs
+
+      - name: Validate PR commits
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-commits-ci.cjs "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+
+  proto:
+    name: Protobuf Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bufbuild/buf-setup-action@v1
+      - run: buf lint
+        working-directory: proto
+
+  go:
+    name: Go Lint & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Check gofmt
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then
+            echo "$unformatted"
+            echo "Run just fmt"
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  rust:
+    name: Rust Lint & Test (hostd)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hostd -> target
+          key: hostd-ci
+      - run: cargo fmt --manifest-path hostd/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path hostd/Cargo.toml --no-default-features --all-targets -- -D warnings
+      - run: cargo test --manifest-path hostd/Cargo.toml --no-default-features
+
+  rust-embedded:
+    name: Rust Embedded herdr-core Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hostd -> target
+          key: hostd-embedded-ci
+      - run: cargo test --manifest-path hostd/Cargo.toml
+
+  viewer:
+    name: Viewer Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - run: npm --prefix viewer ci
+      - run: npm --prefix viewer run lint
+      - run: npm --prefix viewer test
+      - run: npm --prefix viewer run build
