@@ -3,6 +3,7 @@ import {HostMonitorPanel} from './HostMonitorPanel'
 import {herdrSummary, providerName} from './agentLabels'
 import type {SettingsTab} from './store'
 import {tr} from './i18n.ts'
+import {shortcutKeys} from './shortcuts'
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import {Modal} from './Search'
 import {Icon} from './Icon'
@@ -633,13 +634,14 @@ export function IndexModal({close, ...index}: IndexProps & {close: () => void}) 
   )
 }
 
-export function HelpModal({command, close}: {command: string; close: () => void}) {
-  const alt = command === '⌘' ? '⌥' : 'Alt '
+export function HelpModal({close}: {close: () => void}) {
+  const {command, alt, tile, back, forward} = shortcutKeys()
   const shortcuts = [
     [tr('在画布打开笔记'), tr('点节点、侧栏笔记或搜索结果')], [tr('切换工作组'), alt + '1–9'], [tr('新建工作组'), alt + '0'],
     [tr('组内笔记 / 整理卡片'), tr('点当前组名 / 点卡片工作组图标')], [tr('工作组设置'), tr('右键组名或按 Shift + F10')],
     ...(native ? [[tr('新建文件夹'), command + 'Shift N']] : []),
-    [tr('保留固定笔记'), tr('点图钉固定，批量关闭未固定卡片')], [tr('沿链接展开 / 后退前进'), tr('点正文双链 / ⌥ ← · ⌥ →')], [tr('移动 / 调整大小 / 展开阅读'), tr('拖标题栏 / 拖右下角 / 双击标题栏')],
+    [tr('保留固定笔记'), tr('点图钉固定，批量关闭未固定卡片')], [tr('沿链接展开 / 后退前进'), tr('点正文双链 / {0} · {1}', back, forward)],
+    [tr('移动 / 调整大小 / 展开阅读'), tr('拖标题栏 / 拖右下角 / 双击标题栏')], [tr('平铺笔记卡片'), tile],
     [tr('收进 Dock / 查看局部关系'), tr('点卡片 − / 点连线图标')], [tr('平移画布 / 缩放'), tr('拖空白处或按住空格 / 滚轮或双指捏合')], [tr('选择与平移工具 / 适应全图'), 'V · H / F · 0'],
     [tr('搜索与关联查询'), command + 'K'], [tr('筛选画布与列表'), '/'], [tr('新建笔记'), tr('双击空白处 / {0}N', command)], [tr('切换 AI 面板 / 新建会话'), command + 'J / ' + command + 'Shift J'],
     [tr('编辑段落 / 源码 / 保存'), tr('点击段落 / 点「源码」 / {0}S', command)], [tr('跟随双链 / 格式化'), tr('{0}点击双链 / {1}B · Shift H', command, command)], [tr('关闭或返回'), 'Esc'],

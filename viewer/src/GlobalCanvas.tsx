@@ -6,14 +6,15 @@ import {native} from './api'
 import {geometry, initial, project, hit, paint, drawMini, miniFrame, readPalette, type Point, type Camera} from './graphDrawing'
 import type {GlobalData} from './globalTypes'
 import {Icon} from './Icon'
-import {WalkLayer, WalkBar, WalkDock, readingArea, type Board} from './WalkLayer'
+import {WalkLayer, WalkBar, WalkDock, readingArea, tileVisibleNotes, type Board} from './WalkLayer'
 import {OutlineHost} from './NoteOutline'
 import {bounds, canvasPoint, type Rect} from './boardGeometry'
 import {stepCameraZoom, wheelZoom, zoomAround} from './cameraZoom'
+import {isTileShortcut} from './shortcuts'
 
 interface Props extends GlobalData {
   filterControls: ReactNode
-  board: Board; center: string | null; labels: boolean; minimap: boolean; grid?: boolean; motion: boolean
+  board: Board; center: string | null; showGraph?: boolean; labels: boolean; minimap: boolean; grid?: boolean; motion: boolean
 }
 type Action = 'in' | 'out' | 'fit' | 'locate' | 'reset'
 function planeTransform(c: Camera, width = 0, height = 0, moving = false) {
@@ -43,7 +44,7 @@ function createSnapshot({root, groups}: Board['walk']) {
 }
 
 export default function GlobalCanvas(props: Props) {
-  const {nodes, edges, center, labels, minimap, grid = true} = props
+  const {nodes, edges, center, showGraph = true, labels, minimap, grid = true} = props
   const plane = useRef<HTMLDivElement>(null), zoomBtn = useRef<HTMLButtonElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null), mini = useRef<HTMLCanvasElement>(null)
   const {walk, cards} = props.board, {id, scope} = walk.group
@@ -57,7 +58,7 @@ export default function GlobalCanvas(props: Props) {
   const [error, setError] = useState('')
   const [mode, setMode] = useState<'cursor' | 'hand'>('cursor')
   const [overview, setOverview] = useState(false)
-  const live = useRef({...props, mode, grid})
+  const live = useRef({...props, mode, grid, showGraph})
   const controller = useRef<{update: () => void; action: (a: Action) => void} | null>(null)
   const locate = useCallback(() => controller.current?.action('locate'), [])
 
@@ -69,8 +70,8 @@ export default function GlobalCanvas(props: Props) {
 
   useLayoutEffect(() => { if (prevCards.current !== cards) { prevCards.current = cards; views.invalidate(walk.groups) } }, [views, cards])
   useLayoutEffect(() => { views.prune(walk.groups); save() }, [views, save, id, walk.groups.length])
-  useLayoutEffect(() => { live.current = {...props, mode, grid} })
-  useLayoutEffect(() => { controller.current?.update() }, [center, mode, labels, minimap, grid, walk.visible, walk.jump, walk.active])
+  useLayoutEffect(() => { live.current = {...props, mode, grid, showGraph} })
+  useLayoutEffect(() => { controller.current?.update() }, [center, mode, showGraph, labels, minimap, grid, walk.visible, walk.jump, walk.active])
 
   useEffect(() => {
     let cancelled = false, timer: ReturnType<typeof setTimeout>, worker: Worker | undefined
@@ -147,16 +148,16 @@ export default function GlobalCanvas(props: Props) {
     const schedule = () => { clearTimeout(timer); timer = setTimeout(persist, 350) }
     const stop = () => { cancelAnimationFrame(animation); animation = 0; destination = null; wheelZooming = false }
     const local = (e: MouseEvent): Point => { const b = el.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top} }
-    const cursor = () => { el.style.cursor = drag?.moved ? 'grabbing' : space || live.current.mode === 'hand' ? 'grab' : hover >= 0 ? 'pointer' : 'default' }
+    const cursor = () => { el.style.cursor = drag?.moved ? 'grabbing' : space || live.current.mode === 'hand' ? 'grab' : live.current.showGraph && hover >= 0 ? 'pointer' : 'default' }
 
     function render() {
       frame = 0
-      const openCards = sheets()
+      const openCards = sheets(), graphVisible = live.current.showGraph
       walk.viewportCenter.current = canvasPoint(cam)
       applyPlane(moving)
-      el.dataset.hovered = String(hover >= 0)
-      paint(el, graph, p, cam, hover >= 0 ? hover : pinned, live.current.labels && !openCards.length, palette, live.current.grid)
-      if (live.current.minimap) drawMini(overviewCanvas, graph, p, cam, openCards, palette)
+      el.dataset.hovered = String(graphVisible && hover >= 0)
+      paint(el, graph, p, cam, graphVisible ? (hover >= 0 ? hover : pinned) : -1, graphVisible && live.current.labels && !openCards.length, palette, live.current.grid, graphVisible)
+      if (live.current.minimap) drawMini(overviewCanvas, graph, p, cam, openCards, palette, graphVisible)
       syncZoomUI(cam.zoom)
     }
     const draw = () => { if (!frame) frame = requestAnimationFrame(render) }
@@ -218,7 +219,7 @@ export default function GlobalCanvas(props: Props) {
     }
     function reveal(force: boolean) {
       if (sheets().length) { if (force && live.current.board.walk.active) read(live.current.board.walk.active); return }
-      if (pinned < 0) return
+      if (!live.current.showGraph || pinned < 0) return
       const x = p.x[pinned] * cam.zoom, y = p.y[pinned] * cam.zoom
       if (force || Math.abs(x + cam.x) > p.width / 2 - 35 || Math.abs(y + cam.y) > p.height / 2 - 55) move({zoom: cam.zoom, x: -x, y: -y})
     }
@@ -235,6 +236,7 @@ export default function GlobalCanvas(props: Props) {
         lastJump = w.jump
       } else if (home) { move(home); home = null; lastJump = null }
       docked = w.docked.length
+      if (!live.current.showGraph) hover = -1
       const i = pin()
       if (i !== pinned) { hover = -1; pinned = i; reveal(false) }
       cursor(); draw()
@@ -268,21 +270,21 @@ export default function GlobalCanvas(props: Props) {
     const evs = new AbortController(), opt = {signal: evs.signal}
     el.addEventListener('dblclick', (e) => {
       const pt = local(e)
-      if (!space && live.current.mode === 'cursor' && hit(p, cam, pt, 4) < 0) live.current.board.create(canvasPoint(cam, pt.x - p.width / 2, pt.y - p.height / 2))
+      if (!space && live.current.mode === 'cursor' && (!live.current.showGraph || hit(p, cam, pt, 4) < 0)) live.current.board.create(canvasPoint(cam, pt.x - p.width / 2, pt.y - p.height / 2))
     }, opt)
     el.addEventListener('pointerdown', (e) => {
       if (e.button > 1) return
       el.focus({preventScroll: true}); stop(); el.setPointerCapture(e.pointerId)
       const start = local(e)
       points.set(e.pointerId, start)
-      drag = {start, id: space || e.button === 1 || live.current.mode === 'hand' ? -1 : hit(p, cam, start, e.pointerType === 'touch' ? 10 : 4), moved: points.size > 1}
+      drag = {start, id: !live.current.showGraph || space || e.button === 1 || live.current.mode === 'hand' ? -1 : hit(p, cam, start, e.pointerType === 'touch' ? 10 : 4), moved: points.size > 1}
       hover = -1; cursor(); draw()
     }, opt)
     el.addEventListener('pointermove', (e) => {
       const pos = local(e), prev = points.get(e.pointerId)
       if (!prev || !drag) {
         if (!drag && e.pointerType !== 'touch') {
-          const next = space || live.current.mode === 'hand' ? -1 : hit(p, cam, pos, 4)
+          const next = !live.current.showGraph || space || live.current.mode === 'hand' ? -1 : hit(p, cam, pos, 4)
           if (next !== hover) { hover = next; cursor(); draw() }
         }
         return
@@ -304,7 +306,7 @@ export default function GlobalCanvas(props: Props) {
       if (!points.delete(e.pointerId) || points.size || !drag) return
       const {id: nodeId, moved: wasMoved} = drag
       drag = null; hover = -1; setMoving(false); cursor(); draw()
-      if (!wasMoved && e.type === 'pointerup' && !space && live.current.mode === 'cursor' && e.button === 0 && nodeId >= 0)
+      if (!wasMoved && e.type === 'pointerup' && !space && live.current.mode === 'cursor' && e.button === 0 && live.current.showGraph && nodeId >= 0)
         live.current.board.walk.open(graph.nodes[nodeId].path, undefined, {x: p.x[nodeId], y: p.y[nodeId]})
     }
     const leave = () => { if (!drag) { hover = -1; cursor(); draw() } }
@@ -330,8 +332,14 @@ export default function GlobalCanvas(props: Props) {
     const key = (e: KeyboardEvent) => {
       if (e.type === 'keyup') { if (e.code === 'Space') { space = false; delete plot.dataset.space; cursor() } return }
       const inField = !!(document.querySelector('dialog[open], .popover') || (e.target instanceof HTMLElement && e.target.closest('input,select,textarea,[contenteditable],.herdr-screen[data-control=true]')))
-      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !inField) { e.preventDefault(); live.current.board.walk.step(e.key === 'ArrowLeft' ? -1 : 1); return }
-      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented || inField) return
+      if (inField || e.isComposing || e.defaultPrevented) return
+      if (isTileShortcut(e, sheets().length)) {
+        e.preventDefault()
+        if (!e.repeat) tileVisibleNotes(plot, live.current.board.walk)
+        return
+      }
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); live.current.board.walk.step(e.key === 'ArrowLeft' ? -1 : 1); return }
+      if (e.altKey || e.ctrlKey || e.metaKey) return
       if (e.code === 'Space') {
         if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return
         e.preventDefault(); space = true; plot.dataset.space = 'true'; hover = -1; cursor(); draw()
@@ -340,8 +348,8 @@ export default function GlobalCanvas(props: Props) {
       else if (e.key === '0') action('fit')
       else if (e.key.toLowerCase() === 'v') setMode('cursor')
       else if (e.key.toLowerCase() === 'h') setMode('hand')
-      else if (e.key.toLowerCase() === 'f') action(pinned >= 0 || sheets().length ? 'locate' : 'fit')
-      else if (e.key === 'Enter' && pinned >= 0 && e.target === el) live.current.board.local(graph.nodes[pinned].path)
+      else if (e.key.toLowerCase() === 'f') action((live.current.showGraph && pinned >= 0) || sheets().length ? 'locate' : 'fit')
+      else if (e.key === 'Enter' && live.current.showGraph && pinned >= 0 && e.target === el) live.current.board.local(graph.nodes[pinned].path)
     }
     window.addEventListener('keydown', key, opt)
     window.addEventListener('keyup', key, opt)
@@ -375,8 +383,8 @@ export default function GlobalCanvas(props: Props) {
   const hasVisibleCards = !!(walk.visible.length || props.board.terminals?.visible.length)
   const hasDockedCards = !!(walk.docked.length || props.board.terminals?.docked.length)
   return (
-    <div className="global-plot" data-reading={hasVisibleCards} data-docked={hasDockedCards} data-overview={overview} data-mode={mode} data-busy={busy} aria-busy={busy}>
-      <canvas className="global-stage" tabIndex={-1} ref={canvas} role="img" aria-label={tr('{0} 个节点、{1} 条关系的图谱', nodes.length, edges.length)} />
+    <div className="global-plot" data-graph={showGraph} data-reading={hasVisibleCards} data-docked={hasDockedCards} data-overview={overview} data-mode={mode} data-busy={busy} aria-busy={busy}>
+      <canvas className="global-stage" tabIndex={-1} ref={canvas} role="img" aria-label={showGraph ? tr('{0} 个节点、{1} 条关系的图谱', nodes.length, edges.length) : tr('无限画布')} />
       <OutlineHost locate={locate} cardWidth={walk.visible.find((c) => c.path === walk.active)?.w ?? 0}>
         <WalkLayer board={props.board} plane={plane} overview={overview} />
       </OutlineHost>
@@ -392,7 +400,7 @@ export default function GlobalCanvas(props: Props) {
           {control('in', 'plus', tr('放大画布'))}
           <i />
           {control('fit', 'fit', walk.visible.length ? tr('查看所有卡片') : tr('适应全图'))}
-          {(center || walk.active) && control('locate', 'focus', tr('定位选中笔记'))}
+          {(showGraph ? (center || walk.active) : !!(walk.visible.length && walk.active)) && control('locate', 'focus', tr('定位选中笔记'))}
         </div>
         <div className="canvas-tools">
           {props.filterControls}

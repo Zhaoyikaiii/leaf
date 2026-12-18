@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {place} from '../src/boardGeometry.ts'
+import {connector, place} from '../src/boardGeometry.ts'
 import {
   activate,
   change,
@@ -13,6 +13,7 @@ import {
   saveWalk,
   splitCards,
   step,
+  tileCards,
   togglePin,
   toggleSize,
 } from '../src/walkState.ts'
@@ -180,4 +181,83 @@ test('a reverse relation opens the new note on the right and keeps the declared 
   assert.deepEqual(next.jump, {from: 'Parent.md', to: 'Child.md'})
   assert.deepEqual(next.hops, [{from: 'Child.md', to: 'Parent.md'}])
   assert.deepEqual(restoreWalk(next.root, saveWalk(next)).hops, next.hops)
+})
+
+test('tileCards arranges visible notes, preserves docked notes and metadata, and fits the layout', () => {
+  // A → B → C 中收起 B，保留 A 的固定和展开状态，用来检查平铺只清除可见卡片的旧尺寸。
+  const start = minimize(toggleSize(togglePin(board(), 'A.md'), 'A.md', 800, 600), 'B.md')
+  const cases = [
+    {name: 'all docked', state: minimize(start), expected: null},
+    {
+      // 通往 Dock 的两条边都不可见，A 和 C 仍按打开顺序紧凑平铺。
+      name: 'a docked intermediary does not widen the gap',
+      state: start,
+      expected: [
+        {path: 'A.md', pinned: true, x: -600, y: -350, w: 592, h: 700},
+        {path: 'C.md', x: 8, y: -350, w: 592, h: 700},
+      ],
+    },
+    {
+      // 补上可见的 C → A；C 应移动到左侧，但数组、焦点和历史仍保持原样。
+      name: 'a visible reverse hop controls the layout',
+      state: open(start, 'A.md', 'C.md'),
+      expected: [
+        {path: 'A.md', pinned: true, x: 28, y: -350, w: 572, h: 700},
+        {path: 'C.md', x: -600, y: -350, w: 572, h: 700},
+      ],
+    },
+  ]
+  for (const {name, state, expected} of cases) {
+    const tiled = tileCards(state, 1200, 700)
+    if (!expected) {
+      assert.equal(tiled, state, name)
+      continue
+    }
+    assert.deepEqual(splitCards(tiled.items).visible, expected, name)
+    assert.equal(tiled.items[1], state.items[1], name)
+    assert.equal(tiled.hops, state.hops, name)
+    assert.equal(tiled.history, state.history, name)
+    assert.equal(tiled.index, state.index, name)
+    assert.deepEqual(tiled.jump, {to: 'A.md', fit: true}, name)
+    const restored = restoreWalk('vault', saveWalk(tiled))
+    assert.deepEqual(restored.items, tiled.items, name)
+    assert.deepEqual(restored.hops, tiled.hops, name)
+  }
+})
+
+test('visible hops get unobstructed connectors regardless of note opening order', () => {
+  const cases = [
+    // 先开目标，再从来源跳转。箭头应从左卡右边缘指向右卡左边缘，完整穿过 56px 的空隙。
+    {name: 'target opened first', paths: 'BA', edges: ['AB'], wires: ['M -28 0 C 0 0 0 0 28 0']},
+    // 两组访问记录交错时，来源与各自的目标同行，互不遮挡。
+    {name: 'interleaved components', paths: 'BADC', edges: ['CD', 'AB'], wires: [
+      'M -28 185 C 0 185 0 185 28 185', 'M -28 -185 C 0 -185 0 -185 28 -185',
+    ]},
+    // 无关卡片先打开也不应占据连线经过的格子。
+    {name: 'unrelated notes', paths: 'XBAY', edges: ['AB'], wires: ['M -28 -185 C 0 -185 0 -185 28 -185']},
+    // 五个分支的首尾目标已超出源卡高度，曲线仍应从左右侧进出，不能竖穿中间的卡片。
+    {name: 'steep branches', paths: 'ABCDEF', edges: ['AB', 'AC', 'AD', 'AE', 'AF'], wires: [
+      'M -28 0 C 0 0 0 -528 28 -528', 'M -28 0 C 0 0 0 -264 28 -264', 'M -28 0 C 0 0 0 0 28 0',
+      'M -28 0 C 0 0 0 264 28 264', 'M -28 0 C 0 0 0 528 28 528',
+    ]},
+    // B、C、D 同列，B → D 从列间空隙绕过 C，避免连线被 C 盖住。
+    {name: 'link across siblings', paths: 'ABCD', edges: ['AB', 'AC', 'AD', 'BD'], wires: [
+      'M -28 0 C 0 0 0 -264 28 -264', 'M -28 0 C 0 0 0 0 28 0',
+      'M -28 0 C 0 0 0 264 28 264', 'M 28 -264 C 0 -264 0 264 28 264',
+    ]},
+    // 环没有唯一入口，以最早打开的卡片为起点，回边也只跨一个间距。
+    {name: 'cycle', paths: 'ABC', edges: ['AB', 'BC', 'CA'], wires: [
+      'M -28 0 C 0 0 0 -185 28 -185', 'M 314 -20 C 314 0 314 0 314 20', 'M 28 185 C 0 185 0 0 -28 0',
+    ]},
+  ]
+  for (const {name, paths, edges, wires} of cases) {
+    let state = restoreWalk('vault')
+    for (const path of paths) state = open(state, path)
+    for (const [from, to] of edges) state = open(state, to, from)
+    const tiled = tileCards(state, 1200, 700)
+    const cards = new Map(tiled.items.map(c => [c.path, c]))
+    assert.deepEqual([...cards.keys()], [...paths], name)
+    assert.deepEqual(tiled.hops.map(({from, to}) => connector(cards.get(from), cards.get(to), tiled.items)), wires, name)
+    assert.deepEqual(tileCards(tiled, 1200, 700).items, tiled.items, name)
+  }
 })

@@ -1,4 +1,4 @@
-import type {Rect} from './boardGeometry'
+import {tile, type Rect, type TileHop} from './boardGeometry.ts'
 
 export interface Placement { point?: {x: number; y: number}; from?: string; reverse?: boolean }
 export interface Card extends Rect { path: string; pinned?: boolean; minimized?: boolean; originalSize?: {w: number; h: number} }
@@ -134,4 +134,23 @@ export function change(state: WalkState, path: string, {x, y, w, h}: Rect): Walk
   items[i] = {...card, x, y, w, h}
   if (w !== card.w || h !== card.h) delete items[i].originalSize
   return {...state, items}
+}
+
+export function tileCards(state: WalkState, width: number, height: number): WalkState {
+  const index = new Map<string, number>()
+  for (const card of state.items) if (!card.minimized) index.set(card.path, index.size)
+  if (!index.size) return state
+  const hops: TileHop[] = []
+  for (const {from, to} of state.hops) {
+    const a = index.get(from), b = index.get(to)
+    if (a !== undefined && b !== undefined && a !== b) hops.push([a, b])
+  }
+  const rects = tile(index.size, width, height, hops)
+  const items = state.items.map((card) => {
+    const i = index.get(card.path)
+    if (i === undefined) return card
+    const {originalSize, ...rest} = card
+    return {...rest, ...rects[i]}
+  })
+  return {...state, items, jump: {to: state.history[state.index], fit: true}}
 }
