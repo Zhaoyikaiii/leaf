@@ -400,7 +400,7 @@ func scanLocalSchemas(root *os.Root, raw []byte, stamp fileStamp, v fileVersion)
 			if p == "." {
 				return nil
 			}
-			if p != ".leaf" && filter.IsIgnored(p) {
+			if p != ".wuwei" && filter.IsIgnored(p) {
 				return fs.SkipDir
 			}
 			if v.ctimeNsec != 0 {
@@ -412,7 +412,7 @@ func scanLocalSchemas(root *os.Root, raw []byte, stamp fileStamp, v fileVersion)
 			}
 			return nil
 		}
-		if p == schemaFilename || path.Base(p) != schemaFilename || (p != ".leaf/schema.yaml" && filter.IsIgnored(p)) {
+		if p == schemaFilename || path.Base(p) != schemaFilename || (p != ".wuwei/schema.yaml" && filter.IsIgnored(p)) {
 			return nil
 		}
 		info, err := root.Lstat(p)
@@ -431,9 +431,9 @@ func scanLocalSchemas(root *os.Root, raw []byte, stamp fileStamp, v fileVersion)
 }
 func sortSchemas(locals []localSchemaFile) {
 	slices.SortFunc(locals, func(a, b localSchemaFile) int {
-		// .leaf/schema.yaml adds vault-wide entities after directory-specific rules.
-		if a.dir != b.dir && (a.dir == ".leaf" || b.dir == ".leaf") {
-			return iff(a.dir == ".leaf", 1, -1)
+		// .wuwei/schema.yaml adds vault-wide entities after directory-specific rules.
+		if a.dir != b.dir && (a.dir == ".wuwei" || b.dir == ".wuwei") {
+			return iff(a.dir == ".wuwei", 1, -1)
 		}
 		return cmp.Or(cmp.Compare(strings.Count(b.dir, "/"), strings.Count(a.dir, "/")), strings.Compare(a.dir, b.dir))
 	})
@@ -482,7 +482,7 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 			continue
 		}
 		fp, sub := path.Join(l.dir, schemaFilename), Schema{}
-		if l.dir == ".leaf" {
+		if l.dir == ".wuwei" {
 			var extra struct {
 				Entities []EntityRule `yaml:"entities"`
 			}
@@ -495,11 +495,11 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 		}
 		s.localFiles = append(s.localFiles, fp)
 		for _, e := range sub.Entities {
-			e.source, e.ScopeDir = fp, iff(l.dir == ".leaf", "", l.dir)
+			e.source, e.ScopeDir = fp, iff(l.dir == ".wuwei", "", l.dir)
 			if e.Match.Path != "" && (strings.HasPrefix(e.Match.Path, "/") || strings.Contains(e.Match.Path, "..")) {
 				return nil, fmt.Errorf("%s: entity %q path %q must be relative to %s/", fp, e.Entity, e.Match.Path, l.dir)
 			}
-			if l.dir != ".leaf" {
+			if l.dir != ".wuwei" {
 				e.Match.Path = iff(e.Match.Path != "", path.Join(l.dir, e.Match.Path), l.dir+"/**")
 			}
 			localEnts = append(localEnts, e)
@@ -574,7 +574,7 @@ func compileSchemas(raw []byte, locals []localSchemaFile) (*Schema, error) {
 			r.RequiredHeadings[j] = h
 		}
 		for blk, c := range r.ProtectedBlocks {
-			if !fieldName.MatchString(blk) || strings.Contains(c, "<!-- leaf:") || strings.Contains(c, "<!-- /leaf:") {
+			if !fieldName.MatchString(blk) || strings.Contains(c, "<!-- wuwei:") || strings.Contains(c, "<!-- /wuwei:") {
 				return nil, fmt.Errorf("invalid protected block %q in entity %q", blk, r.Entity)
 			}
 		}
@@ -1259,7 +1259,7 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 		addFile(schemaFilename, "", rawRoot)
 	}
 	for _, l := range locals {
-		addFile(path.Join(l.dir, schemaFilename), iff(l.dir == ".leaf", "", l.dir), l.raw)
+		addFile(path.Join(l.dir, schemaFilename), iff(l.dir == ".wuwei", "", l.dir), l.raw)
 	}
 	for i, e := range rules.Entities {
 		src, props := e.source, make([]SchemaPropertyInfo, 0, len(e.Properties))
@@ -1385,7 +1385,7 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 		}
 		fmt.Fprintf(&out, "- %s", e.Entity)
 		putIf(&out, e.ScopeDir != "", " (in %s/)", e.ScopeDir)
-		putIf(&out, e.source == ".leaf/schema.yaml", " (from .leaf/schema.yaml)")
+		putIf(&out, e.source == ".wuwei/schema.yaml", " (from .wuwei/schema.yaml)")
 		putIf(&out, e.Description != "", " | %s", e.Description)
 		putIf(&out, len(e.RequiredKeys) > 0, " | required: [%s]", strings.Join(e.RequiredKeys, ", "))
 		putIf(&out, len(e.RequiredHeadings) > 0, " | required headings: [%s]", strings.Join(e.RequiredHeadings, ", "))
@@ -1405,7 +1405,7 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 			}
 			fmt.Fprintf(&out, " | properties: [%s]", strings.Join(specs, "; "))
 		}
-		putIf(&out, len(e.ProtectedBlocks) > 0, " | protected blocks: [%s] (generate with leaf new --entity %s)", strings.Join(slices.Sorted(maps.Keys(e.ProtectedBlocks)), ", "), e.Entity)
+		putIf(&out, len(e.ProtectedBlocks) > 0, " | protected blocks: [%s] (generate with wuwei new --entity %s)", strings.Join(slices.Sorted(maps.Keys(e.ProtectedBlocks)), ", "), e.Entity)
 		if len(e.Constraints) > 0 {
 			out.WriteString(" | constraints: [")
 			for idx, c := range e.Constraints {
@@ -1484,7 +1484,7 @@ func SchemaPrompt(root, targetEntity string, selectedRelations []string) (string
 	if targetEntity == "" && len(selected) == 0 {
 		writeVaultStructure(&out, dir, s, true)
 	}
-	out.WriteString("\nRun `leaf lint` after editing. Use `include_entities` to filter query results and `scope.max_depth` to bound traversal.\n")
+	out.WriteString("\nRun `wuwei lint` after editing. Use `include_entities` to filter query results and `scope.max_depth` to bound traversal.\n")
 	return out.String(), nil
 }
 func SchemaSummary(root string) (string, error) {

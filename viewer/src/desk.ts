@@ -25,7 +25,7 @@ export function useWorkspace(
 ) {
   const [info, setInfo] = useState(empty), [created, setCreated] = useState('')
   const [job, setJob] = useState<Job | null>(null), [issue, setIssue] = useState('')
-  const [prefs, setPrefs] = useState<Preferences>(() => sanitizePrefs(readStorage<Partial<Preferences>>('leaf.writing', defaults)))
+  const [prefs, setPrefs] = useState<Preferences>(() => sanitizePrefs(readStorage<Partial<Preferences>>('wuwei.writing', defaults)))
   const current = useRef({prefs, canvasOpen}); current.current = {prefs, canvasOpen}
 
   const approvals = useMemo(() => createWorkflowApprovals(agentApi.sendHerdrKeys), [root])
@@ -83,7 +83,7 @@ export function useWorkspace(
     }
     const savePrefs = (change: Partial<Preferences>) => {
       const next = {...current.current.prefs, ...change}
-      try { localStorage.setItem('leaf.writing', JSON.stringify(next)) }
+      try { localStorage.setItem('wuwei.writing', JSON.stringify(next)) }
       catch (e) { setIssue(tr('设置保存失败 · {0}', errorText(e))); return }
       current.current.prefs = next
       setPrefs(next)

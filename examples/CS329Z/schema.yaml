@@ -1,0 +1,69 @@
+# CS329Z 课程学习与进度追踪 Schema（运行 `wuwei lint --root examples/CS329Z` 校验）
+guidelines: |
+  本示例库以 Stanford CS329Z（Engineering AI Agents）课程笔记为例，展示如何用 Wuwei 管理课程知识与个人学习进度：
+  - lectures/ 存放第 00–10 讲主笔记，用 study_status、mastery（0–5）、progress（0–100）和 needs_review 跟踪每讲学习与复习进度。
+  - learning/ 存放总进度看板（Progress.md）与阶段自测复盘记录，用 reviews 关联对应讲次。
+  - 使用 belongs_to 组织课程层级，使用 depends_on 表达讲次间的前置知识依赖，方便在无限画布按依赖链路展开阅读与平铺。
+
+properties:
+  course: {type: string}
+  lecture_no: {type: integer, min: 0, max: 20}
+  study_status: {type: enum, values: [not_started, in_progress, reviewing, completed], default: not_started}
+  mastery: {type: integer, min: 0, max: 5, default: 0}
+  progress: {type: number, min: 0, max: 100, default: 0}
+  priority: {type: integer, min: 1, max: 5, default: 3}
+  source_pages: {type: integer, min: 1, max: 500}
+  reading_role: {type: enum, values: [primary, reference], default: primary}
+  lecture_date: {type: date}
+  last_studied: {type: date}
+  next_review: {type: date}
+  needs_review: {type: boolean, default: false}
+  updated_at: {type: date}
+
+entities:
+  - entity: moc
+    description: 课程首页与学习路线导航
+    match: {filename_regex: '(?i)^readme\.md$'}
+    required_keys: [course, updated_at]
+  - entity: lecture
+    description: 课程讲次主笔记（含学习进度与掌握度）
+    match: {path: "lectures/**"}
+    required_keys: [course, lecture_no, study_status, mastery, progress, belongs_to]
+  - entity: progress
+    description: 课程学习总进度与续读位置看板
+    match: {path: "learning/Progress.md"}
+    required_keys: [course, belongs_to, updated_at]
+  - entity: review
+    description: 阶段复盘、自测检查点与薄弱点记录
+    match: {path: "learning/**"}
+    required_keys: [course, study_status, mastery, priority, belongs_to, reviews]
+  - entity: guide
+    description: 课程大纲、阅读层次与整理约定
+    match: {path: "Course.md"}
+    required_keys: [course, belongs_to, updated_at]
+  - entity: reference
+    description: 课件来源、版本指纹与延伸资料
+    match: {path: "references/**"}
+    required_keys: [course, belongs_to, updated_at]
+
+relations:
+  - name: belongs_to
+    description: 所属课程入口或学习模块
+    is_hierarchy: true
+    tree_scope: course_tree
+  - name: depends_on
+    description: 讲次或知识模块之间的前置依赖关系
+    acyclic: true
+  - name: reviews
+    description: 复盘或自测记录所覆盖的课程讲次
+  - name: supersedes
+    description: 标记新版笔记或修订替代旧版本
+
+supersession_relation: supersedes
+
+hierarchies:
+  - name: folder_tree
+    source: filesystem_path
+  - name: moc_outline
+    source: indented_list
+    only_in_entities: [moc]

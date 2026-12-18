@@ -813,32 +813,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "leaf-hostd"
-version = "0.1.0"
-dependencies = [
- "axum",
- "clap",
- "futures-core",
- "herdr-core",
- "prost",
- "protoc-bin-vendored",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "tokio",
- "tokio-stream",
- "toml",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
- "uuid",
- "which",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2459,6 +2433,32 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "wuwei-hostd"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "futures-core",
+ "herdr-core",
+ "prost",
+ "protoc-bin-vendored",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "toml",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "uuid",
+ "which",
+]
 
 [[package]]
 name = "yoke"

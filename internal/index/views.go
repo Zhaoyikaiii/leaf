@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const ViewsFilename = ".leaf/views.yaml"
+const ViewsFilename = ".wuwei/views.yaml"
 
 type ViewRule struct {
 	Name              string         `yaml:"name" json:"name"`
@@ -367,7 +367,7 @@ func (s *Store) Workspace(ctx context.Context, root string) (Workspace, error) {
 			if rules.IsIgnored(p) {
 				return fs.SkipDir
 			}
-			if p != ".leaf" {
+			if p != ".wuwei" {
 				w.Folders = append(w.Folders, p+"/")
 			}
 			return ctx.Err()

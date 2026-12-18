@@ -256,7 +256,7 @@ test('2348 个节点和 5000 条边连续平移缩放或拖动窗口，缓存命
 })
 
 // 可选的原生像素测试需要 Python 3、@napi-rs/canvas 和含 SwiftShader 的 ANGLE 动态库目录。
-if (process.env.LEAF_ANGLE_DIR) test('ANGLE / SwiftShader 编译三组着色器，校验两套明暗配色和左上角视口', async t => {
+if (process.env.WUWEI_ANGLE_DIR) test('ANGLE / SwiftShader 编译三组着色器，校验两套明暗配色和左上角视口', async t => {
   const {createRequire} = await import('node:module')
   const {execFileSync} = await import('node:child_process')
   const {readFileSync} = await import('node:fs')
@@ -295,7 +295,7 @@ if (process.env.LEAF_ANGLE_DIR) test('ANGLE / SwiftShader 编译三组着色器�
   p.width = 300; p.height = 200
   p.x.fill(500); p.x.set([-100, 100]); p.y.fill(-50); p.r.fill(10)
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8')
-  for (const id of ['leaf', 'silver35']) for (const mode of ['light', 'dark']) {
+  for (const id of ['wuwei', 'silver35']) for (const mode of ['light', 'dark']) {
     const block = css.split('[data-palette=' + id + ']{')[1].split('}')[0]
     const theme = Object.fromEntries([...block.matchAll(/--([\w-]+):light-dark\((#\w+),(#\w+)\)/g)].map(m => [m[1], m[mode === 'light' ? 2 : 3]]))
     const nodes = palette.nodes.map((_, i) => theme['node-' + i] ?? css.split('@property --node-' + i + '{')[1].split('initial-value:')[1].split('}')[0])

@@ -19,14 +19,14 @@ func TestPermissionSourceAndScope(t *testing.T) {
 		{"other server", PolicyMCPRead, "call_mcp_tool", `{"ServerName":"other","ToolName":"read_note"}`, "deny"},
 		{"title only", PolicyMCPAuto, "", "", "deny"},
 		{"bare name", PolicyMCPAuto, "read_note", "", "deny"},
-		{"untruncated input", PolicyMCPRead, "call_mcp_tool", `{"Arguments":"` + strings.Repeat("a", 2048) + `","ServerName":"leaf","ToolName":"read_note"}`, "once"},
-		{"write", PolicyMCPRead, "leaf:create_related_note", "", "deny"},
-		{"read", PolicyMCPRead, "mcp__leaf__read_note", "", "once"},
-		{"permanent only", PolicyYOLO, "mcp__leaf__read_note", "", "deny"},
+		{"untruncated input", PolicyMCPRead, "call_mcp_tool", `{"Arguments":"` + strings.Repeat("a", 2048) + `","ServerName":"wuwei","ToolName":"read_note"}`, "once"},
+		{"write", PolicyMCPRead, "wuwei:create_related_note", "", "deny"},
+		{"read", PolicyMCPRead, "mcp__wuwei__read_note", "", "once"},
+		{"permanent only", PolicyYOLO, "mcp__wuwei__read_note", "", "deny"},
 		{"metadata", PolicyMCPRead, "", "", "once"},
-		{"conflict", PolicyMCPAuto, "mcp__leaf__read_note", "", "deny"},
-		{"expired turn", PolicyYOLO, "leaf:edit_note", "", ""},
-		{"other session", PolicyYOLO, "leaf:edit_note", "", ""},
+		{"conflict", PolicyMCPAuto, "mcp__wuwei__read_note", "", "deny"},
+		{"expired turn", PolicyYOLO, "wuwei:edit_note", "", ""},
+		{"other session", PolicyYOLO, "wuwei:edit_note", "", ""},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			s := &cardSession{sessionID: "s", cardID: "c", turn: &promptTurn{}, policy: tc.policy, tools: make(map[string]*toolMeta)}
@@ -39,7 +39,7 @@ func TestPermissionSourceAndScope(t *testing.T) {
 			}
 			req := requestPermissionParams{SessionID: "s", Options: []PermissionOption{always, deny, once}}
 			req.ToolCall.ToolCallID = "id"
-			req.ToolCall.Title = "leaf:read_note"
+			req.ToolCall.Title = "wuwei:read_note"
 			req.ToolCall.Name = tc.name
 			req.ToolCall.RawInput = json.RawMessage(tc.raw)
 			turn := s.turn
@@ -55,7 +55,7 @@ func TestPermissionSourceAndScope(t *testing.T) {
 					_ = m.RespondPermission(ev.Permission.RequestID, "deny")
 				}
 			case "metadata":
-				if err := json.Unmarshal([]byte(`{"gemini-cli":{"mcp":{"server_name":"leaf","tool_name":"read_note"}}}`), &req.ToolCall.Meta); err != nil {
+				if err := json.Unmarshal([]byte(`{"gemini-cli":{"mcp":{"server_name":"wuwei","tool_name":"read_note"}}}`), &req.ToolCall.Meta); err != nil {
 					t.Fatal(err)
 				}
 			case "conflict":
@@ -70,19 +70,19 @@ func TestPermissionSourceAndScope(t *testing.T) {
 }
 
 func TestCodexMCPIdentification(t *testing.T) {
-	const start = `{"sessionUpdate":"tool_call","toolCallId":"id","kind":"execute","title":"leaf: query_vault",
-	"status":"in_progress","rawInput":{"server":"leaf","tool":"query_vault","arguments":{"q":"test"}},
+	const start = `{"sessionUpdate":"tool_call","toolCallId":"id","kind":"execute","title":"wuwei: query_vault",
+	"status":"in_progress","rawInput":{"server":"wuwei","tool":"query_vault","arguments":{"q":"test"}},
 	"_meta":{"is_mcp_tool_call":true}}`
 	var update sessionUpdateEnvelope
 	if err := json.Unmarshal([]byte(start), &update); err != nil {
 		t.Fatal(err)
 	}
 	s := &cardSession{tools: make(map[string]*toolMeta)}
-	if !s.recordToolUpdate(update).IsLeafMCP {
+	if !s.recordToolUpdate(update).IsWuweiMCP {
 		t.Fatal("unrecognized Codex MCP call")
 	}
 	done := s.recordToolUpdate(sessionUpdateEnvelope{ToolCallID: "id", SessionUpdate: "tool_call_update", Status: "completed"})
-	if !done.IsLeafMCP || done.Title != "leaf: query_vault" {
+	if !done.IsWuweiMCP || done.Title != "wuwei: query_vault" {
 		t.Fatalf("lost tool identity at completion: %+v", done)
 	}
 	for _, tc := range []struct {
@@ -92,11 +92,11 @@ func TestCodexMCPIdentification(t *testing.T) {
 		{"", string(update.RawInput), false},
 		{"shell", string(update.RawInput), true},
 		{"", `{"server":"other","tool":"query_vault"}`, true},
-		{"", `{"server":"leaf","tool":"query_vault","serverName":"leaf","toolName":"edit_note"}`, true},
-		{"", `{"server":"leaf","tool":"unknown"}`, true},
+		{"", `{"server":"wuwei","tool":"query_vault","serverName":"wuwei","toolName":"edit_note"}`, true},
+		{"", `{"server":"wuwei","tool":"unknown"}`, true},
 	} {
-		if got := identifyTool(tc.name, json.RawMessage(tc.raw), toolMetadata{IsMCPToolCall: tc.marked}); got.leaf() {
-			t.Errorf("unexpected Leaf identity for %+v", tc)
+		if got := identifyTool(tc.name, json.RawMessage(tc.raw), toolMetadata{IsMCPToolCall: tc.marked}); got.wuwei() {
+			t.Errorf("unexpected Wuwei identity for %+v", tc)
 		}
 	}
 }

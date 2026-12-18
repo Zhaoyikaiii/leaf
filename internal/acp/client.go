@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"leaf.local/app/internal/mcptools"
+	"wuwei.local/app/internal/mcptools"
 )
 
 type rpcResponse struct {
@@ -515,18 +515,18 @@ func buildPromptText(userText, vaultRoot, mcpHint string, firstTurn, sendContext
 		}
 	}
 	if firstTurn {
-		b.WriteString("<leaf-workspace>\nYou are collaborating inside Leaf, an AI-native Markdown knowledge base.\nVault root: " + vaultRoot + "\nIMPORTANT: Always use the Leaf tools (" + mcptools.Summary() + ") for reading, searching, creating, editing, moving, and validating notes. Call `describe_schema` before your first write or schema-aware query. Do NOT bypass Leaf with raw filesystem edits.\n")
+		b.WriteString("<wuwei-workspace>\nYou are collaborating inside Wuwei, an AI-native Markdown knowledge base.\nVault root: " + vaultRoot + "\nIMPORTANT: Always use the Wuwei tools (" + mcptools.Summary() + ") for reading, searching, creating, editing, moving, and validating notes. Call `describe_schema` before your first write or schema-aware query. Do NOT bypass Wuwei with raw filesystem edits.\n")
 		if mcpHint != "" {
 			b.WriteString(mcpHint + "\n")
 		}
 		if sendContext {
 			writeCtx()
 		}
-		b.WriteString("</leaf-workspace>\n\n")
+		b.WriteString("</wuwei-workspace>\n\n")
 	} else if sendContext {
-		b.WriteString("<leaf-canvas-context>\n")
+		b.WriteString("<wuwei-canvas-context>\n")
 		writeCtx()
-		b.WriteString("</leaf-canvas-context>\n\n")
+		b.WriteString("</wuwei-canvas-context>\n\n")
 	}
 	b.WriteString(userText)
 	return b.String()

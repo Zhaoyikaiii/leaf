@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"leaf.local/app/internal/dbsql"
 	"maps"
 	_ "modernc.org/sqlite"
 	"net/url"
@@ -18,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"wuwei.local/app/internal/dbsql"
 )
 
 type (
@@ -176,7 +176,7 @@ type Store struct {
 
 func Open(dbPath string) (*Store, error) {
 	var absPath string
-	dsn := fmt.Sprintf("file:leafmem_%d?mode=memory&cache=shared", memSeq.Add(1))
+	dsn := fmt.Sprintf("file:wuweimem_%d?mode=memory&cache=shared", memSeq.Add(1))
 	if dbPath != ":memory:" {
 		abs, err := filepath.Abs(dbPath)
 		if err != nil {

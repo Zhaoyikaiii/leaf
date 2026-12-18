@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"leaf.local/app/internal/workflow"
+	"wuwei.local/app/internal/workflow"
 )
 
 func TestWorkflowFollowUpTurnValidation(t *testing.T) {
@@ -78,7 +78,7 @@ func TestWorkflowFollowUpConcurrentStores(t *testing.T) {
 }
 
 func TestWorkflowVaultLocksCannotBeStolenByAge(t *testing.T) {
-	for _, name := range []string{".leaf/.workflow-state.lock", ".leaf/.workflow-followup.lock"} {
+	for _, name := range []string{".wuwei/.workflow-state.lock", ".wuwei/.workflow-followup.lock"} {
 		t.Run(filepath.Base(name), func(t *testing.T) {
 			root := t.TempDir()
 			var first, second Store
@@ -107,7 +107,7 @@ func TestWorkflowVaultLocksCannotBeStolenByAge(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				if name == ".leaf/.workflow-state.lock" {
+				if name == ".wuwei/.workflow-state.lock" {
 					done <- second.SetWorkflowAcknowledged(root, []string{"a"}, true)
 					return
 				}
@@ -236,7 +236,7 @@ func TestWorkflowFollowUpRejectsInvalidFilesAndOversizeWrites(t *testing.T) {
 			t.Fatalf("expected invalid follow-up, got %v", err)
 		}
 	}
-	name := filepath.Join(".leaf", "workflow-followups", digest([]byte("a"))+".json")
+	name := filepath.Join(".wuwei", "workflow-followups", digest([]byte("a"))+".json")
 	stale := t.TempDir()
 	write(t, stale, name, valid)
 	checkInvalid(WorkflowFollowUpRequest{Root: stale, CausationID: "a"})
@@ -268,7 +268,7 @@ func TestWorkflowFollowUpIdenticalRetryIsIndependentOfRunLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := filepath.Join(root, ".leaf", "workflow-followups", digest([]byte("a"))+".json")
+	name := filepath.Join(root, ".wuwei", "workflow-followups", digest([]byte("a"))+".json")
 	stamp := time.Unix(1700000000, 0)
 	if err := os.Chtimes(name, stamp, stamp); err != nil {
 		t.Fatal(err)

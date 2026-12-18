@@ -133,7 +133,7 @@ func TestOccupiedDatabaseRequiresRebuild(t *testing.T) {
 	}
 }
 
-func TestRejectsPriorLeafCacheFormat(t *testing.T) {
+func TestRejectsPriorWuweiCacheFormat(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.sqlite")
 	s, err := Open(path)
 	if err != nil {

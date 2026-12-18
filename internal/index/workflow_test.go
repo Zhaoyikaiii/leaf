@@ -193,7 +193,7 @@ relations:
 		t.Fatal(got, err)
 	}
 	raw := readTestNote(t, root, req.Path)
-	write(t, root, req.Path, strings.Replace(raw, "<!-- leaf:boundary -->", "~~~\n<!-- leaf:boundary -->", 1)+"~~~\n")
+	write(t, root, req.Path, strings.Replace(raw, "<!-- wuwei:boundary -->", "~~~\n<!-- wuwei:boundary -->", 1)+"~~~\n")
 	got, err = Lint(t.Context(), root)
 	if err != nil || len(got) != 1 || got[0].Code != "protected_block" {
 		t.Fatal(got, err)

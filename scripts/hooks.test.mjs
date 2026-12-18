@@ -7,9 +7,9 @@ const {validateCommitMessage} = require('./commit-msg.cjs')
 
 test('accepts standard Conventional Commits headers', () => {
   for (const msg of [
-    'feat(hostd): auto-provision remote leaf-hostd over SSH',
+    'feat(hostd): auto-provision remote wuwei-hostd over SSH',
     'fix: prevent duplicate event sequence after daemon restart',
-    'refactor(acp)!: route Herdr discovery through leaf-hostd',
+    'refactor(acp)!: route Herdr discovery through wuwei-hostd',
     'chore(ci/release): add 5-platform hostd build matrix',
     'docs: update Chinese README\n\n# commented line\nBody text.',
     '\n# leading git comment\ntest(viewer): verify SSE reconnection',
@@ -24,7 +24,7 @@ test('accepts standard Git auto-generated headers', () => {
     "Merge branch 'feat/hostd' into main",
     'Merge pull request #42 from Zhaoyikaiii/feat-hostd',
     'Revert "feat(hostd): temporary experiment"',
-    'fixup! feat(hostd): auto-provision remote leaf-hostd',
+    'fixup! feat(hostd): auto-provision remote wuwei-hostd',
     'squash! fix(acp): fallback when disabled',
   ]) {
     assert.equal(validateCommitMessage(msg).ok, true, `expected exempt: ${msg}`)

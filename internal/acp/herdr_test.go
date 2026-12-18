@@ -25,7 +25,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	hostv1 "leaf.local/app/internal/hostpb/leaf/host/v1"
+	hostv1 "wuwei.local/app/internal/hostpb/wuwei/host/v1"
 )
 
 func TestFindHerdrPrefersHostd(t *testing.T) {
@@ -42,7 +42,7 @@ func TestFindHerdrPrefersHostd(t *testing.T) {
 		}
 		return path
 	}
-	override, hostd, hc := stub("custom-herdr"), stub("leaf-hostd"), stub("hc")
+	override, hostd, hc := stub("custom-herdr"), stub("wuwei-hostd"), stub("hc")
 	for _, tc := range []struct{ name, herdr, hostd, disable, want string }{
 		{"override", override, hostd, "", override},
 		{"embedded", "", hostd, "", hostd},
@@ -50,9 +50,9 @@ func TestFindHerdrPrefersHostd(t *testing.T) {
 		{"missing", "", filepath.Join(dir, "missing"), "", hc},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("LEAF_HERDR_BIN", tc.herdr)
-			t.Setenv("LEAF_HOSTD_BIN", tc.hostd)
-			t.Setenv("LEAF_HOSTD_DISABLE", tc.disable)
+			t.Setenv("WUWEI_HERDR_BIN", tc.herdr)
+			t.Setenv("WUWEI_HOSTD_BIN", tc.hostd)
+			t.Setenv("WUWEI_HOSTD_DISABLE", tc.disable)
 			if got, ok := findHerdr(dir); !ok || got != tc.want {
 				t.Fatalf("findHerdr = (%q, %v), want (%q, true)", got, ok, tc.want)
 			}
@@ -69,7 +69,7 @@ func TestWorkspaceSpawnCleanupChecksBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := herdrTermSnap{Address: "t9"}
-	if _, err := c.labelTerminal(t.Context(), started.Address, map[string]string{"leaf_binding": "new"}); err != nil {
+	if _, err := c.labelTerminal(t.Context(), started.Address, map[string]string{"wuwei_binding": "new"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cleanupWorkspaceSpawn(c, started, "old"); err == nil {
@@ -91,7 +91,7 @@ func TestWorkspaceSpawnCleanupChecksBinding(t *testing.T) {
 }
 
 func TestHerdrMCPHint(t *testing.T) {
-	s := cardSession{mcpCmd: "/Applications/Leaf App/Leaf", vaultRoot: `/My "Notes"`, modelDir: "/local model"}
+	s := cardSession{mcpCmd: "/Applications/Wuwei App/Wuwei", vaultRoot: `/My "Notes"`, modelDir: "/local model"}
 	_, encoded, ok := strings.Cut(s.herdrMCPHint(), "{")
 	var cfg mcpServerStdio
 	if !ok || json.Unmarshal([]byte("{"+encoded), &cfg) != nil || cfg.Command != s.mcpCmd ||
@@ -109,7 +109,7 @@ var (
 func buildHerdrTestPeer(t *testing.T) string {
 	t.Helper()
 	peerOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "leaf-herdrpeer-*")
+		dir, err := os.MkdirTemp("", "wuwei-herdrpeer-*")
 		if err != nil {
 			peerErr = err
 			return
@@ -136,10 +136,10 @@ func setupHerdrTestEnv(t *testing.T, vault string) (hcPath, stateDir string) {
 	t.Helper()
 	hcPath = buildHerdrTestPeer(t)
 	stateDir = t.TempDir()
-	t.Setenv("LEAF_HERDR_BIN", hcPath)
-	t.Setenv("LEAF_HERDR_APP_BIN", hcPath)
-	t.Setenv("LEAF_TEST_HERDR_STATE", stateDir)
-	t.Setenv("LEAF_TEST_HERDR_VAULT", vault)
+	t.Setenv("WUWEI_HERDR_BIN", hcPath)
+	t.Setenv("WUWEI_HERDR_APP_BIN", hcPath)
+	t.Setenv("WUWEI_TEST_HERDR_STATE", stateDir)
+	t.Setenv("WUWEI_TEST_HERDR_VAULT", vault)
 	return hcPath, stateDir
 }
 
@@ -265,7 +265,7 @@ func TestSpawnHerdrCancelledAfterSend(t *testing.T) {
 						snap := herdrTermSnap{Address: prefix + "t9", Name: req.Name, State: "live", Labels: run.Labels}
 						switch mode {
 						case "reused-name":
-							snap.Labels = map[string]string{"leaf_dispatch": "other"}
+							snap.Labels = map[string]string{"wuwei_dispatch": "other"}
 						case "finished":
 							snap.State = "finished"
 						case "lookup-error":
@@ -420,9 +420,9 @@ func TestCleanupHerdrDispatchRequiresMatchingLabel(t *testing.T) {
 		labels         map[string]string
 	}{
 		{"nil", "expected", nil},
-		{"missing", "expected", map[string]string{"leaf_group": "g1"}},
-		{"mismatched", "expected", map[string]string{"leaf_dispatch": "other"}},
-		{"empty", "", map[string]string{"leaf_dispatch": ""}},
+		{"missing", "expected", map[string]string{"wuwei_group": "g1"}},
+		{"mismatched", "expected", map[string]string{"wuwei_dispatch": "other"}},
+		{"empty", "", map[string]string{"wuwei_dispatch": ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager(Options{})
@@ -1346,7 +1346,7 @@ func TestHerdrInterruptBeforeNextTurn(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				done := make(chan Event, 2)
 				m := NewManager(Options{
-					MCPTarget: func() (string, string, string, error) { return "leaf", root, "", nil },
+					MCPTarget: func() (string, string, string, error) { return "wuwei", root, "", nil },
 					Emit: func(ev Event) {
 						if ev.Type == "turn_done" || ev.Type == "error" {
 							done <- ev
@@ -1447,7 +1447,7 @@ func TestHerdrInteractiveCancelBeforeSendAndExitCode(t *testing.T) {
 			interrupted := make(chan struct{})
 			var m *Manager
 			m = NewManager(Options{
-				MCPTarget: func() (string, string, string, error) { return "leaf", root, "", nil },
+				MCPTarget: func() (string, string, string, error) { return "wuwei", root, "", nil },
 				Emit:      func(ev Event) { events <- ev },
 				MCPInfo: func() *MCPInfo {
 					// Finish the interrupt while the prompt is still being built.
@@ -1527,7 +1527,7 @@ func TestHerdrInteractiveAttach(t *testing.T) {
 	vault := t.TempDir()
 	setupHerdrTestEnv(t, vault)
 	m := NewManager(Options{MCPTarget: func() (string, string, string, error) {
-		return "/fake/leaf", vault, "", nil
+		return "/fake/wuwei", vault, "", nil
 	}})
 	defer m.CloseAll()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -1633,8 +1633,8 @@ func TestHerdrMachineHostRouting(t *testing.T) {
 	hostv1.RegisterHostServiceServer(server, host)
 	go server.Serve(ln)
 	t.Cleanup(server.Stop)
-	t.Setenv("LEAF_HOSTD_ADDR", ln.Addr().String())
-	t.Setenv("LEAF_HOSTD_DISABLE", "")
+	t.Setenv("WUWEI_HOSTD_ADDR", ln.Addr().String())
+	t.Setenv("WUWEI_HOSTD_DISABLE", "")
 	m := NewManager(Options{})
 	t.Cleanup(m.Retire)
 	ctx := t.Context()
@@ -1675,7 +1675,7 @@ func TestHerdrMachineHostRouting(t *testing.T) {
 	}
 
 	// Disable an already connected client and verify all three legacy RPCs.
-	t.Setenv("LEAF_HOSTD_DISABLE", "1")
+	t.Setenv("WUWEI_HOSTD_DISABLE", "1")
 	if _, err := m.AddHerdrMachine(ctx, req); err != nil {
 		t.Fatal(err)
 	}
@@ -1697,9 +1697,9 @@ func TestHerdrMachineHostRouting(t *testing.T) {
 }
 
 func TestHerdrStatusProvidersSpawnAttachAndMachines(t *testing.T) {
-	t.Setenv("LEAF_HOSTD_DISABLE", "")
-	t.Setenv("LEAF_HOSTD_ADDR", "")
-	t.Setenv("LEAF_HOSTD_BIN", filepath.Join(t.TempDir(), "missing"))
+	t.Setenv("WUWEI_HOSTD_DISABLE", "")
+	t.Setenv("WUWEI_HOSTD_ADDR", "")
+	t.Setenv("WUWEI_HOSTD_BIN", filepath.Join(t.TempDir(), "missing"))
 	oldPoll := herdrPollInterval
 	herdrPollInterval = 25 * time.Millisecond
 	defer func() { herdrPollInterval = oldPoll }()
@@ -1717,7 +1717,7 @@ func TestHerdrStatusProvidersSpawnAttachAndMachines(t *testing.T) {
 		doneCh  = make(chan Event, 4)
 	)
 	mgr := NewManager(Options{
-		MCPTarget: func() (string, string, string, error) { return "/fake/leaf", vault, "", nil },
+		MCPTarget: func() (string, string, string, error) { return "/fake/wuwei", vault, "", nil },
 		MCPInfo: func() *MCPInfo {
 			return &MCPInfo{URL: "http://127.0.0.1:4318/mcp", Token: "tok", Port: 4318, VaultRoot: vault}
 		},
@@ -1903,7 +1903,7 @@ func TestCleanupRechecksConfirmedIdleTerminal(t *testing.T) {
 	root := t.TempDir()
 	snap := herdrTermSnap{
 		Address: "remote/a", PID: 42, Turn: 1, Name: "agent", State: "live", Status: json.RawMessage(`"idle"`),
-		Labels: map[string]string{"leaf_vault": root, "leaf_group": "g"},
+		Labels: map[string]string{"wuwei_vault": root, "wuwei_group": "g"},
 	}
 	req := KillIdleHerdrRequest{VaultRoot: root, GroupID: "g", Terminal: toHerdrTerminal(snap, root)}
 	m := &Manager{}
@@ -1924,8 +1924,8 @@ func TestCleanupRechecksConfirmedIdleTerminal(t *testing.T) {
 		"new process": func(s *herdrTermSnap) { s.PID++ },
 		"machine":     func(s *herdrTermSnap) { s.Address = "a" },
 		"unbound":     func(s *herdrTermSnap) { s.Labels = nil },
-		"other vault": func(s *herdrTermSnap) { s.Labels = map[string]string{"leaf_vault": t.TempDir(), "leaf_group": "g"} },
-		"other group": func(s *herdrTermSnap) { s.Labels = map[string]string{"leaf_vault": root, "leaf_group": "g2"} },
+		"other vault": func(s *herdrTermSnap) { s.Labels = map[string]string{"wuwei_vault": t.TempDir(), "wuwei_group": "g"} },
+		"other group": func(s *herdrTermSnap) { s.Labels = map[string]string{"wuwei_vault": root, "wuwei_group": "g2"} },
 	} {
 		current := snap
 		change(&current)
@@ -1935,7 +1935,7 @@ func TestCleanupRechecksConfirmedIdleTerminal(t *testing.T) {
 	}
 	m.sessions = map[string]*cardSession{"agent": {terminal: snap.Address, ready: true, turn: &promptTurn{}}}
 	if m.stillIdle(req, snap) {
-		t.Fatal("active Leaf turn must be protected even if Herdr still reports idle")
+		t.Fatal("active Wuwei turn must be protected even if Herdr still reports idle")
 	}
 }
 
@@ -1946,7 +1946,7 @@ func TestKillIdleHerdrRPC(t *testing.T) {
 	defer m.CloseAll()
 	current := herdrTermSnap{
 		Address: "t7", PID: 12, State: "live", Status: json.RawMessage(`"idle"`),
-		Labels: map[string]string{"leaf_vault": root},
+		Labels: map[string]string{"wuwei_vault": root},
 	}
 	req := KillIdleHerdrRequest{VaultRoot: root, Terminal: toHerdrTerminal(current, root)}
 	var lookupErr, killErr error

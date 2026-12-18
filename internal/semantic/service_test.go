@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"leaf.local/app/internal/dbsql"
-	"leaf.local/app/internal/index"
+	"wuwei.local/app/internal/dbsql"
+	"wuwei.local/app/internal/index"
 )
 
 func fixture(t *testing.T, modelDir string) *Service {
@@ -112,12 +112,12 @@ func TestRankSkipsOutOfScopeVectorsBeforeDecode(t *testing.T) {
 	}
 }
 
-// Set LEAF_TEST_BGE_DIR to a local BAAI/bge-small-zh-v1.5 export for offline
+// Set WUWEI_TEST_BGE_DIR to a local BAAI/bge-small-zh-v1.5 export for offline
 // end-to-end validation. No model assets are downloaded by this test.
 func TestLocalBGE(t *testing.T) {
-	dir := os.Getenv("LEAF_TEST_BGE_DIR")
+	dir := os.Getenv("WUWEI_TEST_BGE_DIR")
 	if dir == "" {
-		t.Skip("set LEAF_TEST_BGE_DIR to test a local BGE ONNX export")
+		t.Skip("set WUWEI_TEST_BGE_DIR to test a local BGE ONNX export")
 	}
 	s := fixture(t, dir)
 	text := "海豚用回声定位\n  寻找海里的鱼。"

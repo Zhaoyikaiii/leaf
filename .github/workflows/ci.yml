@@ -77,7 +77,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git cat-file -e "$BASE_SHA^{commit}"
-          if ! git cat-file -e "$BASE_SHA:proto/leaf/host/v1/host.proto" 2>/dev/null; then
+          if ! git cat-file -e "$BASE_SHA:proto/wuwei/host/v1/host.proto" 2>/dev/null; then
             echo "No host schema on the PR base yet. Skipping breaking check."
             exit 0
           fi

@@ -52,7 +52,7 @@ export function defaultAIProperties(schema: Schema, entity: string, path: string
   add('kind', 'ai_explanation')
   const status = propertyRuleFor(schema, 'status', entity, path)
   if (status?.default != null) result.push({key: 'status', value: String(status.default)})
-  add('author', provider ? 'Leaf AI (' + provider + ')' : 'Leaf AI')
+  add('author', provider ? 'Wuwei AI (' + provider + ')' : 'Wuwei AI')
   if (!add('created', date, 'date')) add('created_at', date, 'date')
   return result
 }

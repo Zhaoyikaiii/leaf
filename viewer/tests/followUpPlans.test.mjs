@@ -8,7 +8,7 @@ test('extracts alternatives from the reply, excluding subordinate actions and op
     '### 推进与状态同步建议', '',
     '1. **方案 A：继续推进评审与合入**（若仍计划交付）',
     '   - **GitHub**：转为 Ready for Review',
-    '   - **Leaf**：同步状态',
+    '   - **Wuwei**：同步状态',
     '2. **方案 B：暂缓评审，保留 Draft**',
     '3. **方案 C：收口**', '', '---', '', '### 待你确认', '',
     '1. 是否立即操作？', '2. 需要邀请谁？', '3. 是否同步笔记？',

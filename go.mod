@@ -1,4 +1,4 @@
-module leaf.local/app
+module wuwei.local/app
 
 go 1.27.4
 

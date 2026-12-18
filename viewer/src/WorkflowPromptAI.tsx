@@ -73,7 +73,7 @@ export function WorkflowPromptAI({chat, apply}: {
     {!!card.messages.length && <div className="wf-prompt-thread" ref={feed} role="log">
       {card.messages.map(msg => {
         const change = readPromptRevision(msg)
-        const text = change ? change.summary : msg.role === 'assistant' ? msg.text.replace(/<\/?leaf_prompt>/g, '') : msg.text
+        const text = change ? change.summary : msg.role === 'assistant' ? msg.text.replace(/<\/?wuwei_prompt>/g, '') : msg.text
         return <div key={msg.id} data-role={msg.role}>
           {text && <p>{text}</p>}
           {change && <details open={revision?.id === msg.id && !revision.applied}>

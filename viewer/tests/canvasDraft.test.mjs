@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {canvasDrafts} from '../src/canvasDraft.ts'
 
-const key = 'leaf.draft.v1.' + JSON.stringify(['vault', 'A.md'])
+const key = 'wuwei.draft.v1.' + JSON.stringify(['vault', 'A.md'])
 const disk = {path: 'A.md', content: '# A', content_hash: 'a'}
 const conflict = {path: disk.path, content_hash: 'b', current_content: '# Disk', difference: {start_line: 1}}
 

@@ -85,7 +85,7 @@ func (c *stagedChangeContext) Err() error {
 	if c.trigger != nil {
 		entries, _ := os.ReadDir(c.root)
 		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), ".leaf-backup-") {
+			if strings.HasPrefix(e.Name(), ".wuwei-backup-") {
 				c.trigger()
 				c.trigger = nil
 				break

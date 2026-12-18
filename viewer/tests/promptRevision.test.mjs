@@ -3,7 +3,7 @@ import test from 'node:test'
 import {buildPromptRevision, latestPromptRevision, readPromptRevision} from '../src/promptRevision.ts'
 
 const answer = (id, text) => ({id, role: 'assistant', done: true, text})
-const draft = (id, prompt) => answer(id, '已优化格式。\n<leaf_prompt>\n' + prompt + '\n</leaf_prompt>')
+const draft = (id, prompt) => answer(id, '已优化格式。\n<wuwei_prompt>\n' + prompt + '\n</wuwei_prompt>')
 
 test('prompt editing keeps the requested text separate from the instructions and preserves template variables', () => {
   const prompt = '在 {{date}} {{time}} 运行检查\n\n```json\n{"path":"{{path}}"}\n```'
@@ -46,8 +46,8 @@ test('never treat a question, a user message, a partial response or an ambiguous
   const ok = draft('1', '改写后的内容')
   for (const msg of [
     {...ok, role:'user'}, {...ok, done:false}, {...ok, cancelled:true}, {...ok, error:'timeout'},
-    answer('1', '你希望如何调整？'), answer('1', '<leaf_prompt>未完成'),
-    draft('1', '  '), draft('1', 'a</leaf_prompt><leaf_prompt>b'),
+    answer('1', '你希望如何调整？'), answer('1', '<wuwei_prompt>未完成'),
+    draft('1', '  '), draft('1', 'a</wuwei_prompt><wuwei_prompt>b'),
   ]) assert.equal(readPromptRevision(msg), null)
 })
 

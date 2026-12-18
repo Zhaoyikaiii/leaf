@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-root = Path(os.environ['LEAF_ANGLE_DIR'])
+root = Path(os.environ['WUWEI_ANGLE_DIR'])
 ext = '.dylib' if sys.platform == 'darwin' else '.so'
 egl = c.CDLL(str(root / ('libEGL' + ext)))
 gl = c.CDLL(str(root / ('libGLESv2' + ext)))

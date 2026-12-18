@@ -15,7 +15,7 @@ setup: _ensure-hooks
     @node -e "const {execFileSync}=require('node:child_process'); try { execFileSync('rustup',['component','add','rustfmt','clippy'],{stdio:'inherit'}) } catch { console.warn('setup: rustup not found; ensure rustfmt and clippy are installed') }"
 
 build: _ensure-hooks
-    go build -o bin/leaf{{ if os_family() == "windows" { ".exe" } else { "" } }} .
+    go build -o bin/wuwei{{ if os_family() == "windows" { ".exe" } else { "" } }} .
 
 # Start the API and web viewer, optionally opening a vault.
 web vault="": build
@@ -27,14 +27,15 @@ build-viewer:
 preview: build-viewer
     npm --prefix viewer run preview
 
-# Format tracked Go files without touching vendored frontend dependencies.
+# Include files moved in the working tree before their renames are staged.
 fmt: (_gofmt "-w")
 
 [positional-arguments]
 [script("node")]
 _gofmt mode:
     const {execFileSync} = require('node:child_process')
-    const files = execFileSync('git', ['ls-files', '-z', '--', '*.go'], {encoding: 'utf8'}).split('\0').filter(Boolean)
+    const {existsSync} = require('node:fs')
+    const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.go'], {encoding: 'utf8'}).split('\0').filter(existsSync)
     if (!files.length) process.exit(0)
     const pending = execFileSync('gofmt', [process.argv[2], ...files], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
     if (pending) {
@@ -77,20 +78,20 @@ proto:
     cd proto && buf lint && buf generate
 
 build-hostd:
-    cargo build --manifest-path hostd/Cargo.toml --bin leaf-hostd
+    cargo build --manifest-path hostd/Cargo.toml --bin wuwei-hostd
 
 build-hostd-release:
-    cargo build --release --manifest-path hostd/Cargo.toml --bin leaf-hostd
+    cargo build --release --manifest-path hostd/Cargo.toml --bin wuwei-hostd
 
 [windows]
 build-hostd-linux:
-    powershell.exe -NoProfile -Command "$zig = if ($env:ZIG) { $env:ZIG } elseif (Test-Path \"$env:LOCALAPPDATA\\leaf-tools\\zig-x86_64-windows-0.16.0\\zig.exe\") { \"$env:LOCALAPPDATA\\leaf-tools\\zig-x86_64-windows-0.16.0\\zig.exe\" } else { 'zig' }; $env:ZIG = $zig; $env:CRATE_CC_NO_DEFAULTS = '1'; $cc = (Resolve-Path scripts/zig-cc-linux-musl.cmd).Path; $ar = (Resolve-Path scripts/zig-ar-linux-musl.cmd).Path; $env:CC_x86_64_unknown_linux_musl = $cc; $env:AR_x86_64_unknown_linux_musl = $ar; $env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = $cc; $env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS = '-C link-self-contained=no'; cargo build --release --manifest-path hostd/Cargo.toml --target x86_64-unknown-linux-musl --bin leaf-hostd; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; New-Item -ItemType Directory -Force bin/hostd-dist | Out-Null; Copy-Item -Force hostd/target/x86_64-unknown-linux-musl/release/leaf-hostd bin/hostd-dist/leaf-hostd-linux-x86_64"
+    powershell.exe -NoProfile -Command "$zig = if ($env:ZIG) { $env:ZIG } elseif (Test-Path \"$env:LOCALAPPDATA\\wuwei-tools\\zig-x86_64-windows-0.16.0\\zig.exe\") { \"$env:LOCALAPPDATA\\wuwei-tools\\zig-x86_64-windows-0.16.0\\zig.exe\" } else { 'zig' }; $env:ZIG = $zig; $env:CRATE_CC_NO_DEFAULTS = '1'; $cc = (Resolve-Path scripts/zig-cc-linux-musl.cmd).Path; $ar = (Resolve-Path scripts/zig-ar-linux-musl.cmd).Path; $env:CC_x86_64_unknown_linux_musl = $cc; $env:AR_x86_64_unknown_linux_musl = $ar; $env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = $cc; $env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS = '-C link-self-contained=no'; cargo build --release --manifest-path hostd/Cargo.toml --target x86_64-unknown-linux-musl --bin wuwei-hostd; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; New-Item -ItemType Directory -Force bin/hostd-dist | Out-Null; Copy-Item -Force hostd/target/x86_64-unknown-linux-musl/release/wuwei-hostd bin/hostd-dist/wuwei-hostd-linux-x86_64"
 
 [unix]
 build-hostd-linux:
-    cargo build --release --manifest-path hostd/Cargo.toml --target x86_64-unknown-linux-musl --bin leaf-hostd
+    cargo build --release --manifest-path hostd/Cargo.toml --target x86_64-unknown-linux-musl --bin wuwei-hostd
     mkdir -p bin/hostd-dist
-    cp hostd/target/x86_64-unknown-linux-musl/release/leaf-hostd bin/hostd-dist/leaf-hostd-linux-x86_64
+    cp hostd/target/x86_64-unknown-linux-musl/release/wuwei-hostd bin/hostd-dist/wuwei-hostd-linux-x86_64
 
 test-hostd:
     cargo test --manifest-path hostd/Cargo.toml
@@ -109,15 +110,15 @@ desktop:
 
 [macos]
 run *args: desktop
-    open build/darwin-{{goarch}}/Leaf.app{{ if args != "" { " --args " + args } else { "" } }}
+    open build/darwin-{{goarch}}/Wuwei.app{{ if args != "" { " --args " + args } else { "" } }}
 
 [windows]
 run *args: desktop
-    start "" "build\windows-{{goarch}}\Leaf.exe" {{args}}
+    start "" "build\windows-{{goarch}}\Wuwei.exe" {{args}}
 
 [linux]
 run *args: desktop
-    ./build/linux-{{goarch}}/leaf {{args}}
+    ./build/linux-{{goarch}}/wuwei {{args}}
 
 dev:
     mygo dev

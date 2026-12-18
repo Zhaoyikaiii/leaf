@@ -1,6 +1,6 @@
 # 工作区首页
 
-- 打开 [[/projects/leaf-onboarding/README.md|示例项目]]，在「关联笔记」中点「新建任务」，输入任务名称。
+- 打开 [[/projects/wuwei-onboarding/README.md|示例项目]]，在「关联笔记」中点「新建任务」，输入任务名称。
 - 在任务的「属性」中将状态改为 `in_progress`，侧栏的「进行中的任务」会显示这条记录。
 - 通过 [[/projects/README.md|项目总览]] 浏览其他项目，或到 [[/notes/README.md|自由笔记区]] 随手记录想法。
 

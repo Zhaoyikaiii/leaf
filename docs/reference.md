@@ -1,29 +1,28 @@
-# Leaf reference
+# Wuwei reference
 
 [Home](../README.md) · [简体中文](reference.zh-CN.md) · [Quick start](#getting-started) · [Shared views](#shared-views) · [Search](#search-and-retrieval) · [HTTP API](#http-api) · [MCP](#mcp)
 
-**Search local Markdown notes and follow the links between them.** Leaf builds a SQLite index you can recreate from your files. Read and edit notes on the canvas, browse project tasks in the sidebar, or ask an AI assistant to query the same shared view over MCP.
+**Search local Markdown notes and follow the links between them.** Wuwei builds a SQLite index you can recreate from your files. Read and edit notes on the canvas, browse project tasks in the sidebar, or ask an AI assistant to query the same shared view over MCP.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/canvas-dark.jpg">
-  <img src="images/canvas-light.jpg" width="100%" alt="Three linked notes open side by side in Leaf Viewer, from cache design to cache penetration to Bloom filters">
-</picture>
+![The CS329Z course outline and an illustrated lecture side by side on Wuwei’s dark canvas](images/wuwei-canvas-dark.jpg)
 
-*Canvas preview in [Leaf Viewer](../viewer/README.md) with the [Atlas sample vault](../examples/Atlas). Each arrow shows a link followed during this reading session.*
+Try [following the prerequisites in the CS329Z demo](#getting-started) in [Wuwei Viewer](../viewer/README.md).
 
 ## Desktop app
 
 Choose **Use system language** (the default), **简体中文** or **English** from the **Language** menu in **Settings → Appearance** or on the welcome screen before opening a vault. The change takes effect immediately. The desktop app and browser each remember your choice locally. Note content and custom names stay unchanged.
 
-Open `Leaf.app` and use `⌘ O` to choose a Markdown folder. Open **Quick views** at the lower left and choose a quick view to see matching notes in the sidebar. Press `⌘ K` to search by text, property or folder (**Entities**) or follow a hierarchy or relation from a note (**Relations**). Follow a link, backlink, or **Related notes → Relation query** result to open the next note on the canvas. The standalone app embeds Leaf Viewer and calls the Go index directly.
+Open `Wuwei.app` and use `⌘ O` to choose a Markdown folder. Open **Quick views** at the lower left and choose a quick view to see matching notes in the sidebar. Press `⌘ K` to search by text, property or folder (**Entities**) or follow a hierarchy or relation from a note (**Relations**). Follow a link, backlink, or **Related notes → Relation query** result to open the next note on the canvas. The standalone app embeds Wuwei Viewer and calls the Go index directly.
 
 Click a paragraph to edit it in place or use **Source** to edit the entire note. The **Properties** tab edits frontmatter. Both editors and the property form share autosave, local draft recovery, and disk conflict handling. Double-click the card header to expand it for longer writing sessions. Reading cards also render KaTeX formulas, syntax-highlighted code blocks, Mermaid diagrams, callouts, interactive task checkboxes, clickable `#tags`, note/heading embeds, and local image or PDF assets.
 
-A blank vault needs no configuration. Press `⌘ N` or double-click blank canvas space to start writing Markdown. In the [Workspace preset](../examples/Workspace/README.md), open the example project and choose **Related notes → ＋ New task**. Enter a name and Leaf fills in the project link and the initial `todo` status.
+In **Settings → Vault**, choose **Try the CS329Z demo** to open a personal copy of the [course vault](../examples/CS329Z/README.md). Wuwei creates it in `Wuwei/CS329Z` under your user configuration directory and keeps your edits when you reopen it. Under **New vault**, choose **CS329Z course** to create a separate copy in a folder you choose.
 
-Choose **Related notes → ＋ Link new note** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Leaf/desktop` cache) so MCP clients can launch it directly.
+Press `⌘ N` or double-click blank canvas space to start writing Markdown. In the [Workspace example](../examples/Workspace/README.md), open the example project and choose **Related notes → ＋ New task**. Enter a name and Wuwei fills in the project link and the initial `todo` status.
 
-To build from source, install the Go version specified in [go.mod](../go.mod), Node.js 24 and [just](https://github.com/casey/just). Run these commands from the repository root. You only need `just setup` once per clone.
+Choose **Related notes → ＋ Link new note** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Wuwei/desktop` cache) so MCP clients can launch it directly.
+
+To build from source, install the Go version specified in [go.mod](../go.mod), Node.js 24, Rust and [just](https://github.com/casey/just). Run these commands from the repository root. You only need `just setup` once per clone.
 
 ```sh
 go install github.com/egoist/mygo/cmd/mygo@v0.11.1
@@ -31,51 +30,53 @@ just setup
 just desktop
 ```
 
-On Apple silicon the output is `build/darwin-arm64/Leaf.app`. MyGo generates TypeScript bindings from the [desktop entry point](../cmd/desktop/main.go) and embeds `viewer/dist-desktop`. The app keeps per-vault indexes in `Leaf/desktop` under the user cache directory. It stores up to ten recent folders and the optional model path in `Leaf/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
+On Apple silicon the output is `build/darwin-arm64/Wuwei.app`. MyGo generates TypeScript bindings from the [desktop entry point](../cmd/desktop/main.go) and embeds `viewer/dist-desktop`. The app keeps per-vault indexes in `Wuwei/desktop` under the user cache directory. It stores up to ten recent folders and the optional model path in `Wuwei/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
 
 ## Web viewer
 
-Run these commands from the repository root to open the Atlas sample vault in the browser. Skip `just setup` if you have already run it for this clone.
+Run these commands from the repository root to open the CS329Z demo vault in the browser. Skip `just setup` if you have already run it for this clone.
 
 ```sh
 just setup
-just web examples/Atlas
+just web examples/CS329Z
 ```
 
 Open [the local viewer](http://127.0.0.1:5173/). The start command launches the HTTP API and viewer together. See the [Viewer guide](../viewer/README.md) for controls, port overrides, and separate startup on Windows.
 
 ## Getting started
 
-Use the Go version in [go.mod](../go.mod). From the repository root, start with the 16 linked notes in Atlas. Full-text search works without an embedding model.
+The [Stanford CS329Z · Engineering AI Agents demo](../examples/CS329Z/README.md) includes 15 Markdown notes, 176 figures and [six shared learning views](../examples/CS329Z/.wuwei/views.yaml). To try full-text search without an embedding model, use the Go version in [go.mod](../go.mod) and run these commands from the repository root.
 
 ```sh
-CGO_ENABLED=0 go build -o bin/leaf .
-./bin/leaf -root examples/Atlas
+CGO_ENABLED=0 go build -o bin/wuwei .
+./bin/wuwei -root examples/CS329Z
 ```
 
-On Windows, build with `go build -o bin/leaf.exe .` and run `.\bin\leaf.exe -root examples\Atlas`. Replace `examples/Atlas` with your own Markdown folder when ready. The server listens on `127.0.0.1:4317` by default.
+On Windows, build with `go build -o bin/wuwei.exe .` and run `.\bin\wuwei.exe -root examples\CS329Z`. Replace `examples/CS329Z` with your own Markdown folder when ready. The server listens on `127.0.0.1:4317` by default.
 
-After opening a vault, check `GET /api/status` for `indexing: false` and an empty or absent `error`. All POST and PUT requests require `X-Leaf-Request: 1`.
+After opening a vault, check `GET /api/status` for `indexing: false` and an empty or absent `error`. All POST and PUT requests require `X-Wuwei-Request: 1`.
 
 ```sh
 curl -s http://127.0.0.1:4317/api/status
 curl -s http://127.0.0.1:4317/api/query \
-  -H 'X-Leaf-Request: 1' \
+  -H 'X-Wuwei-Request: 1' \
   -H 'Content-Type: application/json' \
-  -d '{"mode":"keyword","q":"缓存设计"}'
+  -d '{"mode":"keyword","q":"CS329Z 学习首页"}'
 ```
 
-The first result is [缓存设计](../examples/Atlas/导航/缓存设计.md) (cache design). Follow [缓存穿透](../examples/Atlas/基础概念/缓存穿透.md) and then [布隆过滤器](../examples/Atlas/设计实践/布隆过滤器.md) to trace the path in the screenshot. In the canvas preview, each link opens a card next to its source. Press `0` to see the whole path.
+The first result is the course home page, [README.md](../examples/CS329Z/README.md). In the viewer, press `⌘ K` (`Ctrl K` on Windows/Linux) and run the same search. Open the home page and follow [01 · Agent Architecture](../examples/CS329Z/lectures/01.Agent-Architecture.md). On its card, choose **Related notes → Direct links → Backlinks** and open [04 · Tool Use and MCP](../examples/CS329Z/lectures/04.Tool-Use-and-MCP.md). Lecture 04 lists lecture 01 as a prerequisite in `depends_on`. Press `0` to see all three cards.
+
+Open **Quick views → 待开始讲次** (not started) to see all 11 lectures at 0%. In the **Properties** tab of lecture 01, set `study_status` to `in_progress`. The lecture now appears under **正在学习** (in progress). Check `needs_review` to include it in **待复习与薄弱点** (needs review) as well. Use the [progress dashboard](../examples/CS329Z/learning/Progress.md) to record where to resume.
 
 When starting the [web viewer](#web-viewer) and API separately, add `-viewer-origin http://127.0.0.1:5173` to the server command to allow requests from the viewer.
 
-Leaf identifies notes by vault-relative path and takes the title from the first level-one heading or the filename stem. The index can be rebuilt. It lives in the user's cache directory by default. Use `-data` to choose another location outside the vault. To select a vault at runtime, omit `-root` and pass an absolute local path in the `root` field of `POST /api/library`.
+Wuwei identifies notes by vault-relative path and takes the title from the first level-one heading or the filename stem. The index can be rebuilt. It lives in the user's cache directory by default. Use `-data` to choose another location outside the vault. To select a vault at runtime, omit `-root` and pass an absolute local path in the `root` field of `POST /api/library`.
 
 [Worked example](#worked-example) · [schema.yaml reference](#schemayaml-reference) · [Agent workflow](#agent-workflow)
 
 ## Shared views
 
-Open the [Workspace preset](../examples/Workspace/README.md), select **Quick views → 进行中的任务** (tasks in progress). The list below shows [设计开箱即用的快捷视图](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md). Switching views leaves the open cards on your canvas in place.
+Open the [Workspace example](../examples/Workspace/README.md), select **Quick views → 进行中的任务** (tasks in progress). The list below shows [设计开箱即用的快捷视图](../examples/Workspace/projects/wuwei-onboarding/tasks/design-quick-views.md). Switching views leaves the open cards on your canvas in place.
 
 | Where you open a view | What you see |
 | --- | --- |
@@ -83,11 +84,11 @@ Open the [Workspace preset](../examples/Workspace/README.md), select **Quick vie
 | `⌘ K` search | Select a shared view to load its filters and refine the query. |
 | MCP `query_vault` and HTTP `POST /api/query` | The saved filters and the scope of your request apply. A [project query](#query-a-shared-view-by-project) can still match older tasks when the sidebar shows only three days. |
 
-If the vault root is a Git repository, Leaf uses local commit history to date changes to tracked notes. Moves and renames that preserve the content keep the previous update date. Leaf uses filesystem modification times for uncommitted changes, untracked files and vaults without available Git history.
+If the vault root is a Git repository, Wuwei uses local commit history to date changes to tracked notes. Moves and renames that preserve the content keep the previous update date. Wuwei uses filesystem modification times for uncommitted changes, untracked files and vaults without available Git history.
 
 ### Save and share a view
 
-Press `⌘ K`, set filters and name the view. **Save locally** saves it in the current client. To share the filters with another device or an AI assistant, select **Full text** or clear the search text. Choose **Copy shared view** and paste the YAML into [`.leaf/views.yaml`](../examples/Workspace/.leaf/views.yaml) at the vault root. If the file already has a `views:` key, append only the list item. To migrate an older preset, move the entire `views:` section from `schema.yaml` to this file.
+Press `⌘ K`, set filters and name the view. **Save locally** saves it in the current client. To share the filters with another device or an AI assistant, select **Full text** or clear the search text. Choose **Copy shared view** and paste the YAML into [`.wuwei/views.yaml`](../examples/Workspace/.wuwei/views.yaml) at the vault root. If the file already has a `views:` key, append only the list item. To migrate an older preset, move the entire `views:` section from `schema.yaml` to this file.
 
 For example, a vault using the [task rules below](#schemayaml-reference) can add a pending tasks view.
 
@@ -100,11 +101,11 @@ views:
     ancestors: true
 ```
 
-Once saved, an MCP client can pass `{"view":"待处理任务"}` to `query_vault`. Editing views does not require reindexing. **Quick views** shows view configuration errors. Run `leaf lint --views --strict` from the vault root to check both notes and views.
+Once saved, an MCP client can pass `{"view":"待处理任务"}` to `query_vault`. Editing views does not require reindexing. **Quick views** shows view configuration errors. Run `wuwei lint --views --strict` from the vault root to check both notes and views.
 
 ## Entity workflows
 
-Click **Workflows** at the lower left of the canvas to open the status sidebar. Click **Workflow Designer** at the top of the sidebar to edit workflows. A count at the top right of the icon shows running workflows. Amber and red dots below it indicate pending approvals and unresolved failures. Hover for counts by status. The sidebar lists progress and schedules. Select a run to inspect it. Try [Workspace](../examples/Workspace/.leaf/workflows.yaml), select the first rule and click **Simulate → Run test**. The highlighted branches plan a task and an agent prompt. To try the cascade in a copy of the sample, change both project tasks to `done`. The last task archives its project, which emits a review prompt.
+Click **Workflows** at the lower left of the canvas to open the status sidebar. Click **Workflow Designer** at the top of the sidebar to edit workflows. A count at the top right of the icon shows running workflows. Amber and red dots below it indicate pending approvals and unresolved failures. Hover for counts by status. The sidebar lists progress and schedules. Select a run to inspect it. Try [Workspace](../examples/Workspace/.wuwei/workflows.yaml), select the first rule and click **Simulate → Run test**. The highlighted branches plan a task and an agent prompt. To try the cascade in a copy of the sample, change both project tasks to `done`. The last task archives its project, which emits a review prompt.
 
 Click or drag blocks onto the canvas. Drag an output port to an input port to change the connection, or choose **Previous step** in the inspector. Drag the background to pan. Use **Auto-layout** or **Fit to view** to arrange the graph. Select a node or wire to delete it. Click the workflow name to edit its settings. **YAML** edits the whole file. **Save** validates it against the active vault and checks for concurrent changes.
 
@@ -124,8 +125,8 @@ workflows:
 - Each rule has a unique `id`, optional `name` and `description`, one trigger, an optional guard and actions. Enabled defaults to true. Use `mode: preview` to record plans without applying actions. The default mode is `auto`.
 - `transition` watches a scalar property (default `status`). Omit `from` or `to` for a wildcard. Unchanged values never fire. `created` takes only an entity. Moving, renaming, or archiving a note gives it a new path and can trigger `created` workflows. The first index establishes the baseline. Subsequent accepted scans include external edits. Draft lint and rejected files produce no events.
 - Guards compare `field` (default `status`) to `value`. Use `property` for the trigger, `all_related` for outgoing links or `all_siblings` for notes sharing a single outgoing parent. Aggregates require a nonempty set. Siblings default to the trigger entity. Set `entity` to filter the related notes.
-- Actions target the trigger by default. Use `via` to follow exactly one outgoing relation and optionally require a `target_entity`. `scaffold` creates a note of `entity` with an outgoing `relation` to the target. Set optional `folder`, `title` and initial `properties`. An existing destination causes a failure. `set_property` writes a scalar `field` and `value` with the current content hash. Both use validated writes. Scalar values use strings, and Leaf converts them using the schema.
-- `agent_prompt` records a `prompt` for a person or agent. Titles and prompts expand `{{title}}`, `{{path}}`, `{{entity}}`, `{{status}}` and `{{target}}`. Treat prompts as vault content. The optional `exec` action is disabled unless the operator sets `LEAF_WORKFLOW_EXEC` to the exact absolute `command` path. Use a trusted executable outside the vault. It receives one JSON change on stdin, takes no arguments and times out after five seconds.
+- Actions target the trigger by default. Use `via` to follow exactly one outgoing relation and optionally require a `target_entity`. `scaffold` creates a note of `entity` with an outgoing `relation` to the target. Set optional `folder`, `title` and initial `properties`. An existing destination causes a failure. `set_property` writes a scalar `field` and `value` with the current content hash. Both use validated writes. Scalar values use strings, and Wuwei converts them using the schema.
+- `agent_prompt` records a `prompt` for a person or agent. Titles and prompts expand `{{title}}`, `{{path}}`, `{{entity}}`, `{{status}}` and `{{target}}`. Treat prompts as vault content. The optional `exec` action is disabled unless the operator sets `WUWEI_WORKFLOW_EXEC` to the exact absolute `command` path. Use a trusted executable outside the vault. It receives one JSON change on stdin, takes no arguments and times out after five seconds.
 - Optional `ui.positions` maps node IDs to `{x, y}`. Use `trigger`, `guard`, and action IDs (default `action-1`, `action-2`, …). Without `ui.edges`, all actions branch from the guard or trigger in list order. Explicit `{from, to}` connections form a tree with one input per action. A failed action skips its descendants. Independent branches continue. Committed writes are never rolled back by a later failure.
 - Cascades share a `causation_id`. The engine processes depths 0 through 4 by default, suppresses repeated rule/path/transitions and limits each cause to 256 actions. Set vault-wide `max_depth` between 1 and 32.
 - Recent activity keeps the last 50 complete traces in memory per open vault. Within a trace, each step has an `id` and its `parent_id` links to the step that triggered it. Select a step to find its action on the canvas. HTTP and MCP writes can return `workflow_actions`. Re-read a note before editing again if a workflow also changed it.
@@ -197,13 +198,13 @@ entities:
       status: {type: enum, values: [todo, done], default: todo}
 ```
 
-Leaf classifies notes with `kind: task` in frontmatter as tasks and fills in `status: todo` when creating a task. Plugin fields can stay in your notes. Only `lint.enforce: true` checks for unknown keys.
+Wuwei classifies notes with `kind: task` in frontmatter as tasks and fills in `status: todo` when creating a task. Plugin fields can stay in your notes. Only `lint.enforce: true` checks for unknown keys.
 
-To reuse a query that filters tasks by status, save a [shared view](#shared-views) in `.leaf/views.yaml` at the vault root.
+To reuse a query that filters tasks by status, save a [shared view](#shared-views) in `.wuwei/views.yaml` at the vault root.
 
-One `schema.yaml` at the vault root can cover the whole vault. Use `match.path` for directory-specific rules. Once Leaf has confirmed that there are no local schemas, subsequent syncs reread the root file and skip schema discovery when directory change timestamps are available and unchanged.
+One `schema.yaml` at the vault root can cover the whole vault. Use `match.path` for directory-specific rules. Once Wuwei has confirmed that there are no local schemas, subsequent syncs reread the root file and skip schema discovery when directory change timestamps are available and unchanged.
 
-Subdirectories can also contain local `schema.yaml` files that add or override `entities`, `properties`, `relations`, `hierarchies`, `keys`, and `guidelines` for notes under that directory (deeper directories take precedence, and `match.path` is relative to the local directory, defaulting to `<dir>/**`). Leaf's [defaults](../internal/index/default.yaml) cover ignored directories (including `.leaf/**`), metadata keys, and the folder hierarchy.
+Subdirectories can also contain local `schema.yaml` files that add or override `entities`, `properties`, `relations`, `hierarchies`, `keys`, and `guidelines` for notes under that directory (deeper directories take precedence, and `match.path` is relative to the local directory, defaulting to `<dir>/**`). Wuwei's [defaults](../internal/index/default.yaml) cover ignored directories (including `.wuwei/**`), metadata keys, and the folder hierarchy.
 
 | Field | Behavior |
 | --- | --- |
@@ -213,16 +214,16 @@ Subdirectories can also contain local `schema.yaml` files that add or override `
 | `properties` | Declares typed, queryable scalar frontmatter fields and automatically allows their names. |
 | `constraints` | Match field values with `when`, then use `require` for nonempty fields or `forbid` for prohibited fields. Root, directory and entity rules can declare constraints. Local constraints apply alongside parent rules in that directory and its descendants. |
 | `keys` | Adds allowed property keys to `entity`, `title`, `aliases`, `tags`, `tree_scope`, `created_at`, and `archived_at`. Match keys, required keys, and relation names are allowed automatically. |
-| `ignore.paths` | Adds vault-relative globs. Leaf skips these paths during indexing, watching, and live grep. |
+| `ignore.paths` | Adds vault-relative globs. Wuwei skips these paths during indexing, watching, and live grep. |
 | `hierarchies` | Defaults to `folder_tree` with `source: filesystem_path`. Each `indented_list` rule can specify `only_in_entities`. An empty list disables folder scopes and outline extraction. |
 | `supersession_relation` | Optional name of a declared relation whose targets count as superseded for retrieval and stale-link diagnostics. |
-| `lint.enforce` | Defaults to false. When enabled, Leaf validates note creation, edits and moves before writing, and validates filesystem changes before publishing an index revision. |
+| `lint.enforce` | Defaults to false. When enabled, Wuwei validates note creation, edits and moves before writing, and validates filesystem changes before publishing an index revision. |
 
 Use `match.path` for a vault-relative glob, `filename_regex` for a Go regular expression on the filename, `tag_prefix` for a tag prefix (matching both frontmatter `tags` and inline `#tags` in the note body), or `frontmatter: {key: ..., equals: ...}` for a scalar property. Frontmatter keys are case-insensitive and values match exactly. `required_keys` must have nonempty frontmatter values. `required_headings` lists headings that must appear in the note body (and are scaffolded as `## <Heading>`). Entities can also declare entity-scoped `properties` (with types compatible across the vault). `protected_blocks` maps block names to fixed Markdown text.
 
 A relation's `from` and `to` each accept one entity or a list. Omit a side to allow any entity. Set `is_hierarchy: true` to use the edge in hierarchy queries, and `acyclic: true` to report cycles in `relation_cycles`. Lint checks all hierarchy edges together within each `tree_scope`, including outline edges. An explicit `acyclic: true` adds a vault-wide check for that relation across scopes. Relations sharing an `exclusive_group` allow at most one outgoing property link from a given note across the group.
 
-Leaf reclassifies notes and updates links on the next scan after a schema change. Cache version 6 rebuilds from Markdown in a new SQLite file and leaves older caches in place. Rebuild vectors for semantic retrieval.
+Wuwei reclassifies notes and updates links on the next scan after a schema change. Cache version 6 rebuilds from Markdown in a new SQLite file and leaves older caches in place. Rebuild vectors for semantic retrieval.
 
 ### Entity naming and directory layout
 
@@ -245,12 +246,12 @@ entities:
 
 - Choose an exact `naming.filename` or a Go `naming.filename_regex` including the extension. The parent expression tests the immediate directory name. Nonempty prefixes matched at the start must be unique among sibling directories.
 - A `layout` requires a fixed `naming.filename`. The optional `directories` glob is relative to the schema directory. Every matching directory containing visible Markdown, even in a descendant, needs an entry classified by this rule. Without the glob, only folders with a matched entry are checked.
-- `optional_files` lists other permitted note names beside the entry. Additional files are forbidden by default. Set `allow_extra_files: true` to allow other filenames. The first subdirectory must still appear in `allowed_directories`. Leaf checks visible Markdown paths and skips empty folders and non-note assets.
+- `optional_files` lists other permitted note names beside the entry. Additional files are forbidden by default. Set `allow_extra_files: true` to allow other filenames. The first subdirectory must still appear in `allowed_directories`. Wuwei checks visible Markdown paths and skips empty folders and non-note assets.
 - Optionally set the entity's `paths_since` to a full Git commit ID available locally. Paths already present at that commit keep their names and reserve their prefixes. Entry, property and link checks still apply. New paths are checked even in old directories. Without this option no Git history is required.
 
-Declare rules in the root or directory schema. An optional `.leaf/schema.yaml` may contain only `entities`. It matches from the vault root, after directory rules and before root rules. The first matching rule defines the entire entity. Older clients skip this supplementary file.
+Declare rules in the root or directory schema. An optional `.wuwei/schema.yaml` may contain only `entities`. It matches from the vault root, after directory rules and before root rules. The first matching rule defines the entire entity. Older clients skip this supplementary file.
 
-Inspect rules with `leaf schema prompt --entity task`. Use `leaf lint` or `lint_vault` for diagnostics. With `lint.enforce` enabled, create the entry and its stage notes together in `batch_edit` to validate the combined result.
+Inspect rules with `wuwei schema prompt --entity task`. Use `wuwei lint` or `lint_vault` for diagnostics. With `lint.enforce` enabled, create the entry and its stage notes together in `batch_edit` to validate the combined result.
 
 ### Typed properties and queries
 
@@ -263,18 +264,18 @@ properties:
   confidence: {type: number, min: 0, max: 1}
 ```
 
-- Supported types are `string`, `enum` with distinct string `values`, `boolean`, `integer`, `number`, `date` (YYYY-MM-DD) and `datetime` (RFC 3339 with a time zone). Leaf compares timestamps in UTC. Numeric bounds are inclusive. Use finite numbers and integers with absolute value below 2⁵³. Leave numbers and booleans unquoted in frontmatter.
+- Supported types are `string`, `enum` with distinct string `values`, `boolean`, `integer`, `number`, `date` (YYYY-MM-DD) and `datetime` (RFC 3339 with a time zone). Wuwei compares timestamps in UTC. Numeric bounds are inclusive. Use finite numbers and integers with absolute value below 2⁵³. Leave numbers and booleans unquoted in frontmatter.
 - Names are case-insensitive. Reserve `entity`, `tags`, `tree_scope` and relation names for their existing purposes. Declare mandatory fields in the entity's `required_keys`. Typed fields belong in frontmatter. Inline fields remain available for relations.
-- `leaf new` and `scaffold_note` write configured defaults for omitted fields and convert string arguments to the declared scalar types. Opening an existing note, indexing or submitting a raw create/edit never inserts defaults. With enforcement off, invalid values still produce lint findings and are omitted from the indexed `properties` returned by note reads.
+- `wuwei new` and `scaffold_note` write configured defaults for omitted fields and convert string arguments to the declared scalar types. Opening an existing note, indexing or submitting a raw create/edit never inserts defaults. With enforcement off, invalid values still produce lint findings and are omitted from the indexed `properties` returned by note reads.
 - `where` matches all conditions against indexed properties in every retrieval mode and in context requests. Scalar equality is shorthand for `eq`. All types support `eq` and `ne`. Numbers and dates also accept `gt`, `gte`, `lt` and `lte`. A missing value fails every comparison, including `ne`. Unknown fields, invalid operands and unsupported operators return HTTP 400 or an MCP error. Filters select primary hits. Related context may include other notes.
 
-Run `leaf lint --root examples/research` and open the example with `leaf -root examples/research`. Send this request to `POST /api/query` or `query_vault` to find `experiments/Cache.md`. For the same experiment grouped by subject, use `topics/Caching.md` and `tree_scope: "subjects"`.
+Run `wuwei lint --root examples/research` and open the example with `wuwei -root examples/research`. Send this request to `POST /api/query` or `query_vault` to find `experiments/Cache.md`. For the same experiment grouped by subject, use `topics/Caching.md` and `tree_scope: "subjects"`.
 
 ```json
 {
   "mode": "graph_only",
   "scope": {
-    "anchors": ["projects/Leaf.md"],
+    "anchors": ["projects/Wuwei.md"],
     "direction": "descendants",
     "tree_scope": "projects"
   },
@@ -290,22 +291,22 @@ Run `leaf lint --root examples/research` and open the example with `leaf -root e
 ### Schema commands
 
 ```sh
-leaf schema prompt --entity agent_session --relations parent,depends_on
-leaf new --entity agent_session --parent '[[/sessions/release/Orchestrator.md]]' sessions/release/Research.md
-leaf lint
-leaf lint --strict --views
-leaf doctor --strict
-leaf lint --since HEAD
-leaf version
+wuwei schema prompt --entity agent_session --relations parent,depends_on
+wuwei new --entity agent_session --parent '[[/sessions/release/Orchestrator.md]]' sessions/release/Research.md
+wuwei lint
+wuwei lint --strict --views
+wuwei doctor --strict
+wuwei lint --since HEAD
+wuwei version
 ```
 
-In Git repositories, `--since` compares vault-wide diagnostics at a commit with the current files, including new notes and broken references from unchanged notes. It compares occurrence counts by path, field, rule source, code, message, and severity, ignoring line shifts. Record the base commit before editing when auto-commit is enabled. `--strict` fails on warnings too. `--views` also validates the current shared views and fails on invalid configuration. Check assets and directories separately from note links. `leaf version` prints build information and the Git revision when available.
+In Git repositories, `--since` compares vault-wide diagnostics at a commit with the current files, including new notes and broken references from unchanged notes. It compares occurrence counts by path, field, rule source, code, message, and severity, ignoring line shifts. Record the base commit before editing when auto-commit is enabled. `--strict` fails on warnings too. `--views` also validates the current shared views and fails on invalid configuration. Check assets and directories separately from note links. `wuwei version` prints build information and the Git revision when available.
 
 Commands use the current directory as the vault root. Pass `--root DIR` to use another vault. The prompt includes match conditions, descriptions, guidelines, and up to two generated examples that pass lint as sample notes. Use `--set KEY=VALUE` to supply fields when scaffolding. `--parent` applies when the entity has one outgoing hierarchy relation. Use the relation property directly when several can apply.
 
-`leaf lint` checks properties, required fields, required headings and protected blocks, unresolved wikilinks and local Markdown links, heading `#fragment` anchors, endpoints, exclusive groups, cycles, and stale links to superseded notes. Each issue includes its file and line. `leaf doctor` lists isolated notes. Use `lint_vault` to preview drafts through MCP. When enforcement is enabled, rejected API writes return structured issues immediately. External changes also pass through indexing checks. Rejected files retain their last accepted versions in the index.
+`wuwei lint` checks properties, required fields, required headings and protected blocks, unresolved wikilinks and local Markdown links, heading `#fragment` anchors, endpoints, exclusive groups, cycles, and stale links to superseded notes. Each issue includes its file and line. `wuwei doctor` lists isolated notes. Use `lint_vault` to preview drafts through MCP. When enforcement is enabled, rejected API writes return structured issues immediately. External changes also pass through indexing checks. Rejected files retain their last accepted versions in the index.
 
-Set `unique: true` to enforce uniqueness for a property. Enum properties can declare `transitions`. For example, `{draft: [active], active: [done], done: []}` requires an active step before completion and makes done a terminal state. Unlisted starting states allow any next value. With enforcement enabled, Leaf checks external changes against the last accepted state. Initial indexing has no previous state to compare.
+Set `unique: true` to enforce uniqueness for a property. Enum properties can declare `transitions`. For example, `{draft: [active], active: [done], done: []}` requires an active step before completion and makes done a terminal state. Unlisted starting states allow any next value. With enforcement enabled, Wuwei checks external changes against the last accepted state. Initial indexing has no previous state to compare.
 
 ### From Markdown to graph edges
 
@@ -318,7 +319,7 @@ flowchart TD
     Rules --> Parse
     Parse --> Node["Classify the note and extract search text"]
     Parse --> Links["Extract body, property, and outline links"]
-    Links --> Resolve{"Can Leaf resolve both endpoints?"}
+    Links --> Resolve{"Can Wuwei resolve both endpoints?"}
     Resolve -->|Yes| Link["Keep the resolved endpoints"]
     Resolve -->|No| Issue["Keep the raw reference and status"]
     Node --> Store["Commit the SQLite index"]
@@ -334,7 +335,7 @@ flowchart TD
 | Inline property | A relation at the start of a paragraph line or list item applies to consecutive Wiki links separated by spaces, tabs, commas, `，` or `、`. In `depends_on:: [[Cache]]、[[Queue]] see [[Guide]]`, only the first two links are dependencies. In prose, use brackets as in `Ask [owner:: [[Lee]]]`. Each bracketed field is validated separately. An unbracketed mid-line link such as `Wait on depends_on:: [[Cache]]` stays a `links_to` edge. |
 | Indented outline | In a note selected by an outline rule, the first internal body link in each list item represents that item. A linked item points to the nearest linked ancestor item with a `parent` edge. Text-only grouping items pass through to the nearest linked ancestor. Each edge carries the rule name in `hierarchy` and `moc:<declaring-path>` in `tree_scope`. The top-level link still produces its regular body link. |
 
-Frontmatter and inline relations inherit the note's top-level `tree_scope` by default. Set `tree_scope` on a relation in `relations` to override it for that relation. Outline edges retain a scope per declaring file. With the default `lint.enforce: false`, the index accepts a property key without a declared relation as a lowercased, non-hierarchical relation. With `lint.enforce: true`, `leaf lint` reports unknown keys and those errors block publication of the index revision.
+Frontmatter and inline relations inherit the note's top-level `tree_scope` by default. Set `tree_scope` on a relation in `relations` to override it for that relation. Outline edges retain a scope per declaring file. With the default `lint.enforce: false`, the index accepts a property key without a declared relation as a lowercased, non-hierarchical relation. With `lint.enforce: true`, `wuwei lint` reports unknown keys and those errors block publication of the index revision.
 
 For Wiki links, a bare name resolves by filename stem, then title, then frontmatter `aliases`. A partial path such as `[[sub/Note]]` resolves by vault-relative path first, then by unique path suffix. For a specific target, use a vault-root path such as `[[/projects/Index.md]]`. Missing or ambiguous targets remain visible in note details and diagnostics. Graph responses contain resolved edges between distinct notes. Repeated declarations of the same edge share one graph edge, while note details retain declarations by `origin`. For an outline edge, `origin` can be a different file from both endpoints.
 
@@ -432,22 +433,22 @@ Connect an MCP client to [Workspace](../examples/Workspace) and ask “Which tas
    ```json
    {
      "view": "进行中的任务",
-     "scope": {"folder": "projects/leaf-onboarding/"}
+     "scope": {"folder": "projects/wuwei-onboarding/"}
    }
    ```
 
-3. Read the matches from `items` and pass each `path` to `read_note`. The sample returns [one task in progress](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md). These calls leave the task status unchanged.
+3. Read the matches from `items` and pass each `path` to `read_note`. The sample returns [one task in progress](../examples/Workspace/projects/wuwei-onboarding/tasks/design-quick-views.md). These calls leave the task status unchanged.
 
 If you only know the project name, look it up with `{"mode":"keyword","q":"知识库上手体验","include_entities":["project"]}`. Pass the returned path in `scope.anchors` to follow the project hierarchy, including tasks stored in other directories.
 
 ```json
 {
   "view": "进行中的任务",
-  "scope": {"anchors": ["projects/leaf-onboarding/README.md"]}
+  "scope": {"anchors": ["projects/wuwei-onboarding/README.md"]}
 }
 ```
 
-Leaf reads the named view from `.leaf/views.yaml` at query time. Views with `q` use `keyword`. Other views use `graph_only`. Pass the exact `view` name with optional `scope`, `limit` and `enrich`. Omit `mode`, `q` and other filters. Unknown names and conflicting scope fields return errors.
+Wuwei reads the named view from `.wuwei/views.yaml` at query time. Views with `q` use `keyword`. Other views use `graph_only`. Pass the exact `view` name with optional `scope`, `limit` and `enrich`. Omit `mode`, `q` and other filters. Unknown names and conflicting scope fields return errors.
 
 ### Search modes
 
@@ -455,13 +456,13 @@ Ordinary queries also accept `mode: "text"` and report `keyword` in the response
 
 | Mode | Use it for | Data and matching |
 | --- | --- | --- |
-| `keyword` | A known term, identifier, or phrase | Matches a case-insensitive literal substring in the indexed path, title or content. For queries of at least three Unicode characters, Leaf uses an in-memory trigram index to narrow the candidates and verifies the full phrase. Shorter queries use a direct substring scan. Title matches rank first. |
+| `keyword` | A known term, identifier, or phrase | Matches a case-insensitive literal substring in the indexed path, title or content. For queries of at least three Unicode characters, Wuwei uses an in-memory trigram index to narrow the candidates and verifies the full phrase. Shorter queries use a direct substring scan. Title matches rank first. |
 | `semantic` | A concept expressed in different words | Embeds the query with the local model. Each note is ranked by the cosine similarity of its best indexed chunk. HTTP returns `409` when the model or vectors are unavailable. |
 | `hybrid` (default) | A mix of exact terms and conceptual matches | Combines keyword and semantic ranks by reciprocal rank fusion. Uses keyword results alone when the model or vectors are unavailable. |
 | `grep` | Current text, exact case, or a regular expression | Returns the first matching line per UTF-8 Markdown file. Matching is case-sensitive. Set `regex: true` for a Go regular expression. Live searches skip files with invalid UTF-8 or lines over 1 MiB. Without scope, entity, property or tag filters, new files can match before indexing. With `lint.enforce` enabled, grep searches the last accepted snapshot. |
 | `graph_only` | A set of notes selected through relationships, directory scope, or filters | Lists eligible indexed notes without text matching, ordered by distance and then path. `q` may be omitted. |
 
-Semantic search works with partial vector coverage and considers indexed chunks that already have vectors for the current model. Set the model with `-model`, `LEAF_MODEL_DIR`, or the default local model directory. The BAAI/bge-small-zh-v1.5 ONNX export has been verified. Use `POST /api/vectors` to build missing vectors or start with `-auto-vectors` to build them after indexing. See `vectors.indexed/total` in `GET /api/status`.
+Semantic search works with partial vector coverage and considers indexed chunks that already have vectors for the current model. Set the model with `-model`, `WUWEI_MODEL_DIR`, or the default local model directory. The BAAI/bge-small-zh-v1.5 ONNX export has been verified. Use `POST /api/vectors` to build missing vectors or start with `-auto-vectors` to build them after indexing. See `vectors.indexed/total` in `GET /api/status`.
 
 ### How a query is evaluated
 
@@ -628,24 +629,46 @@ An event includes the vault `root`, per-open scan `revision`, persistent `graph_
 
 Read `content_hash` from the note API and pass it as `expected_hash` when editing or archiving. An edit requires `path` and either complete UTF-8 Markdown in `content`, or `old_text` and `new_text`. The old text must occur exactly once. An empty replacement deletes that passage. A successful edit returns `path`, `content_hash`, and `updated`. A hash mismatch returns `409` with the current hash. A full-replacement conflict also returns `current_content` and `difference` beginning at `start_line`.
 
-Leaf checks the live hash before staging an edit and again before replacing the file. Leaf processes sharing a cache serialize replacements and archive operations. An independent filesystem writer can still race the final check.
+Wuwei checks the live hash before staging an edit and again before replacing the file. Wuwei processes sharing a cache serialize replacements and archive operations. An independent filesystem writer can still race the final check.
 
 Creation takes `path` and `content`. Archiving takes the source `path`, `destination`, and `expected_hash`, and returns `path`, `source_path`, and `content_hash`. Both operations check the destination path and ignore rules, create missing parent directories, and return `409` if the destination exists. When the filesystem rejects hard links, creation can fall back to exclusive creation, during which other readers may see a partial write. Archiving requires hard links and creates the destination before removing the source, so an interruption can leave both paths. Use SSE to observe the index update after a write.
 
 ## MCP
 
-Add the following to a client that supports stdio MCP. Substitute the executable and vault paths. `leaf mcp` also accepts `-data`, `-model`, and `-auto-vectors`.
+On desktop, open a vault and go to **Settings → MCP**. Choose Claude Code, Codex, Cursor or **Generic JSON** to copy the setup command or configuration in one click. Follow the two steps shown for your client. Under **Advanced**, you can change the executable path and, when dynamic HTTP MCP is available, copy the vault-wide configuration and reverse SSH tunnel commands for remote machines.
+
+From the repository root, run the first line to build Wuwei, then run the command for Claude Code or Codex. Replace `$PWD/examples/CS329Z` with the absolute path to your vault if needed.
+
+```sh
+CGO_ENABLED=0 go build -o bin/wuwei .
+claude mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
+codex mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
+```
+
+To configure stdio MCP manually, substitute the absolute paths to your executable and vault in the examples below. `wuwei mcp` also accepts `-data`, `-model`, and `-auto-vectors`.
+
+For **Codex**, add this table to `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.wuwei]
+command = "/path/to/wuwei"
+args = ["mcp", "-root", "/path/to/notes"]
+```
+
+For **Claude Code**, use `~/.claude.json` or your project’s `.mcp.json`. For **Cursor**, use `~/.cursor/mcp.json` or your project’s `.cursor/mcp.json`. Other clients that support `mcpServers` can use the same JSON. If the file already contains `mcpServers`, merge just the `wuwei` entry.
 
 ```json
 {
   "mcpServers": {
-    "leaf": {
-      "command": "/path/to/leaf",
+    "wuwei": {
+      "command": "/path/to/wuwei",
       "args": ["mcp", "-root", "/path/to/notes"]
     }
   }
 }
 ```
+
+Start a new session and send the test prompt from **Settings → MCP**. You can also ask the assistant to read the vault rules with `describe_schema`, then call `query_vault` with `{"mode":"graph_only","limit":5}` to list note titles and paths.
 
 | Tool | Purpose |
 | --- | --- |
@@ -653,7 +676,7 @@ Add the following to a client that supports stdio MCP. Substitute the executable
 | `query_vault` | Query with the same fields as `POST /api/query`. See [how to query a shared view by project](#query-a-shared-view-by-project). |
 | `read_note` | Read an indexed note and its `content_hash` by path. |
 | `inspect_graph` | Read a bounded subgraph using `center`, optional `hops`, `limit`, and edge filters. |
-| `lint_vault` | Check live Markdown or preview a draft in memory using the same rules as `leaf lint`. |
+| `lint_vault` | Check live Markdown or preview a draft in memory using the same rules as `wuwei lint`. |
 | `scaffold_note` | Validate and create a schema-based note with its entity metadata and protected blocks. |
 | `create_related_note` | Check the source hash and create a note linked in either direction. |
 | `create_note` | Create a note using the same fields as `POST /api/note/create`. |
@@ -664,25 +687,25 @@ Add the following to a client that supports stdio MCP. Substitute the executable
 | `pack_context` | Pack context using the same fields as `POST /api/context`. |
 | `diagnose_vault` | Report missing, ambiguous, invalid, or out-of-vault links and unresolved heading anchors, along with hierarchy and acyclic relation cycles, isolated notes, and links to superseded notes. Each group includes a `total` and up to `limit` items. `limit` defaults to 100 and accepts 1–1,000. |
 
-Call `scaffold_note` with `path` and optional `entity`, `title`, `parent`, and string-valued `properties`. It uses the same scaffold as `leaf new` and returns `path`, `content_hash`, and `updated` after creating the note. Lint failures for the new note return structured `issues` before it is written.
+Call `scaffold_note` with `path` and optional `entity`, `title`, `parent`, and string-valued `properties`. It uses the same scaffold as `wuwei new` and returns `path`, `content_hash`, and `updated` after creating the note. Lint failures for the new note return structured `issues` before it is written.
 
 Use the `content_hash` from `read_note` as `expected_hash` for `create_related_note`. For example, `{"source":"Plan.md","expected_hash":"<content_hash>","path":"Summary.md","relation":"links_to","reverse":true,"body":"Summary text"}` appends a link to the source at the end of the new note. Set `reverse` to `false` to append the link to the source instead. You can also use a declared relation and supply optional `entity` and string-valued `properties`. If the source changed, read and review it again before retrying.
 
 Call `lint_vault` with `{}` for the whole vault or with `path` for diagnostics attributed to an existing file. Add `content` to check a new or replacement Markdown draft before calling `create_note` or `edit_note`. Draft checks return vault-wide findings because the draft can affect links declared in other notes. Each issue includes `path`, `line`, `code`, `message`, and `warning`. Lint reads files directly and works even after an indexing failure. MCP initialization includes a compact schema summary. Call `describe_schema` before the first query or write to get the full contract. With `lint.enforce: true`, `create_note`, `edit_note` and `archive_note` validate changes before writing and return structured `issues` on rejection. Equivalent HTTP writes return 422.
 
-Strict mode simulates each archive in memory and validates the resulting vault. A move that breaks or redirects a previously resolved note reference, including a Markdown link or embed, is rejected. Leaf leaves references untouched. Where possible, switch to a unique filename link that resolves before and after the move.
+Strict mode simulates each archive in memory and validates the resulting vault. A move that breaks or redirects a previously resolved note reference, including a Markdown link or embed, is rejected. Wuwei leaves references untouched. Where possible, switch to a unique filename link that resolves before and after the move.
 
 If an external edit fails lint, MCP `read_note` can return the last indexed note with an `index_warning`. Check live files with `lint_vault`. Repair through `edit_note` with the usual disk hash and whole-vault validation. For a full replacement conflict, review `current_content` and `content_hash` and merge the changes before retrying. If initial indexing failed with no accepted snapshot, fix the files on disk first.
 
-For a multi-note preview, pass `drafts` to `lint_vault` as a map from vault-relative paths to complete Markdown strings. Set `incremental: true` to see findings in modified notes and new cross-file regressions. Diagnostics can include `field`, `actual`, `expected`, `rule_source`, and `suggestions`. Subscribe to `leaf://diagnostics` or `leaf://diagnostics/Plan.md` and read the resource again after each notification.
+For a multi-note preview, pass `drafts` to `lint_vault` as a map from vault-relative paths to complete Markdown strings. Set `incremental: true` to see findings in modified notes and new cross-file regressions. Diagnostics can include `field`, `actual`, `expected`, `rule_source`, and `suggestions`. Subscribe to `wuwei://diagnostics` or `wuwei://diagnostics/Plan.md` and read the resource again after each notification.
 
-In strict mode, unrelated rejected disk changes can remain while Leaf validates checked writes against the last accepted snapshot. Leaf publishes those writes only if the schema is unchanged and the combined snapshot passes validation. `read_note` continues to report an `index_warning`. If a batch fails, Leaf attempts rollback. It preserves files saved or replaced by another editor and reports the backup path when available.
+In strict mode, unrelated rejected disk changes can remain while Wuwei validates checked writes against the last accepted snapshot. Wuwei publishes those writes only if the schema is unchanged and the combined snapshot passes validation. `read_note` continues to report an `index_warning`. If a batch fails, Wuwei attempts rollback. It preserves files saved or replaced by another editor and reports the backup path when available.
 
 Desktop sessions using dynamic HTTP MCP continue reading and subscribing to the active vault after a switch. Reconnect and call `describe_schema` before writing, even after switching back. The configuration copied from Settings grants vault-wide access. Keep it out of workspace clients.
 
 #### Settings → MCP
 
-Select all supported agents to change Leaf workspace access. The default allows card metadata and note bodies. Metadata only removes `read_note` on the server and keeps `inspect_workspace` and the workspace resource. Off withholds workspace credentials and prompt context. Independent workflows do not receive workspace credentials.
+Select all supported agents to change Wuwei workspace access. The default allows card metadata and note bodies. Metadata only removes `read_note` on the server and keeps `inspect_workspace` and the workspace resource. Off withholds workspace credentials and prompt context. Independent workflows do not receive workspace credentials.
 
 Select external servers for Codex, Claude Code or Antigravity with **Use only selected**. An empty selection excludes all user-configured servers. For Codex, optionally enter a comma-separated allowlist of tool names per server. Existing tool restrictions still apply. The list shows local server names without launching servers. Remote sessions resolve names on the execution host. Claude Code and Antigravity use temporary files for selected server definitions. Select only trusted servers.
 
@@ -696,29 +719,29 @@ On the MCP or Skill page, edit or select a source configuration and choose **App
 
 Each copy is independent. Expand **Configured targets**, choose a target and confirm **Delete configuration** to remove just that page’s override. New sessions inherit parent settings or defaults. Server definitions, skill files and other overrides remain intact.
 
-Global settings apply first, followed by agent, group, then agent within group. Workflow nodes can override the agent's global settings separately on this device, keyed by vault path, workflow ID, node ID and agent. These settings stay out of YAML. Open a new terminal to apply changes. Custom Codex filters require Python 3.11 or later. These settings control Leaf launchers and workspace access. Filesystem access, other clients, plugins and project-specific tools are outside their scope.
+Global settings apply first, followed by agent, group, then agent within group. Workflow nodes can override the agent's global settings separately on this device, keyed by vault path, workflow ID, node ID and agent. These settings stay out of YAML. Open a new terminal to apply changes. Custom Codex filters require Python 3.11 or later. These settings control Wuwei launchers and workspace access. Filesystem access, other clients, plugins and project-specific tools are outside their scope.
 
 #### Read-only context for group terminals
 
-Run `codex`, `claude` or `agy` in a new Herdr workspace shell to connect to `leaf_workspace`. The launchers require Python 3.8 or later on the execution host (`python.exe` on Windows, `python3` on macOS and Linux). Normal CLI sign-in and trust prompts still apply.
+Run `codex`, `claude` or `agy` in a new Herdr workspace shell to connect to `wuwei_workspace`. The launchers require Python 3.8 or later on the execution host (`python.exe` on Windows, `python3` on macOS and Linux). Normal CLI sign-in and trust prompts still apply.
 
-- Codex uses per-process configuration with `LEAF_MCP_URL` and `LEAF_MCP_TOKEN`. The launcher disables recognized user entries for the full vault, including `leaf` and `theforest`. Avoid separate tools with vault access and keep the server name `leaf_workspace` free.
+- Codex uses per-process configuration with `WUWEI_MCP_URL` and `WUWEI_MCP_TOKEN`. The launcher disables recognized user entries for the full vault, including `wuwei` and `theforest`. Avoid separate tools with vault access and keep the server name `wuwei_workspace` free.
 - Claude Code uses strict per-session MCP configuration. Antigravity CLI uses an embedded server, a temporary home and a stdio bridge. It reuses existing Antigravity application directories. Other global settings in the regular home directory may be unavailable.
 - Only the new shell's PATH is changed. Absolute paths, aliases or resetting PATH can bypass the launchers. No workspace token is written to arguments or MCP files.
-- For remote Linux and macOS machines with a standard SSH target, Leaf opens a per-terminal reverse forward using the system OpenSSH client. The host must already be trusted and support noninteractive login and forwarding. Custom transports (via) and machines without a target still need a route to the same loopback port.
+- For remote Linux and macOS machines with a standard SSH target, Wuwei opens a per-terminal reverse forward using the system OpenSSH client. The host must already be trusted and support noninteractive login and forwarding. Custom transports (via) and machines without a target still need a route to the same loopback port.
 
 - Call `inspect_workspace` before each turn. It returns the original group's ID and name, active note, cards, hashes, group terminals and version. Changing the foreground group leaves the binding intact.
-- Subscribe to `leaf://workspace` and fetch the resource again after an update. Compare `version` and each card's `content_hash`. Use `read_note` with the exact path to fetch changed bodies. Clients without subscriptions must refresh explicitly. Reads use saved, indexed content and fail if indexing fails.
+- Subscribe to `wuwei://workspace` and fetch the resource again after an update. Compare `version` and each card's `content_hash`. Use `read_note` with the exact path to fetch changed bodies. Clients without subscriptions must refresh explicitly. Reads use saved, indexed content and fail if indexing fails.
 - Pinned and minimized cards remain open. Closing a card removes access on the next sync. A note open in two groups is shared. This endpoint exposes no backlink traversal, global queries or writes.
-- A PowerShell script can fetch the snapshot with `Invoke-RestMethod -Uri $env:LEAF_CONTEXT_URL -Headers @{Authorization="Bearer $env:LEAF_MCP_TOKEN"}`. The UI renews the snapshot every 30 seconds. Reads pause after two minutes without a sync.
-- Deleting a group, unbinding, ending the terminal, switching vaults or exiting Leaf invalidates the binding. Start a fresh shell in the destination group. Existing and externally attached processes keep their original environment. The scope covers Leaf-issued context only. It cannot erase prior messages, change OS file permissions or constrain independently configured tools or vault-wide scheduled workflows.
+- A PowerShell script can fetch the snapshot with `Invoke-RestMethod -Uri $env:WUWEI_CONTEXT_URL -Headers @{Authorization="Bearer $env:WUWEI_MCP_TOKEN"}`. The UI renews the snapshot every 30 seconds. Reads pause after two minutes without a sync.
+- Deleting a group, unbinding, ending the terminal, switching vaults or exiting Wuwei invalidates the binding. Start a fresh shell in the destination group. Existing and externally attached processes keep their original environment. The scope covers Wuwei-issued context only. It cannot erase prior messages, change OS file permissions or constrain independently configured tools or vault-wide scheduled workflows.
 
 ## Index operation and development
 
-- Leaf watches the vault using fsnotify on Linux and macOS, and recursive `ReadDirectoryChangesW` on Windows. Watch events are batched. Ordinary edits are reconciled by path and content hash. Directory structure changes and event overflows trigger a full reconciliation. On Linux and macOS, `SIGTERM` initiates a graceful shutdown.
-- Notes, links, chunks, and vectors share a versioned SQLite cache. Leaf uses WAL, one writer connection, and up to four reader connections, with a target page cache of about 4 MiB per connection. On startup Leaf loads path order, graph edges, tags and typed properties from SQLite into memory. It publishes updates only after a successful commit. A new cache format rebuilds from Markdown. To retain vector data, use SQLite's online backup API while Leaf is running or copy the cache after a clean shutdown and WAL checkpoint.
+- Wuwei watches the vault using fsnotify on Linux and macOS, and recursive `ReadDirectoryChangesW` on Windows. Watch events are batched. Ordinary edits are reconciled by path and content hash. Directory structure changes and event overflows trigger a full reconciliation. On Linux and macOS, `SIGTERM` initiates a graceful shutdown.
+- Notes, links, chunks, and vectors share a versioned SQLite cache. Wuwei uses WAL, one writer connection, and up to four reader connections, with a target page cache of about 4 MiB per connection. On startup Wuwei loads path order, graph edges, tags and typed properties from SQLite into memory. It publishes updates only after a successful commit. A new cache format rebuilds from Markdown. To retain vector data, use SQLite's online backup API while Wuwei is running or copy the cache after a clean shutdown and WAL checkpoint.
 - The database baseline is in [001_base.sql](../internal/dbsql/sql/migrations/001_base.sql). SQLite queries and Go row mappings live in [internal/dbsql](../internal/dbsql). [graph.go](../internal/index/graph.go) builds the in-memory keyword index and [query.go](../internal/index/query.go) verifies and ranks matches. Use `CGO_ENABLED=0` with the target `GOOS` and `GOARCH` for cross-compilation.
-- Each open vault has 4,096 cache slots for eligible keyword and graph queries. Reuse requires matching filters, limits and index revision. Leaf caches up to 64 query embeddings and ranks current chunks on each vector search. [Live grep](../internal/index/grep.go) checks file size, modification time and metadata change time before reusing text. It rereads files when the change time is unavailable.
-- Run `go test ./...` for backend tests. If the local embedding model is installed, set `LEAF_TEST_BGE_DIR` and run `go test -count=1 ./internal/semantic` to exercise real inference.
+- Each open vault has 4,096 cache slots for eligible keyword and graph queries. Reuse requires matching filters, limits and index revision. Wuwei caches up to 64 query embeddings and ranks current chunks on each vector search. [Live grep](../internal/index/grep.go) checks file size, modification time and metadata change time before reusing text. It rereads files when the change time is unavailable.
+- Run `go test ./...` for backend tests. If the local embedding model is installed, set `WUWEI_TEST_BGE_DIR` and run `go test -count=1 ./internal/semantic` to exercise real inference.
 - Run `go test ./internal/index -run '^$' -bench '^BenchmarkQuery$' -benchmem -benchtime=600ms -count=3` to benchmark [retrieval](../internal/index/benchmark_test.go) over 10,000 generated notes. Timings cover `Store.Query` after indexing. The two `Repeated` cases include cache hits. `Unique` rotates identifiers and `Scoped` varies both the phrase and the folder. The benchmark excludes network overhead and model inference.
 - Run `go test ./internal/index -run '^$' -bench '^BenchmarkEditAndQuery$' -benchtime=11x -benchmem` to measure a single body edit in a vault of 50,000 notes. The benchmark reports mean times in microseconds for incremental sync, the first keyword query and the first live grep after each edit.

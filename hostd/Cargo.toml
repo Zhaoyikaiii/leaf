@@ -1,9 +1,9 @@
 [package]
-name = "leaf-hostd"
+name = "wuwei-hostd"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Unified Leaf host agent daemon: embedded herdr-core, agent discovery, structured events, MCP/Skill management, and agy/codex communication"
+description = "Unified Wuwei host agent daemon: embedded herdr-core, agent discovery, structured events, MCP/Skill management, and agy/codex communication"
 
 [features]
 default = ["embedded-herdr"]

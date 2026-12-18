@@ -14,7 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"leaf.local/app/internal/workflow"
+	"wuwei.local/app/internal/workflow"
 )
 
 func TestWorkflowStoresMergeRunsReviewsAndSkips(t *testing.T) {
@@ -75,7 +75,7 @@ func TestClaimScheduledRunAcrossStores(t *testing.T) {
 	root := t.TempDir()
 	const cron = "* * * * *"
 	at := time.Now().Truncate(time.Minute)
-	const lock = ".leaf/.workflow-state.lock"
+	const lock = ".wuwei/.workflow-state.lock"
 	write(t, root, lock, "")
 	stamp := at.Add(-time.Minute)
 	if err := os.Chtimes(filepath.Join(root, lock), stamp, stamp); err != nil {
@@ -185,7 +185,7 @@ func TestFailedSkipCommitSurvivesUntilClaim(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Fail only the commit. The reservation file must survive untouched.
-		name := filepath.Join(root, ".leaf", ".workflow-state.lock")
+		name := filepath.Join(root, ".wuwei", ".workflow-state.lock")
 		if err := os.Remove(name); err != nil {
 			t.Fatal(err)
 		}
@@ -567,7 +567,7 @@ func TestWorkflowArchiveSuppressedAcrossStores(t *testing.T) {
 			watcher.SetWorkflowAgentRunner(run)
 			write(t, root, "target.md", "# Target")
 			syncNow(t, writer, root)
-			write(t, root, "input.md", "# Input\n\n# leaf_workflow_archive: true\n")
+			write(t, root, "input.md", "# Input\n\n# wuwei_workflow_archive: true\n")
 			// Give the watcher a baseline that includes the input but not the archive.
 			syncNow(t, watcher, root)
 			syncNow(t, writer, root)
@@ -581,7 +581,7 @@ func TestWorkflowArchiveSuppressedAcrossStores(t *testing.T) {
 				t.Fatal(err)
 			}
 			header, _ := frontmatter(string(raw))
-			if !strings.Contains(header, "leaf_workflow_archive: true") {
+			if !strings.Contains(header, "wuwei_workflow_archive: true") {
 				t.Fatalf("missing archive provenance: %q", header)
 			}
 			res, err := watcher.Reconcile(t.Context(), root, []string{name})
@@ -883,7 +883,7 @@ func TestWorkflowReloadOnlyStopsLiveRuns(t *testing.T) {
 }
 
 func TestWorkflowProcessExitRecovery(t *testing.T) {
-	const vaultEnv = "LEAF_TEST_WORKFLOW_OWNER_ROOT"
+	const vaultEnv = "WUWEI_TEST_WORKFLOW_OWNER_ROOT"
 	const crashExit = 23
 	if root := os.Getenv(vaultEnv); root != "" {
 		var child Store
@@ -897,7 +897,7 @@ func TestWorkflowProcessExitRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer dir.Close()
-		unlock, err := lockWorkflowFile(dir, ".leaf/.workflow-state.lock")
+		unlock, err := lockWorkflowFile(dir, ".wuwei/.workflow-state.lock")
 		if err != nil {
 			t.Fatal(err)
 		}

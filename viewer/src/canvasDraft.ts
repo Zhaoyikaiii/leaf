@@ -44,7 +44,7 @@ export function canvasDrafts(root: string, services: Services) {
 
 export type CanvasDraft = ReturnType<typeof createSession>
 function createSession(root: string, path: string, services: Services, release: () => void) {
-  const cache = 'leaf.draft.v1.' + JSON.stringify([root, path]), listeners = new Set<() => void>()
+  const cache = 'wuwei.draft.v1.' + JSON.stringify([root, path]), listeners = new Set<() => void>()
   let base: Document | undefined, revision: number | undefined, released = false
   let state: Snapshot = {dirty: false, busy: false, uploads: 0}, writing: Promise<void> | undefined
   let loading: AbortController | undefined, checking: AbortController | undefined

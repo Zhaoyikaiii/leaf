@@ -5,8 +5,8 @@ import {encodeFollowUps} from '../src/followUpHistory.ts'
 import {saveFollowUps} from '../src/useFollowUpHistory.ts'
 
 function mockWeb(t, handler) {
-  globalThis.LEAF_API_ORIGIN = ''
-  t.after(() => { delete globalThis.LEAF_API_ORIGIN })
+  globalThis.WUWEI_API_ORIGIN = ''
+  t.after(() => { delete globalThis.WUWEI_API_ORIGIN })
   t.mock.method(globalThis, 'fetch', async (path, init) => handler(path, init.body && JSON.parse(init.body), init))
 }
 

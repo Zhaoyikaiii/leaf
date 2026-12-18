@@ -52,7 +52,7 @@ export function defaultHerdrAgent(list: AgentProvider[], preferred?: string) {
   return herdrAgentId(list, preferred) || herdrAgents(list)[0]?.id || ''
 }
 
-export const modelKey = (root: string, provider: string) => 'leaf.herdr.model:' + JSON.stringify([root, provider])
+export const modelKey = (root: string, provider: string) => 'wuwei.herdr.model:' + JSON.stringify([root, provider])
 const memory = new Map<string, string>()
 const listeners = new Set<() => void>()
 

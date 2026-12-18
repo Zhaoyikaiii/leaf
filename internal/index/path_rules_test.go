@@ -31,7 +31,7 @@ func TestEntityPathRules(t *testing.T) {
 	s, root := fixture(t)
 	ctx := t.Context()
 	write(t, root, schemaFilename, "entities: [{entity: task}]\nignore: {paths: ['**/*.local.md']}\n")
-	write(t, root, ".leaf/schema.yaml", taskPaths)
+	write(t, root, ".wuwei/schema.yaml", taskPaths)
 	write(t, root, "sprints/a/01.good/README.md", taskEntry)
 	write(t, root, "personal/one.md", taskEntry)
 	write(t, root, "sprints/a/01.good/ignored.local.md", "# Private")
@@ -63,7 +63,7 @@ func TestEntityPathRules(t *testing.T) {
 					t.Fatal(got)
 				}
 			} else if !slices.ContainsFunc(got, func(i LintIssue) bool {
-				return i.Code == tc.code && i.Path == tc.file && i.RuleSource == ".leaf/schema.yaml" && i.Severity == "error"
+				return i.Code == tc.code && i.Path == tc.file && i.RuleSource == ".wuwei/schema.yaml" && i.Severity == "error"
 			}) {
 				t.Fatalf("want %s on %s, got %+v", tc.code, tc.file, got)
 			}
@@ -153,11 +153,11 @@ func TestPathRulesPreserveOnlyExistingPaths(t *testing.T) {
 	write(t, root, old+"old.md", "# Original")
 	git("init", "-q")
 	git("add", ".")
-	git("-c", "user.name=Leaf", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline")
-	write(t, root, ".leaf/schema.yaml", taskPaths+"    paths_since: "+git("rev-parse", "HEAD")+"\n")
+	git("-c", "user.name=Wuwei", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline")
+	write(t, root, ".wuwei/schema.yaml", taskPaths+"    paths_since: "+git("rev-parse", "HEAD")+"\n")
 	// 相同配置复制到没有 Git 历史的知识库，索引可读，但不能复用另一个库的豁免记录。
 	s, copyRoot := fixture(t)
-	write(t, copyRoot, ".leaf/schema.yaml", readTestNote(t, root, ".leaf/schema.yaml"))
+	write(t, copyRoot, ".wuwei/schema.yaml", readTestNote(t, root, ".wuwei/schema.yaml"))
 	write(t, copyRoot, old+"README.md", taskEntry)
 	write(t, root, old+"old.md", "# Changed")
 	if got, err := Lint(t.Context(), root); err != nil || len(got) != 0 {

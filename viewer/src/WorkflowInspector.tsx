@@ -764,7 +764,7 @@ export function WorkflowInspector({flow, change, selected, remove, duplicate, ma
 
       {a.type === 'exec' && <div className="wf-section">
         <Field label={tr('命令钩子')} value={a.command} set={command => action({command})} />
-        <p className="wf-hint">{tr('需要本机授权')} · LEAF_WORKFLOW_EXEC</p>
+        <p className="wf-hint">{tr('需要本机授权')} · WUWEI_WORKFLOW_EXEC</p>
       </div>}
     </>}
 

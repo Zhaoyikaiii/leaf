@@ -87,7 +87,7 @@ test('a ready handshake does not end a pending turn or assert MCP success', () =
   assert.equal(ready.capabilities.image, true)
   assert.ok(!ready.mcpVerified)
   const running = emit(ready, 'status', {status: 'running'})
-  const tool = {id: 'tc', is_leaf_mcp: true, name: 'edit_note', status: 'in_progress'}
+  const tool = {id: 'tc', is_wuwei_mcp: true, name: 'edit_note', status: 'in_progress'}
   const started = emit(running, 'tool_call', {tool})
   const updated = emit(started, 'tool_call', {tool: {...tool, status: 'completed'}})
   assert.equal(updated.messages.at(-1).tools.length, 1)
@@ -136,7 +136,7 @@ test('AI defaults use declared keys and applicable schema even when enforcement 
   const props = (entity, path) => Object.fromEntries(defaultAIProperties(schema, entity, path, '2026-12-12', 'Gemini')
     .map(({key, value}) => [key, value]))
   assert.deepEqual(props('note', 'x.md'), {status: 'draft', created_at: '2026-12-12'})
-  assert.deepEqual(props('moc', 'docs/x.md'), {status: 'published', author: 'Leaf AI (Gemini)', created_at: '2026-12-12'})
+  assert.deepEqual(props('moc', 'docs/x.md'), {status: 'published', author: 'Wuwei AI (Gemini)', created_at: '2026-12-12'})
 })
 
 test('preserves sessionId when turn_done omits session_id, propagates Herdr fields, and clears turn on session-level disconnect', () => {

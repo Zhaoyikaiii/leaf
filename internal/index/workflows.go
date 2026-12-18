@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
-	"leaf.local/app/internal/workflow"
+	"wuwei.local/app/internal/workflow"
 )
 
 const (
-	WorkflowsFilename    = ".leaf/workflows.yaml"
-	WorkflowRunsFilename = ".leaf/workflow-runs.json"
+	WorkflowsFilename    = ".wuwei/workflows.yaml"
+	WorkflowRunsFilename = ".wuwei/workflow-runs.json"
 )
 
 type ScheduledJob struct {
@@ -365,7 +365,7 @@ func (s *Store) SaveWorkflows(root string, req WorkflowSave) (WorkflowView, erro
 	if req.ExpectedHash != "" && req.ExpectedHash != digest(current) {
 		return WorkflowView{}, &HashConflict{Path: WorkflowsFilename, ContentHash: digest(current)}
 	}
-	if err := dir.MkdirAll(".leaf", 0755); err != nil {
+	if err := dir.MkdirAll(".wuwei", 0755); err != nil {
 		return WorkflowView{}, err
 	}
 	tmp, err := stageNote(dir, WorkflowsFilename, string(raw), 0644)

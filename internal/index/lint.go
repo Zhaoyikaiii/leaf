@@ -11,7 +11,6 @@ import (
 	"gopkg.in/yaml.v3"
 	"io"
 	"io/fs"
-	"leaf.local/app/internal/dbsql"
 	"maps"
 	"os"
 	"os/exec"
@@ -19,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+	"wuwei.local/app/internal/dbsql"
 )
 
 type LintSuggestion struct {
@@ -702,7 +702,7 @@ func (s *Schema) lintFields(p parsed) []LintIssue {
 		if s.Lint.Enforce && !s.allowsKey(name, key) {
 			closest := s.closestKey(key)
 			var suggestions []LintSuggestion
-			hint := "See leaf schema prompt for allowed keys."
+			hint := "See wuwei schema prompt for allowed keys."
 			if closest != "" {
 				hint = fmt.Sprintf("Did you mean %q?", closest)
 				suggestions = append(suggestions, LintSuggestion{Action: "replace_key", Field: f.key, Value: closest, Description: fmt.Sprintf("rename key %q to %q", f.key, closest)})
@@ -933,7 +933,7 @@ func editDistance(a, b string) int {
 	return row[len(r)]
 }
 func blockMarkers(name string) (string, string) {
-	return "<!-- leaf:" + name + " -->", "<!-- /leaf:" + name + " -->"
+	return "<!-- wuwei:" + name + " -->", "<!-- /wuwei:" + name + " -->"
 }
 func protectedBlock(name, content string) string {
 	b, e := blockMarkers(name)
@@ -997,7 +997,7 @@ func NewFindings(ctx context.Context, root, revision string, current []LintIssue
 	}
 	var locals []localSchemaFile
 	for name, data := range files {
-		if name == ".leaf/schema.yaml" || (name != schemaFilename && path.Base(name) == schemaFilename && !filter.IsIgnored(name)) {
+		if name == ".wuwei/schema.yaml" || (name != schemaFilename && path.Base(name) == schemaFilename && !filter.IsIgnored(name)) {
 			locals = append(locals, localSchemaFile{dir: path.Dir(name), raw: data})
 		}
 	}

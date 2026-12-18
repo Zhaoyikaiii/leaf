@@ -1285,14 +1285,14 @@ export function buildWorkflowAIPrompt(opts: {root: string; schema: Schema; flow?
     p.values?.length ? `${k}: [${p.values.join(', ')}]` : `${k}: ${p.type || 'string'}`
   ))
   const lines = [
-    '请帮我设计/修改当前 Leaf 知识库的工作流配置（`.leaf/workflows.yaml`）。',
+    '请帮我设计/修改当前 Wuwei 知识库的工作流配置（`.wuwei/workflows.yaml`）。',
     opts.root ? `知识库路径：${opts.root}` : '',
     `可用实体：${entityList.join(', ')}`,
     relList.length ? `已声明关系：${relList.join('；')}` : '',
     propList.length ? `全局属性：${propList.join('；')}` : '',
     opts.flow ? `当前正在查看的工作流：${opts.flow.name || opts.flow.id} (id: ${opts.flow.id})` : '',
     opts.error ? `当前校验报错：${opts.error}` : '',
-    '操作建议：如已接入 Leaf MCP，请先调用 `describe_schema` 和 `inspect_workflows`，使用 `save_workflows` 保存并用 `simulate_workflow` 验证；否则直接编辑 `.leaf/workflows.yaml`，左侧工作流窗口会自动热更新。',
+    '操作建议：如已接入 Wuwei MCP，请先调用 `describe_schema` 和 `inspect_workflows`，使用 `save_workflows` 保存并用 `simulate_workflow` 验证；否则直接编辑 `.wuwei/workflows.yaml`，左侧工作流窗口会自动热更新。',
     '支持能力：trigger.type 支持 transition / created / schedule（需 5 段 cron）；agent_prompt 支持可选 agent / model / machine / cwd / permission（ask|yolo，指定哪台 Herdr 机器上的哪个 agent 与模型执行）；record 支持 note / relation / folder / entity（运行结束后自动归档为关联实体笔记），模板变量支持 {{title}} / {{path}} / {{entity}} / {{status}} / {{target}} / {{date}} / {{time}}。',
     '我的需求：',
   ]

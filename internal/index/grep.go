@@ -267,7 +267,7 @@ func (gv *grepVault) refreshAll(ctx context.Context, rules *Schema, rootEntries 
 					return
 				}
 				if kind == 2 {
-					if string(nb) == ".leaf" {
+					if string(nb) == ".wuwei" {
 						return
 					}
 					child := joinRel(gd.rel, string(nb))
@@ -367,7 +367,7 @@ func (gv *grepVault) grepEarlyCutoff(ctx context.Context, rules *Schema, rootEnt
 		var subs []string
 		for _, e := range entries {
 			rel := joinRel(relDir, e.name)
-			if e.kind == 2 && e.name != ".leaf" && !cutoff(rel+"/") && !rules.IsIgnored(rel) {
+			if e.kind == 2 && e.name != ".wuwei" && !cutoff(rel+"/") && !rules.IsIgnored(rel) {
 				subs = append(subs, rel)
 			} else if e.kind == 1 && markdownPath(e.name) && !excluded[rel] && !cutoff(rel) && !rules.IsIgnored(rel) {
 				gf, chg, err := gd.loadOrKeep(e.name, rel, e.fileVersion)

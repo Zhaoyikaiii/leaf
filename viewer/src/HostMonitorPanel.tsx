@@ -23,7 +23,7 @@ export function HostMonitorPanel({root}: {root: string}) {
       <button className="text-button" type="button" disabled={info.isFetching || agents.isFetching}
         onClick={() => {void info.refetch(); if (info.isSuccess) void agents.refetch()}}>{tr('刷新')}</button>
     </div>
-    {info.isError ? <p className="host-monitor-offline" role="status">{tr('请启动 bin/leaf-hostd 或设置 LEAF_HOSTD_ADDR，然后刷新。')}</p>
+    {info.isError ? <p className="host-monitor-offline" role="status">{tr('请启动 bin/wuwei-hostd 或设置 WUWEI_HOSTD_ADDR，然后刷新。')}</p>
       : !info.data ? <p role="status">{tr('正在读取状态…')}</p> : <>
         <HostDetails info={info.data} />
         {agents.isError && <p role="status">{tr('无法读取代理列表，请刷新重试。')}</p>}

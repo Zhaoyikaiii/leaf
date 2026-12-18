@@ -1,46 +1,41 @@
-# Leaf
+# Wuwei
 
-[简体中文](README.zh-CN.md) · [Desktop app](docs/reference.md#desktop-app) · [HTTP API](docs/reference.md#http-api) · [MCP](docs/reference.md#mcp)
+Wuwei is a workbench for reading large local Markdown libraries with AI on an infinite canvas.
 
-Leaf is a local Markdown reading and collaboration workbench built for large knowledge bases: maintained primarily by AI through explicit schemas, optimized for frequent reading and hybrid graph/relational queries, and integrated with Herdr for parallel multi-workspace workflows.
+![The CS329Z course outline and an illustrated lecture tiled side by side on Wuwei’s dark canvas](docs/images/wuwei-canvas-dark.jpg)
 
-![Leaf workbench showing linked notes on an infinite canvas alongside an integrated Herdr agent terminal panel](docs/images/workbench-canvas.jpg)
+- **Read side by side.** Follow links and backlinks, then tile notes and slides on a WebGL2 canvas with `⌥ T` or `Alt+T`.
+- **Define a schema.** Set note types, required properties and relationships in `schema.yaml`. AI assistants can read the rules and validate edits through MCP.
+- **Use hybrid search.** Combine full-text and local semantic search with filters for properties, folders and graph distance.
+- **Share views with AI.** Run the same saved query from the sidebar or through MCP to find lectures in progress or marked for review.
 
-## Core Concepts & Capabilities
-
-- **Schema-Driven Maintenance for Large Knowledge Bases**
-  Designed for long-lived vaults with thousands of notes and dense links. Define entity types, required properties, hierarchy/dependency/supersession relations, and lint rules in `schema.yaml`. AI assistants connect via built-in dynamic HTTP MCP (which follows the active workspace automatically) or stdio MCP to scaffold, link, update, and validate notes against the schema.
-- **Built for Frequent Reading**
-  While AI handles structured maintenance, humans stay focused on reading and decisions. Open linked notes side by side on an infinite canvas with pinned cards, outline navigation, dock hiding, and minimap framing for effortless multi-note comparison.
-- **Hybrid Graph & Relational Queries**
-  Combine full-text search (FTS), local vector semantic search, property filters, and multi-hop graph traversal. Query by relation type, direction, hop depth, hierarchy subtree, and structured properties to trace context and evidence chains quickly.
-- **Schema-Backed Shared Views**
-  Build reusable quick queries on top of your schema in [`.leaf/views.yaml`](examples/Workspace/.leaf/views.yaml) (such as active tasks, unverified evidence, or sprint boards). Humans and AI share the same definitions: choose a view from **Quick views** at the lower left and filter the results by date, while AI discovers views via `describe_schema` and queries them with `query_vault` scoped by project or folder. [See a project query](docs/reference.md#query-a-shared-view-by-project).
-- **Entity workflows**
-  Click **Workflows** at the lower left of the canvas, then open [Workflow Designer](docs/reference.md#entity-workflows) at the top of the sidebar. Connect note creation or property changes to validated edits and agent prompts. The [Workspace example](examples/Workspace/.leaf/workflows.yaml) archives a project when its last task finishes.
-- **Herdr-Integrated Multi-Workspace Workbench**
-  Integrates cross-platform Herdr terminals and multi-machine management (local plus SSH / `--via` remote hosts) directly into the client so you can operate multiple workspaces in parallel:
-  - Isolate tasks across **workspace groups**, each preserving its own note layout and live canvas terminal sessions without disconnecting when switching groups.
-  - Place terminals directly on the canvas next to notes, hide them into the Dock while keeping sessions alive, right-click to move them to the left sidebar, or jump straight to the Herdr desktop window.
-  - Agents running on local or remote machines can inspect live canvas state and open or organize notes through dynamic MCP.
+![Quick views and the schema properties for lecture progress, mastery and review in light mode](docs/images/wuwei-schema-light.jpg)
 
 ## Quick start
 
-Install [Go](go.mod), Node.js 24 and [just](https://github.com/casey/just). Run these commands from the repository root to start the local web viewer.
+Install Go, Node.js 24, Rust and `just`, then run these commands from the repository root.
 
 ```sh
 just setup
-just web examples/Atlas
+just web examples/CS329Z
 ```
 
-Open [Leaf](http://127.0.0.1:5173/) and press `⌘ K` (`Ctrl K` on Windows/Linux) to search. Replace `examples/Atlas` with your own Markdown folder to use your vault; see the [Desktop app guide](docs/reference.md#desktop-app) to build and run the desktop client.
+Open [Wuwei](http://127.0.0.1:5173/) and choose **Quick views → 待开始讲次** (not started). The [Stanford CS329Z demo](examples/CS329Z/README.md) includes 15 notes. All 11 lectures start at 0%. [`schema.yaml`](examples/CS329Z/schema.yaml) defines progress fields and [`.wuwei/views.yaml`](examples/CS329Z/.wuwei/views.yaml) defines six quick views.
 
-[Viewer guide](viewer/README.md) · [Full reference](docs/reference.md)
+## Connect AI (MCP)
 
-## Pre-commit checks
+On desktop, open **Settings → MCP** and choose a client to copy the setup command or configuration for the current vault.
 
-Run `just setup` once per clone to download Go modules, install viewer dependencies and enable Git hooks locally. For subsequent launches, use `just web examples/Atlas`.
+From the repository root, run the first line to build Wuwei, then run the command for your client. Replace `$PWD/examples/CS329Z` with the absolute path to any local folder.
 
-Git runs `just pre-commit` to format staged Go files and lint the staged viewer when non-Markdown files under `viewer/` change. If a partially staged Go file needs formatting, the hook stops so you can format it and restage the intended changes.
+```sh
+CGO_ENABLED=0 go build -o bin/wuwei .
+claude mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
+codex mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
+```
 
-Use `just fmt` to format tracked Go files, `just lint` to check Go formatting and run `go vet` and frontend lint, and `just test` to run both test suites. Run `just --list` for all commands.
+In a new session, ask the assistant to read the rules with `describe_schema` and list a few notes with `query_vault` to verify the connection. See the [MCP configuration and tool reference](docs/reference.md#mcp).
+
+[Reference](docs/reference.md) · [简体中文](README.zh-CN.md)
+
+Format with `just fmt`, check with `just lint` and run tests with `just test`.

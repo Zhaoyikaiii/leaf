@@ -1,5 +1,4 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use leaf_hostd::{capabilities, herdr_bridge::herdr_executable, mcp_bridge, proto::pb, server};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -10,9 +9,10 @@ use std::{
     process::{self, Command},
     time::Duration,
 };
+use wuwei_hostd::{capabilities, herdr_bridge::herdr_executable, mcp_bridge, proto::pb, server};
 
 #[derive(Parser)]
-#[command(name = "leaf-hostd", version, about = "Leaf machine and agent host")]
+#[command(name = "wuwei-hostd", version, about = "Wuwei machine and agent host")]
 struct Cli {
     #[command(subcommand)]
     command: Action,
@@ -75,7 +75,7 @@ enum Kind {
 }
 
 #[cfg(feature = "embedded-herdr")]
-const HC_DISPATCH: &str = "LEAF_HOSTD_HC_DISPATCH";
+const HC_DISPATCH: &str = "WUWEI_HOSTD_HC_DISPATCH";
 
 #[cfg(feature = "embedded-herdr")]
 fn dispatch_herdr() {
@@ -101,7 +101,7 @@ fn dispatch_herdr() {
 fn hc(args: Vec<OsString>) -> Result<i32, String> {
     let mut cmd = Command::new(herdr_executable()?);
     // cli::main reads args_os itself. Re-enter without the "hc" prefix even
-    // for flags that overlap with leaf-hostd (e.g. --help).
+    // for flags that overlap with wuwei-hostd (e.g. --help).
     #[cfg(feature = "embedded-herdr")]
     cmd.env(HC_DISPATCH, "1");
     cmd.args(args);
@@ -154,8 +154,8 @@ async fn run_async(cmd: Action) -> Result<(), String> {
             message,
         } => {
             let endpoint = endpoint
-                .or_else(|| env::var("LEAF_HOSTD_HOOK_URL").ok())
-                .ok_or("provide --endpoint or LEAF_HOSTD_HOOK_URL")?;
+                .or_else(|| env::var("WUWEI_HOSTD_HOOK_URL").ok())
+                .ok_or("provide --endpoint or WUWEI_HOSTD_HOOK_URL")?;
             let mut url =
                 reqwest::Url::parse(&endpoint).map_err(|e| format!("hook endpoint: {e}"))?;
             if url.path() == "/" {
@@ -230,7 +230,7 @@ fn main() {
     match run() {
         Ok(code) => process::exit(code),
         Err(e) => {
-            eprintln!("leaf-hostd: {e}");
+            eprintln!("wuwei-hostd: {e}");
             process::exit(1)
         }
     }
@@ -241,12 +241,12 @@ mod tests {
     use super::*;
     #[test]
     fn forwards_nested_flags() {
-        let cmd = Cli::try_parse_from(["leaf-hostd", "hc", "--help"])
+        let cmd = Cli::try_parse_from(["wuwei-hostd", "hc", "--help"])
             .unwrap()
             .command;
         assert!(matches!(cmd,Action::Hc{args} if args==["--help"]));
         let cmd = Cli::try_parse_from([
-            "leaf-hostd",
+            "wuwei-hostd",
             "launch",
             "--agent",
             "codex",

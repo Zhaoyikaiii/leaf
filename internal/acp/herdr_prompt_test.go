@@ -11,10 +11,10 @@ func TestHerdrPromptExcludesBearerToken(t *testing.T) {
 		return &MCPInfo{URL: "http://127.0.0.1:4318/mcp", Token: sentinel}
 	}})
 	defer manager.CloseAll()
-	s := &cardSession{mcpCmd: "leaf", vaultRoot: t.TempDir()}
+	s := &cardSession{mcpCmd: "wuwei", vaultRoot: t.TempDir()}
 	hint := manager.herdrMCPHintFor(s)
 	prompt := buildPromptText("Summarize the open note", s.vaultRoot, hint, true, false, "", nil)
-	if !strings.Contains(prompt, "LEAF_MCP_TOKEN") || !strings.Contains(prompt, "http://127.0.0.1:4318/mcp") {
+	if !strings.Contains(prompt, "WUWEI_MCP_TOKEN") || !strings.Contains(prompt, "http://127.0.0.1:4318/mcp") {
 		t.Fatal("missing MCP connection instructions")
 	}
 	if strings.Contains(prompt, sentinel) {

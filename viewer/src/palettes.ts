@@ -2,7 +2,7 @@ import {tr} from './i18n.ts'
 
 export const palettes = {
   get silver35() { return tr('银盐 35') },
-  leaf: 'Leaf',
+  wuwei: 'Wuwei',
   github: 'GitHub',
   one: 'One Light / Dark',
   nord: 'Nord',

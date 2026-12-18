@@ -12,12 +12,12 @@ import (
 
 func TestWorkspaceHostdLaunchers(t *testing.T) {
 	cache := t.TempDir()
-	hostdBin := filepath.Join(t.TempDir(), "Leaf Hostd.exe")
+	hostdBin := filepath.Join(t.TempDir(), "Wuwei Hostd.exe")
 	dir, err := installWindowsHostdCLI(cache, hostdBin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Dir(dir) != filepath.Join(cache, "Leaf", "workspace-hostd") || len(filepath.Base(dir)) != 10 {
+	if filepath.Dir(dir) != filepath.Join(cache, "Wuwei", "workspace-hostd") || len(filepath.Base(dir)) != 10 {
 		t.Fatalf("unexpected launcher directory %q", dir)
 	}
 	for _, name := range []string{"codex", "claude", "agy"} {
@@ -33,8 +33,8 @@ func TestWorkspaceHostdLaunchers(t *testing.T) {
 	if err := os.WriteFile(hostdBin, nil, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LEAF_HOSTD_BIN", hostdBin)
-	t.Setenv("LEAF_HOSTD_DISABLE", "")
+	t.Setenv("WUWEI_HOSTD_BIN", hostdBin)
+	t.Setenv("WUWEI_HOSTD_DISABLE", "")
 	t.Setenv("LOCALAPPDATA", cache)
 	t.Run("native", func(t *testing.T) {
 		target := filepath.Join("Program Files", "Claude.cmd")
@@ -66,15 +66,15 @@ func TestWorkspaceHostdLaunchers(t *testing.T) {
 		{"missing", filepath.Join(cache, "missing.exe"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("LEAF_HOSTD_BIN", tc.bin)
-			t.Setenv("LEAF_HOSTD_DISABLE", tc.disable)
+			t.Setenv("WUWEI_HOSTD_BIN", tc.bin)
+			t.Setenv("WUWEI_HOSTD_DISABLE", tc.disable)
 			params := map[string]any{"argv": []string{"codex", "hello"}}
 			env := map[string]string{}
 			if err := configureWorkspaceCLI(params, env, true); err != nil {
 				t.Fatal(err)
 			}
 			pythonDir, _, _ := strings.Cut(env["PATH"], ";")
-			want := []string{"python.exe", "-I", filepath.Join(pythonDir, "leaf_cli.py"), "codex", "codex", "hello"}
+			want := []string{"python.exe", "-I", filepath.Join(pythonDir, "wuwei_cli.py"), "codex", "codex", "hello"}
 			if got := params["argv"].([]string); !slices.Equal(got, want) {
 				t.Fatalf("argv = %q, want %q", got, want)
 			}
@@ -92,15 +92,15 @@ func TestWindowsHostdCLICache(t *testing.T) {
 		}
 		return dir
 	}
-	dir := install(cache, "bin/leaf-hostd.exe")
-	if install(cache, "bin/./leaf-hostd.exe") != dir {
+	dir := install(cache, "bin/wuwei-hostd.exe")
+	if install(cache, "bin/./wuwei-hostd.exe") != dir {
 		t.Fatal("equivalent binary paths generated different shims")
 	}
-	if install(cache, "other/leaf-hostd.exe") == dir {
+	if install(cache, "other/wuwei-hostd.exe") == dir {
 		t.Fatal("reused shims for a different binary")
 	}
 	other := t.TempDir()
-	if got := install(other, "bin/leaf-hostd.exe"); got != filepath.Join(other, "Leaf", "workspace-hostd", filepath.Base(dir)) {
+	if got := install(other, "bin/wuwei-hostd.exe"); got != filepath.Join(other, "Wuwei", "workspace-hostd", filepath.Base(dir)) {
 		t.Fatalf("unexpected launcher directory for second cache %q", got)
 	}
 }
@@ -108,7 +108,7 @@ func TestWindowsHostdCLICache(t *testing.T) {
 func TestWindowsHostdCLIRejectsUnsafePaths(t *testing.T) {
 	cache := t.TempDir()
 	for _, ch := range "\r\n\"%&|<>^!" {
-		if _, err := installWindowsHostdCLI(cache, "leaf"+string(ch)+"hostd.exe"); err == nil {
+		if _, err := installWindowsHostdCLI(cache, "wuwei"+string(ch)+"hostd.exe"); err == nil {
 			t.Errorf("accepted %q in binary path", ch)
 		}
 	}
@@ -121,11 +121,11 @@ func TestWorkspaceWindowsLaunchers(t *testing.T) {
 	}
 	for _, name := range []string{"codex", "claude", "agy"} {
 		data, err := os.ReadFile(filepath.Join(dir, name+".cmd"))
-		if err != nil || !strings.Contains(string(data), `"%~dp0leaf_cli.py" `+name+` "" %*`) {
+		if err != nil || !strings.Contains(string(data), `"%~dp0wuwei_cli.py" `+name+` "" %*`) {
 			t.Fatalf("invalid %s shim: %q", name, data)
 		}
 	}
-	if runtime.GOOS != "windows" || os.Getenv("LEAF_TEST_WORKSPACE_SHELL") != "1" {
+	if runtime.GOOS != "windows" || os.Getenv("WUWEI_TEST_WORKSPACE_SHELL") != "1" {
 		return
 	}
 	home := t.TempDir()
@@ -133,7 +133,7 @@ func TestWorkspaceWindowsLaunchers(t *testing.T) {
 	if err := os.Mkdir(codex, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(codex, "config.toml"), []byte("[mcp_servers.leaf]\ncommand='other'\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(codex, "config.toml"), []byte("[mcp_servers.wuwei]\ncommand='other'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+";"+os.Getenv("PATH"))
@@ -141,13 +141,13 @@ func TestWorkspaceWindowsLaunchers(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", codex)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	t.Setenv("LEAF_WORKSPACE_ID", "test-group")
-	t.Setenv("LEAF_MCP_TOKEN", "test-only")
-	t.Setenv("LEAF_MCP_URL", "http://127.0.0.1:12345/mcp/workspace")
+	t.Setenv("WUWEI_WORKSPACE_ID", "test-group")
+	t.Setenv("WUWEI_MCP_TOKEN", "test-only")
+	t.Setenv("WUWEI_MCP_URL", "http://127.0.0.1:12345/mcp/workspace")
 	for _, tc := range []struct{ cmd, check string }{
-		{"codex mcp get leaf_workspace --json", "LEAF_MCP_TOKEN"},
+		{"codex mcp get wuwei_workspace --json", "WUWEI_MCP_TOKEN"},
 		{"claude --version", "Claude Code"},
-		{"agy mcp list", "leaf_workspace"},
+		{"agy mcp list", "wuwei_workspace"},
 	} {
 		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", tc.cmd+";exit $LASTEXITCODE")
 		cmd.Dir = home
@@ -178,16 +178,16 @@ func testWorkspaceUnixLaunchers(t *testing.T, installed, disabled bool) {
 	}
 	dir := t.TempDir()
 	t.Setenv("HOME", filepath.ToSlash(dir))
-	t.Setenv("LEAF_HOSTD_DISABLE", "")
+	t.Setenv("WUWEI_HOSTD_DISABLE", "")
 	if disabled {
-		t.Setenv("LEAF_HOSTD_DISABLE", "1")
+		t.Setenv("WUWEI_HOSTD_DISABLE", "1")
 	}
 	if installed {
 		bin := filepath.Join(dir, ".local", "bin")
 		if err := os.MkdirAll(bin, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(bin, "leaf-hostd"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
+		if err := os.WriteFile(filepath.Join(bin, "wuwei-hostd"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -212,7 +212,7 @@ func testWorkspaceUnixLaunchers(t *testing.T, installed, disabled bool) {
 			}
 			args := params["argv"].([]string)
 			cmd := exec.Command(shell, args[1:]...)
-			cmd.Env = append(os.Environ(), "LEAF_CLI_SOURCE="+env["LEAF_CLI_SOURCE"], "LEAF_HOSTD_DISABLE="+env["LEAF_HOSTD_DISABLE"])
+			cmd.Env = append(os.Environ(), "WUWEI_CLI_SOURCE="+env["WUWEI_CLI_SOURCE"], "WUWEI_HOSTD_DISABLE="+env["WUWEI_HOSTD_DISABLE"])
 			data, err := cmd.CombinedOutput()
 			if err != nil || strings.TrimSpace(string(data)) != want {
 				t.Fatalf("launcher %s: got %q %v, want %q", name, data, err, want)

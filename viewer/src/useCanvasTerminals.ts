@@ -58,7 +58,7 @@ export interface CanvasTerminalsController {
 const uid = () => `cterm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 const storage = () => (native ? localStorage : sessionStorage)
 const groupKey = (groupId: string) => groupId || 'default'
-const storageKey = (root: string, groupId: string) => `leaf.canvas-terms.v2.${root}.${groupKey(groupId)}`
+const storageKey = (root: string, groupId: string) => `wuwei.canvas-terms.v2.${root}.${groupKey(groupId)}`
 
 function loadStored(root: string, groupId: string): CanvasTerminalCard[] {
   if (!root) return []

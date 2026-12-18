@@ -14,10 +14,10 @@ import (
 )
 
 func TestWindowsPauseHelper(t *testing.T) {
-	switch os.Getenv("LEAF_TEST_PAUSE_CHILD") {
+	switch os.Getenv("WUWEI_TEST_PAUSE_CHILD") {
 	case "parent":
 		child := exec.Command(os.Args[0], "-test.run=^TestWindowsPauseHelper$")
-		child.Env = append(os.Environ(), "LEAF_TEST_PAUSE_CHILD=echo")
+		child.Env = append(os.Environ(), "WUWEI_TEST_PAUSE_CHILD=echo")
 		// The child talks directly to the test. A suspended parent cannot
 		// prevent a still-running child from echoing its input.
 		child.Stdin, child.Stdout = os.Stdin, os.Stdout
@@ -98,7 +98,7 @@ func checkWindowsPause(t *testing.T, mode string) {
 	if mode != "root" {
 		role = "parent"
 	}
-	cmd.Env = append(os.Environ(), "LEAF_TEST_PAUSE_CHILD="+role)
+	cmd.Env = append(os.Environ(), "WUWEI_TEST_PAUSE_CHILD="+role)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)

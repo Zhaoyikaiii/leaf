@@ -2,7 +2,7 @@ import {english, singular, type Message} from './locales/en.ts'
 
 export type Language = 'zh-CN' | 'en'
 export type LanguagePreference = Language | 'system'
-const storageKey = 'leaf.language'
+const storageKey = 'wuwei.language'
 let desktopLocale: string | undefined
 let saveDesktopPreference: ((preference: LanguagePreference) => Promise<void>) | undefined
 

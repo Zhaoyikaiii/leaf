@@ -31,7 +31,7 @@ function planeTransform(c: Camera, width = 0, height = 0, moving = false) {
 }
 
 function createSnapshot({root, groups}: Board['walk']) {
-  const key = 'leaf.camera.v1.' + root, store = () => (native ? localStorage : sessionStorage)
+  const key = 'wuwei.camera.v1.' + root, store = () => (native ? localStorage : sessionStorage)
   let raw: string | null = null
   try { if (root) raw = store().getItem(key) } catch {}
   const views = new CanvasViews(groups, raw)

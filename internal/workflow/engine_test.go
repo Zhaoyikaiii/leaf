@@ -209,7 +209,7 @@ func TestCronScheduleAndAgentDispatch(t *testing.T) {
 	}
 	var dispatched WorkflowAction
 	ev := EntityChange{
-		State:      State{Path: ".leaf/workflows.yaml", Title: "每日汇报", Properties: map[string]string{"date": "2026-12-15", "time": "09:30"}},
+		State:      State{Path: ".wuwei/workflows.yaml", Title: "每日汇报", Properties: map[string]string{"date": "2026-12-15", "time": "09:30"}},
 		Scheduled:  true,
 		WorkflowID: "daily-brief",
 	}

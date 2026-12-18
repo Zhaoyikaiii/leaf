@@ -80,9 +80,9 @@ function ToolCallRow({tool, cards, openNote}: {tool: ToolEvent; cards: Map<strin
   const [open, setOpen] = useState(false), paths = useMemo(() => extractNotePaths(tool, cards), [tool, cards])
   const done = tool.status === 'completed', failed = tool.status === 'failed' || tool.status === 'error'
   return (
-    <div className="agent-tool" data-leaf={tool.is_leaf_mcp} data-status={tool.status || 'in_progress'}>
+    <div className="agent-tool" data-wuwei={tool.is_wuwei_mcp} data-status={tool.status || 'in_progress'}>
       <button type="button" className="agent-tool-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <span className="agent-tool-badge">{tool.is_leaf_mcp ? 'Leaf MCP' : tr('外部工具')}</span>
+        <span className="agent-tool-badge">{tool.is_wuwei_mcp ? 'Wuwei MCP' : tr('外部工具')}</span>
         <span className="agent-tool-title" title={tool.name || tool.title}>{tool.title || tool.name || tool.id}</span>
         <span className="agent-tool-state">{tool.status === 'cancelled' ? tr('已停止') : failed ? tr('失败') : done ? tr('完成') : tr('执行中…')}</span>
       </button>
@@ -166,7 +166,7 @@ export function AgentCard({card, liveTerm, active, vaultRoot, controller, cards,
   }
   const statusLabel = card.permissions.length ? tr('等待确认') : {
     connecting: tr('正在连接 Herdr…'), running: tr('生成中…'), blocked: tr('等待终端确认'), cancelling: tr('正在停止…'),
-    ready: card.mcpVerified ? tr('Leaf MCP 已调用') : tr('Herdr 会话就绪'),
+    ready: card.mcpVerified ? tr('Wuwei MCP 已调用') : tr('Herdr 会话就绪'),
     error: tr('请求失败'), disconnected: tr('会话已断开'), idle: tr('发送后接入 Herdr'),
   }[card.status]
   return (

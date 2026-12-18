@@ -18,7 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	hostv1 "leaf.local/app/internal/hostpb/leaf/host/v1"
+	hostv1 "wuwei.local/app/internal/hostpb/wuwei/host/v1"
 )
 
 type testHost struct {
@@ -114,7 +114,7 @@ func (testHost) AttachTerminal(s hostv1.HostService_AttachTerminalServer) error 
 
 func TestDirectDial(t *testing.T) {
 	addr := serveHost(t)
-	t.Setenv("LEAF_HOSTD_ADDR", "127.0.0.1:1")
+	t.Setenv("WUWEI_HOSTD_ADDR", "127.0.0.1:1")
 	ctx, cancel := context.WithCancel(t.Context())
 	c, err := Dial(ctx, Options{Addr: addr, Binary: "missing"})
 	cancel()
@@ -165,7 +165,7 @@ func TestDirectDial(t *testing.T) {
 	if _, err := c.GetHostInfo(ctx); err == nil {
 		t.Fatal("closed client still connected")
 	}
-	t.Setenv("LEAF_HOSTD_ADDR", addr)
+	t.Setenv("WUWEI_HOSTD_ADDR", addr)
 	again, err := Dial(ctx, Options{})
 	if err != nil {
 		t.Fatalf("external server was not reusable: %v", err)
@@ -240,8 +240,8 @@ func TestNilClientAndCanceledDial(t *testing.T) {
 func TestFindBinary(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	t.Setenv("LEAF_HOSTD_BIN", "")
-	name := "leaf-hostd"
+	t.Setenv("WUWEI_HOSTD_BIN", "")
+	name := "wuwei-hostd"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -254,7 +254,7 @@ func TestFindBinary(t *testing.T) {
 			t.Fatal(err)
 		}
 		if sub == "override" {
-			t.Setenv("LEAF_HOSTD_BIN", path)
+			t.Setenv("WUWEI_HOSTD_BIN", path)
 		}
 		got, ok := FindBinary(filepath.Join(dir, "path"))
 		abs, err := filepath.Abs(got)
@@ -265,9 +265,9 @@ func TestFindBinary(t *testing.T) {
 }
 
 // Re-exec the test binary to exercise real pipes, deadlines and process cleanup
-// on both Windows and Unix without requiring leaf-hostd on PATH.
+// on both Windows and Unix without requiring wuwei-hostd on PATH.
 func TestMain(m *testing.M) {
-	if mode := os.Getenv("LEAF_TEST_HOSTD_CHILD"); mode != "" && len(os.Args) > 1 && os.Args[1] == "daemon" {
+	if mode := os.Getenv("WUWEI_TEST_HOSTD_CHILD"); mode != "" && len(os.Args) > 1 && os.Args[1] == "daemon" {
 		if !slices.Equal(os.Args[1:], []string{"daemon", "--listen", "127.0.0.1:0"}) {
 			os.Exit(2)
 		}
@@ -289,13 +289,13 @@ func TestMain(m *testing.M) {
 }
 
 func TestChildDaemon(t *testing.T) {
-	t.Setenv("LEAF_HOSTD_ADDR", "")
+	t.Setenv("WUWEI_HOSTD_ADDR", "")
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	dial := func(mode string, timeout time.Duration) (*Client, error) {
-		return Dial(t.Context(), Options{Binary: exe, Env: append(os.Environ(), "LEAF_TEST_HOSTD_CHILD="+mode), DialTimeout: timeout})
+		return Dial(t.Context(), Options{Binary: exe, Env: append(os.Environ(), "WUWEI_TEST_HOSTD_CHILD="+mode), DialTimeout: timeout})
 	}
 	c, err := dial(serveHost(t), 0)
 	if err != nil {

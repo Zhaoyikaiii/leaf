@@ -4,8 +4,8 @@ import {agentApi} from '../src/api.ts'
 import {appendHostEvent, formatEventTime, groupAgentsByMachine, hostApi, summarizeHostEvent} from '../src/hostApi.ts'
 
 function mockHost(t, handler) {
-  globalThis.LEAF_API_ORIGIN = ''
-  t.after(() => { delete globalThis.LEAF_API_ORIGIN })
+  globalThis.WUWEI_API_ORIGIN = ''
+  t.after(() => { delete globalThis.WUWEI_API_ORIGIN })
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => handler(url, init.body && JSON.parse(init.body), init))
 }
 
@@ -107,7 +107,7 @@ test('machine list forwards cancellation and machine changes use the host comman
     } else {
       assert.equal(init.method, 'POST')
       assert.equal(init.headers['Content-Type'], 'application/json')
-      assert.equal(init.headers['X-Leaf-Request'], '1')
+      assert.equal(init.headers['X-Wuwei-Request'], '1')
     }
     calls.push([path, body])
     return Response.json([machines, added, connected, {ok: true}][calls.length - 1], {status: calls.length === 2 ? 201 : 200})
@@ -145,7 +145,7 @@ test('host commands forward prompt and launch scope and discard kill acknowledgm
   mockHost(t, (path, body, init) => {
     assert.equal(init.method, 'POST')
     assert.equal(init.headers['Content-Type'], 'application/json')
-    assert.equal(init.headers['X-Leaf-Request'], '1')
+    assert.equal(init.headers['X-Wuwei-Request'], '1')
     calls.push([path, body])
     return Response.json([reply, plan, {ok: true}][calls.length - 1])
   })
@@ -160,16 +160,16 @@ test('host commands forward prompt and launch scope and discard kill acknowledgm
 test('host errors retain the status and support an undefined origin', async t => {
   t.mock.method(globalThis, 'fetch', async path => {
     assert.equal(path, '/api/host/info')
-    return Response.json({error: 'leaf-hostd unavailable'}, {status: 503})
+    return Response.json({error: 'wuwei-hostd unavailable'}, {status: 503})
   })
-  await assert.rejects(hostApi.info(), {message: 'leaf-hostd unavailable', status: 503})
+  await assert.rejects(hostApi.info(), {message: 'wuwei-hostd unavailable', status: 503})
 })
 
 test('host streams handle default and named frames, malformed JSON, errors and disposal', t => {
   const original = globalThis.EventSource
   let source, closed = false, errors = 0
   const received = []
-  globalThis.LEAF_API_ORIGIN = 'http://127.0.0.1:4317'
+  globalThis.WUWEI_API_ORIGIN = 'http://127.0.0.1:4317'
   globalThis.EventSource = class extends EventTarget {
     constructor(url) { super(); this.url = url; source = this }
     close() { closed = true }
@@ -177,7 +177,7 @@ test('host streams handle default and named frames, malformed JSON, errors and d
   t.after(() => {
     if (original) globalThis.EventSource = original
     else delete globalThis.EventSource
-    delete globalThis.LEAF_API_ORIGIN
+    delete globalThis.WUWEI_API_ORIGIN
   })
   const stop = hostApi.subscribeEvents({agent_id: 'a/1', unmanaged: true, after_seq: '9007199254740993'},
     ev => received.push(ev), () => errors++)

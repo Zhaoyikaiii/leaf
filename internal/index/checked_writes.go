@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"leaf.local/app/internal/dbsql"
 	"maps"
+	"wuwei.local/app/internal/dbsql"
 )
 
 // The watcher can coalesce several validated transitions into a single scan.
@@ -117,7 +117,7 @@ func (s *Store) checkSnapshotDraft(ctx context.Context, rules *Schema, notes map
 func (s *Store) validatedScan(ctx context.Context, tx *sql.Tx, p *scanPlan) (*scanPlan, error) {
 	checked := make(map[string]noteChange)
 	previous := make(map[string]parsed)
-	// The graph normally holds this exact revision. Another Leaf process may
+	// The graph normally holds this exact revision. Another Wuwei process may
 	// have advanced SQLite, in which case read from the verified transaction.
 	snap := s.snap.Load()
 	loadPrevious := func(name string) error {

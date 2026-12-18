@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"leaf.local/app/internal/dbsql"
 	"maps"
 	"os"
 	"path"
@@ -18,6 +17,7 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+	"wuwei.local/app/internal/dbsql"
 )
 
 func (s *Store) Sync(ctx context.Context, root string) error {
@@ -375,7 +375,7 @@ func (p *scanPlan) scanAll(ctx context.Context, known map[string]string) ([]stri
 					continue
 				}
 				if e.kind == 2 {
-					if e.name != ".leaf" {
+					if e.name != ".wuwei" {
 						dirs = append(dirs, rel)
 						if err := walk(rel); err != nil {
 							return err

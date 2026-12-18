@@ -90,17 +90,17 @@ export default function App() {
   }, [menu])
   useEffect(() => {
     document.documentElement.lang = locale
-    document.title = 'Leaf · ' + tr('本地笔记图谱')
+    document.title = 'Wuwei · ' + tr('本地笔记图谱')
   }, [locale])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    try { localStorage.setItem('leaf.theme', theme) } catch {}
+    try { localStorage.setItem('wuwei.theme', theme) } catch {}
     if (native) void Desktop.setTheme(theme).catch(e => desk.setIssue(errorText(e)))
   }, [theme])
   useEffect(() => {
     document.documentElement.dataset.palette = palette
-    try { localStorage.setItem('leaf.palette', palette) } catch {}
+    try { localStorage.setItem('wuwei.palette', palette) } catch {}
   }, [palette])
   useEffect(() => {
     const mq = matchMedia('(prefers-reduced-motion: reduce)'), update = () => setMotion(!mq.matches)
@@ -122,7 +122,7 @@ export default function App() {
       statusSnap.current = next; setStatus(next); setStatusError('')
       if (changed) {
         storeGen.current++; actionReq.current?.abort(); pending.current = null
-        setData(empty); setLoading(true); setLoadError(''); setActionError(''); setLibraryError(''); setGroupAction(null); setMenu(null); setDialog(null)
+        setData(empty); setLoading(!!next.root); setLoadError(''); setActionError(''); setLibraryError(''); setGroupAction(null); setMenu(null); setDialog(null)
       }
       const completedScan = !next.indexing && (old?.indexing || pending.current === 'reindex')
       if (!old || changed || old.revision !== next.revision || completedScan) setRevision((n) => n + 1)
@@ -296,18 +296,23 @@ export default function App() {
     setDialog(null)
     openSettings('vault')
   }
-  async function changeLibrary(pick: (signal: AbortSignal) => Promise<string>) {
+  async function changeLibrary(pick: (signal: AbortSignal) => Promise<string>, removing?: string) {
     if (switching.current) return
-    if (!desk.clean() || !workflowGuard.canDiscard()) return
-    const approvedRevision = workflowGuard.revision
-    statusReq.current?.abort()
+    const changesRoot = removing === undefined || removing === desk.root
+    if (changesRoot && (!desk.clean() || !workflowGuard.canDiscard())) return
+    const approvedRevision = changesRoot ? workflowGuard.revision : undefined
+    if (changesRoot) statusReq.current?.abort()
     const ctl = (switching.current = new AbortController())
     setSwitchBusy(true); setLibraryError('')
     try {
       const root = await pick(ctl.signal)
-      if (!ctl.signal.aborted && root) await checkStatus(true, approvedRevision)
-    } catch (e) { if (!ctl.signal.aborted) { setLibraryError(errorText(e)); showLibrary() } }
-    finally { switching.current = null; setSwitchBusy(false) }
+      // An empty result means cancellation for pickers, but a closed vault for removal.
+      if (!ctl.signal.aborted && (removing === undefined ? root : root !== desk.root)) await checkStatus(true, approvedRevision)
+    } catch (e) {
+      if (ctl.signal.aborted) return
+      if (removing === desk.root) await checkStatus(true, approvedRevision)
+      setLibraryError(errorText(e)); showLibrary()
+    } finally { switching.current = null; setSwitchBusy(false) }
   }
 
   const handleMenuCommand = useEffectEvent((action: string) => {

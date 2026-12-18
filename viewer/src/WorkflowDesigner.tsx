@@ -26,7 +26,7 @@ type LocateAction = (record: WorkflowRecord) => (() => void) | undefined
 
 const setupBlocks: Block[] = ['trigger', 'guard']
 const actionBlocks: Block[] = ['scaffold', 'set_property', 'agent_prompt']
-const windowStorageKey = 'leaf.workflow.window'
+const windowStorageKey = 'wuwei.workflow.window'
 const resizeEdges: ResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 const yamlReadOnly = new Compartment()
@@ -108,11 +108,11 @@ function YamlEditor({value, disabled, onChange}: {value: string; disabled: boole
   }, [normalized])
 
   return <div className="wf-yaml-wrap">
-    <div className="wf-yaml-editor" ref={host} aria-label=".leaf/workflows.yaml" />
+    <div className="wf-yaml-editor" ref={host} aria-label=".wuwei/workflows.yaml" />
     <div className="wf-yaml-foot" data-ok={status.ok}>
       <Icon name={status.ok ? 'check' : 'alert'} />
       <span>{status.ok ? tr('YAML 有效 · {0} 条工作流', status.count) : status.message}</span>
-      <code>.leaf/workflows.yaml</code>
+      <code>.wuwei/workflows.yaml</code>
     </div>
   </div>
 }
@@ -931,7 +931,7 @@ export function WorkflowDesigner({focused, minimized, focusRequest, onFocus, onM
     const isSchedule = flow?.trigger.type === 'schedule'
     const disabled = !flow || (kind === 'trigger' ? triggered : !triggered || (kind === 'guard' && (!!flow.guard || isSchedule)) || (isSchedule && (kind === 'scaffold' || kind === 'set_property')))
     return <button className="wf-block" key={kind} data-kind={kind} disabled={disabled} draggable={!disabled}
-      onDragStart={e => { e.dataTransfer.setData('application/x-leaf-workflow', kind); e.dataTransfer.effectAllowed = 'copy' }}
+      onDragStart={e => { e.dataTransfer.setData('application/x-wuwei-workflow', kind); e.dataTransfer.effectAllowed = 'copy' }}
       onClick={() => add(kind)}>
       <span className="wf-node-badge"><Icon name={blockIcon[kind]} /></span>
       <span>{blockLabel(kind)}</span>

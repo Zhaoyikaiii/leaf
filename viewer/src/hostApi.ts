@@ -1,7 +1,7 @@
 import {tr} from './i18n.ts'
 import type {AddMachineRequest} from './mygo.ts'
 
-declare const LEAF_API_ORIGIN: string
+declare const WUWEI_API_ORIGIN: string
 
 // protojson omits default values and serializes uint64 fields as decimal strings.
 type UInt64 = string | number
@@ -68,7 +68,7 @@ type PromptRequest = {agent_id: string; text: string; wait?: boolean; force?: bo
 type PlanRequest = {agent: string; root?: string; group?: string; workflow?: string; node?: string}
 
 function hostUrl(path: string, params: Record<string, string | number | boolean | undefined> = {}) {
-  const origin = typeof LEAF_API_ORIGIN !== 'undefined' ? LEAF_API_ORIGIN : ''
+  const origin = typeof WUWEI_API_ORIGIN !== 'undefined' ? WUWEI_API_ORIGIN : ''
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== '') query.set(key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value))
@@ -87,7 +87,7 @@ async function request<T>(url: string, init: RequestInit): Promise<T> {
 
 function post<T>(path: string, data: object) {
   return request<T>(hostUrl(path), {
-    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Leaf-Request': '1'}, body: JSON.stringify(data),
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Wuwei-Request': '1'}, body: JSON.stringify(data),
   })
 }
 

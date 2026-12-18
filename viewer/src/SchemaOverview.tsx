@@ -175,7 +175,7 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
                 {tab === 'views' && (
                   <div className="schema-section">
                     {overview.views_error ? <p className="inline-error" role="alert">{overview.views_error}</p>
-                      : !overview.views.length ? <p className="schema-empty">{tr('在搜索中设置条件，点「复制共享视图」，将内容保存到 ')}<code>.leaf/views.yaml</code>{tr(' 即可共享。')}</p>
+                      : !overview.views.length ? <p className="schema-empty">{tr('在搜索中设置条件，点「复制共享视图」，将内容保存到 ')}<code>.wuwei/views.yaml</code>{tr(' 即可共享。')}</p>
                       : (
                         <div className="schema-card-list">
                           {overview.views.map((v) => (

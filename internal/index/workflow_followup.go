@@ -137,14 +137,14 @@ func (s *Store) WorkflowFollowUp(req WorkflowFollowUpRequest) (WorkflowFollowUpS
 		return result, err
 	}
 	defer dir.Close()
-	const folder = ".leaf/workflow-followups"
+	const folder = ".wuwei/workflow-followups"
 	key := digest([]byte(req.CausationID))
 	name := folder + "/" + key + ".json"
 	if req.Content != "" {
 		if !validFollowUp([]byte(req.Content), req.CausationID) {
 			return result, ErrInvalidEdit
 		}
-		unlock, err := lockWorkflowFile(dir, ".leaf/.workflow-followup.lock")
+		unlock, err := lockWorkflowFile(dir, ".wuwei/.workflow-followup.lock")
 		if err != nil {
 			return result, err
 		}

@@ -1,4 +1,4 @@
-//! Offline installation and one-hop federation with another leaf-hostd.
+//! Offline installation and one-hop federation with another wuwei-hostd.
 use crate::{
     events::EventBus,
     proto::pb::{self, host_event::Payload, host_service_client::HostServiceClient},
@@ -36,7 +36,7 @@ pub fn parse_remote_platform(uname_output: &str) -> Option<String> {
 
 pub fn find_dist_binary(platform: &str, exe_path: &Path) -> Option<PathBuf> {
     let dirs = [
-        env::var_os("LEAF_HOSTD_DIST_DIR")
+        env::var_os("WUWEI_HOSTD_DIST_DIR")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from),
         exe_path.parent().map(|dir| dir.join("hostd-dist")),
@@ -44,7 +44,7 @@ pub fn find_dist_binary(platform: &str, exe_path: &Path) -> Option<PathBuf> {
             .ok()
             .map(|dir| dir.join("bin/hostd-dist")),
     ];
-    let name = format!("leaf-hostd-{platform}");
+    let name = format!("wuwei-hostd-{platform}");
     for dir in dirs.into_iter().flatten() {
         let path = dir.join(&name);
         if path.is_file() {
@@ -103,7 +103,7 @@ pub fn needs_provision(
 
 const PROBE: &str = r#"set -e
 uname -sm
-p="$HOME/.local/bin/leaf-hostd"
+p="$HOME/.local/bin/wuwei-hostd"
 if [ -x "$p" ]; then
     wc -c < "$p"
     if "$p" --version 2>/dev/null && [ ! -x "$HOME/.local/bin/herdr-core" ]; then
@@ -116,16 +116,16 @@ fi"#;
 pub const REMOTE_INSTALL_SCRIPT: &str = r#"set -eu
 umask 077
 mkdir -p "$HOME/.local/bin"
-tmp="$HOME/.local/bin/.leaf-hostd.tmp.$$"
+tmp="$HOME/.local/bin/.wuwei-hostd.tmp.$$"
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 (set -C; cat > "$tmp")
 test -s "$tmp"
 if [ "$#" -gt 0 ]; then test "$(wc -c < "$tmp")" -eq "$1"; fi
 chmod 700 "$tmp"
-mv -f "$tmp" "$HOME/.local/bin/leaf-hostd"
-ln -sf "$HOME/.local/bin/leaf-hostd" "$HOME/.local/bin/herdr-core"
-"$HOME/.local/bin/leaf-hostd" --version"#;
+mv -f "$tmp" "$HOME/.local/bin/wuwei-hostd"
+ln -sf "$HOME/.local/bin/wuwei-hostd" "$HOME/.local/bin/herdr-core"
+"$HOME/.local/bin/wuwei-hostd" --version"#;
 
 fn shell_line(script: &str) -> String {
     format!("sh -c '{}' sh", script.replace('\'', "'\\''"))
@@ -311,7 +311,7 @@ async fn provision(
     let Some(path) = resolve(&outcome.platform) else {
         if !outcome.installed {
             outcome.warning = Some(format!(
-                "missing local dist binary leaf-hostd-{}",
+                "missing local dist binary wuwei-hostd-{}",
                 outcome.platform
             ));
         }
@@ -365,7 +365,7 @@ impl Drop for RemotePeer {
 }
 
 async fn start_daemon(machine: &pb::MachineInfo) -> Result<(Child, Ready), String> {
-    let mut script = String::from("export LEAF_HOSTD_EXIT_ON_EOF=1\n");
+    let mut script = String::from("export WUWEI_HOSTD_EXIT_ON_EOF=1\n");
     if !machine.session.is_empty() {
         if !machine
             .session
@@ -376,7 +376,7 @@ async fn start_daemon(machine: &pb::MachineInfo) -> Result<(Child, Ready), Strin
         }
         script.push_str(&format!("export HC_SESSION={}\n", machine.session));
     }
-    script.push_str(r#"exec "$HOME/.local/bin/leaf-hostd" daemon --listen 127.0.0.1:0 --hook-listen 127.0.0.1:0"#);
+    script.push_str(r#"exec "$HOME/.local/bin/wuwei-hostd" daemon --listen 127.0.0.1:0 --hook-listen 127.0.0.1:0"#);
     let mut child = remote_command(&machine.target, false, &shell_line(&script))?
         .stdin(Stdio::piped())
         .spawn()
@@ -746,7 +746,7 @@ impl RemoteManager {
                             let _ = RemoteManager(inner).install(peer, events, bus, started);
                         }
                     }
-                    Err(e) => eprintln!("leaf-hostd: federation for {alias}: {e}"),
+                    Err(e) => eprintln!("wuwei-hostd: federation for {alias}: {e}"),
                 }
             });
             state.attempts.insert(
@@ -766,7 +766,7 @@ impl RemoteManager {
     ) -> Result<pb::DiscoverCapabilitiesResponse, String> {
         let mut client = self
             .get_client(machine)
-            .ok_or_else(|| format!("no leaf-hostd connection to {machine}"))?;
+            .ok_or_else(|| format!("no wuwei-hostd connection to {machine}"))?;
         req.machine.clear();
         timeout(Duration::from_secs(10), client.discover_capabilities(req))
             .await
@@ -845,12 +845,12 @@ mod tests {
     #[test]
     fn dist_search_order() {
         // Isolate both the environment override and cwd from parallel tests.
-        if env::var_os("LEAF_TEST_DIST_CHILD").is_none() {
+        if env::var_os("WUWEI_TEST_DIST_CHILD").is_none() {
             let dir = tempfile::tempdir().unwrap();
             let status = std::process::Command::new(env::current_exe().unwrap())
                 .args(["--exact", "remote::tests::dist_search_order"])
-                .env("LEAF_TEST_DIST_CHILD", "1")
-                .env("LEAF_HOSTD_DIST_DIR", dir.path().join("override"))
+                .env("WUWEI_TEST_DIST_CHILD", "1")
+                .env("WUWEI_HOSTD_DIST_DIR", dir.path().join("override"))
                 .current_dir(dir.path())
                 .status()
                 .unwrap();
@@ -858,7 +858,7 @@ mod tests {
             return;
         }
         let root = env::current_dir().unwrap();
-        let exe = root.join("app/leaf-hostd");
+        let exe = root.join("app/wuwei-hostd");
         let check = |platform: &str, file: PathBuf| {
             fs::write(&file, []).unwrap();
             let found = find_dist_binary(platform, &exe).unwrap();
@@ -870,11 +870,11 @@ mod tests {
         for dir in ["bin/hostd-dist", "app/hostd-dist", "override"] {
             let dir = root.join(dir);
             fs::create_dir_all(&dir).unwrap();
-            check(platform, dir.join("leaf-hostd-linux-x86_64"));
+            check(platform, dir.join("wuwei-hostd-linux-x86_64"));
         }
         check(
             "windows-x86_64",
-            root.join("override/leaf-hostd-windows-x86_64.exe"),
+            root.join("override/wuwei-hostd-windows-x86_64.exe"),
         );
     }
 
@@ -937,15 +937,25 @@ mod tests {
     #[test]
     fn provision_decision() {
         assert!(needs_provision("", "1.0", None, None));
-        assert!(needs_provision("leaf-hostd 0.9", "1.0", Some(42), Some(42)));
-        assert!(needs_provision("leaf-hostd 1.0", "1.0", Some(10), Some(42)));
-        assert!(!needs_provision(
-            "leaf-hostd 1.0",
+        assert!(needs_provision(
+            "wuwei-hostd 0.9",
             "1.0",
             Some(42),
             Some(42)
         ));
-        assert!(!needs_provision("leaf-hostd 1.0", "1.0", None, Some(42)));
+        assert!(needs_provision(
+            "wuwei-hostd 1.0",
+            "1.0",
+            Some(10),
+            Some(42)
+        ));
+        assert!(!needs_provision(
+            "wuwei-hostd 1.0",
+            "1.0",
+            Some(42),
+            Some(42)
+        ));
+        assert!(!needs_provision("wuwei-hostd 1.0", "1.0", None, Some(42)));
     }
 
     struct FakeRemote {
@@ -966,7 +976,7 @@ mod tests {
                 format!("{} {}", shell_line(REMOTE_INSTALL_SCRIPT), bytes.len())
             );
             self.uploads.lock().unwrap().push(bytes);
-            Ok("leaf-hostd installed".into())
+            Ok("wuwei-hostd installed".into())
         }
     }
 
@@ -978,18 +988,23 @@ mod tests {
         };
         let result = provision(&transport, |_| None).await.unwrap();
         assert!(!result.installed && !result.uploaded);
-        assert!(result.warning.unwrap().contains("leaf-hostd-linux-aarch64"));
+        assert!(
+            result
+                .warning
+                .unwrap()
+                .contains("wuwei-hostd-linux-aarch64")
+        );
 
         let dir = tempfile::tempdir().unwrap();
-        let binary = dir.path().join("leaf-hostd-linux-aarch64");
+        let binary = dir.path().join("wuwei-hostd-linux-aarch64");
         let bytes = b"\x7fELF\0\xff\r\n";
         fs::write(&binary, bytes).unwrap();
-        let resolve = |platform: &str| Some(dir.path().join(format!("leaf-hostd-{platform}")));
+        let resolve = |platform: &str| Some(dir.path().join(format!("wuwei-hostd-{platform}")));
         let result = provision(&transport, resolve).await.unwrap();
         assert!(result.installed && result.uploaded);
         assert_eq!(transport.uploads.lock().unwrap()[0], bytes);
         transport.probe = format!(
-            "Linux arm64\n  {}\nleaf-hostd {}\n",
+            "Linux arm64\n  {}\nwuwei-hostd {}\n",
             bytes.len(),
             env!("CARGO_PKG_VERSION")
         );
@@ -1000,7 +1015,7 @@ mod tests {
             let result = result.unwrap();
             assert!(result.installed && !result.uploaded && result.warning.is_none());
         }
-        transport.probe = "Linux arm64\n8\nleaf-hostd old\n".into();
+        transport.probe = "Linux arm64\n8\nwuwei-hostd old\n".into();
         assert!(provision(&transport, resolve).await.unwrap().uploaded);
         assert_eq!(transport.uploads.lock().unwrap().len(), 2);
         transport.probe = "unsupported platform\n".into();
@@ -1012,7 +1027,7 @@ mod tests {
     async fn via_install_is_atomic_and_executable() {
         use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
-        let script = b"#!/bin/sh\necho 'leaf-hostd test'\n";
+        let script = b"#!/bin/sh\necho 'wuwei-hostd test'\n";
         let source = home.path().join("dist");
         fs::write(&source, script).unwrap();
         let via = format!("env HOME='{}' sh -c", home.path().display());
@@ -1025,9 +1040,9 @@ mod tests {
             .run(&line, Some(File::open(&source).await.unwrap()))
             .await
             .unwrap();
-        assert_eq!(output.trim(), "leaf-hostd test");
+        assert_eq!(output.trim(), "wuwei-hostd test");
         let bin = home.path().join(".local/bin");
-        let path = bin.join("leaf-hostd");
+        let path = bin.join("wuwei-hostd");
         assert_eq!(fs::read_link(bin.join("herdr-core")).unwrap(), path);
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,

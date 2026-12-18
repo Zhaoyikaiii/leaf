@@ -3,6 +3,7 @@ import {HostMonitorPanel} from './HostMonitorPanel'
 import {herdrSummary, providerName} from './agentLabels'
 import type {SettingsTab} from './store'
 import {tr} from './i18n.ts'
+import {buildMcpGuide, mcpClients, mcpVerificationPrompt, type McpPreset} from './mcpGuide'
 import {shortcutKeys} from './shortcuts'
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import {Modal} from './Search'
@@ -87,7 +88,7 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
   })
   const [custom, setCustom] = useState(ai ? 'ai_explains' : ''), [reverse, setReverse] = useState(ai ? true : !!job.preset?.reverse)
   const [values, setValues] = useState<Record<string, unknown>>({}), [editedProps, setMetaProps] = useState<{key: string; value: string}[]>()
-  const [body, setBody] = useState(() => (ai ? (ai.provider ? tr('> 由 Leaf AI（{0}）生成\n\n', ai.provider) : '') + ai.body.trim() : ''))
+  const [body, setBody] = useState(() => (ai ? (ai.provider ? tr('> 由 Wuwei AI（{0}）生成\n\n', ai.provider) : '') + ai.body.trim() : ''))
   const [hash, setHash] = useState(''), [error, setError] = useState(''), needsHash = ['move', 'archive', 'trash'].includes(action)
 
   useEffect(() => {
@@ -164,8 +165,8 @@ function FileDialog({job, moved}: {job: Job; moved: (from: string, to: string) =
         <>
           {ai ? (
             <label>{tr('关联目标笔记')}
-              <input list="leaf-ai-save-notes" required value={sourceNote} placeholder={tr('选择或输入库内笔记路径')} onChange={(e) => setSourceNote(e.target.value)} />
-              <datalist id="leaf-ai-save-notes">{nodes.map((n) => <option key={n.path} value={n.path}>{n.title}</option>)}</datalist>
+              <input list="wuwei-ai-save-notes" required value={sourceNote} placeholder={tr('选择或输入库内笔记路径')} onChange={(e) => setSourceNote(e.target.value)} />
+              <datalist id="wuwei-ai-save-notes">{nodes.map((n) => <option key={n.path} value={n.path}>{n.title}</option>)}</datalist>
             </label>
           ) : <p className="index-root">{tr('源笔记 · {0}', source)}</p>}
           <div className={ai ? 'settings-grid two' : undefined}>
@@ -277,6 +278,90 @@ function WritingInput({field, label}: {field: keyof Preferences; label: string})
   </label>
 }
 
+function McpSetup({defaultCli, model, herdrInfo, setMessage}: {
+  defaultCli: string; model: string; herdrInfo: HerdrInfo | null; setMessage: (message: string) => void
+}) {
+  const {root, setIssue} = useDesk()
+  const [client, setClient] = useState<McpPreset>(mcpClients[0])
+  const [customCli, setCustomCli] = useState(() => {
+    const value = readStorage<unknown>('wuwei.mcp.command', null)
+    return typeof value === 'string' && value.trim() ? value : null
+  })
+  const cli = customCli ?? defaultCli
+  const guide = buildMcpGuide(client.id, {cli, root, model})
+  const mcp = herdrInfo?.mcp
+
+  function changeCli(value: string) {
+    setCustomCli(value)
+    setMessage('')
+    try {
+      if (value.trim() && value !== defaultCli) localStorage.setItem('wuwei.mcp.command', JSON.stringify(value))
+      else localStorage.removeItem('wuwei.mcp.command')
+    } catch (e) { setIssue(tr('设置保存失败 · {0}', errorText(e))) }
+  }
+
+  async function copy(payload: string, message: string) {
+    try { await copyText(payload); setMessage(message) } catch (e) { setMessage(errorText(e)) }
+  }
+
+  return <>
+    <div className="mcp-clients" role="group" aria-label={tr('MCP 客户端')}>
+      {mcpClients.map(item => (
+        <button type="button" key={item.id} aria-pressed={client.id === item.id}
+          onClick={() => { setClient(item); setMessage('') }}>
+          {item.id === 'generic' ? tr(item.label) : item.label}
+        </button>
+      ))}
+    </div>
+    <pre className="mcp-code"><code>{guide.primaryCode}</code></pre>
+    <div className="flex-row mcp-actions">
+      <button type="button" className="primary-button" disabled={!cli.trim()}
+        onClick={() => copy(guide.primaryCode, guide.primaryKind === 'command' ? tr('已复制一键命令') : tr('已复制 {0} 配置', 'JSON'))}>
+        {guide.primaryKind === 'command' ? tr('复制一键命令') : tr('复制配置')}
+      </button>
+      {guide.primaryKind === 'command' && (
+        <button type="button" className="plain-button" disabled={!cli.trim()}
+          onClick={() => copy(guide.altCode, tr('已复制 {0} 配置', guide.altFormat))}>{tr('复制 {0} 配置', guide.altFormat)}</button>
+      )}
+      <button type="button" className="text-button" onClick={() => copy(tr(mcpVerificationPrompt), tr('已复制验证提示词'))}>
+        {tr('复制验证提示词')}
+      </button>
+    </div>
+    <ol className="mcp-steps">
+      {client.steps.map(step => <li key={step}>
+        {tr(step).split('`').map((part, i) => i % 2 ? <code key={i}>{part}</code> : part)}
+      </li>)}
+    </ol>
+    <details className="mcp-advanced">
+      <summary>{mcp?.url ? tr('高级选项（可执行路径与 HTTP MCP）') : tr('高级选项（可执行路径）')}</summary>
+      <label>{tr('Wuwei 可执行文件')}
+        <input value={cli} onChange={e => changeCli(e.target.value)} onBlur={() => { if (!cli.trim()) setCustomCli(null) }} />
+      </label>
+      {mcp?.url && (
+        <div className="herdr-mcp-box" title={tr('此配置可读取整个知识库。工作组终端请使用环境变量中的专用地址和令牌。')}>
+          <div className="herdr-mcp-head">
+            <strong>{tr('全库 HTTP MCP')}</strong>
+            <code>{mcp.url}</code>
+            <p>{tr('动态 HTTP MCP 会随知识库切换自动更新。')}</p>
+          </div>
+          <div className="herdr-mcp-actions">
+            <button type="button" className="plain-button" onClick={() => {
+              const cfg: Record<string, unknown> = {url: mcp.url}
+              if (mcp.token) cfg.headers = {Authorization: 'Bearer ' + mcp.token}
+              void copy(JSON.stringify({wuwei: cfg}, null, 2), tr('已复制动态 HTTP MCP 配置'))
+            }}>{tr('复制 HTTP MCP 配置')}</button>
+            {!!mcp.port && herdrInfo?.machines?.filter(m => !m.local).map(m => {
+              const cmd = `ssh -N -R ${mcp.port}:127.0.0.1:${mcp.port} ${m.target || m.name}`
+              return <button type="button" key={m.name} className="plain-button" title={cmd}
+                onClick={() => copy(cmd, tr('已复制 {0} 的 SSH 反向隧道命令', m.name))}>{tr('复制 {0} 反向隧道', m.name)}</button>
+            })}
+          </div>
+        </div>
+      )}
+    </details>
+  </>
+}
+
 export function SettingsPanel({groups, tab, setTab, agents, provider, setProvider, appearance, vault}: SettingsProps) {
   const desk = useDesk()
   const tabs = settingsTabs()
@@ -286,12 +371,7 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
   const {providers, configLoaded, configError, reloadConfig} = agents
   const [model, setModel] = useState(''), [message, setMessage] = useState('')
   const [recent, setRecent] = useState<string[]>([])
-  const [defaultCli, setDefaultCli] = useState('leaf')
-  const [customCli, setCustomCli] = useState(() => {
-    const value = readStorage<unknown>('leaf.mcp.command', null)
-    return typeof value === 'string' && value.trim() ? value : null
-  })
-  const cli = customCli ?? defaultCli
+  const [defaultCli, setDefaultCli] = useState('wuwei')
   const [herdrInfo, setHerdrInfo] = useState<HerdrInfo | null>(null)
   const [herdrError, setHerdrError] = useState('')
   const [mTarget, setMTarget] = useState(''), [mName, setMName] = useState(''), [mVia, setMVia] = useState(''), [mBusy, setMBusy] = useState(false)
@@ -306,9 +386,10 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
 
   useEffect(() => {
     if (!native) return
-    Desktop.mcpCommand().then((v) => setDefaultCli(v || 'leaf')).catch((e) => setMessage(errorText(e)))
+    Desktop.mcpCommand().then((v) => setDefaultCli(v || 'wuwei')).catch((e) => setMessage(errorText(e)))
     Desktop.preferences().then(p => { setModel(p.model || ''); setRecent(p.recent || []) }).catch((e) => setMessage(errorText(e)))
   }, [])
+
   useEffect(() => {
     if (tab !== 'machines' && tab !== 'mcp') return
     let alive = true
@@ -318,25 +399,20 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
     return () => { alive = false }
   }, [desk.root, reloadConfig, tab])
 
-  function changeCli(value: string) {
-    setCustomCli(value)
-    try {
-      if (value.trim() && value !== defaultCli) localStorage.setItem('leaf.mcp.command', JSON.stringify(value))
-      else localStorage.removeItem('leaf.mcp.command')
-    } catch (e) { desk.setIssue(tr('设置保存失败 · {0}', errorText(e))) }
-  }
-
-  const copyMcp = async (client: string) => {
-    const args = ['mcp', '-root', desk.root, ...(model ? ['-model', model] : [])]
-    const payload = client === 'Codex' ? `[mcp_servers.leaf]\ncommand = ${JSON.stringify(cli)}\nargs = ${JSON.stringify(args)}` : JSON.stringify({mcpServers: {leaf: {command: cli, args}}}, null, 2)
-    try { await copyText(payload); setMessage(tr('已复制 {0} 配置', client)) } catch (e) { setMessage(errorText(e)) }
+  function removeRecent(path: string) {
+    vault.choose(async () => {
+      const root = await Desktop.removeRecent(path)
+      // A root change remounts Settings. Otherwise refresh the list in place.
+      if (root === desk.root) setRecent((await Desktop.preferences()).recent || [])
+      return root
+    }, path)
   }
 
   return (
     <aside id="settings-panel" className="settings-sidebar" aria-label={tr('设置')}>
       <div className="settings-form">
         <div key={tab} className="settings-body">
-          {tab === 'vault' && <VaultSettings {...vault} recent={recent} />}
+          {tab === 'vault' && <VaultSettings {...vault} recent={recent} removeRecent={removeRecent} />}
           {tab === 'appearance' && appearance}
           {tab === 'writing' && (
             <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('写作与搜索')}>
@@ -450,42 +526,16 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
 
           {tab === 'mcp' && (
             <div id="settings-content" className="settings-pane" role="tabpanel" aria-label="MCP">
-              <CapabilityPanel kind="mcp" root={desk.root || ''} groups={groups} />
-
-              <section className="settings-section">
+              <section className="settings-section mcp-setup">
                 <h3>{tr('MCP 接入')}</h3>
                 {desk.root ? (
-                  <>
-                    {herdrInfo?.mcp?.url && (
-                      <div className="herdr-mcp-box" title={tr('此配置可读取整个知识库。工作组终端请使用环境变量中的专用地址和令牌。')}>
-                        <div className="herdr-mcp-head">
-                          <strong>{tr('全库 HTTP MCP')}</strong>
-                          <code>{herdrInfo.mcp.url}</code>
-                        </div>
-                        <div className="herdr-mcp-actions">
-                          <button type="button" className="plain-button" onClick={async () => {
-                            const cfg: Record<string, unknown> = {url: herdrInfo.mcp!.url}
-                            if (herdrInfo.mcp!.token) cfg.headers = {Authorization: 'Bearer ' + herdrInfo.mcp!.token}
-                            try { await copyText(JSON.stringify({leaf: cfg}, null, 2)); setMessage(tr('已复制动态 HTTP MCP 配置')) } catch (e) { setMessage(errorText(e)) }
-                          }}>{tr('复制 HTTP MCP 配置')}</button>
-                          {(herdrInfo.machines || []).filter((m) => !m.local && herdrInfo.mcp?.port).map((m) => {
-                            const target = m.target || m.name
-                            const cmd = `ssh -N -R ${herdrInfo.mcp!.port}:127.0.0.1:${herdrInfo.mcp!.port} ${target}`
-                            return <button type="button" key={m.name} className="plain-button" title={cmd} onClick={async () => {
-                              try { await copyText(cmd); setMessage(tr('已复制 {0} 的 SSH 反向隧道命令', m.name)) } catch (e) { setMessage(errorText(e)) }
-                            }}>{tr('复制 {0} 反向隧道', m.name)}</button>
-                          })}
-                        </div>
-                      </div>
-                    )}
-                    <label>{tr('Leaf 可执行文件')}<input value={cli} onChange={e => changeCli(e.target.value)} onBlur={() => { if (!cli.trim()) setCustomCli(null) }} /></label>
-                    <div className="flex-row">{['Claude', 'Cursor', 'Codex'].map((c) => <button type="button" key={c} className="plain-button" disabled={!cli.trim()} onClick={() => void copyMcp(c)}>{tr('复制 {0} stdio 配置', c)}</button>)}</div>
-                  </>
+                  <McpSetup defaultCli={defaultCli} model={model} herdrInfo={herdrInfo} setMessage={setMessage} />
                 ) : (
                   <button type="button" className="text-button" title={tr('请先打开一个知识库，随后即可在此复制动态 HTTP MCP 或各客户端 stdio 接入配置。')}
                     onClick={() => setTab('vault')}>{tr('知识库')}<Icon name="right" /></button>
                 )}
               </section>
+              <CapabilityPanel kind="mcp" root={desk.root || ''} groups={groups} />
             </div>
           )}
         </div>
@@ -516,40 +566,45 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
 }
 
 const vaultPresets = () => [
-  {id: 'workspace', name: tr('项目与任务'), desc: tr('在项目卡片上创建任务，按状态查看进度。也可以直接写普通笔记。')},
-  {id: 'research', name: tr('科研与实验记录'), desc: tr('主题 / 项目 / 实验记录 + 优先级与置信度数值筛选 + 实验视图')},
-  {id: 'atlas', name: tr('Atlas 架构示例'), desc: tr('16 篇互相链接的缓存架构笔记，适合体验无限画布沿链阅读')},
-  {id: 'blank', name: tr('极简空白库'), desc: tr('创建空文件夹，直接写 Markdown，随时添加自己的规则。')},
+  {id: 'cs329z', name: tr('CS329Z 课程学习'), desc: tr('Stanford CS329Z 课程笔记与学习进度 Schema，含前置依赖图谱、掌握度与复习视图')},
 ] as const
 
 type VaultProps = IndexProps & {
-  choose: (open: (signal: AbortSignal) => Promise<string>) => void
+  choose: (open: (signal: AbortSignal) => Promise<string>, removing?: string) => void
   busy: boolean
   error: string
   openSchema: () => void
   openHelp: () => void
 }
 
-function VaultControls({root, recent, busy, choose}: Pick<VaultProps, 'busy' | 'choose'> & {root: string; recent: string[]}) {
+type RecentVaults = {recent: string[]; removeRecent: (path: string) => void}
+
+export function VaultControls({root, recent, removeRecent, busy, choose}: Pick<VaultProps, 'busy' | 'choose'> & RecentVaults & {root: string}) {
   const [path, setPath] = useState(root)
-  const [name, setName] = useState(''), [template, setTemplate] = useState('workspace')
+  const [name, setName] = useState(''), [template, setTemplate] = useState('cs329z')
   const folderName = (r: string) => r.split(/[\\/]/).at(-1) || r
   return (
     <fieldset className="vault-controls" disabled={busy} aria-busy={busy}>
       {native ? <>
         <div className="flex-row">
           <button type="button" className="plain-button" onClick={() => choose(() => Desktop.chooseFolder())}>{tr('打开文件夹…')}</button>
-          <button type="button" className="text-button" onClick={() => choose(() => Desktop.tryAtlas())}>{tr('体验 Atlas 示例库')}</button>
+          <button type="button" className="text-button" onClick={() => choose(() => Desktop.tryDemo())}>{tr('体验 CS329Z 示例库')}</button>
         </div>
         {recent.length > 0 && <section>
           <h3>{tr('最近打开')}</h3>
           <div className="vault-recent">
             {recent.map(r => (
-              <button type="button" key={r} title={r} aria-description={r} aria-current={r === root}
-                onClick={() => choose(() => Desktop.openRecent(r))}>
-                <span>{recent.some(other => other !== r && folderName(other) === folderName(r)) ? r : folderName(r)}</span>
-                {r === root && <Icon name="check" />}
-              </button>
+              <div key={r} className="vault-recent-row">
+                <button type="button" className="vault-recent-open" title={r} aria-description={r} aria-current={r === root}
+                  onClick={() => choose(() => Desktop.openRecent(r))}>
+                  <span>{recent.some(other => other !== r && folderName(other) === folderName(r)) ? <code>{r}</code> : folderName(r)}</span>
+                  {r === root && <Icon name="check" />}
+                </button>
+                <button type="button" className="icon-button vault-recent-remove" title={tr('从列表移除（不删除本地文件）')}
+                  aria-label={tr('从最近打开移除 {0}', folderName(r))} aria-description={r} onClick={() => removeRecent(r)}>
+                  <Icon name="close" />
+                </button>
+              </div>
             ))}
           </div>
         </section>}
@@ -606,11 +661,11 @@ function IndexControls({status, data, submitting, indexBusy, issue, submit}: Ind
   )
 }
 
-function VaultSettings({openSchema, openHelp, choose, busy, recent, ...index}: VaultProps & {recent: string[]}) {
+function VaultSettings({openSchema, openHelp, choose, busy, recent, removeRecent, ...index}: VaultProps & RecentVaults) {
   const root = index.status?.root || ''
   return (
     <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('知识库')}>
-      <VaultControls root={root} recent={recent} choose={choose} busy={busy} />
+      <VaultControls root={root} recent={recent} removeRecent={removeRecent} choose={choose} busy={busy} />
       {root && <section>
         <h3 title={root}>{tr('索引管理')}</h3>
         <IndexControls {...index} />

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"leaf.local/app/internal/mcptools"
+	"wuwei.local/app/internal/mcptools"
 )
 
 // WorkspaceAccess issues a separate bearer capability for each new shell.
@@ -112,7 +112,7 @@ func (id *toolIdentity) merge(o toolIdentity) {
 	id.tool = cmp.Or(o.tool, id.tool)
 }
 
-func (id toolIdentity) leaf() bool {
+func (id toolIdentity) wuwei() bool {
 	known, _ := mcptools.Classify(id.tool)
 	return !id.conflict && known
 }
@@ -183,7 +183,7 @@ func (m *Manager) reserve(req StartRequest, turn *promptTurn) (*cardSession, Con
 	}
 	cardID := strings.TrimSpace(req.CardID)
 	if cardID == "" || m.opts.MCPTarget == nil {
-		return nil, Config{}, errors.New("缺少卡片标识或未配置 Leaf MCP")
+		return nil, Config{}, errors.New("缺少卡片标识或未配置 Wuwei MCP")
 	}
 	exe, root, model, err := m.opts.MCPTarget()
 	if err != nil || root == "" {
@@ -355,11 +355,11 @@ func (m *Manager) connect(ctx context.Context, s *cardSession, cfg Config) (Sess
 	initCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var init initializeResult
-	if err := conn.call(initCtx, "initialize", initializeParams{ProtocolVersion: 1, ClientInfo: clientInfo{Name: "leaf", Title: "Leaf", Version: "0.1.0"}}, &init); err != nil {
+	if err := conn.call(initCtx, "initialize", initializeParams{ProtocolVersion: 1, ClientInfo: clientInfo{Name: "wuwei", Title: "Wuwei", Version: "0.1.0"}}, &init); err != nil {
 		return SessionInfo{}, fmt.Errorf("ACP initialize 失败 (%s) %w %s", filepath.Base(p.Command), err, conn.stderrTail())
 	}
 	if init.ProtocolVersion != 1 {
-		return SessionInfo{}, fmt.Errorf("不支持 ACP 协议版本 %d，Leaf 需要 v1", init.ProtocolVersion)
+		return SessionInfo{}, fmt.Errorf("不支持 ACP 协议版本 %d，Wuwei 需要 v1", init.ProtocolVersion)
 	}
 	agentName := s.provider
 	if init.AgentInfo != nil {
@@ -665,7 +665,7 @@ func (s *cardSession) recordToolUpdate(u sessionUpdateEnvelope) *ToolEvent {
 		}
 	}
 	return &ToolEvent{ID: id, Name: meta.name, Title: firstNonEmpty(meta.title, meta.name, id), Kind: meta.kind,
-		Status: firstNonEmpty(u.Status, "in_progress"), IsLeafMCP: meta.identity.leaf(), Input: meta.input,
+		Status: firstNonEmpty(u.Status, "in_progress"), IsWuweiMCP: meta.identity.wuwei(), Input: meta.input,
 		Output: firstNonEmpty(compactJSON(u.RawOutput, 1600), extractContentText(u.Content)), Locations: locs}
 }
 
@@ -702,10 +702,10 @@ func identifyTool(name string, raw json.RawMessage, meta toolMetadata) toolIdent
 		}
 	}
 	switch {
-	case strings.HasPrefix(name, "mcp__leaf__"):
-		add(mcptools.Server, strings.TrimPrefix(name, "mcp__leaf__"))
-	case strings.HasPrefix(name, "leaf:"):
-		add(mcptools.Server, strings.TrimPrefix(name, "leaf:"))
+	case strings.HasPrefix(name, "mcp__wuwei__"):
+		add(mcptools.Server, strings.TrimPrefix(name, "mcp__wuwei__"))
+	case strings.HasPrefix(name, "wuwei:"):
+		add(mcptools.Server, strings.TrimPrefix(name, "wuwei:"))
 	case name == "", name == "call_mcp_tool":
 	case name != id.tool:
 		id.conflict = true
@@ -738,7 +738,7 @@ func (m *Manager) handleRequest(ctx context.Context, sess *cardSession, turn *pr
 		}
 		return m.resolvePermission(ctx, sess, turn, req), nil
 	case "fs/read_text_file", "fs/write_text_file", "terminal/create", "terminal/output", "terminal/wait_for_exit", "terminal/kill", "terminal/release":
-		return nil, &rpcError{Code: -32601, Message: "Leaf disables direct fs/terminal client capabilities; please use the injected leaf MCP tools (" + mcptools.Summary() + ")."}
+		return nil, &rpcError{Code: -32601, Message: "Wuwei disables direct fs/terminal client capabilities; please use the injected wuwei MCP tools (" + mcptools.Summary() + ")."}
 	default:
 		return nil, &rpcError{Code: -32601, Message: "method not supported: " + method}
 	}
@@ -756,9 +756,9 @@ func (m *Manager) resolvePermission(ctx context.Context, s *cardSession, turn *p
 		meta = *known
 	}
 	meta.identity.merge(identifyTool(call.Name, call.RawInput, call.Meta))
-	leaf := meta.identity.leaf()
+	wuwei := meta.identity.wuwei()
 	_, readOnly := mcptools.Classify(meta.identity.tool)
-	if choice := pickAllowOption(req.Options); choice != "" && (s.policy == PolicyYOLO || (leaf && (s.policy == PolicyMCPAuto || s.policy == PolicyMCPRead && readOnly))) {
+	if choice := pickAllowOption(req.Options); choice != "" && (s.policy == PolicyYOLO || (wuwei && (s.policy == PolicyMCPAuto || s.policy == PolicyMCPRead && readOnly))) {
 		m.mu.Unlock()
 		return permissionResult(choice)
 	}
@@ -771,7 +771,7 @@ func (m *Manager) resolvePermission(ctx context.Context, s *cardSession, turn *p
 	name := firstNonEmpty(call.Name, meta.name)
 	ev.Permission = &PermissionRequest{RequestID: id, ToolCallID: call.ToolCallID, ToolName: name,
 		Title: firstNonEmpty(call.Title, meta.title, name, call.ToolCallID, "工具调用"), Kind: firstNonEmpty(call.Kind, meta.kind),
-		IsLeafMCP: leaf, Input: firstNonEmpty(compactJSON(call.RawInput, 1200), meta.input), Options: req.Options}
+		IsWuweiMCP: wuwei, Input: firstNonEmpty(compactJSON(call.RawInput, 1200), meta.input), Options: req.Options}
 	m.emit(ev)
 	select {
 	case choice := <-p.ch:

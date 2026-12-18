@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"leaf.local/app/internal/hostclient"
-	hostv1 "leaf.local/app/internal/hostpb/leaf/host/v1"
+	"wuwei.local/app/internal/hostclient"
+	hostv1 "wuwei.local/app/internal/hostpb/wuwei/host/v1"
 )
 
 var workspaceModes = map[string]hostv1.WorkspaceAccessMode{
@@ -160,13 +160,13 @@ func (m *Manager) HostClient(ctx context.Context) (*hostclient.Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if os.Getenv("LEAF_HOSTD_DISABLE") == "1" {
-		return nil, errors.New("leaf-hostd disabled by LEAF_HOSTD_DISABLE")
+	if os.Getenv("WUWEI_HOSTD_DISABLE") == "1" {
+		return nil, errors.New("wuwei-hostd disabled by WUWEI_HOSTD_DISABLE")
 	}
 	m.mu.Lock()
 	if m.retired {
 		m.mu.Unlock()
-		return nil, errors.New("leaf-hostd manager retired")
+		return nil, errors.New("wuwei-hostd manager retired")
 	}
 	prev := m.host
 	if prev != nil && (prev.client == nil || !prev.client.Closed()) {

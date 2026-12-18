@@ -45,7 +45,7 @@ function Diagram({code}: {code: string}) {
         const mermaid = await (mermaidMod ??= import('mermaid').then((m) => m.default))
         if (canceled) return
         mermaid.initialize({startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, htmlLabels: false, flowchart: {htmlLabels: false}, theme: dark ? 'dark' : 'neutral'})
-        const {svg} = await mermaid.render('leafDiagram' + ++diagramId, code)
+        const {svg} = await mermaid.render('wuweiDiagram' + ++diagramId, code)
         const clean = DOMPurify.sanitize(svg, {USE_PROFILES: {svg: true, svgFilters: true}, FORBID_TAGS: ['foreignObject', 'image', 'a', 'script']})
         if (!canceled) setImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(clean))
       } catch { if (!canceled) setFailed(true) }

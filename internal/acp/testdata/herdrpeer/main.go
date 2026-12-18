@@ -80,8 +80,8 @@ func (p *peer) reply(id json.RawMessage, result any, errMsg string) {
 
 func main() {
 	p := &peer{
-		stateDir: os.Getenv("LEAF_TEST_HERDR_STATE"),
-		vault:    os.Getenv("LEAF_TEST_HERDR_VAULT"),
+		stateDir: os.Getenv("WUWEI_TEST_HERDR_STATE"),
+		vault:    os.Getenv("WUWEI_TEST_HERDR_VAULT"),
 		nextCh:   1,
 		status:   "idle",
 		turn:     3,
@@ -90,7 +90,7 @@ func main() {
 			{"name": "workspace", "host": "linux-box", "id": "m-ws", "target": "workspace", "via": true, "state": "connected", "version": "0.1.23"},
 		},
 		labels: map[string]map[string]string{
-			"t5": {"leaf_vault": os.Getenv("LEAF_TEST_HERDR_VAULT"), "leaf_group": "g1"},
+			"t5": {"wuwei_vault": os.Getenv("WUWEI_TEST_HERDR_VAULT"), "wuwei_group": "g1"},
 		},
 		channels: make(map[uint32]*attachChan),
 	}
@@ -104,7 +104,7 @@ func main() {
 	if err != nil {
 		return
 	}
-	if os.Getenv("LEAF_TEST_HERDR_HOLD") == "hello" {
+	if os.Getenv("WUWEI_TEST_HERDR_HOLD") == "hello" {
 		p.logCall("hello")
 		_, _ = io.Copy(io.Discard, br)
 		return
@@ -214,7 +214,7 @@ func (p *peer) handleRPC(payload []byte) {
 		l13 := mapsClone(p.labels["workspace/t13"])
 		var spawned []map[string]any
 		for _, addr := range []string{"t9", "workspace/t9"} {
-			if labels := p.labels[addr]; labels["leaf_binding"] != "" {
+			if labels := p.labels[addr]; labels["wuwei_binding"] != "" {
 				spawned = append(spawned, map[string]any{"address": addr, "state": "live", "labels": mapsClone(labels)})
 			}
 		}
@@ -223,7 +223,7 @@ func (p *peer) handleRPC(payload []byte) {
 			"hidden_finished": 0,
 			"machines":        ms,
 			"terminals": append(spawned, []map[string]any{
-				{"address": "t5", "agent": "codex", "title": "Vault Codex", "cwd": filepath.Join(p.vault, "sub"), "where": "leaf / 1", "state": "live", "status": "idle", "turn": 3, "cols": 100, "rows": 32, "labels": l5},
+				{"address": "t5", "agent": "codex", "title": "Vault Codex", "cwd": filepath.Join(p.vault, "sub"), "where": "wuwei / 1", "state": "live", "status": "idle", "turn": 3, "cols": 100, "rows": 32, "labels": l5},
 				{"address": "workspace/t13", "agent": "agy", "title": "Linux Agent", "cwd": "/data/workspace/app", "state": "live", "status": "working", "turn": 1, "cols": 120, "rows": 40, "labels": l13},
 			}...),
 		}, "")
@@ -284,7 +284,7 @@ func (p *peer) handleRPC(payload []byte) {
 			"status":  map[string]any{"state": st, "msg": msg},
 		}, "")
 	case "machine.exec":
-		if os.Getenv("LEAF_TEST_HERDR_HOLD") == "machine.exec" {
+		if os.Getenv("WUWEI_TEST_HERDR_HOLD") == "machine.exec" {
 			return
 		}
 		var in struct {

@@ -42,7 +42,7 @@ jobs:
           fi
 
           gh issue create --title "$title" --body-file - <<EOF
-          Leaf pins herdr-core $pinned. [Upstream release $latest]($url)
+          Wuwei pins herdr-core $pinned. [Upstream release $latest]($url)
 
           - [ ] Update the herdr-core tag in \`hostd/Cargo.toml\` to \`$latest\`.
           - [ ] Run \`cargo update --manifest-path hostd/Cargo.toml -p herdr-core\` and review the lockfile.

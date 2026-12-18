@@ -60,7 +60,7 @@ func TestViewTimeAfterClone(t *testing.T) {
 		t.Setenv("GIT_AUTHOR_DATE", date)
 		t.Setenv("GIT_COMMITTER_DATE", date)
 		git("add", ".")
-		git("-c", "user.name=Leaf", "-c", "user.email=leaf@example.org", "commit", "-qm", "notes")
+		git("-c", "user.name=Wuwei", "-c", "user.email=wuwei@example.org", "commit", "-qm", "notes")
 	}
 	git("init", "-q")
 	for _, path := range []string{"old.md", "move.md", "local.md", "staged.md"} {

@@ -1,4 +1,4 @@
-# Run leaf lint --root examples/research from the repository root.
+# Run wuwei lint --root examples/research from the repository root.
 properties:
   status: {type: enum, values: [draft, active, completed], default: draft}
   priority: {type: integer, min: 1, max: 5}

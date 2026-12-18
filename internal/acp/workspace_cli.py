@@ -1,4 +1,4 @@
-"""Leaf's per-shell MCP launchers. Requires Python 3.8+, standard library only."""
+"""Wuwei's per-shell MCP launchers. Requires Python 3.8+, standard library only."""
 import contextlib
 import http.client
 import json
@@ -12,24 +12,24 @@ import tempfile
 import threading
 
 HERE = Path(__file__).resolve().parent
-URL = os.environ.get("LEAF_MCP_URL", "")
-NAME = "leaf_workspace"
-INSTRUCTIONS = ("Use only leaf_workspace for Leaf notes. Call inspect_workspace before "
+URL = os.environ.get("WUWEI_MCP_URL", "")
+NAME = "wuwei_workspace"
+INSTRUCTIONS = ("Use only wuwei_workspace for Wuwei notes. Call inspect_workspace before "
                 "each turn and read_note by exact path for current bodies. If unavailable, "
                 "report it. Never use vault-wide tools as a fallback.")
 
 
 def endpoint():
     match = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/mcp/workspace", URL)
-    if not match or not os.getenv("LEAF_MCP_TOKEN") or not os.getenv("LEAF_WORKSPACE_ID"):
-        sys.exit("Leaf workspace unavailable. Open a new workspace shell.")
+    if not match or not os.getenv("WUWEI_MCP_TOKEN") or not os.getenv("WUWEI_WORKSPACE_ID"):
+        sys.exit("Wuwei workspace unavailable. Open a new workspace shell.")
     return int(match[1])
 
 
 def rpc_bridge():
     """Forward stdio JSON-RPC to one authenticated local Streamable HTTP session."""
     port = endpoint()
-    headers = {"Authorization": "Bearer " + os.environ["LEAF_MCP_TOKEN"],
+    headers = {"Authorization": "Bearer " + os.environ["WUWEI_MCP_TOKEN"],
                "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     lock = threading.Lock()
 
@@ -65,7 +65,7 @@ def rpc_bridge():
                 conn.request("POST", "/mcp/workspace", line.strip(), headers)
                 res = conn.getresponse()
                 if res.status not in (200, 202):
-                    sys.exit("Leaf workspace refused MCP connection (HTTP %s)." % res.status)
+                    sys.exit("Wuwei workspace refused MCP connection (HTTP %s)." % res.status)
                 body = res.read()
                 if msg.get("method") == "initialize":
                     headers["Mcp-Session-Id"] = res.getheader("Mcp-Session-Id")
@@ -93,7 +93,7 @@ def codex_config(strict=False):
         import tomllib
     except ImportError:
         if strict:
-            sys.exit("Leaf: custom Codex filters require Python 3.11+.")
+            sys.exit("Wuwei: custom Codex filters require Python 3.11+.")
         return {"mcp_servers": dict.fromkeys(re.findall(r"(?m)^\s*\[mcp_servers\.([\w-]+)\]", raw), {})}
     return tomllib.loads(raw)
 
@@ -112,8 +112,8 @@ def user_servers(name):
 
 def vault_server(key, cfg):
     url = cfg.get("url") or cfg.get("serverUrl") or ""
-    return (key.lower() in ("leaf", "theforest", NAME) or
-            Path(cfg.get("command") or "").stem.lower() == "leaf" or
+    return (key.lower() in ("wuwei", "theforest", NAME) or
+            Path(cfg.get("command") or "").stem.lower() == "wuwei" or
             (URL.endswith("/workspace") and url.rstrip("/") == URL[:-len("/workspace")]))
 
 
@@ -176,7 +176,7 @@ def codex_args(rule, workspace):
     config = codex_config(bool(rule.get("mcp") or rule.get("skills")))
     for key, cfg in config.get("mcp_servers", {}).items():
         if workspace and key == NAME:
-            sys.exit("Leaf: reserved Codex MCP name leaf_workspace is already configured.")
+            sys.exit("Wuwei: reserved Codex MCP name wuwei_workspace is already configured.")
         blocked = workspace and vault_server(key, cfg)
         if rule.get("mcp") == "only" and key not in rule.get("servers", []):
             blocked = True
@@ -186,11 +186,11 @@ def codex_args(rule, workspace):
             blocked = blocked or not tools
         if blocked or tools:
             if not re.fullmatch(r"[\w-]+", key):
-                sys.exit("Leaf: unsupported global MCP server name.")
+                sys.exit("Wuwei: unsupported global MCP server name.")
             value = "enabled=false" if blocked else "enabled_tools=" + json.dumps(tools)
             opts.extend(["-c", "mcp_servers." + key + "." + value])
     if workspace and rule.get("workspace") != "off":
-        entry = '{url="' + URL + '",bearer_token_env_var="LEAF_MCP_TOKEN",required=true}'
+        entry = '{url="' + URL + '",bearer_token_env_var="WUWEI_MCP_TOKEN",required=true}'
         opts.extend(["-c", "mcp_servers." + NAME + "=" + entry])
     deny = denied_skills("codex", rule)
     if deny:
@@ -217,7 +217,7 @@ def claude_args(rule, workspace, temp):
     if workspace or rule.get("mcp") == "only":
         servers = selected_servers("claude", rule, workspace)
         if workspace and rule.get("workspace") != "off":
-            servers[NAME] = {"type": "http", "url": URL, "headers": {"Authorization": "Bearer ${LEAF_MCP_TOKEN}"}}
+            servers[NAME] = {"type": "http", "url": URL, "headers": {"Authorization": "Bearer ${WUWEI_MCP_TOKEN}"}}
             hint = INSTRUCTIONS
             if rule.get("workspace") == "metadata":
                 hint = "Use inspect_workspace for metadata only. Do not read notes or use vault-wide tools."
@@ -246,8 +246,8 @@ def link_directory(src, dst):
         # A junction works without Developer Mode. No profile data is copied.
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                         "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
-                        "-Path $env:LEAF_LINK_DST -Target $env:LEAF_LINK_SRC | Out-Null"],
-                       env={**os.environ, "LEAF_LINK_DST": str(dst), "LEAF_LINK_SRC": str(src)},
+                        "-Path $env:WUWEI_LINK_DST -Target $env:WUWEI_LINK_SRC | Out-Null"],
+                       env={**os.environ, "WUWEI_LINK_DST": str(dst), "WUWEI_LINK_SRC": str(src)},
                        check=True)
 
 
@@ -265,7 +265,7 @@ def run(cmd, env):
 def antigravity(cmd, args, env, rule, workspace):
     # agy reads ~/.gemini/config/mcp_config.json, and its shared server
     # otherwise retains the environment of the first terminal to launch it.
-    with tempfile.TemporaryDirectory(prefix="leaf-agy-") as temp:
+    with tempfile.TemporaryDirectory(prefix="wuwei-agy-") as temp:
         base = Path(temp) / ".gemini"
         config = base / "config"
         config.mkdir(parents=True)
@@ -279,7 +279,7 @@ def antigravity(cmd, args, env, rule, workspace):
         (config / "mcp_config.json").write_text(json.dumps(mcp), encoding="utf-8")
         env.update(HOME=temp, USERPROFILE=temp)
         if "--server" in args:
-            sys.exit("Leaf: agy shared servers cannot isolate workspace sessions.")
+            sys.exit("Wuwei: agy shared servers cannot isolate workspace sessions.")
         if "--no-server" not in args:
             args = ["--no-server", *args]
         return run([*cmd, *args], env)
@@ -287,18 +287,18 @@ def antigravity(cmd, args, env, rule, workspace):
 
 def launch(name, target, args):
     env = os.environ.copy()
-    workspace = env.pop("LEAF_CLI_MODE", "") != "standalone"
-    rule = json.loads(env.pop("LEAF_CLI_RULES", "{}")).get(name, {})
+    workspace = env.pop("WUWEI_CLI_MODE", "") != "standalone"
+    rule = json.loads(env.pop("WUWEI_CLI_RULES", "{}")).get(name, {})
     if workspace and rule.get("workspace") != "off":
         endpoint()
     elif workspace:
-        for key in ("LEAF_MCP_URL", "LEAF_MCP_TOKEN", "LEAF_CONTEXT_URL"):
+        for key in ("WUWEI_MCP_URL", "WUWEI_MCP_TOKEN", "WUWEI_CONTEXT_URL"):
             env.pop(key, None)
     # Resolve the real program after the shell has loaded its own PATH.
     path = os.pathsep.join(p for p in os.get_exec_path() if p and Path(p).resolve() != HERE)
     binary = shutil.which(target or name, path=path)
     if not binary:
-        sys.exit("Leaf: " + name + " not found on PATH.")
+        sys.exit("Wuwei: " + name + " not found on PATH.")
     cmd = [binary]
     if os.name == "nt" and binary.lower().endswith((".cmd", ".bat", ".ps1")):
         # Bypass npm's cmd.exe re-parsing of quotes in JSON, TOML and prompts.
@@ -306,12 +306,12 @@ def launch(name, target, args):
                    "claude": "@anthropic-ai/claude-code/cli.js"}.get(name)
         script = Path(binary).parent / "node_modules" / (package or "")
         if not package or not script.is_file():
-            sys.exit("Leaf: unsupported CLI batch shim: " + binary)
+            sys.exit("Wuwei: unsupported CLI batch shim: " + binary)
         cmd = [shutil.which("node.exe", path=path) or "node.exe", str(script)]
     if name == "codex":
         extra = codex_args(rule, workspace)
     elif name == "claude":
-        with tempfile.TemporaryDirectory(prefix="leaf-claude-") as temp:
+        with tempfile.TemporaryDirectory(prefix="wuwei-claude-") as temp:
             extra = claude_args(rule, workspace, temp)
             return run([*cmd, *extra, *args], env)
     else:

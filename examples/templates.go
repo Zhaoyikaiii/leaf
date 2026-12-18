@@ -3,11 +3,8 @@ package examples
 
 import "embed"
 
-//go:embed Atlas Atlas/.leaf/views.yaml
-var Atlas embed.FS
+//go:embed CS329Z CS329Z/.wuwei/views.yaml
+var CS329Z embed.FS
 
-//go:embed Workspace Workspace/.leaf/views.yaml Workspace/.leaf/workflows.yaml
+//go:embed Workspace Workspace/.wuwei/views.yaml Workspace/.wuwei/workflows.yaml
 var Workspace embed.FS
-
-//go:embed research research/.leaf/views.yaml
-var Research embed.FS

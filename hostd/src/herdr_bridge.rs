@@ -69,16 +69,16 @@ pub trait HerdrBackend: Send + Sync {
 pub fn herdr_executable() -> Result<PathBuf, String> {
     #[cfg(feature = "embedded-herdr")]
     {
-        std::env::current_exe().map_err(|e| format!("locate leaf-hostd: {e}"))
+        std::env::current_exe().map_err(|e| format!("locate wuwei-hostd: {e}"))
     }
     #[cfg(not(feature = "embedded-herdr"))]
     {
-        if let Some(path) = std::env::var_os("LEAF_HERDR_BIN").filter(|p| !p.is_empty()) {
+        if let Some(path) = std::env::var_os("WUWEI_HERDR_BIN").filter(|p| !p.is_empty()) {
             return Ok(path.into());
         }
         which::which("hc")
             .or_else(|_| which::which("herdr-core"))
-            .map_err(|_| "Herdr unavailable: install hc or set LEAF_HERDR_BIN".into())
+            .map_err(|_| "Herdr unavailable: install hc or set WUWEI_HERDR_BIN".into())
     }
 }
 
@@ -532,8 +532,8 @@ fn status(v: &Value) -> Option<pb::AgentStatus> {
 }
 
 fn update_labels(agent: &mut pb::AgentInstance) {
-    agent.group_id = agent.labels.get("leaf_group").cloned().unwrap_or_default();
-    agent.vault_root = agent.labels.get("leaf_vault").cloned().unwrap_or_default();
+    agent.group_id = agent.labels.get("wuwei_group").cloned().unwrap_or_default();
+    agent.vault_root = agent.labels.get("wuwei_vault").cloned().unwrap_or_default();
 }
 
 fn terminal(v: &Value, fallback: &str, local: &str) -> pb::AgentInstance {
@@ -551,7 +551,7 @@ fn terminal(v: &Value, fallback: &str, local: &str) -> pb::AgentInstance {
     let kind = [
         &v["agent"],
         &v["template"],
-        &v["labels"]["leaf_kind"],
+        &v["labels"]["wuwei_kind"],
         &fg["name"],
     ]
     .into_iter()
@@ -629,8 +629,8 @@ fn rule_json(rule: &pb::CapabilityRule) -> Value {
 const REMOTE_LAUNCH: &str = r#"agent=$1
 target=$2
 shift 2
-if [ -x "$HOME/.local/bin/leaf-hostd" ]; then
-    exec "$HOME/.local/bin/leaf-hostd" launch --agent "$agent" --target "$target" -- "$@"
+if [ -x "$HOME/.local/bin/wuwei-hostd" ]; then
+    exec "$HOME/.local/bin/wuwei-hostd" launch --agent "$agent" --target "$target" -- "$@"
 fi
 exec "$target" "$@""#;
 
@@ -656,10 +656,10 @@ fn run_params(
             req.vault_root = grant.vault_root;
         }
         for (k, v) in [
-            ("LEAF_MCP_URL", grant.mcp_url),
-            ("LEAF_MCP_TOKEN", grant.mcp_token),
-            ("LEAF_WORKSPACE_ID", grant.workspace_id),
-            ("LEAF_CONTEXT_URL", grant.context_url),
+            ("WUWEI_MCP_URL", grant.mcp_url),
+            ("WUWEI_MCP_TOKEN", grant.mcp_token),
+            ("WUWEI_WORKSPACE_ID", grant.workspace_id),
+            ("WUWEI_CONTEXT_URL", grant.context_url),
         ] {
             req.env.insert(k.into(), v);
         }
@@ -669,14 +669,14 @@ fn run_params(
             req.cwd = req.vault_root.clone();
         }
         req.env
-            .insert("LEAF_VAULT_ROOT".into(), req.vault_root.clone());
+            .insert("WUWEI_VAULT_ROOT".into(), req.vault_root.clone());
     }
     if !req.cwd.is_empty() {
         params["cwd"] = req.cwd.into();
     }
     if here && !hook_url.is_empty() {
         req.env
-            .insert("LEAF_HOSTD_HOOK_URL".into(), hook_url.into());
+            .insert("WUWEI_HOSTD_HOOK_URL".into(), hook_url.into());
     }
     if req.kind.is_empty() {
         req.kind = req
@@ -688,10 +688,10 @@ fn run_params(
             .to_owned();
     }
     for (k, v) in [
-        ("leaf_vault", req.vault_root),
-        ("leaf_group", req.group_id),
-        ("leaf_card", req.card_id),
-        ("leaf_kind", req.kind.clone()),
+        ("wuwei_vault", req.vault_root),
+        ("wuwei_group", req.group_id),
+        ("wuwei_card", req.card_id),
+        ("wuwei_kind", req.kind.clone()),
     ] {
         if !v.is_empty() {
             req.labels.insert(k.into(), v);
@@ -719,9 +719,9 @@ fn run_params(
             .map(|(k, v)| (k, rule_json(v)))
             .collect();
         req.env
-            .insert("LEAF_CLI_RULES".into(), json!(rules).to_string());
-        if req.standalone_cli_mode || !req.env.contains_key("LEAF_WORKSPACE_ID") {
-            req.env.insert("LEAF_CLI_MODE".into(), "standalone".into());
+            .insert("WUWEI_CLI_RULES".into(), json!(rules).to_string());
+        if req.standalone_cli_mode || !req.env.contains_key("WUWEI_WORKSPACE_ID") {
+            req.env.insert("WUWEI_CLI_MODE".into(), "standalone".into());
         }
         if here {
             argv.extend([
@@ -747,7 +747,7 @@ fn run_params(
                 "sh".into(),
                 "-c".into(),
                 REMOTE_LAUNCH.into(),
-                "leaf-launch".into(),
+                "wuwei-launch".into(),
                 req.kind,
                 req.command,
             ]);
@@ -1511,7 +1511,7 @@ mod tests {
                 .args([
                     "-c",
                     REMOTE_LAUNCH,
-                    "leaf-launch",
+                    "wuwei-launch",
                     "codex",
                     "printf",
                     "%s",
@@ -1523,7 +1523,7 @@ mod tests {
             String::from_utf8(output.stdout).unwrap()
         };
         assert_eq!(run(), "a b'$()");
-        let launcher = home.path().join(".local/bin/leaf-hostd");
+        let launcher = home.path().join(".local/bin/wuwei-hostd");
         std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
         std::fs::write(&launcher, "#!/bin/sh\nprintf '<%s>' \"$@\"\n").unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1544,21 +1544,21 @@ mod tests {
                 mcp_token: "grant-token".into(),
                 ..Default::default()
             }),
-            env: HashMap::from([("LEAF_HOSTD_HOOK_URL".into(), "remote-hook".into())]),
+            env: HashMap::from([("WUWEI_HOSTD_HOOK_URL".into(), "remote-hook".into())]),
             ..Default::default()
         };
-        let launcher = Path::new(r"C:\Leaf\leaf-hostd.exe");
+        let launcher = Path::new(r"C:\Wuwei\wuwei-hostd.exe");
         let params = run_params(request.clone(), launcher, "here", "local-hook").unwrap();
         assert_eq!(params["on"], "devbox");
-        assert_eq!(params["env"]["LEAF_HOSTD_HOOK_URL"], "remote-hook");
-        assert_eq!(params["env"]["LEAF_MCP_TOKEN"], "grant-token");
+        assert_eq!(params["env"]["WUWEI_HOSTD_HOOK_URL"], "remote-hook");
+        assert_eq!(params["env"]["WUWEI_MCP_TOKEN"], "grant-token");
         assert_eq!(
             params["argv"],
             json!([
                 "sh",
                 "-c",
                 REMOTE_LAUNCH,
-                "leaf-launch",
+                "wuwei-launch",
                 "codex",
                 "/opt/my cli",
                 "-p",
@@ -1618,11 +1618,11 @@ mod tests {
             ])
         );
         assert_eq!(v["cwd"], "vault");
-        assert_eq!(v["env"]["LEAF_MCP_TOKEN"], "secret");
-        assert_eq!(v["env"]["LEAF_HOSTD_HOOK_URL"], "hook");
-        assert_eq!(v["labels"]["leaf_group"], "g");
+        assert_eq!(v["env"]["WUWEI_MCP_TOKEN"], "secret");
+        assert_eq!(v["env"]["WUWEI_HOSTD_HOOK_URL"], "hook");
+        assert_eq!(v["labels"]["wuwei_group"], "g");
         let rules: Value =
-            serde_json::from_str(v["env"]["LEAF_CLI_RULES"].as_str().unwrap()).unwrap();
+            serde_json::from_str(v["env"]["WUWEI_CLI_RULES"].as_str().unwrap()).unwrap();
         assert_eq!(rules["codex"]["tools"]["docs"], json!(["read"]));
         assert_eq!(rules["codex"]["mcp"], "only");
         assert_eq!(rules["codex"]["skills"], "except");
@@ -1802,7 +1802,7 @@ mod tests {
             .await;
             let data=br#"{"method":"event","params":{"type":"status","terminal":"remote/t1","data":{"status":{"state":"working","msg":"abc"}}}}
 {"method":"event","params":{"type":"turn","terminal":"remote/t1","data":{"turn":5,"state":"done"}}}
-{"method":"event","params":{"type":"labels","terminal":"remote/t1","data":{"labels":{"leaf_group":"g"}}}}
+{"method":"event","params":{"type":"labels","terminal":"remote/t1","data":{"labels":{"wuwei_group":"g"}}}}
 {"method":"missed","params":{"terminals":[]}}
 "#;
             for chunk in [&data[..20], &data[20..]] {

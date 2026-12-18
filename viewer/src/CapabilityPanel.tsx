@@ -139,7 +139,7 @@ function Editor({kind, scope, groups = []}: {kind: Kind; scope: Scope; groups?: 
       : tr('已下发到 {0} 个目标，新会话生效。', save.variables.targets.length)) : tr('已保存，新启动的会话生效。')
   return <fieldset className="cap-editor" disabled={save.isPending}>
     {scope.workflow && <p>{tr('单独保存到本机，按知识库、工作流和节点 ID 匹配。')}</p>}
-    {mcp && !scope.agent && <label>{tr('Leaf 工作组访问')}
+    {mcp && !scope.agent && <label>{tr('Wuwei 工作组访问')}
       <select value={rule.workspace || ''} onChange={e => change({workspace: e.target.value || undefined})}>
         <option value="">{inherit(accessLabel(parent.workspace))}</option>
         {(scope.group || rule.workspace === 'read' ? ['read', 'metadata', 'off'] : ['metadata', 'off']).map(v => <option key={v} value={v}>{accessLabel(v)}</option>)}
@@ -207,7 +207,7 @@ function Editor({kind, scope, groups = []}: {kind: Kind; scope: Scope; groups?: 
         {preview.isPending ? tr('处理中…') : machine ? tr('预览本机方案') : tr('预览生效方案')}
       </button>
       {draft && <p>{tr('预览仅使用已保存的配置。')}</p>}
-      {current && preview.isError && <p role="status">{tr('无法预览，请检查 leaf-hostd 是否正在运行。')}</p>}
+      {current && preview.isError && <p role="status">{tr('无法预览，请检查 wuwei-hostd 是否正在运行。')}</p>}
       {plan && <dl className="cap-preview-plan">
         <dt>{tr('允许的 MCP')}</dt><dd>{plan.allowed_servers?.join(', ') || '—'}</dd>
         <dt>{tr('阻止的 MCP')}</dt><dd>{plan.blocked_servers?.join(', ') || '—'}</dd>

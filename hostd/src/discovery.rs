@@ -102,7 +102,7 @@ fn node_script(args: &[String]) -> Option<&'static str> {
 pub fn classify_agent_process(proc_name: &str, argv: &[String]) -> Option<String> {
     let name = program(proc_name);
     let first = argv.first().map(|s| program(s));
-    if name == "leaf-hostd" || first.as_deref() == Some("leaf-hostd") {
+    if name == "wuwei-hostd" || first.as_deref() == Some("wuwei-hostd") {
         return None;
     }
     if let Some(agent) = agent_name(&name) {
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn unrelated_processes_and_text_arguments_are_ignored() {
         for (name, args) in [
-            ("leaf-hostd.exe", "leaf-hostd launch codex"),
+            ("wuwei-hostd.exe", "wuwei-hostd launch codex"),
             ("node", "node unrelated.js codex"),
             ("node", "node -e claude"),
             ("node", "node /opt/@openai/codex-tools/cli.js"),

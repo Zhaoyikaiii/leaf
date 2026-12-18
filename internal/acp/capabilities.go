@@ -159,7 +159,7 @@ func DiscoverCapabilitiesForMachine(ctx context.Context, kind, root, machine str
 		return nil, err
 	}
 	if machine != "" {
-		return nil, fmt.Errorf("无法获取远端机器配置，请先连接该机器的 leaf-hostd: %w", err)
+		return nil, fmt.Errorf("无法获取远端机器配置，请先连接该机器的 wuwei-hostd: %w", err)
 	}
 	python := "python3"
 	if runtime.GOOS == "windows" {
@@ -168,7 +168,7 @@ func DiscoverCapabilitiesForMachine(ctx context.Context, kind, root, machine str
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	// Use the same discovery code as the launcher. No server or skill is executed.
-	cmd := exec.CommandContext(ctx, python, "-I", "-X", "utf8", "-c", "__file__='leaf_cli.py'\n"+workspaceCLI, "--catalog", kind)
+	cmd := exec.CommandContext(ctx, python, "-I", "-X", "utf8", "-c", "__file__='wuwei_cli.py'\n"+workspaceCLI, "--catalog", kind)
 	if kind == "skill" {
 		cmd.Dir = root
 	}

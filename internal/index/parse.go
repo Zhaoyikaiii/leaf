@@ -499,7 +499,7 @@ func (rules *Schema) parseNote(name string, raw []byte, buildChunks bool) parsed
 			if result.protectedMarkers != nil && x.HTMLBlockType == ast.HTMLBlockType2 && x.Lines().Len() == 1 && x.Parent() == doc {
 				seg := x.Lines().At(0)
 				marker := strings.TrimRight(string(seg.Value(src)), "\r\n")
-				if strings.HasPrefix(marker, "<!-- leaf:") || strings.HasPrefix(marker, "<!-- /leaf:") {
+				if strings.HasPrefix(marker, "<!-- wuwei:") || strings.HasPrefix(marker, "<!-- /wuwei:") {
 					result.protectedMarkers[marker]++
 				}
 			}

@@ -10,9 +10,9 @@ export type {Card} from './walkState'
 export type {Group, Scope} from './groupState'
 
 const store = () => (native ? localStorage : sessionStorage)
-const keyOf = (root: string) => 'leaf.walk.v2.' + root
+const keyOf = (root: string) => 'wuwei.walk.v2.' + root
 const restore = (root: string) => {
-  try { if (root) return groups.restoreGroups(root, store().getItem(keyOf(root)), store().getItem('leaf.walk.v1.' + root)) } catch {}
+  try { if (root) return groups.restoreGroups(root, store().getItem(keyOf(root)), store().getItem('wuwei.walk.v1.' + root)) } catch {}
   return groups.restoreGroups(root)
 }
 

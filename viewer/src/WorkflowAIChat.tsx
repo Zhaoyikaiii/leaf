@@ -31,9 +31,9 @@ function makeWorkflowCard(provider: string): AgentCardState {
 function WorkflowToolRow({tool}: {tool: ToolEvent}) {
   const [open, setOpen] = useState(false)
   const done = tool.status === 'completed', failed = tool.status === 'failed' || tool.status === 'error'
-  return <div className="agent-tool" data-leaf={tool.is_leaf_mcp} data-status={tool.status || 'in_progress'}>
+  return <div className="agent-tool" data-wuwei={tool.is_wuwei_mcp} data-status={tool.status || 'in_progress'}>
     <button type="button" className="agent-tool-head" onClick={() => setOpen(v => !v)} aria-expanded={open}>
-      <span className="agent-tool-badge">{tool.is_leaf_mcp ? 'Leaf MCP' : tr('外部工具')}</span>
+      <span className="agent-tool-badge">{tool.is_wuwei_mcp ? 'Wuwei MCP' : tr('外部工具')}</span>
       <span className="agent-tool-title" title={tool.name || tool.title}>{tool.title || tool.name || tool.id}</span>
       <span className="agent-tool-state">{tool.status === 'cancelled' ? tr('已停止') : failed ? tr('失败') : done ? tr('完成') : tr('执行中…')}</span>
     </button>
@@ -360,7 +360,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
     ['bolt', tr('新建笔记自动初始化'), tr('当新建主要实体笔记时，帮我设计一条自动创建关联任务或提醒的工作流并保存验证。')],
   ]
   if (error) {
-    starters.unshift(['alert', tr('帮我修复校验报错'), tr('当前 .leaf/workflows.yaml 存在校验报错，请先 inspect_workflows 排查原因，修正后保存并用 simulate_workflow 验证。')])
+    starters.unshift(['alert', tr('帮我修复校验报错'), tr('当前 .wuwei/workflows.yaml 存在校验报错，请先 inspect_workflows 排查原因，修正后保存并用 simulate_workflow 验证。')])
   }
 
   const statusLabel = isBlocked ? tr('等待终端确认') : card.permissions.length ? tr('等待确认') : {
@@ -368,7 +368,7 @@ export function WorkflowAIChat({active, flow, error, dirty, followUp, pick, idea
     running: tr('生成中…'),
     blocked: tr('等待终端确认'),
     cancelling: tr('正在停止…'),
-    ready: card.mcpVerified ? tr('Leaf MCP 已调用') : tr('Herdr 会话就绪'),
+    ready: card.mcpVerified ? tr('Wuwei MCP 已调用') : tr('Herdr 会话就绪'),
     error: tr('请求失败'),
     disconnected: tr('会话已断开'),
     idle: tr('发送后接入 Herdr'),

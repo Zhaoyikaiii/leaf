@@ -9,7 +9,7 @@ use tokio::{
     process::Command,
 };
 
-/// Match Leaf's StripTerminalANSI, including the last nonempty CR overwrite.
+/// Match Wuwei's StripTerminalANSI, including the last nonempty CR overwrite.
 pub fn strip_ansi(raw: &str) -> String {
     let mut chars = raw.chars().peekable();
     let mut clean = String::with_capacity(raw.len());

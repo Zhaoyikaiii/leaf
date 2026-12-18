@@ -66,7 +66,7 @@ func TestPolicyDuringStartupAndCancelBeforeRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := nextACPEvent(t, events, "permission")
-	if first.Policy != PolicyAsk || first.TurnID != "one" || !first.Permission.IsLeafMCP {
+	if first.Policy != PolicyAsk || first.TurnID != "one" || !first.Permission.IsWuweiMCP {
 		t.Fatal(first)
 	}
 	if err := prompt("overlap"); err == nil {
@@ -98,7 +98,7 @@ func TestPolicyDuringStartupAndCancelBeforeRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply := nextACPEvent(t, events, "message_chunk")
-	if !strings.Contains(reply.Text, "leaf=reject-once") || reply.TurnID != "two" {
+	if !strings.Contains(reply.Text, "wuwei=reject-once") || reply.TurnID != "two" {
 		t.Fatal(reply)
 	}
 	if done := nextACPEvent(t, events, "turn_done"); done.StopReason != "end_turn" {
@@ -140,7 +140,7 @@ func TestVaultChangeDuringSessionReuse(t *testing.T) {
 func TestFailedHandshake(t *testing.T) {
 	for problem, hint := range map[string]string{"auth": "CLI Login", "version": "版本 2"} {
 		t.Run(problem, func(t *testing.T) {
-			t.Setenv("LEAF_TEST_ACP_ERROR", problem)
+			t.Setenv("WUWEI_TEST_ACP_ERROR", problem)
 			m := newMockManager(t, PolicyAsk, nil)
 			defer m.CloseAll()
 			if _, err := m.Start(context.Background(), StartRequest{CardID: "c"}); err == nil || !strings.Contains(err.Error(), hint) {

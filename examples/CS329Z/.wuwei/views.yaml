@@ -1,0 +1,33 @@
+views:
+  - name: 正在学习
+    description: 当前正在精读与推进中的课程讲次
+    entity: lecture
+    where:
+      study_status: in_progress
+    ancestors: true
+  - name: 待开始讲次
+    description: 尚未开始学习的后续课程讲次
+    entity: lecture
+    where:
+      study_status: not_started
+    ancestors: true
+  - name: 已完成讲次
+    description: 已完成精读与核心梳理的课程讲次
+    entity: lecture
+    where:
+      study_status: completed
+    ancestors: true
+  - name: 待复习与薄弱点
+    description: 标记为 needs_review 的讲次与阶段复盘记录
+    where:
+      needs_review: true
+    ancestors: true
+  - name: 高掌握度内容
+    description: 掌握度达到 4 星及以上的讲次与检查点
+    where:
+      mastery: {gte: 4}
+    ancestors: true
+  - name: 复盘与自测记录
+    description: 查看所有阶段检查点、错题与薄弱点复盘
+    entity: review
+    ancestors: true

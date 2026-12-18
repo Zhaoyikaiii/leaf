@@ -18,13 +18,13 @@ const result = await build({
   target: 'es2022',
   define: {
     'process.env.NODE_ENV': '"production"',
-    LEAF_API_ORIGIN: JSON.stringify(desktop ? '' : (process.env.LEAF_API_ORIGIN?.replace(/\/$/, '') ?? 'http://127.0.0.1:4317')),
+    WUWEI_API_ORIGIN: JSON.stringify(desktop ? '' : (process.env.WUWEI_API_ORIGIN?.replace(/\/$/, '') ?? 'http://127.0.0.1:4317')),
   },
   metafile: true,
   legalComments: 'linked',
   logLevel: 'info',
 })
-await Promise.all([copyFile('index.html', join(dist, 'index.html')), copyFile('leaf.svg', join(assets, 'leaf.svg'))])
+await Promise.all([copyFile('index.html', join(dist, 'index.html')), copyFile('wuwei.svg', join(assets, 'wuwei.svg'))])
 
 const packages = new Set()
 for (const output of Object.values(result.metafile.outputs)) {
@@ -40,4 +40,4 @@ const sections = [...packages].map((dir) => {
   if (!files.length) throw new Error('Missing license for ' + name)
   return name + '@' + version + '\n\n' + files.map((f) => readFileSync(join(dir, f), 'utf8').trimEnd()).join('\n\n')
 }).sort()
-writeFileSync(join(assets, 'THIRD-PARTY-LICENSES.txt'), 'Third-party licenses for Leaf Local Web\n\n' + sections.join('\n\n' + '='.repeat(72) + '\n\n') + '\n')
+writeFileSync(join(assets, 'THIRD-PARTY-LICENSES.txt'), 'Third-party licenses for Wuwei Local Web\n\n' + sections.join('\n\n' + '='.repeat(72) + '\n\n') + '\n')

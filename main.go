@@ -2,14 +2,14 @@ package main
 
 import (
 	"errors"
-	"leaf.local/app/internal/leaf"
 	"log"
 	"os"
+	"wuwei.local/app/internal/wuwei"
 )
 
 func main() {
-	if err := leaf.Run(os.Args[1:]); err != nil {
-		if code, ok := errors.AsType[leaf.CLIFailure](err); ok {
+	if err := wuwei.Run(os.Args[1:]); err != nil {
+		if code, ok := errors.AsType[wuwei.CLIFailure](err); ok {
 			os.Exit(int(code))
 		}
 		log.Fatal(err)

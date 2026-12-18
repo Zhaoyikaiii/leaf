@@ -7,22 +7,22 @@ import (
 	"testing"
 	"time"
 
-	"leaf.local/app/internal/hostclient"
-	hostv1 "leaf.local/app/internal/hostpb/leaf/host/v1"
+	"wuwei.local/app/internal/hostclient"
+	hostv1 "wuwei.local/app/internal/hostpb/wuwei/host/v1"
 )
 
-// TestLiveRustHostd exercises the compiled Rust leaf-hostd binary end-to-end
-// over real Protobuf/gRPC when LEAF_HOSTD_LIVE=1 is set.
+// TestLiveRustHostd exercises the compiled Rust wuwei-hostd binary end-to-end
+// over real Protobuf/gRPC when WUWEI_HOSTD_LIVE=1 is set.
 func TestLiveRustHostd(t *testing.T) {
-	if os.Getenv("LEAF_HOSTD_LIVE") != "1" {
-		t.Skip("set LEAF_HOSTD_LIVE=1 to run against compiled leaf-hostd binary")
+	if os.Getenv("WUWEI_HOSTD_LIVE") != "1" {
+		t.Skip("set WUWEI_HOSTD_LIVE=1 to run against compiled wuwei-hostd binary")
 	}
-	bin := os.Getenv("LEAF_HOSTD_BIN")
+	bin := os.Getenv("WUWEI_HOSTD_BIN")
 	if bin == "" {
-		bin = filepath.Join("..", "..", "bin", "leaf-hostd.exe")
+		bin = filepath.Join("..", "..", "bin", "wuwei-hostd.exe")
 	}
 	if _, err := os.Stat(bin); err != nil {
-		t.Fatalf("leaf-hostd binary not found at %s: %v", bin, err)
+		t.Fatalf("wuwei-hostd binary not found at %s: %v", bin, err)
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -33,7 +33,7 @@ func TestLiveRustHostd(t *testing.T) {
 		DialTimeout: 10 * time.Second,
 	})
 	if err != nil {
-		t.Fatalf("Dial live leaf-hostd: %v", err)
+		t.Fatalf("Dial live wuwei-hostd: %v", err)
 	}
 	defer func() {
 		if err := client.Close(); err != nil {

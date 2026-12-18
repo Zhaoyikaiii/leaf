@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {build} from 'esbuild'
 import {initDesktopRuntime} from '../src/desktop.ts'
 import {isTileShortcut, shortcutKeys} from '../src/shortcuts.ts'
 
@@ -76,6 +77,62 @@ test('desktop material respects native accessibility changes and web needs no br
   }
 })
 
+test('desktop vault settings offer the CS329Z demo and accessible recent vault actions in both languages', async () => {
+  // 服务端渲染不会触发读取偏好设置的 effect，直接向同一组控件传入最近打开的目录。
+  const {outputFiles} = await build({
+    stdin: {
+      contents: `
+        import {renderToStaticMarkup} from 'react-dom/server.edge'
+        import {Desk} from '../src/desk'
+        import {setLanguage} from '../src/i18n'
+        import {SettingsPanel, VaultControls} from '../src/WorkspaceDialogs'
+        export function render(locale, recent) {
+          setLanguage(locale)
+          if (recent) return renderToStaticMarkup(<VaultControls recent={recent} root={recent[0]} busy={false} />)
+          return renderToStaticMarkup(<Desk value={{}}><SettingsPanel tab="vault" agents={{}} vault={{}} /></Desk>)
+        }
+      `,
+      resolveDir: import.meta.dirname, loader: 'tsx',
+    },
+    jsx: 'automatic',
+    define: {'globalThis.mygo': '{}', 'process.env.NODE_ENV': '"production"'},
+    format: 'esm', bundle: true, write: false,
+  })
+  const {render} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+  for (const [locale, demo, course, title, labels] of [
+    ['zh-CN', '体验 CS329Z 示例库', 'CS329Z 课程学习', '从列表移除（不删除本地文件）', ['从最近打开移除 Notes', '从最近打开移除 课程']],
+    ['en', 'Try the CS329Z demo', 'CS329Z course', 'Remove from list (keeps local files)', ['Remove Notes from Recent', 'Remove 课程 from Recent']],
+  ]) {
+    const html = render(locale)
+    assert.ok(html.includes('>' + demo + '</button>'), locale)
+    const presets = Array.from(html.matchAll(/aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g), m => m.slice(1))
+    assert.deepEqual(presets, [['true', course]], locale)
+    assert.ok(!html.includes('vault-recent-row'), locale)
+
+    // 当前库和其他库都应提供独立的移除按钮，只有当前库的打开按钮显示对勾。
+    const recent = render(locale, ['/work/Notes', 'C:\\work\\课程'])
+    const rows = Array.from(recent.matchAll(/<div class="vault-recent-row">(.*?)<\/div>/g), m => m[1])
+    assert.equal(rows.length, 2, locale)
+    for (const [i, row] of rows.entries()) {
+      const buttons = Array.from(row.matchAll(/<button [^>]*>.*?<\/button>/g), m => m[0])
+      assert.equal(buttons.length, 2, locale)
+      const [open, remove] = buttons
+      assert.ok(open.includes('aria-current="' + (i === 0) + '"'), locale)
+      assert.equal(open.includes('<svg'), i === 0, locale)
+      assert.ok(remove.includes('vault-recent-remove') && remove.includes('<svg'), locale)
+      assert.ok(remove.includes('title="' + title + '"'), locale)
+      assert.ok(remove.includes('aria-label="' + labels[i] + '"'), locale)
+    }
+    // 同名库仍显示完整路径，读屏也能通过路径区分两个移除按钮。
+    const paths = ['/work/Notes', '/home/Notes']
+    const duplicates = render(locale, paths)
+    for (const path of paths) {
+      assert.ok(duplicates.includes('<code>' + path + '</code>'), locale)
+      assert.ok(duplicates.includes('aria-label="' + labels[0] + '" aria-description="' + path + '"'), locale)
+    }
+  }
+})
+
 test('sidebar toggles independently of the restored color settings', async t => {
   globalThis.matchMedia = () => ({matches: true})
   globalThis.document = {documentElement: {dataset: {theme: 'dark', palette: 'nord'}}}
@@ -124,7 +181,7 @@ test('views, workflows, terminal and settings share one sidebar width and close 
 })
 
 test('canvas preferences restore independently and still work without storage', async t => {
-  const storage = new Map([['leaf.canvas.grid', 'false']])
+  const storage = new Map([['wuwei.canvas.grid', 'false']])
   globalThis.matchMedia = () => ({matches: false})
   globalThis.document = {documentElement: {dataset: {}}}
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -146,9 +203,9 @@ test('canvas preferences restore independently and still work without storage', 
   }
   assert.deepEqual(options(), [true, true, false, true])
   useView.getState().setCanvasOption('graph', false)
-  assert.equal(storage.get('leaf.canvas.graph'), 'false')
+  assert.equal(storage.get('wuwei.canvas.graph'), 'false')
   useView.getState().setCanvasOption('labels', false)
-  assert.equal(storage.get('leaf.canvas.labels'), 'false')
+  assert.equal(storage.get('wuwei.canvas.labels'), 'false')
   local.setItem = () => { throw new Error('storage disabled') }
   useView.getState().setCanvasOption('grid', true)
   assert.deepEqual(options(), [false, false, true, true])

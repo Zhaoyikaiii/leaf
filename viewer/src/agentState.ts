@@ -34,7 +34,7 @@ function upsertTool(list: ToolEvent[] | undefined, next: ToolEvent): ToolEvent[]
   const prev = list ? [...list] : [], idx = prev.findIndex((t) => t.id === next.id)
   if (idx < 0) return [...prev, next]
   const cur = prev[idx]
-  prev[idx] = {...cur, ...next, name: next.name || cur.name, title: next.title || cur.title, kind: next.kind || cur.kind, input: next.input || cur.input, output: next.output || cur.output, locations: next.locations?.length ? next.locations : cur.locations, is_leaf_mcp: next.is_leaf_mcp}
+  prev[idx] = {...cur, ...next, name: next.name || cur.name, title: next.title || cur.title, kind: next.kind || cur.kind, input: next.input || cur.input, output: next.output || cur.output, locations: next.locations?.length ? next.locations : cur.locations, is_wuwei_mcp: next.is_wuwei_mcp}
   return prev
 }
 
@@ -111,7 +111,7 @@ export function applyAgentEvent(card: AgentCardState, ev: AgentStreamEvent): Age
     case 'tool_call':
       if (!ev.tool) return card
       update({tools: upsertTool(tail?.tools, ev.tool)})
-      if (ev.tool.is_leaf_mcp && ev.tool.status === 'completed') next.mcpVerified = true
+      if (ev.tool.is_wuwei_mcp && ev.tool.status === 'completed') next.mcpVerified = true
       return next
     case 'permission':
       if (ev.permission) update({requestedPermission: true})

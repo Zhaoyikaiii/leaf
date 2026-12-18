@@ -25,7 +25,7 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
-	"leaf.local/app/internal/workflow"
+	"wuwei.local/app/internal/workflow"
 )
 
 type workflowGraph struct {
@@ -119,7 +119,7 @@ func (b *workflowBatch) committed(p *scanPlan, before, after *graphSnap, paths [
 	}
 }
 
-const workflowArchiveKey = "leaf_workflow_archive"
+const workflowArchiveKey = "wuwei_workflow_archive"
 const workflowArchiveComment = "# " + workflowArchiveKey + ": true"
 
 func isWorkflowArchive(note parsed) bool {
@@ -527,7 +527,7 @@ func waitWorkflowLock(name string, try func() (func(), error)) (func(), error) {
 
 // A busy lock returns (nil, nil) with no open handle left behind.
 func tryWorkflowLock(dir *os.Root, name string) (func(), error) {
-	if err := dir.MkdirAll(".leaf", 0755); err != nil {
+	if err := dir.MkdirAll(".wuwei", 0755); err != nil {
 		return nil, err
 	}
 	if info, err := dir.Lstat(name); err == nil && !info.Mode().IsRegular() {
@@ -715,7 +715,7 @@ func (a *workflowActivity) save(root string, patch func(*persistedWorkflowState)
 		return err
 	}
 	defer dir.Close()
-	unlock, err := lockWorkflowFile(dir, ".leaf/.workflow-state.lock")
+	unlock, err := lockWorkflowFile(dir, ".wuwei/.workflow-state.lock")
 	if err != nil {
 		return err
 	}
@@ -800,8 +800,8 @@ func (slot scheduleSlot) lock(root string) (func(), error) {
 	// Serialize opening and removing transient slot files, never dispatch.
 	// This lets different minutes proceed independently without accumulating
 	// a permanent file for every tick. No waiter keeps an old inode open.
-	const guard = ".leaf/.workflow-slots.lock"
-	name := fmt.Sprintf(".leaf/.workflow-slot-%s-%d.lock", digest([]byte(slot.id)), slot.minute)
+	const guard = ".wuwei/.workflow-slots.lock"
+	name := fmt.Sprintf(".wuwei/.workflow-slot-%s-%d.lock", digest([]byte(slot.id)), slot.minute)
 	unlock, err := waitWorkflowLock(name, func() (func(), error) {
 		release, err := tryWorkflowLock(dir, guard)
 		if release == nil {
@@ -1809,8 +1809,8 @@ func (s *Store) runScheduledWorkflow(ctx context.Context, root, workflowID, expe
 // Commands are disabled unless the operator pins this exact absolute binary
 // outside the vault configuration. Never invoke a shell or interpolate argv.
 func runWorkflowCommand(ctx context.Context, e workflow.EntityChange, command string) error {
-	if !filepath.IsAbs(command) || command != os.Getenv("LEAF_WORKFLOW_EXEC") {
-		return errors.New("exec disabled: set LEAF_WORKFLOW_EXEC to the exact absolute executable path")
+	if !filepath.IsAbs(command) || command != os.Getenv("WUWEI_WORKFLOW_EXEC") {
+		return errors.New("exec disabled: set WUWEI_WORKFLOW_EXEC to the exact absolute executable path")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

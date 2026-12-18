@@ -17,17 +17,17 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
-	"leaf.local/app/examples"
-	"leaf.local/app/internal/acp"
-	"leaf.local/app/internal/leaf"
+	"wuwei.local/app/examples"
+	"wuwei.local/app/internal/acp"
+	"wuwei.local/app/internal/wuwei"
 )
 
 var (
-	indexEvents      = mygo.NewEvent[leaf.IndexEvent]("leaf:index")
-	commands         = mygo.NewEvent[string]("leaf:command")
-	agentEvents      = mygo.NewEvent[acp.Event]("leaf:agent")
-	herdrEvents      = mygo.NewEvent[bool]("leaf:herdr")
-	workspaceActions = mygo.NewEvent[leaf.WorkspaceGroupAction]("leaf:workspace")
+	indexEvents      = mygo.NewEvent[wuwei.IndexEvent]("wuwei:index")
+	commands         = mygo.NewEvent[string]("wuwei:command")
+	agentEvents      = mygo.NewEvent[acp.Event]("wuwei:agent")
+	herdrEvents      = mygo.NewEvent[bool]("wuwei:herdr")
+	workspaceActions = mygo.NewEvent[wuwei.WorkspaceGroupAction]("wuwei:workspace")
 )
 
 type settings struct {
@@ -48,7 +48,7 @@ type Agent struct {
 func newAgent(d *Desktop, mcpInfo *acp.MCPInfo) *Agent {
 	a := &Agent{desktop: d, mcpInfo: mcpInfo}
 	a.manager = acp.NewManager(acp.Options{
-		Workspace: leaf.WorkspaceAccess(d.library),
+		Workspace: wuwei.WorkspaceAccess(d.library),
 		HerdrOnly: true,
 		MCPTarget: func() (string, string, string, error) {
 			exe, err := os.Executable()
@@ -76,7 +76,7 @@ func newAgent(d *Desktop, mcpInfo *acp.MCPInfo) *Agent {
 			}
 		},
 		OnHerdrChange: func() {
-			leaf.NotifyWorkspaceTerminals(d.library)
+			wuwei.NotifyWorkspaceTerminals(d.library)
 			a.winMu.RLock()
 			w := a.window
 			a.winMu.RUnlock()
@@ -175,7 +175,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) error {
 }
 
 type Desktop struct {
-	library        *leaf.Library
+	library        *wuwei.Library
 	agent          *Agent
 	dataDir        string
 	configPath     string
@@ -187,16 +187,16 @@ type Desktop struct {
 	workspaceReady bool
 }
 
-func (d *Desktop) SyncWorkspaceState(snap leaf.WorkspaceStateSnapshot) error {
-	return leaf.SyncWorkspaceState(d.library, snap)
+func (d *Desktop) SyncWorkspaceState(snap wuwei.WorkspaceStateSnapshot) error {
+	return wuwei.SyncWorkspaceState(d.library, snap)
 }
 
-func (d *Desktop) ConsumeWorkspaceActions() []leaf.WorkspaceGroupAction {
+func (d *Desktop) ConsumeWorkspaceActions() []wuwei.WorkspaceGroupAction {
 	d.uiMu.Lock()
 	d.workspaceReady = true
 	d.uiMu.Unlock()
 	root := d.Preferences().Root
-	actions, err := leaf.DrainWorkspaceActions(d.dataDir, root)
+	actions, err := wuwei.DrainWorkspaceActions(d.dataDir, root)
 	if err != nil {
 		return nil
 	}
@@ -211,7 +211,7 @@ func (d *Desktop) flushWorkspaceActions() {
 		return
 	}
 	root := d.Preferences().Root
-	actions, err := leaf.DrainWorkspaceActions(d.dataDir, root)
+	actions, err := wuwei.DrainWorkspaceActions(d.dataDir, root)
 	if err != nil {
 		return
 	}
@@ -301,7 +301,7 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	defer d.opening.Unlock()
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent: mygo.CallerWindow(ctx), Directory: true, DefaultPath: d.config.Root,
-		Title: uiText("打开 Markdown 文件夹", "Open a Markdown folder"), ButtonLabel: uiText("打开", "Open"), Message: uiText("选择要在 Leaf 中阅读、编辑和检索的笔记文件夹", "Choose the notes folder to read, edit and search in Leaf."),
+		Title: uiText("打开 Markdown 文件夹", "Open a Markdown folder"), ButtonLabel: uiText("打开", "Open"), Message: uiText("选择要在 Wuwei 中阅读、编辑和检索的笔记文件夹", "Choose the notes folder to read, edit and search in Wuwei."),
 	})
 	if err != nil || len(paths) == 0 || ctx.Err() != nil {
 		return "", cmp.Or(err, ctx.Err())
@@ -309,28 +309,32 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	return d.open(paths[0])
 }
 
-func (d *Desktop) open(path string) (string, error) {
+// Automatic switches keep the supplied history in place. An explicit open
+// moves the chosen folder to the front.
+func (d *Desktop) open(path string, keepRecent ...string) (string, error) {
 	prevRoot := d.config.Root
-	dir, err := leaf.OpenFolder(d.library, path)
+	dir, err := wuwei.OpenFolder(d.library, path)
 	if err != nil {
 		return "", err
 	}
 	next := d.config
 	next.Root = dir
-	recent := []string{dir}
-	for _, prev := range d.config.Recent {
-		if prev != dir && len(recent) < 10 {
-			recent = append(recent, prev)
+	next.Recent = keepRecent
+	if keepRecent == nil {
+		next.Recent = []string{dir}
+		for _, prev := range d.config.Recent {
+			if prev != dir && len(next.Recent) < 10 {
+				next.Recent = append(next.Recent, prev)
+			}
 		}
 	}
-	next.Recent = recent
 	// Prompts admitted after CloseAll must already see the new root.
 	d.setPreferences(next)
 	if d.agent != nil {
 		if prevRoot != "" && prevRoot != dir {
 			d.agent.CloseAll()
 		}
-		leaf.ObserveIndex(d.library, func(ev leaf.IndexEvent) {
+		wuwei.ObserveIndex(d.library, func(ev wuwei.IndexEvent) {
 			d.agent.winMu.RLock()
 			w := d.agent.window
 			d.agent.winMu.RUnlock()
@@ -340,7 +344,10 @@ func (d *Desktop) open(path string) (string, error) {
 		})
 	}
 	if err := saveSettings(d.configPath, next); err != nil {
-		log.Printf("Leaf: 无法记录已打开的文件夹: %v", err)
+		if keepRecent != nil {
+			return dir, err
+		}
+		log.Printf("Wuwei: 无法记录已打开的文件夹: %v", err)
 	}
 	return dir, nil
 }
@@ -373,16 +380,55 @@ func (d *Desktop) Preferences() settings {
 	return cfg
 }
 
+func unchangedFolder(root string) bool {
+	actual, err := filepath.EvalSymlinks(root)
+	return err == nil && actual == root
+}
+
 func (d *Desktop) OpenRecent(root string) (string, error) {
 	d.opening.Lock()
 	defer d.opening.Unlock()
 	if !slices.Contains(d.config.Recent, root) {
 		return "", errors.New(uiText("请通过系统选择器授权该目录", "Choose the folder in the system dialog to grant access."))
 	}
-	if actual, err := filepath.EvalSymlinks(root); err != nil || actual != root {
+	if !unchangedFolder(root) {
 		return "", errors.New(uiText("目录已变化，请重新选择", "The folder has changed. Choose it again."))
 	}
 	return d.open(root)
+}
+
+func (d *Desktop) RemoveRecent(root string) (string, error) {
+	d.opening.Lock()
+	defer d.opening.Unlock()
+	next := d.Preferences()
+	active := root == next.Root
+	if !active && !slices.Contains(next.Recent, root) {
+		return next.Root, nil
+	}
+	next.Recent = slices.DeleteFunc(next.Recent, func(r string) bool { return r == root })
+	if active {
+		for _, candidate := range next.Recent {
+			if !unchangedFolder(candidate) {
+				continue
+			}
+			// Once the library has switched, a settings error must not trigger another switch.
+			if dir, err := d.open(candidate, next.Recent...); dir != "" {
+				return dir, err
+			}
+		}
+		next.Root, next.Recent = "", nil
+	}
+	if err := saveSettings(d.configPath, next); err != nil {
+		return "", err
+	}
+	if active {
+		wuwei.CloseFolder(d.library)
+	}
+	d.setPreferences(next)
+	if active && d.agent != nil {
+		d.agent.CloseAll()
+	}
+	return next.Root, nil
 }
 
 func (d *Desktop) ChooseModel(ctx context.Context) (string, error) {
@@ -406,7 +452,7 @@ func (d *Desktop) ChooseModel(ctx context.Context) (string, error) {
 		return "", err
 	}
 	d.setPreferences(next)
-	leaf.ConfigureModel(d.library, model)
+	wuwei.ConfigureModel(d.library, model)
 	return model, nil
 }
 
@@ -432,41 +478,34 @@ func initVault(parent, name, template string) (string, error) {
 	var embedded fs.FS
 	var subdir string
 	switch template {
-	case "workspace":
-		embedded, subdir = examples.Workspace, "Workspace"
-	case "research":
-		embedded, subdir = examples.Research, "research"
-	case "atlas":
-		embedded, subdir = examples.Atlas, "Atlas"
-	case "blank":
+	case "cs329z":
+		embedded, subdir = examples.CS329Z, "CS329Z"
 	default:
 		return "", errors.New(uiText("未知模板", "Unknown vault template"))
+	}
+	sample, err := fs.Sub(embedded, subdir)
+	if err != nil {
+		return "", err
 	}
 	if err := os.Mkdir(root, 0700); err != nil {
 		return "", err
 	}
-	if embedded != nil {
-		sample, err := fs.Sub(embedded, subdir)
-		if err != nil {
-			return "", err
-		}
-		if err := os.CopyFS(root, sample); err != nil {
-			return "", err
-		}
+	if err := os.CopyFS(root, sample); err != nil {
+		return "", err
 	}
 	return root, nil
 }
 
-func (d *Desktop) TryAtlas() (string, error) {
+func (d *Desktop) TryDemo() (string, error) {
 	d.opening.Lock()
 	defer d.opening.Unlock()
 	parent := filepath.Dir(d.configPath)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", err
 	}
-	root := filepath.Join(parent, "Atlas")
+	root := filepath.Join(parent, "CS329Z")
 	if info, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
-		if _, err := initVault(parent, "Atlas", "atlas"); err != nil {
+		if _, err := initVault(parent, "CS329Z", "cs329z"); err != nil {
 			return "", err
 		}
 	} else if err != nil || !info.IsDir() {
@@ -507,10 +546,10 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		return leaf.Run(append([]string{"mcp", "-data", filepath.Join(cache, "Leaf", "desktop")}, os.Args[2:]...))
+		return wuwei.Run(append([]string{"mcp", "-data", filepath.Join(cache, "Wuwei", "desktop")}, os.Args[2:]...))
 	}
 	app := mygo.App
-	app.SetName("Leaf")
+	app.SetName("Wuwei")
 	app.SetLanguages("en", "zh-CN")
 	if !app.RequestSingleInstanceLock() {
 		return nil
@@ -523,8 +562,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	dataDir := filepath.Join(cache, "Leaf", "desktop")
-	d := &Desktop{dataDir: dataDir, configPath: filepath.Join(config, "Leaf", "desktop.json")}
+	dataDir := filepath.Join(cache, "Wuwei", "desktop")
+	d := &Desktop{dataDir: dataDir, configPath: filepath.Join(config, "Wuwei", "desktop.json")}
 	if data, err := os.ReadFile(d.configPath); err == nil && json.Unmarshal(data, &d.config) != nil {
 		d.config = settings{}
 	}
@@ -532,16 +571,16 @@ func run() error {
 	flag.StringVar(&d.config.Model, "model", d.config.Model, "Local BGE model directory")
 	flag.Parse()
 	appCtx, cancelApp := context.WithCancel(context.Background())
-	d.library = leaf.NewLibrary(appCtx, dataDir, d.config.Model)
-	mcpInfo, mcpErr := leaf.StartDynamicMCP(appCtx, d.library)
+	d.library = wuwei.NewLibrary(appCtx, dataDir, d.config.Model)
+	mcpInfo, mcpErr := wuwei.StartDynamicMCP(appCtx, d.library)
 	if mcpErr != nil {
-		log.Printf("Leaf: 无法启动内置 HTTP MCP: %v", mcpErr)
+		log.Printf("Wuwei: 无法启动内置 HTTP MCP: %v", mcpErr)
 	}
 	d.agent = newAgent(d, mcpInfo)
-	leaf.SetAgentConfigSource(d.library, d.agent.Config)
+	wuwei.SetAgentConfigSource(d.library, d.agent.Config)
 	mygo.Bind(d.library, d, d.agent)
-	app.OnQuit(func() { cancelApp(); d.agent.CloseAll(); leaf.CloseLibrary(d.library) })
-	_ = leaf.WatchWorkspaceActions(appCtx, dataDir, d.flushWorkspaceActions)
+	app.OnQuit(func() { cancelApp(); d.agent.CloseAll(); wuwei.CloseLibrary(d.library) })
+	_ = wuwei.WatchWorkspaceActions(appCtx, dataDir, d.flushWorkspaceActions)
 	var window *mygo.Window
 	var awaitingFirstShow bool
 	focusWindow := func() {
@@ -611,7 +650,7 @@ func run() error {
 			}
 		}
 		window = mygo.NewWindow(mygo.WindowOptions{
-			Title: "Leaf", URL: "/", StateKey: "workspace", Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
+			Title: "Wuwei", URL: "/", StateKey: "workspace", Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
 			TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: 48,
 			Hidden: true, Transparent: true, Vibrancy: mygo.VibrancySidebar,
 			BackgroundColor: "light-dark(#fbfaf7, #21211f)",

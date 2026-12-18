@@ -10,7 +10,7 @@ use tokio::task::JoinSet;
 
 const SESSION: &str = "mcp-session-id";
 const VERSION: &str = "mcp-protocol-version";
-const UNAVAILABLE: &str = "Leaf workspace unavailable. Open a new workspace shell.";
+const UNAVAILABLE: &str = "Wuwei workspace unavailable. Open a new workspace shell.";
 
 pub fn validate_workspace_endpoint(
     url: &str,
@@ -33,7 +33,7 @@ pub fn validate_workspace_endpoint(
 }
 
 fn describe(error: impl std::fmt::Display) -> String {
-    format!("Leaf MCP bridge: {error}")
+    format!("Wuwei MCP bridge: {error}")
 }
 
 async fn send<W: AsyncWrite + Unpin>(writer: &Mutex<W>, msg: &Value) -> Result<(), String> {
@@ -58,7 +58,7 @@ async fn notifications<W: AsyncWrite + Unpin>(
         return Ok(());
     }
 
-    // HTTP chunks may split lines or even UTF-8 code points. Leaf emits one
+    // HTTP chunks may split lines or even UTF-8 code points. Wuwei emits one
     // complete JSON-RPC notification per data line, plus SSE keepalives.
     let mut line = Vec::new();
     loop {
@@ -139,7 +139,7 @@ where
                 .map_err(describe)?;
             if !matches!(response.status(), StatusCode::OK | StatusCode::ACCEPTED) {
                 return Err(format!(
-                    "Leaf workspace refused MCP connection (HTTP {}).",
+                    "Wuwei workspace refused MCP connection (HTTP {}).",
                     response.status().as_u16()
                 ));
             }
@@ -155,7 +155,7 @@ where
                     let version = reply
                         .pointer("/result/protocolVersion")
                         .and_then(Value::as_str)
-                        .ok_or("Leaf MCP bridge: missing protocol version")?;
+                        .ok_or("Wuwei MCP bridge: missing protocol version")?;
                     headers.insert(VERSION, HeaderValue::from_str(version).map_err(describe)?);
                 }
                 send(&writer, &reply).await?;
@@ -187,9 +187,9 @@ where
 
 pub async fn run_stdio_bridge_from_env() -> Result<(), String> {
     run_stdio_bridge_with_io(
-        env::var("LEAF_MCP_URL").unwrap_or_default(),
-        env::var("LEAF_MCP_TOKEN").unwrap_or_default(),
-        env::var("LEAF_WORKSPACE_ID").unwrap_or_default(),
+        env::var("WUWEI_MCP_URL").unwrap_or_default(),
+        env::var("WUWEI_MCP_TOKEN").unwrap_or_default(),
+        env::var("WUWEI_WORKSPACE_ID").unwrap_or_default(),
         BufReader::new(tokio::io::stdin()),
         tokio::io::stdout(),
     )
@@ -355,7 +355,7 @@ mod tests {
         for (input, error) in [
             (r#"{"method":"refuse"}"#, "HTTP 403"),
             (r#"{"method":"redirect"}"#, "HTTP 307"),
-            ("bad json", "Leaf MCP bridge"),
+            ("bad json", "Wuwei MCP bridge"),
         ] {
             let (url, mut requests) = mock().await;
             let messages = format!("{{\"method\":\"initialize\"}}\n{input}\n");

@@ -1,29 +1,28 @@
-# Leaf 使用参考
+# Wuwei 使用参考
 
 [首页](../README.zh-CN.md) · [English](reference.md) · [快速开始](#快速开始) · [共享视图](#共享视图) · [检索方式](#检索方式) · [HTTP API](#http-api) · [MCP](#mcp)
 
-**搜索本地 Markdown 笔记，沿着链接继续读。** Leaf 为笔记建立可重建的 SQLite 索引。你可以在画布上读写笔记，在侧栏查看项目任务，也可以让 AI 通过 MCP 查询同一个共享视图。
+**搜索本地 Markdown 笔记，沿着链接继续读。** Wuwei 为笔记建立可重建的 SQLite 索引。你可以在画布上读写笔记，在侧栏查看项目任务，也可以让 AI 通过 MCP 查询同一个共享视图。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/canvas-dark.jpg">
-  <img src="images/canvas-light.jpg" width="100%" alt="Leaf Viewer 无限画布并排展开三张笔记卡片，箭头从缓存设计指向缓存穿透，再指向布隆过滤器">
-</picture>
+![Wuwei 深色画布上并排展开的 CS329Z 课程大纲和图文讲义](images/wuwei-canvas-dark.jpg)
 
-*[Leaf Viewer](../viewer/README.md) 无限画布预览。图中使用 [Atlas 示例库](../examples/Atlas)，箭头记录这次阅读时走过的路径。*
+在 [Wuwei Viewer](../viewer/README.md) 中[沿前置依赖阅读 CS329Z 课程笔记](#快速开始)。
 
 ## 桌面版
 
 在「设置 → 外观」或首次打开笔记库前的欢迎页，可以选择「跟随系统语言」（默认）、「简体中文」或「English」。切换后立即生效。桌面版和网页版分别在本机记住选择，笔记内容和自定义名称保持原样。
 
-双击 `Leaf.app`，按 `⌘ O` 选择 Markdown 文件夹。点左下角「快捷视图」，选择视图后在下方浏览匹配结果。按 `⌘ K` 打开「实体检索」或「关联检索」，按正文、属性、目录或笔记之间的关系查找。点正文链接、反向链接或「关联笔记 → 关联查询」的结果，就能在画布上展开下一篇笔记。桌面版内嵌 Leaf Viewer，直接调用 Go 读写和索引。
+双击 `Wuwei.app`，按 `⌘ O` 选择 Markdown 文件夹。点左下角「快捷视图」，选择视图后在下方浏览匹配结果。按 `⌘ K` 打开「实体检索」或「关联检索」，按正文、属性、目录或笔记之间的关系查找。点正文链接、反向链接或「关联笔记 → 关联查询」的结果，就能在画布上展开下一篇笔记。桌面版内嵌 Wuwei Viewer，直接调用 Go 读写和索引。
 
 单击段落可直接编辑，点「源码」可编辑全文，点「属性」可修改 Frontmatter。三种操作共用自动保存、草稿恢复和磁盘冲突处理。双击卡片标题栏可以居中展开，再次双击还原。阅读卡片支持 KaTeX 数学公式、代码高亮、Mermaid 图表、Callout 提示框、任务复选框、可点击的 `#标签`、笔记/章节嵌入以及本地图片与 PDF 附件。
 
-空白库无需配置，按 `⌘ N` 或双击画布空白处就能写 Markdown。选择[项目与任务工作区](../examples/Workspace/README.md)时，打开示例项目，在「关联笔记」里点「＋ 新建任务」，输入名称即可。Leaf 会填入所属项目和初始状态 `todo`。
+在「设置 → 知识库」中点击「体验 CS329Z 示例库」，Wuwei 会在用户配置目录的 `Wuwei/CS329Z` 下创建[课程笔记](../examples/CS329Z/README.md)的独立副本，再次打开时保留你的修改。在「新建知识库」中选择「CS329Z 课程学习」，可以在自选目录中另建一份。
 
-在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Leaf/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](../viewer/README.md#在画布中写作)。
+按 `⌘ N` 或双击画布空白处就能写 Markdown。选择[项目与任务工作区](../examples/Workspace/README.md)时，打开示例项目，在「关联笔记」里点「＋ 新建任务」，输入名称即可。Wuwei 会填入所属项目和初始状态 `todo`。
 
-从源码构建时，安装 [go.mod](../go.mod) 指定的 Go 版本、Node.js 24 和 [just](https://github.com/casey/just)，再从仓库根目录运行以下命令。每次克隆后只需运行一次 `just setup`。
+在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Wuwei/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](../viewer/README.md#在画布中写作)。
+
+从源码构建时，安装 [go.mod](../go.mod) 指定的 Go 版本、Node.js 24、Rust 和 [just](https://github.com/casey/just)，再从仓库根目录运行以下命令。每次克隆后只需运行一次 `just setup`。
 
 ```sh
 go install github.com/egoist/mygo/cmd/mygo@v0.11.1
@@ -31,51 +30,53 @@ just setup
 just desktop
 ```
 
-Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Leaf.app`。MyGo 会从 [Go 入口](../cmd/desktop/main.go) 生成前端绑定并嵌入 `viewer/dist-desktop`。桌面版在用户缓存目录的 `Leaf/desktop` 单独保存每个库的索引，在用户配置目录的 `Leaf/desktop.json` 记录最近打开的 10 个文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
+Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Wuwei.app`。MyGo 会从 [Go 入口](../cmd/desktop/main.go) 生成前端绑定并嵌入 `viewer/dist-desktop`。桌面版在用户缓存目录的 `Wuwei/desktop` 单独保存每个库的索引，在用户配置目录的 `Wuwei/desktop.json` 记录最近打开的 10 个文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
 
 ## 网页版
 
-从仓库根目录运行以下命令，在浏览器中体验 Atlas 示例库。如果已在这个仓库运行过 `just setup`，可跳过第一步。
+从仓库根目录运行以下命令，在浏览器中体验 CS329Z 示例库。如果已在这个仓库运行过 `just setup`，可跳过第一步。
 
 ```sh
 just setup
-just web examples/Atlas
+just web examples/CS329Z
 ```
 
 打开 [本地 Viewer](http://127.0.0.1:5173/)。启动命令会同时运行 HTTP API 和 Viewer。画布操作、端口设置和 Windows 启动方式见 [Viewer 指南](../viewer/README.md)。
 
 ## 快速开始
 
-使用 [go.mod](../go.mod) 指定的 Go 版本，在仓库根目录运行以下命令。Atlas 包含 16 篇互相链接的笔记，无需安装向量模型就能试用全文检索。
+[Stanford CS329Z · Engineering AI Agents 示例库](../examples/CS329Z/README.md) 包含 15 篇 Markdown 笔记、176 张配图和 [6 个共享学习视图](../examples/CS329Z/.wuwei/views.yaml)。使用 [go.mod](../go.mod) 指定的 Go 版本，在仓库根目录运行以下命令，无需安装向量模型就能试用全文检索。
 
 ```sh
-CGO_ENABLED=0 go build -o bin/leaf .
-./bin/leaf -root examples/Atlas
+CGO_ENABLED=0 go build -o bin/wuwei .
+./bin/wuwei -root examples/CS329Z
 ```
 
-Windows 上用 `go build -o bin/leaf.exe .` 构建，再运行 `.\bin\leaf.exe -root examples\Atlas`。要检索自己的笔记，把 `examples/Atlas` 换成本机 Markdown 文件夹路径。服务默认监听 `127.0.0.1:4317`。
+Windows 上用 `go build -o bin/wuwei.exe .` 构建，再运行 `.\bin\wuwei.exe -root examples\CS329Z`。要检索自己的笔记，把 `examples/CS329Z` 换成本机 Markdown 文件夹路径。服务默认监听 `127.0.0.1:4317`。
 
-打开库后，通过 `GET /api/status` 确认 `indexing: false`，且 `error` 为空或未返回。所有 POST 和 PUT 请求均需携带 `X-Leaf-Request: 1`。
+打开库后，通过 `GET /api/status` 确认 `indexing: false`，且 `error` 为空或未返回。所有 POST 和 PUT 请求均需携带 `X-Wuwei-Request: 1`。
 
 ```sh
 curl -s http://127.0.0.1:4317/api/status
 curl -s http://127.0.0.1:4317/api/query \
-  -H 'X-Leaf-Request: 1' \
+  -H 'X-Wuwei-Request: 1' \
   -H 'Content-Type: application/json' \
-  -d '{"mode":"keyword","q":"缓存设计"}'
+  -d '{"mode":"keyword","q":"CS329Z 学习首页"}'
 ```
 
-第一条结果是[缓存设计](../examples/Atlas/导航/缓存设计.md)。从正文点进[缓存穿透](../examples/Atlas/基础概念/缓存穿透.md)，再点[布隆过滤器](../examples/Atlas/设计实践/布隆过滤器.md)，就能走完截图中的路径。在画布预览版中，每篇笔记都在上一张卡片旁展开，按 `0` 可查看整条路径。
+第一条结果是课程首页 [README.md](../examples/CS329Z/README.md)。在 Viewer 中按 `⌘ K`（Windows/Linux 为 `Ctrl K`）搜索同一关键词，打开首页并点击 [01 · Agent Architecture](../examples/CS329Z/lectures/01.Agent-Architecture.md)。在第 01 讲的卡片中选择「关联笔记 → 直连 → 反向链接」，打开 [04 · 工具调用与 MCP](../examples/CS329Z/lectures/04.Tool-Use-and-MCP.md)。第 04 讲在 `depends_on` 中列出了前置课程第 01 讲。按 `0` 可同时查看三张卡片。
+
+打开「快捷视图 → 待开始讲次」，可以看到全部 11 讲，初始进度均为 0%。在第 01 讲的「属性」里将 `study_status` 改为 `in_progress`，再切换到「正在学习」查看该讲。勾选 `needs_review` 后，它也会出现在「待复习与薄弱点」中。可在[学习进度看板](../examples/CS329Z/learning/Progress.md)记录下次续读的位置。
 
 单独启动[网页版](#网页版)和 HTTP API 时，给服务命令加上 `-viewer-origin http://127.0.0.1:5173`，允许来自 Viewer 的浏览器请求。
 
-Leaf 用库内相对路径标识笔记，标题取第一个一级标题，缺省时使用去掉扩展名的文件名。每个库的 SQLite 索引都可以重建，默认位于用户缓存目录。用 `-data` 可指定库外的索引目录。要在运行时选库，可省略 `-root`，随后通过 `POST /api/library` 的 `root` 字段传入本机绝对路径。
+Wuwei 用库内相对路径标识笔记，标题取第一个一级标题，缺省时使用去掉扩展名的文件名。每个库的 SQLite 索引都可以重建，默认位于用户缓存目录。用 `-data` 可指定库外的索引目录。要在运行时选库，可省略 `-root`，随后通过 `POST /api/library` 的 `root` 字段传入本机绝对路径。
 
 [完整示例](#完整示例) · [schema.yaml 配置参考](#schemayaml-配置参考) · [Agent 工作流](#agent-工作流)
 
 ## 共享视图
 
-打开[项目与任务工作区](../examples/Workspace/README.md)，点击左下角「快捷视图」，选择「进行中的任务」。下方列表会显示[设计开箱即用的快捷视图](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md)。切换视图时，画布上已经打开的卡片保持原样。
+打开[项目与任务工作区](../examples/Workspace/README.md)，点击左下角「快捷视图」，选择「进行中的任务」。下方列表会显示[设计开箱即用的快捷视图](../examples/Workspace/projects/wuwei-onboarding/tasks/design-quick-views.md)。切换视图时，画布上已经打开的卡片保持原样。
 
 | 入口 | 显示范围 |
 | --- | --- |
@@ -83,11 +84,11 @@ Leaf 用库内相对路径标识笔记，标题取第一个一级标题，缺省
 | `⌘ K` 搜索 | 选中共享视图后可继续调整查询条件。 |
 | MCP `query_vault` 和 HTTP `POST /api/query` | 使用库内保存的条件和本次请求的范围。即使侧栏选了「近 3 天」，[按项目查询](#按项目查询共享视图)仍会匹配更早的任务。 |
 
-如果库根目录是 Git 仓库，Leaf 根据本地提交记录判断已提交笔记的更新时间。仅移动或改名且内容相同的笔记保留原来的更新时间。对于未提交的改动和未跟踪的文件，Leaf 使用文件修改时间。无法读取 Git 历史时也使用文件修改时间。
+如果库根目录是 Git 仓库，Wuwei 根据本地提交记录判断已提交笔记的更新时间。仅移动或改名且内容相同的笔记保留原来的更新时间。对于未提交的改动和未跟踪的文件，Wuwei 使用文件修改时间。无法读取 Git 历史时也使用文件修改时间。
 
 ### 保存和共享
 
-按 `⌘ K` 设置查询条件并输入视图名。「保存到本机」将查询保存在当前客户端。要让其他设备和 AI 使用同一组条件，选择「全文」或清空搜索词，点「复制共享视图」，将 YAML 写入库根目录的 [`.leaf/views.yaml`](../examples/Workspace/.leaf/views.yaml)。文件已有 `views:` 时只追加列表项。旧版配置可将 `schema.yaml` 中的整个 `views:` 段移到这个文件。
+按 `⌘ K` 设置查询条件并输入视图名。「保存到本机」将查询保存在当前客户端。要让其他设备和 AI 使用同一组条件，选择「全文」或清空搜索词，点「复制共享视图」，将 YAML 写入库根目录的 [`.wuwei/views.yaml`](../examples/Workspace/.wuwei/views.yaml)。文件已有 `views:` 时只追加列表项。旧版配置可将 `schema.yaml` 中的整个 `views:` 段移到这个文件。
 
 例如，使用下方[任务规则](#schemayaml-配置参考)的库可以添加一个待办视图。
 
@@ -100,19 +101,19 @@ views:
     ancestors: true
 ```
 
-保存后，MCP 客户端可向 `query_vault` 传入 `{"view":"待处理任务"}`。修改视图无需重建索引。「快捷视图」会提示视图配置错误，也可在库根目录运行 `leaf lint --views --strict` 检查笔记和视图。
+保存后，MCP 客户端可向 `query_vault` 传入 `{"view":"待处理任务"}`。修改视图无需重建索引。「快捷视图」会提示视图配置错误，也可在库根目录运行 `wuwei lint --views --strict` 检查笔记和视图。
 
 ## 实体工作流
 
-单击画布左下角的「工作流」，在左侧查看状态。点击侧栏顶部的「工作流设计器」打开编辑窗口。图标右上角显示运行中的数量，下方的琥珀色和红色圆点分别提示待审批和未处理的失败。悬停可查看各状态的数量。侧栏列出执行进度和定时计划，点击具体记录可查看详情。在 [Workspace 示例库](../examples/Workspace/.leaf/workflows.yaml) 中选择第一个工作流，点击「模拟运行 → 运行测试」，即可预览新建项目时生成的任务和智能体提示。要体验级联，可在示例库的副本中把两个任务的状态都改为 `done`。最后一个任务完成时，Leaf 会归档父项目，再发出复盘提示。
+单击画布左下角的「工作流」，在左侧查看状态。点击侧栏顶部的「工作流设计器」打开编辑窗口。图标右上角显示运行中的数量，下方的琥珀色和红色圆点分别提示待审批和未处理的失败。悬停可查看各状态的数量。侧栏列出执行进度和定时计划，点击具体记录可查看详情。在 [Workspace 示例库](../examples/Workspace/.wuwei/workflows.yaml) 中选择第一个工作流，点击「模拟运行 → 运行测试」，即可预览新建项目时生成的任务和智能体提示。要体验级联，可在示例库的副本中把两个任务的状态都改为 `done`。最后一个任务完成时，Wuwei 会归档父项目，再发出复盘提示。
 
 点击或拖入组件，从输出端口拖到输入端口即可连线，也可在检查器中选择「上一步」。拖动画布空白处可平移，工具栏可缩放、适应画布或自动布局。选中节点或连线即可删除。点击工作流名称可编辑设置。切换到 YAML 可编辑完整配置。保存时会检查当前库的 Schema 和文件版本。
 
 - 每个工作流有唯一 `id`、可选的 `name` 和 `description`、一个 `trigger`、可选的 `guard` 和一组 `actions`。默认启用且自动执行。设置 `enabled: false` 可停用，`mode: preview` 则只记录计划。
 - `transition` 监听标量属性 `field`（默认为 `status`）的实际变化，`from` 和 `to` 均可省略。`created` 只需指定实体。移动、重命名或归档笔记会产生新路径，也可能触发 `created` 工作流。首次建索引只建立基准，之后通过校验的外部修改也可触发。草稿校验和被拒绝的文件不会产生事件。
 - 条件将 `field`（默认 `status`）与 `value` 比较。`property` 检查触发笔记，`all_related` 检查指定关系指向的笔记，`all_siblings` 检查通过该关系指向同一父笔记的所有同类笔记。集合须非空，可用 `entity` 筛选。
-- 默认目标是触发笔记。`via` 指定出向关系时须有唯一目标，可用 `target_entity` 限定目标类型。`scaffold` 按 `entity` 创建笔记，通过 `relation` 指向目标，可设置 `folder`、`title` 和 `properties`。`set_property` 写入 `field` 和 `value`。两者都经过标准写入校验。标量值以字符串填写，Leaf 按 Schema 转换。
-- `agent_prompt` 记录给人或智能体的提示。标题和提示支持 `{{title}}`、`{{path}}`、`{{entity}}`、`{{status}}` 和 `{{target}}`。命令钩子 `exec` 默认禁用。仅在环境变量 `LEAF_WORKFLOW_EXEC` 与 `command` 的绝对路径完全一致时运行。请使用库外可信程序。程序从标准输入读取一次 JSON 事件，不接收参数，五秒超时。
+- 默认目标是触发笔记。`via` 指定出向关系时须有唯一目标，可用 `target_entity` 限定目标类型。`scaffold` 按 `entity` 创建笔记，通过 `relation` 指向目标，可设置 `folder`、`title` 和 `properties`。`set_property` 写入 `field` 和 `value`。两者都经过标准写入校验。标量值以字符串填写，Wuwei 按 Schema 转换。
+- `agent_prompt` 记录给人或智能体的提示。标题和提示支持 `{{title}}`、`{{path}}`、`{{entity}}`、`{{status}}` 和 `{{target}}`。命令钩子 `exec` 默认禁用。仅在环境变量 `WUWEI_WORKFLOW_EXEC` 与 `command` 的绝对路径完全一致时运行。请使用库外可信程序。程序从标准输入读取一次 JSON 事件，不接收参数，五秒超时。
 - `ui.positions` 保存节点坐标，节点 ID 为 `trigger`、`guard` 或动作 ID（默认 `action-1` 等）。无 `ui.edges` 时，动作按列表顺序独立执行。显式的 `{from, to}` 连线构成树，每个动作有一个输入。动作失败会跳过下游步骤，其他分支可继续，已提交的写入会保留。
 - 同一级联共享 `causation_id`，默认执行深度 0 至 4，可在全库设置 `max_depth`（1 至 32）。同一规则、路径和状态变化只执行一次，每次级联最多执行 256 个动作。
 - 「最近活动」在内存中保留当前库最近 50 次完整的因果追踪。每个步骤在追踪树中有独立的 `id`，`parent_id` 指向触发它的步骤。点击步骤可在画布上定位对应动作。HTTP 和 MCP 写入结果可包含 `workflow_actions`。若工作流也修改了原笔记，再次编辑前请重新读取。
@@ -184,13 +185,13 @@ entities:
       status: {type: enum, values: [todo, done], default: todo}
 ```
 
-Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Leaf 会填入 `status: todo`。插件添加的其他字段可以保留，只有开启 `lint.enforce` 才会检查未知字段。
+Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Wuwei 会填入 `status: todo`。插件添加的其他字段可以保留，只有开启 `lint.enforce` 才会检查未知字段。
 
-要复用按状态筛选任务的查询，请将[共享视图](#共享视图)保存在库根目录的 `.leaf/views.yaml` 中。
+要复用按状态筛选任务的查询，请将[共享视图](#共享视图)保存在库根目录的 `.wuwei/views.yaml` 中。
 
-全库可以只维护根目录的一份 `schema.yaml`。用 `match.path` 为不同目录指定规则。首次扫描确认没有局部配置后，Leaf 在同步时会重新读取根配置。如果目录没有变化且系统提供可靠的变更时间，就可以跳过逐层查找配置文件的步骤。
+全库可以只维护根目录的一份 `schema.yaml`。用 `match.path` 为不同目录指定规则。首次扫描确认没有局部配置后，Wuwei 在同步时会重新读取根配置。如果目录没有变化且系统提供可靠的变更时间，就可以跳过逐层查找配置文件的步骤。
 
-子目录中也可以放置局部 `schema.yaml`，为该目录新增或覆盖 `entities`、`properties`、`relations`、`hierarchies`、`keys` 和 `guidelines`（更深层目录优先，局部 `match.path` 相对该目录解析，省略时默认为 `<dir>/**`）。[默认配置](../internal/index/default.yaml) 提供物理路径忽略规则（含 `.leaf/**`）、通用元数据键和目录层级。
+子目录中也可以放置局部 `schema.yaml`，为该目录新增或覆盖 `entities`、`properties`、`relations`、`hierarchies`、`keys` 和 `guidelines`（更深层目录优先，局部 `match.path` 相对该目录解析，省略时默认为 `<dir>/**`）。[默认配置](../internal/index/default.yaml) 提供物理路径忽略规则（含 `.wuwei/**`）、通用元数据键和目录层级。
 
 | 字段 | 行为 |
 | --- | --- |
@@ -209,7 +210,7 @@ Frontmatter 中有 `kind: task` 的笔记会归为任务。新建任务时，Lea
 
 关系的 `from` 和 `to` 各接受单个实体名或列表。省略的一端允许任意实体。`is_hierarchy: true` 让边参与层级查询，`acyclic: true` 让诊断把该关系的环路列入 `relation_cycles`。层级检查按 `tree_scope` 分组，同一作用域内的不同层级关系一起检查，包括大纲边。显式声明 `acyclic: true` 时，另按关系名跨作用域检查全库环路。共享 `exclusive_group` 的关系在同一笔记中最多只能有一条属性出边。
 
-修改 Schema 后，Leaf 在下一次扫描中重新分类并更新链接。第 6 版缓存会从 Markdown 重建到新的 SQLite 文件，旧缓存保留。需要语义检索时请重新生成向量。
+修改 Schema 后，Wuwei 在下一次扫描中重新分类并更新链接。第 6 版缓存会从 Markdown 重建到新的 SQLite 文件，旧缓存保留。需要语义检索时请重新生成向量。
 
 ### 实体命名和目录
 
@@ -233,12 +234,12 @@ entities:
 
 - `naming.filename` 指定入口文件全名。也可以单独使用 `naming.filename_regex` 检查普通笔记的文件名，包含扩展名。正则使用 Go 语法。父目录正则只检查直接上级名称，前缀正则匹配到的非空开头在同级目录内须唯一。
 - `layout` 需要固定的 `naming.filename`。可选的 `directories` 是相对当前配置目录的 glob。只要匹配的目录下有可见的 Markdown 笔记，即使只有嵌套笔记，也会检查入口是否存在并命中本规则。省略 glob 时只检查已识别入口所在的目录。
-- `optional_files` 列出入口旁允许的其他笔记。默认禁止额外文件，设置 `allow_extra_files: true` 可放开同级文件名。子目录始终按 `allowed_directories` 匹配第一层名称。Leaf 检查纳入索引范围的 Markdown 路径，忽略空目录和非笔记附件。
+- `optional_files` 列出入口旁允许的其他笔记。默认禁止额外文件，设置 `allow_extra_files: true` 可放开同级文件名。子目录始终按 `allowed_directories` 匹配第一层名称。Wuwei 检查纳入索引范围的 Markdown 路径，忽略空目录和非笔记附件。
 - 可选的实体字段 `paths_since` 接受本地可用的完整 Git 提交号。该提交中已有的相同路径可沿用原名，旧序号仍占用。入口、属性、链接照常检查。新路径也在旧目录中受检。未配置该字段时，无需 Git 历史。
 
-可将规则放入根配置、子目录配置，或只含 `entities` 的 `.leaf/schema.yaml`。后者从库根匹配，优先于根配置，优先级低于子目录配置。每篇笔记仍采用首条命中的完整规则。旧客户端会跳过该补充文件。
+可将规则放入根配置、子目录配置，或只含 `entities` 的 `.wuwei/schema.yaml`。后者从库根匹配，优先于根配置，优先级低于子目录配置。每篇笔记仍采用首条命中的完整规则。旧客户端会跳过该补充文件。
 
-用 `leaf schema prompt --entity task` 查看规则，`leaf lint` 或 `lint_vault` 查看诊断。启用 `lint.enforce` 时，通过 `batch_edit` 一起创建入口和阶段笔记可以校验整组结果。
+用 `wuwei schema prompt --entity task` 查看规则，`wuwei lint` 或 `lint_vault` 查看诊断。启用 `lint.enforce` 时，通过 `batch_edit` 一起创建入口和阶段笔记可以校验整组结果。
 
 ### 属性类型与查询
 
@@ -253,16 +254,16 @@ properties:
 
 - 支持 `string`、`enum`（`values` 为不重复的字符串列表）、`boolean`、`integer`、`number`、`date`（YYYY-MM-DD）和 `datetime`（带时区的 RFC 3339 时间）。时间戳统一按 UTC 比较。数值上下限均包含边界，只允许有限数，整数绝对值须小于 2⁵³。Frontmatter 里的数字和布尔值不要加引号。
 - 属性名不区分大小写，不能占用 `entity`、`tags`、`tree_scope` 或关系名。必填项由实体的 `required_keys` 指定。有类型的属性写在 Frontmatter 中，关系仍支持行内写法。
-- `leaf new` 和 `scaffold_note` 会把字符串参数转换成对应类型，并为省略的字段写入配置的默认值。打开、索引或直接创建和编辑 Markdown 都不会自动补值。未开启强制校验时，非法值仍会产生 lint 诊断，并从笔记详情的 `properties` 中省略。
+- `wuwei new` 和 `scaffold_note` 会把字符串参数转换成对应类型，并为省略的字段写入配置的默认值。打开、索引或直接创建和编辑 Markdown 都不会自动补值。未开启强制校验时，非法值仍会产生 lint 诊断，并从笔记详情的 `properties` 中省略。
 - 所有检索模式和上下文请求都支持 `where`。各条件同时生效，直接写值等同于 `eq`。所有类型支持 `eq` 和 `ne`，数值和日期时间还支持 `gt`、`gte`、`lt`、`lte`。缺少字段时所有比较均不命中，包括 `ne`。未声明的属性、非法值或不支持的操作符返回 HTTP 400 或 MCP 错误。筛选只限制直接命中，补充的关联上下文可以包含其他笔记。
 
-在仓库根目录执行 `leaf lint --root examples/research`，再用 `leaf -root examples/research` 打开示例库。将下面的请求发给 `POST /api/query` 或 `query_vault`，会命中 `experiments/Cache.md`。要按主题查看同一项实验，把锚点改为 `topics/Caching.md`，并把 `tree_scope` 改为 `subjects`。
+在仓库根目录执行 `wuwei lint --root examples/research`，再用 `wuwei -root examples/research` 打开示例库。将下面的请求发给 `POST /api/query` 或 `query_vault`，会命中 `experiments/Cache.md`。要按主题查看同一项实验，把锚点改为 `topics/Caching.md`，并把 `tree_scope` 改为 `subjects`。
 
 ```json
 {
   "mode": "graph_only",
   "scope": {
-    "anchors": ["projects/Leaf.md"],
+    "anchors": ["projects/Wuwei.md"],
     "direction": "descendants",
     "tree_scope": "projects"
   },
@@ -278,23 +279,23 @@ properties:
 ### Schema 命令
 
 ```sh
-leaf schema prompt --entity agent_session --relations parent,depends_on
-leaf new --entity agent_session --parent '[[/sessions/release/Orchestrator.md]]' sessions/release/Research.md
-leaf lint
-leaf lint --strict --views
-leaf doctor --strict
-leaf lint --since HEAD
-leaf version
+wuwei schema prompt --entity agent_session --relations parent,depends_on
+wuwei new --entity agent_session --parent '[[/sessions/release/Orchestrator.md]]' sessions/release/Research.md
+wuwei lint
+wuwei lint --strict --views
+wuwei doctor --strict
+wuwei lint --since HEAD
+wuwei version
 ```
 
 在 Git 库中，`--since` 比较指定提交和当前磁盘的全库诊断，包含新增笔记和未修改页面的断链。
 按路径、字段、规则来源、问题代码、消息、警告级别和出现次数比较，忽略行号变化。自动提交环境应使用修改前记录的提交号。
 `--strict` 让警告也返回失败。`--views` 额外校验当前共享视图，视图错误直接返回失败。
-诊断只统计笔记链接，附件和目录应另行核对。`leaf version` 显示当前构建及可用的 Git 版本信息。
+诊断只统计笔记链接，附件和目录应另行核对。`wuwei version` 显示当前构建及可用的 Git 版本信息。
 
 命令默认以当前目录为库根，也可以用 `--root DIR` 指定目录。提示包含匹配条件、描述、协作约定和最多两组通过 lint 的示例笔记。创建脚手架时用可重复的 `--set KEY=VALUE` 填写字段。该实体只有一种适用的出向层级关系时，可以使用 `--parent`。有多种时直接设置对应的关系属性。
 
-`leaf lint` 校验属性、必填字段、必填标题（`required_headings`）、受保护区块、断链（含库内 Markdown 链接）、标题 `#锚点`、关系端点、互斥组、环路以及指向已替代笔记的过时链接，并给出文件与行号。`leaf doctor` 列出孤立笔记。可通过 MCP 的 `lint_vault` 预检草稿。开启校验时，API 会即时返回拒绝写入的结构化问题。外部变更也要通过索引校验。未通过校验的文件在索引中保留上次通过的版本。
+`wuwei lint` 校验属性、必填字段、必填标题（`required_headings`）、受保护区块、断链（含库内 Markdown 链接）、标题 `#锚点`、关系端点、互斥组、环路以及指向已替代笔记的过时链接，并给出文件与行号。`wuwei doctor` 列出孤立笔记。可通过 MCP 的 `lint_vault` 预检草稿。开启校验时，API 会即时返回拒绝写入的结构化问题。外部变更也要通过索引校验。未通过校验的文件在索引中保留上次通过的版本。
 
 属性可设置 `unique: true` 要求同名字段的值唯一。枚举属性可以声明 `transitions`。例如 `{draft: [active], active: [done], done: []}` 要求从草稿进入进行中，完成后不能再切换状态。未列出的起始状态不限制下一步。开启严格校验后，外部编辑也会与上次通过校验的状态比较。首次建索引没有可比较的历史状态。
 
@@ -325,7 +326,7 @@ flowchart TD
 | 行内属性 | 段落行首或列表项开头的关系声明可连续指向多个 Wiki 链接，支持空格、制表符、英文逗号、中文逗号和顿号分隔。在 `depends_on:: [[Cache]]、[[Queue]] 另见 [[Guide]]` 中，只有前两个链接是依赖。行中可写 `请找 [owner:: [[Lee]]]`，同一行的每个括号字段单独校验。行中未加括号的 `等待 depends_on:: [[Cache]]` 仍生成 `links_to` 边。 |
 | 缩进大纲 | 对命中大纲规则的笔记，每个列表项的第一个库内正文链接代表该项。带链接的子项向最近带链接的上级项生成 `parent` 边。纯文本分组会沿用最近带链接的上级。边的 `hierarchy` 记录规则名，`tree_scope` 为 `moc:<声明文件路径>`。顶层列表项里的链接仍生成普通正文边。 |
 
-Frontmatter 和行内关系默认继承笔记顶层的 `tree_scope`。在 `relations` 的某项中设置 `tree_scope` 可以覆盖该关系的作用域。大纲边仍按声明文件独立分组。默认 `lint.enforce: false` 时，未声明关系的属性键按自身的小写名称生成非层级关系。启用 `lint.enforce: true` 后，`leaf lint` 会报告未知属性键，这类错误会阻止新索引版本发布。
+Frontmatter 和行内关系默认继承笔记顶层的 `tree_scope`。在 `relations` 的某项中设置 `tree_scope` 可以覆盖该关系的作用域。大纲边仍按声明文件独立分组。默认 `lint.enforce: false` 时，未声明关系的属性键按自身的小写名称生成非层级关系。启用 `lint.enforce: true` 后，`wuwei lint` 会报告未知属性键，这类错误会阻止新索引版本发布。
 
 Wiki 链接中的裸名称依次匹配文件名（去掉扩展名）、标题和 Frontmatter 的 `aliases`。带目录的 `[[sub/Note]]` 优先匹配库内路径，再匹配唯一的路径后缀。要指向特定文件，可以使用库根路径，例如 `[[/projects/Index.md]]`。缺失或歧义的引用保留在笔记详情和巡检报告中。图谱接口返回不同笔记之间解析成功的边。同一条边的多处声明在图中合并，笔记详情仍按 `origin` 保留声明记录。大纲边的 `origin` 可以与两个端点都不同。
 
@@ -423,22 +424,22 @@ distills_to: "[[/Cache.md]]"
    ```json
    {
      "view": "进行中的任务",
-     "scope": {"folder": "projects/leaf-onboarding/"}
+     "scope": {"folder": "projects/wuwei-onboarding/"}
    }
    ```
 
-3. 从 `items` 读取匹配项，将每项的 `path` 传给 `read_note`。示例库返回一条[进行中的任务](../examples/Workspace/projects/leaf-onboarding/tasks/design-quick-views.md)。查询不会修改任务状态。
+3. 从 `items` 读取匹配项，将每项的 `path` 传给 `read_note`。示例库返回一条[进行中的任务](../examples/Workspace/projects/wuwei-onboarding/tasks/design-quick-views.md)。查询不会修改任务状态。
 
 如果只知道项目名称，用 `{"mode":"keyword","q":"知识库上手体验","include_entities":["project"]}` 查找项目入口，再将返回的路径填入 `scope.anchors`。这样可以沿层级关系找到归属于项目的任务，即使任务存放在其他目录。
 
 ```json
 {
   "view": "进行中的任务",
-  "scope": {"anchors": ["projects/leaf-onboarding/README.md"]}
+  "scope": {"anchors": ["projects/wuwei-onboarding/README.md"]}
 }
 ```
 
-Leaf 每次查询都会从 `.leaf/views.yaml` 读取同名视图。带 `q` 的视图使用 `keyword`，其他视图使用 `graph_only`。请求中只需传入准确的 `view` 名称，可选 `scope`、`limit` 和 `enrich`。请省略 `mode`、`q` 和其他筛选条件。视图名不存在或请求与视图的范围冲突时会返回错误。
+Wuwei 每次查询都会从 `.wuwei/views.yaml` 读取同名视图。带 `q` 的视图使用 `keyword`，其他视图使用 `graph_only`。请求中只需传入准确的 `view` 名称，可选 `scope`、`limit` 和 `enrich`。请省略 `mode`、`q` 和其他筛选条件。视图名不存在或请求与视图的范围冲突时会返回错误。
 
 ### 检索模式
 
@@ -452,7 +453,7 @@ Leaf 每次查询都会从 `.leaf/views.yaml` 读取同名视图。带 `q` 的�
 | `grep` | 按大小写或正则查找原文 | 每篇 UTF-8 Markdown 返回首个匹配行，区分大小写。设置 `regex: true` 可使用 Go 正则。实时搜索会跳过含无效 UTF-8 或单行超过 1 MiB 的文件。省略范围、实体、属性和标签过滤时，尚未入索引的新文件也可命中。开启 `lint.enforce` 时，grep 只搜索上次通过校验的快照。 |
 | `graph_only` | 按关系、目录或过滤条件列出笔记 | 直接返回符合条件的已索引笔记，按距离及路径排列。可以省略 `q`。 |
 
-语义检索支持部分向量覆盖，参与检索的是已为当前模型生成向量的分块。模型通过 `-model`、`LEAF_MODEL_DIR` 或本机默认目录指定。已验证 BAAI/bge-small-zh-v1.5 的 ONNX 导出。用 `POST /api/vectors` 补齐缺失向量，或以 `-auto-vectors` 启动，在索引后自动补齐。覆盖情况见 `GET /api/status` 的 `vectors.indexed/total`。
+语义检索支持部分向量覆盖，参与检索的是已为当前模型生成向量的分块。模型通过 `-model`、`WUWEI_MODEL_DIR` 或本机默认目录指定。已验证 BAAI/bge-small-zh-v1.5 的 ONNX 导出。用 `POST /api/vectors` 补齐缺失向量，或以 `-auto-vectors` 启动，在索引后自动补齐。覆盖情况见 `GET /api/status` 的 `vectors.indexed/total`。
 
 ### 查询执行流程
 
@@ -619,24 +620,46 @@ flowchart TD
 
 编辑或归档前，从笔记详情读取 `content_hash`，作为请求的 `expected_hash`。编辑需传 `path`，并提供完整的 UTF-8 Markdown `content`，或提供 `old_text` 和 `new_text`。旧文本须恰好出现一次。新文本为空时删除匹配片段。成功返回 `path`、`content_hash` 和 `updated`。哈希冲突返回 `409` 和当前哈希。全文替换冲突还会返回 `current_content` 和从 `start_line` 开始的 `difference`。
 
-Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享缓存的 Leaf 进程会串行执行替换和归档，外部编辑器仍可能与最后一次校验发生竞态。
+Wuwei 在准备临时文件前和替换前均校验磁盘内容的哈希。共享缓存的 Wuwei 进程会串行执行替换和归档，外部编辑器仍可能与最后一次校验发生竞态。
 
 创建需传 `path` 和 `content`。归档需传源 `path`、`destination` 和 `expected_hash`，返回目标 `path`、原 `source_path` 和 `content_hash`。两者均校验目标路径和忽略规则，创建缺失的父目录，目标已存在时返回 `409`。若文件系统拒绝硬链接，创建可能改用独占创建，其他程序可能读到尚未写完的文件。归档要求硬链接支持，创建目标后再移除源路径，中断时可能保留两条路径。写入后可通过 SSE 确认索引更新。
 
 ## MCP
 
-将以下配置加入支持 stdio MCP 的客户端，并替换可执行文件和笔记库路径。`leaf mcp` 同样接受 `-data`、`-model` 和 `-auto-vectors`。
+桌面版打开知识库后，在「设置 → MCP」选择 Claude Code、Codex、Cursor 或「通用 JSON」，一键复制接入命令或配置。按下方两步说明完成接入。「高级选项」可更改可执行文件路径，也可在动态 HTTP MCP 可用时复制全库配置和远端 SSH 反向隧道命令。
+
+使用命令行时，在仓库根目录运行第一行构建 Wuwei，再运行 Claude Code 或 Codex 对应的命令。可将 `$PWD/examples/CS329Z` 换成自己的知识库绝对路径。
+
+```sh
+CGO_ENABLED=0 go build -o bin/wuwei .
+claude mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
+codex mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
+```
+
+也可以手动配置 stdio MCP。将以下示例中的可执行文件和知识库路径替换为实际绝对路径。`wuwei mcp` 同样接受 `-data`、`-model` 和 `-auto-vectors`。
+
+**Codex** 使用 `~/.codex/config.toml`。
+
+```toml
+[mcp_servers.wuwei]
+command = "/path/to/wuwei"
+args = ["mcp", "-root", "/path/to/notes"]
+```
+
+**Claude Code** 使用 `~/.claude.json` 或项目的 `.mcp.json`，**Cursor** 使用 `~/.cursor/mcp.json` 或项目的 `.cursor/mcp.json`。其他支持 `mcpServers` 的客户端也可使用以下 JSON。若文件中已有 `mcpServers`，只需合并其中的 `wuwei` 条目。
 
 ```json
 {
   "mcpServers": {
-    "leaf": {
-      "command": "/path/to/leaf",
+    "wuwei": {
+      "command": "/path/to/wuwei",
       "args": ["mcp", "-root", "/path/to/notes"]
     }
   }
 }
 ```
+
+新开会话，发送「设置 → MCP」中复制的验证提示词，或让 AI 先调用 `describe_schema` 读取知识库规则，再调用 `query_vault`（`{"mode":"graph_only","limit":5}`）列出笔记标题和路径。
 
 | 工具 | 用途 |
 | --- | --- |
@@ -644,7 +667,7 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 | `query_vault` | 使用与 `POST /api/query` 相同的字段查询。可按名称运行视图，示例见[按项目查询共享视图](#按项目查询共享视图)。 |
 | `read_note` | 按路径读取已索引的笔记和 `content_hash`。 |
 | `inspect_graph` | 按 `center` 和可选的 `hops`、`limit` 与边过滤字段读取局部图。 |
-| `lint_vault` | 使用 `leaf lint` 的规则检查磁盘文件或预检内存草稿。 |
+| `lint_vault` | 使用 `wuwei lint` 的规则检查磁盘文件或预检内存草稿。 |
 | `scaffold_note` | 按 Schema 校验并创建笔记，生成实体字段和受保护区块。 |
 | `create_related_note` | 校验源笔记的哈希，创建新笔记并按指定方向写入关联。 |
 | `create_note` | 使用与 `POST /api/note/create` 相同的字段创建笔记。 |
@@ -655,7 +678,7 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 | `pack_context` | 使用与 `POST /api/context` 相同的字段打包上下文。 |
 | `diagnose_vault` | 报告缺失、歧义、无效或越界链接，以及标题锚点异常、层级环路、无环关系中的环路、孤立笔记和指向已替代笔记的链接。每组含有 `total`，最多返回 `limit` 项。`limit` 默认为 100，可取 1–1,000。 |
 
-`scaffold_note` 接受 `path`，以及可选的 `entity`、`title`、`parent` 和字符串值的 `properties`。它复用 `leaf new` 的脚手架，创建成功后返回 `path`、`content_hash` 和 `updated`。若新笔记校验失败，会在写入前返回结构化的 `issues`。
+`scaffold_note` 接受 `path`，以及可选的 `entity`、`title`、`parent` 和字符串值的 `properties`。它复用 `wuwei new` 的脚手架，创建成功后返回 `path`、`content_hash` 和 `updated`。若新笔记校验失败，会在写入前返回结构化的 `issues`。
 
 先用 `read_note` 获取源笔记的 `content_hash`，将它作为 `expected_hash` 传给 `create_related_note`。例如，传入 `{"source":"Plan.md","expected_hash":"<content_hash>","path":"Summary.md","relation":"links_to","reverse":true,"body":"摘要正文"}`，会在新笔记末尾写入指向源笔记的双链。设为 `reverse: false` 则在源笔记末尾追加指向新笔记的链接。也可以指定已声明的关系名，以及可选的 `entity` 和字符串值的 `properties`。源笔记已更改时，先重新读取并检查内容再重试。
 
@@ -665,9 +688,9 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 
 如果外部修改未通过 lint，MCP `read_note` 可读取上次已索引的笔记，并用 `index_warning` 标明当前问题。用 `lint_vault` 检查磁盘版本，`edit_note` 仍会校验磁盘哈希和修复后的全库。全文编辑冲突时，先核对 `current_content` 和 `content_hash`，再合并修改。首次建索引就失败且没有可用快照时，需要先修复磁盘文件。
 
-用 `lint_vault` 的 `drafts` 一次预检多篇笔记。键是库内相对路径，值是完整 Markdown。设 `incremental: true` 后只返回修改文件的问题及新引入的跨文件问题。诊断可包含 `field`、`actual`、`expected`、`rule_source` 和 `suggestions`。订阅 `leaf://diagnostics` 或 `leaf://diagnostics/Plan.md`，收到更新通知后重新读取资源。
+用 `lint_vault` 的 `drafts` 一次预检多篇笔记。键是库内相对路径，值是完整 Markdown。设 `incremental: true` 后只返回修改文件的问题及新引入的跨文件问题。诊断可包含 `field`、`actual`、`expected`、`rule_source` 和 `suggestions`。订阅 `wuwei://diagnostics` 或 `wuwei://diagnostics/Plan.md`，收到更新通知后重新读取资源。
 
-严格模式下，如果无关的外部修改仍有错误，Leaf 会将已校验的写入与上次通过的快照合并，再校验整个候选快照。只有规则版本一致且校验通过才发布这些写入，`read_note` 仍会带上 `index_warning`。批量写入失败时，Leaf 会尝试回滚。若某个文件已被外部保存或替换，Leaf 会保留该文件，并在有备份时报告备份路径。
+严格模式下，如果无关的外部修改仍有错误，Wuwei 会将已校验的写入与上次通过的快照合并，再校验整个候选快照。只有规则版本一致且校验通过才发布这些写入，`read_note` 仍会带上 `index_warning`。批量写入失败时，Wuwei 会尝试回滚。若某个文件已被外部保存或替换，Wuwei 会保留该文件，并在有备份时报告备份路径。
 
 桌面版的动态 HTTP MCP 会话在切库后可继续读取和订阅当前库。写入前需要重新连接并调用 `describe_schema`，切回原库也一样。设置中复制的全库配置会授予全库访问权限，请勿将它用于需要隔离的终端。
 
@@ -687,29 +710,29 @@ Leaf 在准备临时文件前和替换前均校验磁盘内容的哈希。共享
 
 下发生成独立副本。展开「已配置的目标」并选择一项，点击「删除配置」并确认即可移除本页的覆盖。删除后按上级配置或默认行为启动，不会删除服务定义、Skill 文件或其他目标的覆盖。两页分别保存和删除。
 
-优先级从低到高为全局、全局指定智能体、当前工作组、工作组指定智能体。工作流节点可分别覆盖对应智能体的全局设置，按本机库路径、工作流 ID、节点 ID 和智能体匹配，不写入 YAML。更改后请新开终端。自定义 Codex 筛选需要 Python 3.11 或更高版本。设置只控制 Leaf 启动器和工作组接口，无法限制文件系统、其他 CLI、插件或项目额外加载的工具。
+优先级从低到高为全局、全局指定智能体、当前工作组、工作组指定智能体。工作流节点可分别覆盖对应智能体的全局设置，按本机库路径、工作流 ID、节点 ID 和智能体匹配，不写入 YAML。更改后请新开终端。自定义 Codex 筛选需要 Python 3.11 或更高版本。设置只控制 Wuwei 启动器和工作组接口，无法限制文件系统、其他 CLI、插件或项目额外加载的工具。
 
 #### 工作组终端的只读上下文
 
-在工作组新开的 Herdr Shell 中运行 `codex`、`claude` 或 `agy` 即可接入 `leaf_workspace`，无需把设置中的全库 MCP 配置复制给它们。首次使用仍需完成各 CLI 自己的登录和信任确认。启动器需要执行端安装 Python 3.8 或更新版本，Windows 使用 `python.exe`，macOS 和 Linux 使用 `python3`。
+在工作组新开的 Herdr Shell 中运行 `codex`、`claude` 或 `agy` 即可接入 `wuwei_workspace`，无需把设置中的全库 MCP 配置复制给它们。首次使用仍需完成各 CLI 自己的登录和信任确认。启动器需要执行端安装 Python 3.8 或更新版本，Windows 使用 `python.exe`，macOS 和 Linux 使用 `python3`。
 
-- Codex 通过进程级配置读取 `LEAF_MCP_URL` 和 `LEAF_MCP_TOKEN`，并停用用户配置中名为 `leaf`、`theforest` 或指向本机全库服务的条目。不要另外配置使用其他名字的全库工具，也不要占用 `leaf_workspace` 这个名称。
+- Codex 通过进程级配置读取 `WUWEI_MCP_URL` 和 `WUWEI_MCP_TOKEN`，并停用用户配置中名为 `wuwei`、`theforest` 或指向本机全库服务的条目。不要另外配置使用其他名字的全库工具，也不要占用 `wuwei_workspace` 这个名称。
 - Claude Code 在本次会话使用专属 MCP 配置，默认不加载其他常规 MCP 配置。Antigravity CLI 使用独立进程、临时主目录及 stdio 桥接，沿用已有的 Antigravity 应用目录。它看不到通常主目录下的其他全局配置。
-- 新终端的 PATH 优先使用 Leaf 启动器。全局 PATH、Shell 初始化文件和项目配置都不会改动。请使用普通命令名，绝对路径、别名或自行重设 PATH 可能绕过启动器。工作组令牌不会写进启动参数或 MCP 文件。
-- 对于通过标准 SSH 目标连接的远端 Linux 或 macOS，Leaf 自动建立仅服务于该终端的反向转发。系统 OpenSSH 须已信任该主机，允许非交互登录和端口转发。自定义连接方式（via）或未提供 SSH 目标的主机仍需自行提供到同一端口的连接。
+- 新终端的 PATH 优先使用 Wuwei 启动器。全局 PATH、Shell 初始化文件和项目配置都不会改动。请使用普通命令名，绝对路径、别名或自行重设 PATH 可能绕过启动器。工作组令牌不会写进启动参数或 MCP 文件。
+- 对于通过标准 SSH 目标连接的远端 Linux 或 macOS，Wuwei 自动建立仅服务于该终端的反向转发。系统 OpenSSH 须已信任该主机，允许非交互登录和端口转发。自定义连接方式（via）或未提供 SSH 目标的主机仍需自行提供到同一端口的连接。
 
 - 每轮先调用 `inspect_workspace`。它返回创建终端时绑定的工作组 ID、名称、当前笔记、卡片、内容哈希、本组终端和版本。切换前台工作组不会改变绑定。
-- 订阅 `leaf://workspace`。收到更新后重新读取资源，比较 `version` 和各卡片的 `content_hash`，按需用 `read_note` 读取发生变更的正文。未订阅的客户端需主动刷新。正文以最近成功保存并完成索引的版本为准。索引失败时暂停读取。
+- 订阅 `wuwei://workspace`。收到更新后重新读取资源，比较 `version` 和各卡片的 `content_hash`，按需用 `read_note` 读取发生变更的正文。未订阅的客户端需主动刷新。正文以最近成功保存并完成索引的版本为准。索引失败时暂停读取。
 - 置顶或最小化仍算打开。卡片关闭后立即从下一次同步的允许列表中移除。若两个组都打开同一笔记，两个组都可以读取其共享正文。终端不能通过该接口遍历反向链接、全库查询或写入。
-- 普通 PowerShell 可用 `Invoke-RestMethod -Uri $env:LEAF_CONTEXT_URL -Headers @{Authorization="Bearer $env:LEAF_MCP_TOKEN"}` 读取当前快照。界面每 30 秒刷新一次有效期，超过两分钟未收到同步时暂停提供上下文。
-- 删除工作组、取消关联、结束终端、切库或退出应用都会使原绑定失效。旧终端或外部接入的进程不会自动换凭据，请在目标工作组新开终端。此机制限制 Leaf 发放的上下文权限，无法撤回已读信息，也不限制操作系统文件权限、手动配置的其他工具或独立的全库工作流。
+- 普通 PowerShell 可用 `Invoke-RestMethod -Uri $env:WUWEI_CONTEXT_URL -Headers @{Authorization="Bearer $env:WUWEI_MCP_TOKEN"}` 读取当前快照。界面每 30 秒刷新一次有效期，超过两分钟未收到同步时暂停提供上下文。
+- 删除工作组、取消关联、结束终端、切库或退出应用都会使原绑定失效。旧终端或外部接入的进程不会自动换凭据，请在目标工作组新开终端。此机制限制 Wuwei 发放的上下文权限，无法撤回已读信息，也不限制操作系统文件权限、手动配置的其他工具或独立的全库工作流。
 
 ## 索引运行与开发
 
 - Linux 和 macOS 通过 fsnotify 监听库，Windows 通过 `ReadDirectoryChangesW` 递归监听。各平台都会合并事件，普通编辑按路径和内容哈希核对，目录结构变化和事件溢出触发全量核对。Linux 和 macOS 可使用 `SIGTERM` 正常关闭。
-- 笔记、链接、分块和向量共用带格式版本的 SQLite 缓存。Leaf 使用 WAL、一个写连接和最多四个读连接，每个连接的页缓存目标约为 4 MiB。启动时从 SQLite 加载有序路径、图边、标签和类型化属性到内存。扫描成功提交后才会发布更新。缓存格式更新后会从 Markdown 重建索引。如需保留向量，运行中可使用 SQLite 的在线备份接口，也可在服务正常关闭并写回 WAL 后复制缓存。
+- 笔记、链接、分块和向量共用带格式版本的 SQLite 缓存。Wuwei 使用 WAL、一个写连接和最多四个读连接，每个连接的页缓存目标约为 4 MiB。启动时从 SQLite 加载有序路径、图边、标签和类型化属性到内存。扫描成功提交后才会发布更新。缓存格式更新后会从 Markdown 重建索引。如需保留向量，运行中可使用 SQLite 的在线备份接口，也可在服务正常关闭并写回 WAL 后复制缓存。
 - 数据库基线见 [001_base.sql](../internal/dbsql/sql/migrations/001_base.sql)。SQLite 查询和对应的 Go 字段映射在 [internal/dbsql](../internal/dbsql) 中一同维护。关键词索引由 [graph.go](../internal/index/graph.go) 在内存中构建，[query.go](../internal/index/query.go) 负责核对命中和排序。交叉构建时使用 `CGO_ENABLED=0` 并设置目标 `GOOS` 和 `GOARCH`。
-- 每个已打开的库有 4,096 个缓存槽位，供符合条件的关键词和图查询使用。复用结果时会核对查询条件、上限和索引版本。Leaf 最多缓存 64 个查询向量，每次语义检索都会对当前分块重新排名。[实时 grep](../internal/index/grep.go) 复用文件内容前会检查大小、修改时间和元数据变更时间。无法取得变更时间时会重读文件。
-- 用 `go test ./...` 运行后端测试。已安装本机模型时，设置 `LEAF_TEST_BGE_DIR` 后运行 `go test -count=1 ./internal/semantic` 可验证真实推理。
+- 每个已打开的库有 4,096 个缓存槽位，供符合条件的关键词和图查询使用。复用结果时会核对查询条件、上限和索引版本。Wuwei 最多缓存 64 个查询向量，每次语义检索都会对当前分块重新排名。[实时 grep](../internal/index/grep.go) 复用文件内容前会检查大小、修改时间和元数据变更时间。无法取得变更时间时会重读文件。
+- 用 `go test ./...` 运行后端测试。已安装本机模型时，设置 `WUWEI_TEST_BGE_DIR` 后运行 `go test -count=1 ./internal/semantic` 可验证真实推理。
 - 用 `go test ./internal/index -run '^$' -bench '^BenchmarkQuery$' -benchmem -benchtime=600ms -count=3` 运行[检索基准](../internal/index/benchmark_test.go)。基准生成一万篇笔记，计时范围为建索引后的 `Store.Query`。两项 `Repeated` 包含缓存命中，`Unique` 轮换标识符，`Scoped` 同时切换短语和目录。耗时不含网络传输和模型推理。
 - 用 `go test ./internal/index -run '^$' -bench '^BenchmarkEditAndQuery$' -benchtime=11x -benchmem` 测量五万篇笔记中单篇正文改动后的表现。基准分别报告增量同步、首次关键词查询和首次实时 grep 的平均耗时，单位为微秒。

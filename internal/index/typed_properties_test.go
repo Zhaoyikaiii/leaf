@@ -181,7 +181,7 @@ func TestResearchExample(t *testing.T) {
 	}
 	syncNow(t, s, root)
 	ctx := t.Context()
-	for tree, anchor := range map[string]string{"projects": "projects/Leaf.md", "subjects": "topics/Caching.md"} {
+	for tree, anchor := range map[string]string{"projects": "projects/Wuwei.md", "subjects": "topics/Caching.md"} {
 		req := QueryRequest{Mode: "graph_only", Scope: ScopeSpec{Anchors: []string{anchor}, Direction: "descendants", TreeScope: tree}, IncludeEntities: []string{"experiment"}}
 		all, err := s.Query(ctx, root, req, nil)
 		if err != nil || len(all.Items) != 2 {

@@ -245,7 +245,7 @@ export function WorkflowRunsView({
   const followRef = useRef<HTMLDivElement>(null)
   const [suggestions, setSuggestions] = useState(new Map<string, RunSuggestions>())
   const [openChat, setOpenChat] = useState('')
-  const backupKey = 'leaf.workflow.followUp.backup:' + root
+  const backupKey = 'wuwei.workflow.followUp.backup:' + root
   const [backup, setBackup] = useState('')
   const [choices, setChoices] = useState<AgentProvider[]>([])
   const [primary, setPrimary] = useState('')

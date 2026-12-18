@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"leaf.local/app/internal/workflow"
+	"wuwei.local/app/internal/workflow"
 )
 
 const flowSchema = `lint: {enforce: true}
@@ -380,12 +380,12 @@ func TestWorkflowExecRequiresExactOptIn(t *testing.T) {
 	dir := t.TempDir()
 	command := filepath.Join(dir, "event")
 	output := filepath.Join(dir, "payload")
-	write(t, dir, "event", "#!/bin/sh\ncat > \"$LEAF_TEST_PAYLOAD\"\n")
+	write(t, dir, "event", "#!/bin/sh\ncat > \"$WUWEI_TEST_PAYLOAD\"\n")
 	if err := os.Chmod(command, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LEAF_TEST_PAYLOAD", output)
-	t.Setenv("LEAF_WORKFLOW_EXEC", command+"-other")
+	t.Setenv("WUWEI_TEST_PAYLOAD", output)
+	t.Setenv("WUWEI_WORKFLOW_EXEC", command+"-other")
 	_, err := s.SaveWorkflows(root, WorkflowSave{Workflows: []workflow.WorkflowRule{{ID: "hook", Trigger: workflow.WorkflowTrigger{Type: "created", Entity: "note"}, Actions: []workflow.WorkflowAction{{Type: "exec", Command: command}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -396,7 +396,7 @@ func TestWorkflowExecRequiresExactOptIn(t *testing.T) {
 	if v, _ := s.Workflows(root); len(v.Recent) != 1 || v.Recent[0].Status != "failed" {
 		t.Fatal(v)
 	}
-	t.Setenv("LEAF_WORKFLOW_EXEC", command)
+	t.Setenv("WUWEI_WORKFLOW_EXEC", command)
 	if _, err := s.SimulateWorkflow(t.Context(), root, WorkflowSimulation{Entity: "note", Type: "created"}); err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import {
   type WorkflowFollowUpRequest, type WorkflowFollowUpState,
 } from './mygo.ts'
 
-declare const LEAF_API_ORIGIN: string
+declare const WUWEI_API_ORIGIN: string
 export const native = isMyGo()
 
 export type AgentRuntime = 'herdr' | (string & {})
@@ -51,7 +51,7 @@ async function failure(res: Response) {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(LEAF_API_ORIGIN + path, options)
+  const res = await fetch(WUWEI_API_ORIGIN + path, options)
   if (!res.ok) throw Object.assign(Error(await failure(res)), {status: res.status})
   const text = await res.text()
   return (text ? JSON.parse(text) : undefined) as T
@@ -60,7 +60,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const webPost = <T>(action: string, data: object, signal?: AbortSignal, keepalive = false) => {
   const body = JSON.stringify(data)
   return request<T>('/api/' + action, {
-    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Leaf-Request': '1'}, body, signal,
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Wuwei-Request': '1'}, body, signal,
     keepalive: keepalive && new TextEncoder().encode(body).byteLength <= 60 * 1024,
   })
 }
@@ -121,7 +121,7 @@ export const workflowApi = {
   load: (root: string, signal: AbortSignal) => native ? Library.workflows.with({signal})(root)
     : request<WorkflowView>('/api/workflows?' + new URLSearchParams({root}), {signal}),
   save: (req: WorkflowSave) => native ? Library.saveWorkflows(req)
-    : request<WorkflowView>('/api/workflows', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Leaf-Request': '1'}, body: JSON.stringify(req)}),
+    : request<WorkflowView>('/api/workflows', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Wuwei-Request': '1'}, body: JSON.stringify(req)}),
   simulate: (req: WorkflowSimulation) => native ? Library.simulateWorkflow(req) : webPost<WorkflowPlan>('workflows/simulate', req),
   run: (req: WorkflowRunRequest) => native ? Library.runWorkflow(req) : webPost<WorkflowPlan>('workflows/run', req),
   setAcknowledged: (req: WorkflowReviewRequest) => native ? Library.setWorkflowAcknowledged(req) : webPost<WorkflowView>('workflows/review', req),
@@ -201,7 +201,7 @@ function ensureWebSSE() {
   if (typeof EventSource === 'undefined') return
   if (sharedES?.readyState === EventSource.CLOSED) sharedES = null
   if (sharedES) return
-  const es = (sharedES = new EventSource(LEAF_API_ORIGIN + '/api/events'))
+  const es = (sharedES = new EventSource(WUWEI_API_ORIGIN + '/api/events'))
   es.addEventListener('agent', (e) => { try { const d = JSON.parse((e as MessageEvent).data); agentSubs.forEach((fn) => fn(d)) } catch {} })
   const onIndex = (e: MessageEvent) => { try { const d = JSON.parse(e.data); indexSubs.forEach((fn) => fn(d)) } catch {} }
   es.addEventListener('index', onIndex)
@@ -271,20 +271,20 @@ export function syncWorkspaceState(snap: WorkspaceStateSync): Promise<void> {
 export const consumeWorkspaceActions = (): Promise<WorkspaceGroupEvent[]> =>
   native ? Desktop.consumeWorkspaceActions() : request<WorkspaceGroupEvent[]>('/api/workspace/actions').catch(() => [])
 export function onWorkspaceAction(fn: (ev: WorkspaceGroupEvent) => void) {
-  if (native) return events.leafWorkspace.on(fn)
+  if (native) return events.wuweiWorkspace.on(fn)
   workspaceSubs.add(fn); ensureWebSSE(); return () => { workspaceSubs.delete(fn); releaseWebSSE() }
 }
 
-export const onMenuCommand = (fn: (cmd: string) => void) => (native ? events.leafCommand.on(fn) : undefined)
+export const onMenuCommand = (fn: (cmd: string) => void) => (native ? events.wuweiCommand.on(fn) : undefined)
 export function onAgentEvent(fn: (ev: AgentStreamEvent) => void) {
-  if (native) return events.leafAgent.on(fn as (ev: Event) => void)
+  if (native) return events.wuweiAgent.on(fn as (ev: Event) => void)
   agentSubs.add(fn); ensureWebSSE(); return () => { agentSubs.delete(fn); releaseWebSSE() }
 }
 export function onHerdrEvent(fn: () => void) {
-  if (native) return events.leafHerdr.on(() => fn())
+  if (native) return events.wuweiHerdr.on(() => fn())
   herdrSubs.add(fn); ensureWebSSE(); return () => { herdrSubs.delete(fn); releaseWebSSE() }
 }
 export function onIndexEvent(fn: (ev: IndexEvent) => void) {
-  if (native) return events.leafIndex.on(fn)
+  if (native) return events.wuweiIndex.on(fn)
   indexSubs.add(fn); ensureWebSSE(); return () => { indexSubs.delete(fn); releaseWebSSE() }
 }

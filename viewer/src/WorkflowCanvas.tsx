@@ -266,7 +266,7 @@ export function WorkflowCanvas({flow, change, select, selected, add, plan, warn}
     onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
     onDrop={e => {
       e.preventDefault()
-      const kind = e.dataTransfer.getData('application/x-leaf-workflow') as Block
+      const kind = e.dataTransfer.getData('application/x-wuwei-workflow') as Block
       const p = point(e)
       if (blocks.includes(kind)) {
         add(kind, {x: snapGrid(p.x - nodeWidth / 2), y: snapGrid(p.y - nodeHeight / 2)})

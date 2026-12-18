@@ -1,7 +1,7 @@
 ---
 status: draft
 priority: 2
-part_of: "[[/projects/Leaf.md]]"
+part_of: "[[/projects/Wuwei.md]]"
 topic: "[[/topics/Caching.md]]"
 ---
 # Cache eviction

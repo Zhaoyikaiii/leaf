@@ -10,12 +10,12 @@ import (
 )
 
 func TestLiveHerdrIntegration(t *testing.T) {
-	if os.Getenv("LEAF_TEST_LIVE_HERDR") != "1" {
-		t.Skip("set LEAF_TEST_LIVE_HERDR=1 to run against live local hc")
+	if os.Getenv("WUWEI_TEST_LIVE_HERDR") != "1" {
+		t.Skip("set WUWEI_TEST_LIVE_HERDR=1 to run against live local hc")
 	}
 	vault := t.TempDir()
 	mgr := NewManager(Options{
-		MCPTarget: func() (string, string, string, error) { return "leaf", vault, "", nil },
+		MCPTarget: func() (string, string, string, error) { return "wuwei", vault, "", nil },
 		MCPInfo:   func() *MCPInfo { return &MCPInfo{URL: "http://127.0.0.1:4318/mcp", Port: 4318, VaultRoot: vault} },
 	})
 	defer mgr.CloseAll()
@@ -67,14 +67,14 @@ func TestLiveHerdrIntegration(t *testing.T) {
 	}
 	if _, err := mgr.WatchHerdr(ctx, HerdrWatchRequest{
 		CardID: info.CardID, Generation: info.Generation, WatchID: "w-live", Action: "input",
-		Data: base64.StdEncoding.EncodeToString([]byte("echo LEAF_LIVE_OK\r")),
+		Data: base64.StdEncoding.EncodeToString([]byte("echo WUWEI_LIVE_OK\r")),
 	}); err != nil {
 		t.Fatalf("input failed: %v", err)
 	}
 
 	var buf strings.Builder
 	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) && !strings.Contains(buf.String(), "LEAF_LIVE_OK") {
+	for time.Now().Before(deadline) && !strings.Contains(buf.String(), "WUWEI_LIVE_OK") {
 		f, err := mgr.WatchHerdr(ctx, HerdrWatchRequest{
 			CardID: info.CardID, Generation: info.Generation, WatchID: "w-live", Action: "read",
 		})
@@ -89,7 +89,7 @@ func TestLiveHerdrIntegration(t *testing.T) {
 			buf.Write(b)
 		}
 	}
-	if !strings.Contains(buf.String(), "LEAF_LIVE_OK") {
+	if !strings.Contains(buf.String(), "WUWEI_LIVE_OK") {
 		t.Fatalf("did not observe echoed output from live Windows terminal; got %q", buf.String())
 	}
 	t.Logf("Interactive Windows terminal roundtrip verified! Received %d bytes", buf.Len())

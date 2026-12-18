@@ -46,7 +46,7 @@ func TestBatchRollbackPreservesConcurrentSave(t *testing.T) {
 	if _, err := dir.Stat("Remove.md"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("created file left behind: %v", err)
 	}
-	backups, err := filepath.Glob(filepath.Join(root, ".leaf-*.tmp"))
+	backups, err := filepath.Glob(filepath.Join(root, ".wuwei-*.tmp"))
 	if err != nil || len(backups) != 1 {
 		t.Fatalf("expected only the original backup: %v %v", backups, err)
 	}

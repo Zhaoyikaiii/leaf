@@ -17,8 +17,6 @@ import (
 	"gopkg.in/yaml.v3"
 	"io"
 	"io/fs"
-	"leaf.local/app/internal/dbsql"
-	"leaf.local/app/internal/workflow"
 	"maps"
 	"net/http"
 	"net/url"
@@ -29,6 +27,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+	"wuwei.local/app/internal/dbsql"
+	"wuwei.local/app/internal/workflow"
 )
 
 var (
@@ -144,7 +144,7 @@ func isLinkFallbackErr(err error) bool {
 	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EXDEV)
 }
 func stageNote(dir *os.Root, local, content string, mode fs.FileMode) (string, error) {
-	temp := filepath.Join(filepath.Dir(local), ".leaf-edit-"+rand.Text()+".tmp")
+	temp := filepath.Join(filepath.Dir(local), ".wuwei-edit-"+rand.Text()+".tmp")
 	f, err := dir.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", err
@@ -582,7 +582,7 @@ func (s *Store) relocateMode(ctx context.Context, root string, req ArchiveReques
 			if err := cmp.Or(iff(rules.IsIgnored(from), sql.ErrNoRows, nil), checkDestination(rules, to)); err != nil {
 				return res, err
 			}
-		} else if from == ".leaf" || to == ".leaf" || rules.IsIgnored(from) || (!trash && rules.IsIgnored(to)) {
+		} else if from == ".wuwei" || to == ".wuwei" || rules.IsIgnored(from) || (!trash && rules.IsIgnored(to)) {
 			return res, ErrInvalidEdit
 		}
 		if err := ctx.Err(); err != nil {
@@ -835,7 +835,7 @@ func publishWrites(ctx context.Context, dir *os.Root, writes []noteWrite, finish
 			if err != nil {
 				return err
 			}
-			backup := filepath.Join(filepath.Dir(f.local), ".leaf-backup-"+rand.Text()+".tmp")
+			backup := filepath.Join(filepath.Dir(f.local), ".wuwei-backup-"+rand.Text()+".tmp")
 			if err := dir.Link(f.local, backup); err != nil {
 				if !isLinkFallbackErr(err) {
 					return err

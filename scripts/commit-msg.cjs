@@ -49,8 +49,8 @@ function validateCommitMessage(raw) {
         `格式: <type>[optional scope][!]: <description>`,
         `允许的 type: ${ALLOWED_TYPES.join(', ')}`,
         `示例:`,
-        `  feat(hostd): auto-provision remote leaf-hostd over SSH`,
-        `  fix(acp): handle fallback when leaf-hostd is disabled`,
+        `  feat(hostd): auto-provision remote wuwei-hostd over SSH`,
+        `  fix(acp): handle fallback when wuwei-hostd is disabled`,
         `  chore(ci): enforce rust clippy and tests in pre-commit`,
       ].join('\n'),
     }

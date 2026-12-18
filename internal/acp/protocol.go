@@ -183,15 +183,15 @@ type Event struct {
 }
 
 type ToolEvent struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name,omitempty"`
-	Title     string   `json:"title,omitempty"`
-	Kind      string   `json:"kind,omitempty"`
-	Status    string   `json:"status,omitempty"`
-	IsLeafMCP bool     `json:"is_leaf_mcp"`
-	Input     string   `json:"input,omitempty"`
-	Output    string   `json:"output,omitempty"`
-	Locations []string `json:"locations,omitempty"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
+	Status     string   `json:"status,omitempty"`
+	IsWuweiMCP bool     `json:"is_wuwei_mcp"`
+	Input      string   `json:"input,omitempty"`
+	Output     string   `json:"output,omitempty"`
+	Locations  []string `json:"locations,omitempty"`
 }
 
 type PermissionRequest struct {
@@ -200,7 +200,7 @@ type PermissionRequest struct {
 	Title      string             `json:"title"`
 	ToolName   string             `json:"tool_name,omitempty"`
 	Kind       string             `json:"kind,omitempty"`
-	IsLeafMCP  bool               `json:"is_leaf_mcp"`
+	IsWuweiMCP bool               `json:"is_wuwei_mcp"`
 	Input      string             `json:"input,omitempty"`
 	Options    []PermissionOption `json:"options"`
 }

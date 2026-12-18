@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
-pub const WORKSPACE_MCP_NAME: &str = "leaf_workspace";
+pub const WORKSPACE_MCP_NAME: &str = "wuwei_workspace";
 const AGENTS: [&str; 3] = ["codex", "claude", "agy"];
-const INSTRUCTIONS: &str = "Use only leaf_workspace for Leaf notes. Call inspect_workspace before each turn and read_note by exact path for current bodies. If unavailable, report it. Never use vault-wide tools as a fallback.";
+const INSTRUCTIONS: &str = "Use only wuwei_workspace for Wuwei notes. Call inspect_workspace before each turn and read_note by exact path for current bodies. If unavailable, report it. Never use vault-wide tools as a fallback.";
 const METADATA: &str =
     "Use inspect_workspace for metadata only. Do not read notes or use vault-wide tools.";
-const WORKSPACE_ENV: [&str; 3] = ["LEAF_MCP_URL", "LEAF_MCP_TOKEN", "LEAF_CONTEXT_URL"];
+const WORKSPACE_ENV: [&str; 3] = ["WUWEI_MCP_URL", "WUWEI_MCP_TOKEN", "WUWEI_CONTEXT_URL"];
 
 static SERVER_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$").unwrap());
@@ -28,7 +28,7 @@ static FRONTMATTER_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?m)^name:[ \t]*['"]?([\w.:-]+)"#).unwrap());
 
 fn io_error(e: io::Error) -> String {
-    format!("Leaf: {e}")
+    format!("Wuwei: {e}")
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
@@ -46,7 +46,7 @@ struct Paths {
 
 impl Paths {
     fn resolve(root: Option<&Path>) -> Result<Self, String> {
-        let home = env::home_dir().ok_or("Leaf: user home directory unavailable.")?;
+        let home = env::home_dir().ok_or("Wuwei: user home directory unavailable.")?;
         let cwd = env::current_dir()
             .map_err(io_error)?
             .join(root.unwrap_or(Path::new("")));
@@ -67,7 +67,7 @@ impl Paths {
                 .unwrap_or(&self.home)
                 .join(".claude.json"),
             "agy" => self.home.join(".gemini/config/mcp_config.json"),
-            _ => return Err(format!("Leaf: unsupported CLI: {agent}")),
+            _ => return Err(format!("Wuwei: unsupported CLI: {agent}")),
         };
         let raw = match fs::read_to_string(&path) {
             Ok(raw) => raw,
@@ -76,7 +76,7 @@ impl Paths {
         };
         let raw = raw.trim_start_matches('\u{feff}');
         // TOML diagnostics can include full lines of credentials.
-        let invalid = || format!("Leaf: invalid configuration in {}.", path.display());
+        let invalid = || format!("Wuwei: invalid configuration in {}.", path.display());
         if agent == "codex" {
             toml::from_str(raw).map_err(|_| invalid())
         } else {
@@ -211,7 +211,7 @@ struct Selector {
 fn vault_server(key: &str, cfg: &serde_json::Map<String, Value>, workspace_url: &str) -> bool {
     if matches!(
         key.to_ascii_lowercase().as_str(),
-        "leaf" | "theforest" | WORKSPACE_MCP_NAME
+        "wuwei" | "theforest" | WORKSPACE_MCP_NAME
     ) {
         return true;
     }
@@ -222,7 +222,7 @@ fn vault_server(key: &str, cfg: &serde_json::Map<String, Value>, workspace_url: 
     let basename = command.rsplit(['/', '\\']).next().unwrap_or_default();
     if Path::new(basename)
         .file_stem()
-        .is_some_and(|s| s.eq_ignore_ascii_case("leaf"))
+        .is_some_and(|s| s.eq_ignore_ascii_case("wuwei"))
     {
         return true;
     }
@@ -239,7 +239,7 @@ pub fn discover_capabilities(
     kind: pb::CapabilityKind,
     root: Option<&Path>,
 ) -> Result<HashMap<String, pb::AgentCapabilityCatalog>, String> {
-    Paths::resolve(root)?.catalog(kind, &env::var("LEAF_MCP_URL").unwrap_or_default())
+    Paths::resolve(root)?.catalog(kind, &env::var("WUWEI_MCP_URL").unwrap_or_default())
 }
 
 pub fn catalog_json(kind: pb::CapabilityKind, root: Option<&Path>) -> Result<String, String> {
@@ -254,7 +254,7 @@ pub fn catalog_json(kind: pb::CapabilityKind, root: Option<&Path>) -> Result<Str
     Ok(Value::Object(output).to_string())
 }
 
-// LEAF_CLI_RULES is the resolved Go map. In particular, tools are plain
+// WUWEI_CLI_RULES is the resolved Go map. In particular, tools are plain
 // arrays here, whereas the protobuf wraps each array in a ToolAllowlist.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -269,7 +269,7 @@ struct JsonRule {
 
 fn launch_rule(name: &str, raw: &str) -> Result<pb::CapabilityRule, String> {
     let mut rules: HashMap<String, JsonRule> =
-        serde_json::from_str(raw).map_err(|_| "Leaf: invalid LEAF_CLI_RULES.")?;
+        serde_json::from_str(raw).map_err(|_| "Wuwei: invalid WUWEI_CLI_RULES.")?;
     let rule = rules.remove(name).unwrap_or_default();
     Ok(pb::CapabilityRule {
         workspace: match rule.workspace.as_str() {
@@ -277,13 +277,13 @@ fn launch_rule(name: &str, raw: &str) -> Result<pb::CapabilityRule, String> {
             "read" => WorkspaceAccessMode::Read,
             "metadata" => WorkspaceAccessMode::Metadata,
             "off" => WorkspaceAccessMode::Off,
-            _ => return Err("Leaf: invalid workspace mode.".into()),
+            _ => return Err("Wuwei: invalid workspace mode.".into()),
         } as i32,
         mcp: match rule.mcp.as_str() {
             "" => McpFilterMode::Unspecified,
             "default" => McpFilterMode::Default,
             "only" => McpFilterMode::Only,
-            _ => return Err("Leaf: invalid MCP mode.".into()),
+            _ => return Err("Wuwei: invalid MCP mode.".into()),
         } as i32,
         skills: match rule.skills.as_str() {
             "" => SkillFilterMode::Unspecified,
@@ -291,7 +291,7 @@ fn launch_rule(name: &str, raw: &str) -> Result<pb::CapabilityRule, String> {
             "only" => SkillFilterMode::Only,
             "except" => SkillFilterMode::Except,
             "off" => SkillFilterMode::Off,
-            _ => return Err("Leaf: invalid skill mode.".into()),
+            _ => return Err("Wuwei: invalid skill mode.".into()),
         } as i32,
         servers: rule.servers,
         tools: rule
@@ -309,7 +309,7 @@ fn validate_rule(rule: &pb::CapabilityRule) -> Result<(), String> {
         || McpFilterMode::try_from(rule.mcp).is_err()
         || SkillFilterMode::try_from(rule.skills).is_err()
     {
-        return Err("Leaf: invalid capability mode.".into());
+        return Err("Wuwei: invalid capability mode.".into());
     }
     if rule
         .servers
@@ -320,7 +320,7 @@ fn validate_rule(rule: &pb::CapabilityRule) -> Result<(), String> {
         .any(|key| !CAPABILITY_NAME.is_match(key))
         || rule.tools.values().any(|list| list.tools.is_empty())
     {
-        return Err("Leaf: invalid capability name or tool list.".into());
+        return Err("Wuwei: invalid capability name or tool list.".into());
     }
     Ok(())
 }
@@ -359,7 +359,7 @@ fn codex_skills(selectors: &[Selector], denied: &[String]) -> Result<String, Str
                 selector
                     .name
                     .as_ref()
-                    .ok_or("Leaf: missing Codex skill selector.")?,
+                    .ok_or("Wuwei: missing Codex skill selector.")?,
             )
         };
         entries.push(format!(
@@ -389,14 +389,14 @@ fn codex_server(
     {
         let enabled = enabled
             .as_array()
-            .ok_or("Leaf: invalid Codex enabled_tools.")?;
+            .ok_or("Wuwei: invalid Codex enabled_tools.")?;
         tools.retain(|t| enabled.iter().any(|v| v.as_str() == Some(t)));
         blocked |= tools.is_empty();
     }
     if blocked || !tools.is_empty() {
         // The name becomes a TOML dotted key. Fail closed for nested keys.
         if !CODEX_KEY.is_match(key) {
-            return Err("Leaf: unsupported global MCP server name.".into());
+            return Err("Wuwei: unsupported global MCP server name.".into());
         }
         let setting = if blocked {
             "enabled=false".into()
@@ -451,7 +451,7 @@ fn prepare(
     for (key, cfg) in config.mcp_servers {
         if agent == "codex" && workspace && key == WORKSPACE_MCP_NAME {
             return Err(
-                "Leaf: reserved Codex MCP name leaf_workspace is already configured.".into(),
+                "Wuwei: reserved Codex MCP name wuwei_workspace is already configured.".into(),
             );
         }
         let mut blocked = (workspace && vault_server(&key, &cfg, url))
@@ -477,7 +477,7 @@ fn prepare(
         "codex" => {
             if scoped_mcp {
                 let entry = format!(
-                    r#"{{url={},bearer_token_env_var="LEAF_MCP_TOKEN",required=true}}"#,
+                    r#"{{url={},bearer_token_env_var="WUWEI_MCP_TOKEN",required=true}}"#,
                     json!(url)
                 );
                 args.extend([
@@ -495,7 +495,7 @@ fn prepare(
         "claude" => {
             if scoped_mcp {
                 servers.insert(WORKSPACE_MCP_NAME.into(), json!({
-                    "type":"http", "url":url, "headers":{"Authorization":"Bearer ${LEAF_MCP_TOKEN}"}
+                    "type":"http", "url":url, "headers":{"Authorization":"Bearer ${WUWEI_MCP_TOKEN}"}
                 }));
                 let hint = if rule.workspace() == WorkspaceAccessMode::Metadata {
                     METADATA
@@ -539,7 +539,7 @@ fn prepare(
             }
             args.push("--no-server".into());
         }
-        _ => return Err(format!("Leaf: unsupported CLI: {agent}")),
+        _ => return Err(format!("Wuwei: unsupported CLI: {agent}")),
     }
     Ok(Prepared { plan, servers })
 }
@@ -557,8 +557,8 @@ pub fn preview_launch_plan(
     let url = grant
         .map(|g| g.mcp_url.clone())
         .filter(|s| !s.is_empty())
-        .or_else(|| env::var("LEAF_MCP_URL").ok().filter(|s| !s.is_empty()))
-        .unwrap_or_else(|| "${LEAF_MCP_URL}".into());
+        .or_else(|| env::var("WUWEI_MCP_URL").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| "${WUWEI_MCP_URL}".into());
     let default = pb::CapabilityRule::default();
     Ok(prepare(
         &paths,
@@ -582,7 +582,7 @@ fn search_path(path: &OsStr, shim: Option<&Path>, exe: &Path) -> Result<OsString
             !dir.as_os_str().is_empty() && dir.canonicalize().is_ok_and(|d| !excluded.contains(&d))
         })
         .collect();
-    env::join_paths(dirs).map_err(|e| format!("Leaf: invalid PATH: {e}"))
+    env::join_paths(dirs).map_err(|e| format!("Wuwei: invalid PATH: {e}"))
 }
 
 fn resolve_command(name: &str, target: Option<&str>, path: &OsStr) -> Result<Command, String> {
@@ -597,7 +597,7 @@ fn resolve_command(name: &str, target: Option<&str>, path: &OsStr) -> Result<Com
     let binary = find(target);
     #[cfg(windows)]
     let binary = binary.or_else(|| find(&format!("{target}.ps1")));
-    let binary = binary.ok_or_else(|| format!("Leaf: {name} not found on PATH."))?;
+    let binary = binary.ok_or_else(|| format!("Wuwei: {name} not found on PATH."))?;
 
     #[cfg(windows)]
     if binary.extension().is_some_and(|ext| {
@@ -615,9 +615,9 @@ fn resolve_command(name: &str, target: Option<&str>, path: &OsStr) -> Result<Com
         let script = package
             .and_then(|package| Some(binary.parent()?.join("node_modules").join(package)))
             .filter(|script| script.is_file())
-            .ok_or_else(|| format!("Leaf: unsupported CLI batch shim: {}", binary.display()))?;
+            .ok_or_else(|| format!("Wuwei: unsupported CLI batch shim: {}", binary.display()))?;
         let mut command =
-            Command::new(find("node.exe").ok_or("Leaf: node.exe not found on PATH.")?);
+            Command::new(find("node.exe").ok_or("Wuwei: node.exe not found on PATH.")?);
         command.arg(script);
         return Ok(command);
     }
@@ -635,18 +635,18 @@ fn link_directory(src: &Path, dst: &Path) -> Result<(), String> {
         // Directory junctions also work on machines without Developer Mode.
         // Paths are data, never interpolated into the PowerShell source.
         let powershell = env_path("SystemRoot")
-            .ok_or("Leaf: missing SystemRoot.")?
+            .ok_or("Wuwei: missing SystemRoot.")?
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let status = Command::new(powershell)
             .args(["-NoProfile", "-NonInteractive", "-Command",
-                "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:LEAF_LINK_DST -Target $env:LEAF_LINK_SRC | Out-Null"])
-            .env_remove("LEAF_MCP_TOKEN")
-            .env_remove("LEAF_CLI_RULES")
-            .env("LEAF_LINK_SRC", src)
-            .env("LEAF_LINK_DST", dst)
+                "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:WUWEI_LINK_DST -Target $env:WUWEI_LINK_SRC | Out-Null"])
+            .env_remove("WUWEI_MCP_TOKEN")
+            .env_remove("WUWEI_CLI_RULES")
+            .env("WUWEI_LINK_SRC", src)
+            .env("WUWEI_LINK_DST", dst)
             .status().map_err(io_error)?;
         if !status.success() {
-            return Err("Leaf: failed to link the Antigravity profile.".into());
+            return Err("Wuwei: failed to link the Antigravity profile.".into());
         }
     }
     Ok(())
@@ -660,7 +660,7 @@ fn temporary_home(agent: &str) -> Result<tempfile::TempDir, String> {
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
     builder
-        .prefix(&format!("leaf-{agent}-"))
+        .prefix(&format!("wuwei-{agent}-"))
         .tempdir()
         .map_err(io_error)
 }
@@ -687,8 +687,8 @@ fn configure_child(
     args: &[String],
 ) -> Result<(), String> {
     command
-        .env_remove("LEAF_CLI_MODE")
-        .env_remove("LEAF_CLI_RULES");
+        .env_remove("WUWEI_CLI_MODE")
+        .env_remove("WUWEI_CLI_RULES");
     for (key, value) in &plan.env_overrides {
         if value.is_empty() {
             command.env_remove(key);
@@ -701,7 +701,7 @@ fn configure_child(
             .iter()
             .any(|arg| arg == "--server" || arg.starts_with("--server="))
         {
-            return Err("Leaf: agy shared servers cannot isolate workspace sessions.".into());
+            return Err("Wuwei: agy shared servers cannot isolate workspace sessions.".into());
         }
         if args.iter().any(|arg| arg == "--no-server") {
             command.args(args);
@@ -741,7 +741,7 @@ fn run(mut command: Command, agent: &str) -> Result<i32, String> {
     };
     let status = command
         .status()
-        .map_err(|e| format!("Leaf: cannot run {agent}: {e}"))?;
+        .map_err(|e| format!("Wuwei: cannot run {agent}: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
@@ -754,26 +754,26 @@ fn run(mut command: Command, agent: &str) -> Result<i32, String> {
 
 pub fn launch_agent(name: &str, target: Option<&str>, args: &[String]) -> Result<i32, String> {
     if !AGENTS.contains(&name) {
-        return Err(format!("Leaf: unsupported CLI: {name}"));
+        return Err(format!("Wuwei: unsupported CLI: {name}"));
     }
-    let workspace = env::var_os("LEAF_CLI_MODE").as_deref() != Some(OsStr::new("standalone"));
-    let rule = match env::var("LEAF_CLI_RULES") {
+    let workspace = env::var_os("WUWEI_CLI_MODE").as_deref() != Some(OsStr::new("standalone"));
+    let rule = match env::var("WUWEI_CLI_RULES") {
         Ok(raw) => launch_rule(name, &raw)?,
         Err(env::VarError::NotPresent) => pb::CapabilityRule::default(),
-        Err(_) => return Err("Leaf: invalid LEAF_CLI_RULES.".into()),
+        Err(_) => return Err("Wuwei: invalid WUWEI_CLI_RULES.".into()),
     };
-    let url = env::var("LEAF_MCP_URL").unwrap_or_default();
+    let url = env::var("WUWEI_MCP_URL").unwrap_or_default();
     if workspace && rule.workspace() != WorkspaceAccessMode::Off {
         validate_workspace_endpoint(
             &url,
-            env::var("LEAF_MCP_TOKEN").ok().as_deref(),
-            env::var("LEAF_WORKSPACE_ID").ok().as_deref(),
+            env::var("WUWEI_MCP_TOKEN").ok().as_deref(),
+            env::var("WUWEI_WORKSPACE_ID").ok().as_deref(),
         )?;
     }
 
     let path = search_path(
         &env::var_os("PATH").unwrap_or_default(),
-        env_path("LEAF_CLI_BIN").as_deref(),
+        env_path("WUWEI_CLI_BIN").as_deref(),
         &env::current_exe().map_err(io_error)?,
     )?;
     let mut command = resolve_command(name, target, &path)?;
@@ -802,12 +802,12 @@ mod tests {
 
     const URL: &str = "http://127.0.0.1:12345/mcp/workspace";
     const RULES: &str = r#"{
-        "codex":{"mcp":"only","servers":["docs","leaf","empty"],
+        "codex":{"mcp":"only","servers":["docs","wuwei","empty"],
             "tools":{"docs":["lookup","write"],"empty":["write"]},
             "skills":"only","skill_names":["review"]},
-        "claude":{"workspace":"metadata","mcp":"only","servers":["docs","leaf"],
+        "claude":{"workspace":"metadata","mcp":"only","servers":["docs","wuwei"],
             "skills":"except","skill_names":["review","review"]},
-        "agy":{"mcp":"only","servers":["other","leaf"]}
+        "agy":{"mcp":"only","servers":["other","wuwei"]}
     }"#;
 
     fn write(path: impl AsRef<Path>, text: &str) {
@@ -826,8 +826,8 @@ mod tests {
         };
         write(
             paths.codex.join("config.toml"),
-            r#"﻿[mcp_servers.leaf]
-command = "leaf"
+            r#"﻿[mcp_servers.wuwei]
+command = "wuwei"
 [mcp_servers.docs]
 enabled_tools = ["lookup"]
 [mcp_servers.extra]
@@ -843,11 +843,11 @@ path = 'C:\Notes\中文\SKILL.md'
         );
         write(
             paths.claude.as_ref().unwrap().join(".claude.json"),
-            r#"﻿{"mcpServers":{"leaf":{},"docs":{"env":{"TEST":"server-setting"}},"extra":{}}}"#,
+            r#"﻿{"mcpServers":{"wuwei":{},"docs":{"env":{"TEST":"server-setting"}},"extra":{}}}"#,
         );
         write(
             paths.home.join(".gemini/config/mcp_config.json"),
-            r#"{"mcpServers":{"other":{"command":"fake"},"leaf":{}}}"#,
+            r#"{"mcpServers":{"other":{"command":"fake"},"wuwei":{}}}"#,
         );
         write(paths.home.join(".agents/skills/review/SKILL.md"), "");
         write(
@@ -885,7 +885,7 @@ path = 'C:\Notes\中文\SKILL.md'
     fn public_catalog_and_grant_preview_in_an_isolated_home() {
         // Run under an isolated environment without mutating the process-wide
         // environment of concurrently running tests.
-        if env::var_os("LEAF_TEST_CATALOG_HOME").is_none() {
+        if env::var_os("WUWEI_TEST_CATALOG_HOME").is_none() {
             let (temp, paths) = fixture();
             let output = Command::new(env::current_exe().unwrap())
                 .args([
@@ -893,14 +893,14 @@ path = 'C:\Notes\中文\SKILL.md'
                     "capabilities::tests::public_catalog_and_grant_preview_in_an_isolated_home",
                 ])
                 .current_dir(temp.path())
-                .env("LEAF_TEST_CATALOG_HOME", "1")
+                .env("WUWEI_TEST_CATALOG_HOME", "1")
                 .env("USERPROFILE", &paths.home)
                 .env("HOME", &paths.home)
                 .env("CODEX_HOME", &paths.codex)
                 .env("CLAUDE_CONFIG_DIR", paths.claude.unwrap())
-                .env_remove("LEAF_MCP_URL")
-                .env_remove("LEAF_CLI_MODE")
-                .env_remove("LEAF_CLI_RULES")
+                .env_remove("WUWEI_MCP_URL")
+                .env_remove("WUWEI_CLI_MODE")
+                .env_remove("WUWEI_CLI_RULES")
                 .output()
                 .unwrap();
             assert!(
@@ -998,13 +998,13 @@ path = 'C:\Notes\中文\SKILL.md'
             paths.claude.as_ref().unwrap().join(".claude.json"),
             r#"{
             "mcpServers":{
-                "LEAF":{}, "TheForest":{}, "Leaf_Workspace":{},
-                "windows":{"command":"C:\\bin\\LEAF.exe"},
-                "unix":{"command":"/bin/leaf"},
+                "WUWEI":{}, "TheForest":{}, "Wuwei_Workspace":{},
+                "windows":{"command":"C:\\bin\\WUWEI.exe"},
+                "unix":{"command":"/bin/wuwei"},
                 "base":{"url":"http://127.0.0.1:12345/mcp/"},
                 "alias":{"url":"","serverUrl":"http://127.0.0.1:12345/mcp"},
                 "-bad":{}, "bad.name":{}, "bad:name":{}, "ä":{},
-                "safe-name":{"command":"/bin/leaf-other"}, "_ok":{}
+                "safe-name":{"command":"/bin/wuwei-other"}, "_ok":{}
             }
         }"#,
         );
@@ -1023,7 +1023,7 @@ path = 'C:\Notes\中文\SKILL.md'
             .unwrap()
             .plan;
         assert_eq!(plan.allowed_servers, ["docs", WORKSPACE_MCP_NAME]);
-        assert_eq!(plan.blocked_servers, ["empty", "extra", "leaf"]);
+        assert_eq!(plan.blocked_servers, ["empty", "extra", "wuwei"]);
         assert_eq!(plan.denied_skills, ["deploy", "first.v2:go"]);
         let (overrides, rest) = plan.extra_args.as_chunks::<2>();
         assert!(rest.is_empty() && overrides.iter().all(|pair| pair[0] == "-c"));
@@ -1038,7 +1038,7 @@ path = 'C:\Notes\中文\SKILL.md'
                 .iter()
                 .any(|v| v == r#"mcp_servers.docs.enabled_tools=["lookup"]"#)
         );
-        assert!(plan.extra_args.iter().any(|v| v == r#"mcp_servers.leaf_workspace={url="http://127.0.0.1:12345/mcp/workspace",bearer_token_env_var="LEAF_MCP_TOKEN",required=true}"#));
+        assert!(plan.extra_args.iter().any(|v| v == r#"mcp_servers.wuwei_workspace={url="http://127.0.0.1:12345/mcp/workspace",bearer_token_env_var="WUWEI_MCP_TOKEN",required=true}"#));
         let skills = plan
             .extra_args
             .iter()
@@ -1061,13 +1061,13 @@ path = 'C:\Notes\中文\SKILL.md'
         let rule = pb::CapabilityRule::default();
         write(
             paths.codex.join("config.toml"),
-            "[mcp_servers.leaf_workspace]",
+            "[mcp_servers.wuwei_workspace]",
         );
         assert!(prepare(&paths, "codex", true, &rule, URL, None).is_err());
         assert!(prepare(&paths, "codex", false, &rule, URL, None).is_ok());
         write(
             paths.codex.join("config.toml"),
-            "[mcp_servers.'unsafe.key']\ncommand='leaf'",
+            "[mcp_servers.'unsafe.key']\ncommand='wuwei'",
         );
         assert!(prepare(&paths, "codex", true, &rule, URL, None).is_err());
         write(
@@ -1087,7 +1087,7 @@ path = 'C:\Notes\中文\SKILL.md'
         let prepared = prepare(&paths, "claude", true, &rule, URL, Some(temp.path())).unwrap();
         let plan = &prepared.plan;
         assert_eq!(plan.allowed_servers, ["docs", WORKSPACE_MCP_NAME]);
-        assert_eq!(plan.blocked_servers, ["extra", "leaf"]);
+        assert_eq!(plan.blocked_servers, ["extra", "wuwei"]);
         assert_eq!(plan.denied_skills, ["review"]);
         assert_eq!(
             plan.extra_args[..3],
@@ -1111,7 +1111,7 @@ path = 'C:\Notes\中文\SKILL.md'
         assert_eq!(servers["docs"]["env"]["TEST"], "server-setting");
         assert_eq!(
             servers[WORKSPACE_MCP_NAME]["headers"]["Authorization"],
-            "Bearer ${LEAF_MCP_TOKEN}"
+            "Bearer ${WUWEI_MCP_TOKEN}"
         );
         assert_eq!(servers[WORKSPACE_MCP_NAME]["url"], URL);
     }
@@ -1124,7 +1124,7 @@ path = 'C:\Notes\中文\SKILL.md'
             let plan = prepare(&paths, agent, false, &rule, URL, None)
                 .unwrap()
                 .plan;
-            assert!(plan.allowed_servers.contains(&"leaf".into()));
+            assert!(plan.allowed_servers.contains(&"wuwei".into()));
             assert!(plan.blocked_servers.is_empty());
             assert!(plan.extra_args.is_empty());
         }
@@ -1158,7 +1158,7 @@ path = 'C:\Notes\中文\SKILL.md'
             rule.workspace = WorkspaceAccessMode::Off as i32;
             let prepared = prepare(&paths, agent, true, &rule, URL, None).unwrap();
             let plan = prepared.plan;
-            assert!(plan.blocked_servers.contains(&"leaf".into()));
+            assert!(plan.blocked_servers.contains(&"wuwei".into()));
             assert!(!plan.allowed_servers.contains(&WORKSPACE_MCP_NAME.into()));
             assert!(!plan.uses_stdio_bridge);
             assert!(!prepared.servers.contains_key(WORKSPACE_MCP_NAME));
@@ -1167,11 +1167,11 @@ path = 'C:\Notes\中文\SKILL.md'
             let changes: HashMap<_, _> = command.get_envs().collect();
             for key in WORKSPACE_ENV
                 .into_iter()
-                .chain(["LEAF_CLI_MODE", "LEAF_CLI_RULES"])
+                .chain(["WUWEI_CLI_MODE", "WUWEI_CLI_RULES"])
             {
                 assert_eq!(changes.get(OsStr::new(key)), Some(&None));
             }
-            assert!(!changes.contains_key(OsStr::new("LEAF_WORKSPACE_ID")));
+            assert!(!changes.contains_key(OsStr::new("WUWEI_WORKSPACE_ID")));
         }
     }
 
@@ -1187,8 +1187,8 @@ path = 'C:\Notes\中文\SKILL.md'
         let prepared = prepare(&paths, "agy", true, &rule, URL, Some(temp.path())).unwrap();
         let plan = &prepared.plan;
         assert!(plan.uses_stdio_bridge);
-        assert_eq!(plan.allowed_servers, [WORKSPACE_MCP_NAME, "other"]);
-        assert_eq!(plan.blocked_servers, ["leaf"]);
+        assert_eq!(plan.allowed_servers, ["other", WORKSPACE_MCP_NAME]);
+        assert_eq!(plan.blocked_servers, ["wuwei"]);
         for name in ["HOME", "USERPROFILE"] {
             assert_eq!(plan.env_overrides[name], temp.path().to_string_lossy());
         }
@@ -1226,7 +1226,7 @@ path = 'C:\Notes\中文\SKILL.md'
             .unwrap()
             .plan;
         assert!(!standalone.uses_stdio_bridge);
-        assert_eq!(standalone.allowed_servers, ["leaf", "other"]);
+        assert_eq!(standalone.allowed_servers, ["other", "wuwei"]);
     }
 
     #[test]
@@ -1253,7 +1253,7 @@ path = 'C:\Notes\中文\SKILL.md'
         }
         let raw =
             env::join_paths([shim.clone(), launcher.clone(), PathBuf::new(), bin.clone()]).unwrap();
-        let clean = search_path(&raw, Some(&shim), &launcher.join("leaf-hostd")).unwrap();
+        let clean = search_path(&raw, Some(&shim), &launcher.join("wuwei-hostd")).unwrap();
         assert_eq!(env::split_paths(&clean).collect::<Vec<_>>(), [bin]);
         assert!(resolve_command("missing", None, OsStr::new("")).is_err());
     }

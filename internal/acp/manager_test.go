@@ -63,7 +63,7 @@ func TestCodexAdapterOverrides(t *testing.T) {
 }
 
 func TestHelperACPServer(t *testing.T) {
-	if os.Getenv("LEAF_TEST_ACP_SERVER") != "1" {
+	if os.Getenv("WUWEI_TEST_ACP_SERVER") != "1" {
 		return
 	}
 	reader := bufio.NewReader(os.Stdin)
@@ -87,7 +87,7 @@ func TestHelperACPServer(t *testing.T) {
 			map[string]string{"value": "fast", "name": "Fast"}, map[string]string{"value": "pro", "name": "Pro"},
 			map[string]string{"value": "unavailable", "name": "Unavailable"},
 		}
-		if os.Getenv("LEAF_TEST_MODELS") == "grouped" {
+		if os.Getenv("WUWEI_TEST_MODELS") == "grouped" {
 			choices = []any{
 				map[string]any{"group": "default", "name": "Default", "options": choices[:1]},
 				map[string]any{"group": "other", "name": "Other", "options": choices[1:]},
@@ -135,7 +135,7 @@ func TestHelperACPServer(t *testing.T) {
 				continue
 			}
 			version := 1
-			if os.Getenv("LEAF_TEST_ACP_ERROR") == "version" {
+			if os.Getenv("WUWEI_TEST_ACP_ERROR") == "version" {
 				version++
 			}
 			send(map[string]any{
@@ -149,7 +149,7 @@ func TestHelperACPServer(t *testing.T) {
 			})
 
 		case "session/new":
-			if os.Getenv("LEAF_TEST_ACP_ERROR") == "auth" {
+			if os.Getenv("WUWEI_TEST_ACP_ERROR") == "auth" {
 				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "login required"}})
 				continue
 			}
@@ -162,7 +162,7 @@ func TestHelperACPServer(t *testing.T) {
 				mcpArgs = append(mcpArgs, s.Args...)
 			}
 			result := map[string]any{"sessionId": "sess-mock-1"}
-			switch os.Getenv("LEAF_TEST_MODELS") {
+			switch os.Getenv("WUWEI_TEST_MODELS") {
 			case "options", "grouped":
 				result["configOptions"] = options()
 			case "legacy":
@@ -181,7 +181,7 @@ func TestHelperACPServer(t *testing.T) {
 			})
 
 		case "session/set_config_option", "session/set_model":
-			if os.Getenv("LEAF_TEST_ACP_ERROR") == "slow-model" {
+			if os.Getenv("WUWEI_TEST_ACP_ERROR") == "slow-model" {
 				// Tell the test the switch arrived, then withhold its response.
 				send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
 					"sessionId": "sess-mock-1",
@@ -212,7 +212,7 @@ func TestHelperACPServer(t *testing.T) {
 			untilCancel = nil
 		case "session/prompt":
 			id := msg.ID
-			if os.Getenv("LEAF_TEST_MODELS") != "" {
+			if os.Getenv("WUWEI_TEST_MODELS") != "" {
 				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]string{"stopReason": model}})
 				continue
 			}
@@ -233,7 +233,7 @@ func TestHelperACPServer(t *testing.T) {
 						"sessionId": p.SessionID,
 						"update": map[string]any{
 							"sessionUpdate": "agent_thought_chunk",
-							"content":       map[string]any{"type": "text", "text": "Checking Leaf schema"},
+							"content":       map[string]any{"type": "text", "text": "Checking Wuwei schema"},
 						},
 					},
 				})
@@ -243,9 +243,9 @@ func TestHelperACPServer(t *testing.T) {
 						"sessionId": p.SessionID,
 						"update": map[string]any{
 							"sessionUpdate": "tool_call",
-							"toolCallId":    "tc-leaf",
-							"name":          "mcp__leaf__edit_note",
-							"title":         "leaf:edit_note",
+							"toolCallId":    "tc-wuwei",
+							"name":          "mcp__wuwei__edit_note",
+							"title":         "wuwei:edit_note",
 							"kind":          "edit",
 							"status":        "in_progress",
 							"rawInput":      map[string]any{"path": "Note.md"},
@@ -285,7 +285,7 @@ func TestHelperACPServer(t *testing.T) {
 					return "cancelled"
 				}
 
-				leafDecision := askPerm("tc-leaf", "mcp__leaf__edit_note", "leaf:edit_note", "edit")
+				wuweiDecision := askPerm("tc-wuwei", "mcp__wuwei__edit_note", "wuwei:edit_note", "edit")
 				shellDecision := ""
 				if strings.Contains(promptText, "NEED_SHELL") {
 					shellDecision = askPerm("tc-shell", "run_shell", "Run shell command", "execute")
@@ -297,13 +297,13 @@ func TestHelperACPServer(t *testing.T) {
 						"sessionId": p.SessionID,
 						"update": map[string]any{
 							"sessionUpdate": "tool_call_update",
-							"toolCallId":    "tc-leaf",
+							"toolCallId":    "tc-wuwei",
 							"status":        "completed",
 							"rawOutput":     map[string]any{"updated": true},
 						},
 					},
 				})
-				reply := "mcp=" + strings.Join(mcpNames, ",") + " args=" + strings.Join(mcpArgs, " ") + " leaf=" + leafDecision + " shell=" + shellDecision
+				reply := "mcp=" + strings.Join(mcpNames, ",") + " args=" + strings.Join(mcpArgs, " ") + " wuwei=" + wuweiDecision + " shell=" + shellDecision
 				send(map[string]any{
 					"jsonrpc": "2.0", "method": "session/update",
 					"params": map[string]any{
@@ -333,7 +333,7 @@ func jsonInt(n int) []byte {
 
 func newMockManager(t *testing.T, policy PermissionPolicy, onEvent func(Event)) *Manager {
 	t.Helper()
-	t.Setenv("LEAF_TEST_ACP_SERVER", "1")
+	t.Setenv("WUWEI_TEST_ACP_SERVER", "1")
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -341,7 +341,7 @@ func newMockManager(t *testing.T, policy PermissionPolicy, onEvent func(Event)) 
 	vault := t.TempDir()
 	return NewManager(Options{
 		MCPTarget: func() (string, string, string, error) {
-			return "/fake/leaf", vault, "", nil
+			return "/fake/wuwei", vault, "", nil
 		},
 		Config: func() Config {
 			return Config{
@@ -362,7 +362,7 @@ func newMockManager(t *testing.T, policy PermissionPolicy, onEvent func(Event)) 
 func TestACPModelSwitch(t *testing.T) {
 	for _, mode := range []string{"options", "grouped", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Setenv("LEAF_TEST_MODELS", mode)
+			t.Setenv("WUWEI_TEST_MODELS", mode)
 			done := make(chan Event, 1)
 			mgr := newMockManager(t, PolicyAsk, func(ev Event) {
 				if ev.Type == "turn_done" || ev.Type == "error" {
@@ -411,8 +411,8 @@ func TestACPModelSwitch(t *testing.T) {
 }
 
 func TestCancelDuringACPModelSwitch(t *testing.T) {
-	t.Setenv("LEAF_TEST_MODELS", "grouped")
-	t.Setenv("LEAF_TEST_ACP_ERROR", "slow-model")
+	t.Setenv("WUWEI_TEST_MODELS", "grouped")
+	t.Setenv("WUWEI_TEST_ACP_ERROR", "slow-model")
 	events := make(chan Event, 16)
 	mgr := newMockManager(t, PolicyAsk, func(ev Event) { events <- ev })
 	defer mgr.CloseAll()
@@ -466,7 +466,7 @@ func TestACPManagerMCPInjectionAndPermissionPolicies(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	// PolicyMCPAuto: leaf:edit_note auto-approves, while run_shell asks user.
+	// PolicyMCPAuto: wuwei:edit_note auto-approves, while run_shell asks user.
 	if err := mgr.Prompt(ctx, PromptRequest{
 		CardID:      "card-1",
 		Provider:    ProviderGemini,
@@ -483,8 +483,8 @@ func TestACPManagerMCPInjectionAndPermissionPolicies(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for non-MCP permission request")
 	}
-	if perm.IsLeafMCP {
-		t.Fatalf("expected non-MCP tool permission, got leaf MCP: %+v", perm)
+	if perm.IsWuweiMCP {
+		t.Fatalf("expected non-MCP tool permission, got wuwei MCP: %+v", perm)
 	}
 	if err := mgr.RespondPermission(perm.RequestID, "reject-once"); err != nil {
 		t.Fatalf("RespondPermission failed: %v", err)
@@ -502,25 +502,25 @@ func TestACPManagerMCPInjectionAndPermissionPolicies(t *testing.T) {
 
 	mu.Lock()
 	var fullText strings.Builder
-	var sawLeafTool bool
+	var sawWuweiTool bool
 	for _, ev := range events {
 		if ev.Type == "message_chunk" {
 			fullText.WriteString(ev.Text)
 		}
-		if ev.Type == "tool_call" && ev.Tool != nil && ev.Tool.IsLeafMCP {
-			sawLeafTool = true
+		if ev.Type == "tool_call" && ev.Tool != nil && ev.Tool.IsWuweiMCP {
+			sawWuweiTool = true
 		}
 	}
 	mu.Unlock()
 
-	if !sawLeafTool {
-		t.Fatalf("expected at least one Leaf MCP tool_call event")
+	if !sawWuweiTool {
+		t.Fatalf("expected at least one Wuwei MCP tool_call event")
 	}
 	got := fullText.String()
-	if !strings.Contains(got, "mcp=leaf") || !strings.Contains(got, "args=mcp -root ") {
-		t.Fatalf("expected Leaf MCP injection in session/new, got %q", got)
+	if !strings.Contains(got, "mcp=wuwei") || !strings.Contains(got, "args=mcp -root ") {
+		t.Fatalf("expected Wuwei MCP injection in session/new, got %q", got)
 	}
-	if !strings.Contains(got, "leaf=allow-once") || !strings.Contains(got, "shell=reject-once") {
+	if !strings.Contains(got, "wuwei=allow-once") || !strings.Contains(got, "shell=reject-once") {
 		t.Fatalf("unexpected permission decisions: %q", got)
 	}
 
@@ -547,20 +547,20 @@ func TestACPManagerMCPInjectionAndPermissionPolicies(t *testing.T) {
 	}
 }
 
-func TestLeafToolClassification(t *testing.T) {
+func TestWuweiToolClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name, input string
-		leaf        bool
+		wuwei       bool
 	}{
-		{"mcp__leaf__query_vault", "", true}, {"leaf:edit_note", "", true},
-		{"call_mcp_tool", `{"Arguments":{},"ServerName":"leaf","ToolName":"describe_schema"}`, true},
-		{"call_mcp_tool", `{"serverName":"leaf","toolName":"edit_note"}`, true},
+		{"mcp__wuwei__query_vault", "", true}, {"wuwei:edit_note", "", true},
+		{"call_mcp_tool", `{"Arguments":{},"ServerName":"wuwei","ToolName":"describe_schema"}`, true},
+		{"call_mcp_tool", `{"serverName":"wuwei","toolName":"edit_note"}`, true},
 		{"call_mcp_tool", `{"ServerName":"other","ToolName":"read_note"}`, false},
-		{"run_shell", `{"ServerName":"leaf","ToolName":"read_note"}`, false},
-		{"mcp__leaf__read_note", `{"serverName":"other","toolName":"read_note"}`, false},
-		{"mcp__other__read_note", "", false}, {"read_note", "", false}, {"leaf:unknown", "", false},
+		{"run_shell", `{"ServerName":"wuwei","ToolName":"read_note"}`, false},
+		{"mcp__wuwei__read_note", `{"serverName":"other","toolName":"read_note"}`, false},
+		{"mcp__other__read_note", "", false}, {"read_note", "", false}, {"wuwei:unknown", "", false},
 	} {
-		if got := identifyTool(tc.name, json.RawMessage(tc.input), toolMetadata{}); got.leaf() != tc.leaf {
+		if got := identifyTool(tc.name, json.RawMessage(tc.input), toolMetadata{}); got.wuwei() != tc.wuwei {
 			t.Fatalf("%+v => %+v", tc, got)
 		}
 	}

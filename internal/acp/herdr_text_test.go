@@ -30,7 +30,7 @@ func TestHerdrAgyRejectsPrintFlags(t *testing.T) {
 }
 
 func TestHerdrHandshakeHelper(t *testing.T) {
-	switch os.Getenv("LEAF_TEST_HERDR_HELLO") {
+	switch os.Getenv("WUWEI_TEST_HERDR_HELLO") {
 	case "eof":
 		os.Exit(0)
 	case "decode":
@@ -58,7 +58,7 @@ func TestHerdrFailedHandshakeReapsProcess(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
 			cmd := exec.Command(os.Args[0], "-test.run=^TestHerdrHandshakeHelper$")
-			cmd.Env = append(os.Environ(), "LEAF_TEST_HERDR_HELLO="+mode)
+			cmd.Env = append(os.Environ(), "WUWEI_TEST_HERDR_HELLO="+mode)
 			client, err := startHerdr(ctx, cmd)
 			if client != nil {
 				client.Close()
@@ -79,7 +79,7 @@ func TestHerdrTextTurn(t *testing.T) {
 	events := make(chan Event, 12)
 	m := NewManager(Options{
 		HerdrOnly: true,
-		MCPTarget: func() (string, string, string, error) { return "leaf", root, "", nil },
+		MCPTarget: func() (string, string, string, error) { return "wuwei", root, "", nil },
 		Config: func() Config {
 			return Config{Providers: map[string]ProviderConfig{"herdr:codex": {Command: bin}}}
 		},
@@ -118,7 +118,7 @@ func TestHerdrTextTurn(t *testing.T) {
 func TestHerdrTextRetireBeforeDial(t *testing.T) {
 	root := t.TempDir()
 	bin, dir := setupHerdrTestEnv(t, root)
-	t.Setenv("LEAF_TEST_HERDR_HOLD", "hello")
+	t.Setenv("WUWEI_TEST_HERDR_HOLD", "hello")
 	cfg := Config{Providers: map[string]ProviderConfig{"herdr:codex": {Command: bin}}}
 	req := PromptRequest{CardID: "workflow", Provider: "herdr:codex", Text: "test", HerdrText: true}
 	for _, stage := range []string{"before-prompt", "during-reserve", "before-dial"} {
@@ -132,7 +132,7 @@ func TestHerdrTextRetireBeforeDial(t *testing.T) {
 					if stage == "during-reserve" {
 						m.Retire()
 					}
-					return "leaf", root, "", nil
+					return "wuwei", root, "", nil
 				},
 				Config: func() Config { return cfg },
 				MCPInfo: func() *MCPInfo {
@@ -165,7 +165,7 @@ func TestHerdrTextRetireInFlight(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			root := t.TempDir()
 			bin, dir := setupHerdrTestEnv(t, root)
-			t.Setenv("LEAF_TEST_HERDR_HOLD", stage)
+			t.Setenv("WUWEI_TEST_HERDR_HOLD", stage)
 			m := NewManager(Options{})
 			defer m.Retire()
 			cfg := Config{Providers: map[string]ProviderConfig{"herdr:codex": {Command: bin}}}
@@ -206,7 +206,7 @@ func TestHerdrTextCancel(t *testing.T) {
 	events := make(chan Event, 8)
 	var m *Manager
 	m = NewManager(Options{
-		MCPTarget: func() (string, string, string, error) { return "leaf", root, "", nil },
+		MCPTarget: func() (string, string, string, error) { return "wuwei", root, "", nil },
 		Config: func() Config {
 			return Config{Providers: map[string]ProviderConfig{"herdr:codex": {Command: bin}}}
 		},
@@ -239,7 +239,7 @@ func TestHerdrTextPreservesInteractiveCard(t *testing.T) {
 	setupHerdrTestEnv(t, root)
 	m := NewManager(Options{
 		HerdrOnly: true,
-		MCPTarget: func() (string, string, string, error) { return "leaf", root, "", nil },
+		MCPTarget: func() (string, string, string, error) { return "wuwei", root, "", nil },
 	})
 	defer m.CloseAll()
 	if p := m.config().DefaultProvider; p != "" && !strings.HasPrefix(p, "herdr:") {
@@ -343,7 +343,7 @@ func TestHerdrInteractiveRejectsUnsafeModelBeforeSpawn(t *testing.T) {
 	bin, dir := setupHerdrTestEnv(t, root)
 	events := make(chan Event, 8)
 	m := NewManager(Options{
-		MCPTarget: func() (string, string, string, error) { return "leaf", root, "", nil },
+		MCPTarget: func() (string, string, string, error) { return "wuwei", root, "", nil },
 		Config: func() Config {
 			return Config{Providers: map[string]ProviderConfig{"herdr:codex": {Command: bin}}}
 		},

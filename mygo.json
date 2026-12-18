@@ -1,6 +1,6 @@
 {
-  "name": "Leaf",
-  "identifier": "io.github.zhaoyikaiii.leaf",
+  "name": "Wuwei",
+  "identifier": "io.github.zhaoyikaiii.wuwei",
   "version": "0.1.0",
   "main": "./cmd/desktop",
   "icon": "cmd/desktop/icon.png",

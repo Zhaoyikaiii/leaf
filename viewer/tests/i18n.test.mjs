@@ -78,7 +78,7 @@ test('web preference survives reload and follows browser changes only in system 
   const unsubscribe = web.subscribeLanguage(() => updates++)
   assert.deepEqual(web.languageSnapshot(), {locale: 'zh-CN', preference: 'system'})
   web.setLanguage('en')
-  assert.equal(storage.get('leaf.language'), 'en')
+  assert.equal(storage.get('wuwei.language'), 'en')
   assert.deepEqual((await import('../src/i18n.ts?reload')).languageSnapshot(), {locale: 'en', preference: 'en'})
   events.dispatchEvent(new Event('languagechange'))
   assert.equal(updates, 1)
@@ -87,7 +87,7 @@ test('web preference survives reload and follows browser changes only in system 
   events.navigator.language = 'en-US'
   events.dispatchEvent(new Event('languagechange'))
   assert.equal(web.getLocale(), 'en')
-  events.dispatchEvent(Object.assign(new Event('storage'), {key: 'leaf.language', newValue: 'zh-CN'}))
+  events.dispatchEvent(Object.assign(new Event('storage'), {key: 'wuwei.language', newValue: 'zh-CN'}))
   assert.equal(web.getLocale(), 'zh-CN')
   unsubscribe()
   assert.equal(updates, 4)

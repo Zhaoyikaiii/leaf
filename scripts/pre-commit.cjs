@@ -59,7 +59,7 @@ function check() {
 
   if (!goChanged && !viewer && !rustChanged && !protoChanged && !scriptsChanged) return
 
-  const dir = mkdtempSync(join(tmpdir(), 'leaf-commit-'))
+  const dir = mkdtempSync(join(tmpdir(), 'wuwei-commit-'))
   try {
     // Check the staged index snapshot without stashing local unstaged edits.
     let paths = ''

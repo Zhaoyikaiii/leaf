@@ -22,8 +22,8 @@ import (
 	"github.com/gomlx/go-huggingface/tokenizers/api"
 	"github.com/knights-analytics/hugot"
 	"github.com/knights-analytics/hugot/pipelines"
-	"leaf.local/app/internal/dbsql"
-	"leaf.local/app/internal/index"
+	"wuwei.local/app/internal/dbsql"
+	"wuwei.local/app/internal/index"
 )
 
 const (
@@ -69,10 +69,10 @@ func prefix(s string, limit int) string {
 
 func findModel(dir string) (*localModel, error) {
 	m := &localModel{gate: make(chan struct{}, 1)}
-	dir = cmp.Or(dir, os.Getenv("LEAF_MODEL_DIR"))
+	dir = cmp.Or(dir, os.Getenv("WUWEI_MODEL_DIR"))
 	if dir == "" {
 		if cache, err := os.UserCacheDir(); err == nil {
-			dir = filepath.Join(cache, "Leaf", "models", filepath.FromSlash(modelName))
+			dir = filepath.Join(cache, "Wuwei", "models", filepath.FromSlash(modelName))
 		}
 	}
 	if dir == "" {
@@ -124,7 +124,7 @@ func (m *localModel) embed(ctx, lifetime context.Context, texts []string) ([][]f
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
-		p, err := sess.NewPipeline(hugot.FeatureExtractionConfig{Name: "leaf-local", ModelPath: m.dir, OnnxFilename: m.graph})
+		p, err := sess.NewPipeline(hugot.FeatureExtractionConfig{Name: "wuwei-local", ModelPath: m.dir, OnnxFilename: m.graph})
 		if err != nil {
 			_ = sess.Destroy()
 			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)

@@ -27,12 +27,12 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. Build standalone leaf-hostd binaries (with embedded herdr-core) for all
-  #    target platforms so Leaf bundles can auto-provision remote machines
+  # 1. Build standalone wuwei-hostd binaries (with embedded herdr-core) for all
+  #    target platforms so Wuwei bundles can auto-provision remote machines
   #    without external downloads.
   # ---------------------------------------------------------------------------
   hostd:
-    name: Build leaf-hostd (${{ matrix.platform }})
+    name: Build wuwei-hostd (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -83,16 +83,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools
 
-      - name: Build leaf-hostd release binary
+      - name: Build wuwei-hostd release binary
         shell: bash
         run: |
           cargo build --release --locked \
             --manifest-path hostd/Cargo.toml \
             --target ${{ matrix.target }} \
-            --bin leaf-hostd
+            --bin wuwei-hostd
           mkdir -p dist-hostd
-          cp "hostd/target/${{ matrix.target }}/release/leaf-hostd${{ matrix.ext }}" \
-            "dist-hostd/leaf-hostd-${{ matrix.platform }}${{ matrix.ext }}"
+          cp "hostd/target/${{ matrix.target }}/release/wuwei-hostd${{ matrix.ext }}" \
+            "dist-hostd/wuwei-hostd-${{ matrix.platform }}${{ matrix.ext }}"
           cp hostd/THIRD-PARTY-NOTICES.md dist-hostd/
 
       - uses: actions/upload-artifact@v7
@@ -102,11 +102,11 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # 2. Build CLI packages with bundled native leaf-hostd and
+  # 2. Build CLI packages with bundled native wuwei-hostd and
   #    cross-platform hostd-dist/ for zero-manual-deploy SSH provisioning.
   # ---------------------------------------------------------------------------
-  leaf:
-    name: Build Leaf CLI (${{ matrix.platform }})
+  wuwei:
+    name: Build Wuwei CLI (${{ matrix.platform }})
     needs: hostd
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -117,19 +117,19 @@ jobs:
             goos: windows
             goarch: amd64
             runner: windows-latest
-            hostd_bin: leaf-hostd-windows-x86_64.exe
+            hostd_bin: wuwei-hostd-windows-x86_64.exe
             ext: ".exe"
           - platform: darwin-arm64
             goos: darwin
             goarch: arm64
             runner: macos-15
-            hostd_bin: leaf-hostd-darwin-arm64
+            hostd_bin: wuwei-hostd-darwin-arm64
             ext: ""
           - platform: linux-x86_64
             goos: linux
             goarch: amd64
             runner: ubuntu-latest
-            hostd_bin: leaf-hostd-linux-x86_64
+            hostd_bin: wuwei-hostd-linux-x86_64
             ext: ""
     steps:
       - uses: actions/checkout@v7
@@ -146,57 +146,57 @@ jobs:
           cache: npm
           cache-dependency-path: viewer/package-lock.json
 
-      - name: Download all leaf-hostd binaries
+      - name: Download all wuwei-hostd binaries
         uses: actions/download-artifact@v8
         with:
           pattern: hostd-*
           path: hostd-artifacts
 
-      - name: Build frontend & Leaf binary
+      - name: Build frontend & Wuwei binary
         shell: bash
         run: |
           npm --prefix viewer ci
           npm --prefix viewer run build
-          mkdir -p "release-pkg/leaf-${{ matrix.platform }}/hostd-dist"
+          mkdir -p "release-pkg/wuwei-${{ matrix.platform }}/hostd-dist"
           go build -trimpath -ldflags="-s -w" \
-            -o "release-pkg/leaf-${{ matrix.platform }}/leaf${{ matrix.ext }}" .
+            -o "release-pkg/wuwei-${{ matrix.platform }}/wuwei${{ matrix.ext }}" .
           cp "hostd-artifacts/hostd-${{ matrix.platform }}/${{ matrix.hostd_bin }}" \
-            "release-pkg/leaf-${{ matrix.platform }}/leaf-hostd${{ matrix.ext }}"
-          cp hostd-artifacts/*/leaf-hostd-linux-* \
-             hostd-artifacts/*/leaf-hostd-darwin-* \
-             "release-pkg/leaf-${{ matrix.platform }}/hostd-dist/"
-          cp LICENSE hostd/THIRD-PARTY-NOTICES.md "release-pkg/leaf-${{ matrix.platform }}/"
+            "release-pkg/wuwei-${{ matrix.platform }}/wuwei-hostd${{ matrix.ext }}"
+          cp hostd-artifacts/*/wuwei-hostd-linux-* \
+             hostd-artifacts/*/wuwei-hostd-darwin-* \
+             "release-pkg/wuwei-${{ matrix.platform }}/hostd-dist/"
+          cp LICENSE hostd/THIRD-PARTY-NOTICES.md "release-pkg/wuwei-${{ matrix.platform }}/"
           if [ "${{ runner.os }}" != "Windows" ]; then
-            chmod 755 "release-pkg/leaf-${{ matrix.platform }}/leaf" \
-              "release-pkg/leaf-${{ matrix.platform }}/leaf-hostd" \
-              "release-pkg/leaf-${{ matrix.platform }}"/hostd-dist/*
+            chmod 755 "release-pkg/wuwei-${{ matrix.platform }}/wuwei" \
+              "release-pkg/wuwei-${{ matrix.platform }}/wuwei-hostd" \
+              "release-pkg/wuwei-${{ matrix.platform }}"/hostd-dist/*
           fi
 
       - name: Archive release bundle (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          mkdir -p dist-leaf
-          tar -czf "dist-leaf/leaf-${{ matrix.platform }}.tar.gz" -C release-pkg "leaf-${{ matrix.platform }}"
+          mkdir -p dist-wuwei
+          tar -czf "dist-wuwei/wuwei-${{ matrix.platform }}.tar.gz" -C release-pkg "wuwei-${{ matrix.platform }}"
 
       - name: Archive release bundle (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist-leaf | Out-Null
-          Compress-Archive -Path "release-pkg/leaf-${{ matrix.platform }}" -DestinationPath "dist-leaf/leaf-${{ matrix.platform }}.zip" -Force
+          New-Item -ItemType Directory -Force dist-wuwei | Out-Null
+          Compress-Archive -Path "release-pkg/wuwei-${{ matrix.platform }}" -DestinationPath "dist-wuwei/wuwei-${{ matrix.platform }}.zip" -Force
 
       - uses: actions/upload-artifact@v7
         with:
-          name: leaf-${{ matrix.platform }}
-          path: dist-leaf/
+          name: wuwei-${{ matrix.platform }}
+          path: dist-wuwei/
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
   # 3. Package the MyGo app with the same local and remote daemons as the CLI.
   # ---------------------------------------------------------------------------
   desktop:
-    name: Build Leaf Desktop (${{ matrix.platform }})
+    name: Build Wuwei Desktop (${{ matrix.platform }})
     needs: hostd
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -207,19 +207,19 @@ jobs:
             goos: windows
             goarch: amd64
             runner: windows-latest
-            hostd_bin: leaf-hostd-windows-x86_64.exe
+            hostd_bin: wuwei-hostd-windows-x86_64.exe
             ext: ".exe"
           - platform: darwin-arm64
             goos: darwin
             goarch: arm64
             runner: macos-15
-            hostd_bin: leaf-hostd-darwin-arm64
+            hostd_bin: wuwei-hostd-darwin-arm64
             ext: ""
           - platform: linux-x86_64
             goos: linux
             goarch: amd64
             runner: ubuntu-latest
-            hostd_bin: leaf-hostd-linux-x86_64
+            hostd_bin: wuwei-hostd-linux-x86_64
             ext: ""
     steps:
       - uses: actions/checkout@v7
@@ -236,7 +236,7 @@ jobs:
       - run: go install github.com/egoist/mygo/cmd/mygo@v0.11.1
       - run: npm --prefix viewer ci
 
-      - name: Download all leaf-hostd binaries
+      - name: Download all wuwei-hostd binaries
         uses: actions/download-artifact@v8
         with:
           pattern: hostd-*
@@ -264,28 +264,28 @@ jobs:
           resources="$bin_dir"
           case "$RUNNER_OS" in
             macOS)
-              app="$bin_dir/Leaf.app"
+              app="$bin_dir/Wuwei.app"
               bin_dir="$app/Contents/MacOS"
-              test -x "$bin_dir/Leaf"
-              # Keep data outside the signed code directory but reachable beside leaf-hostd.
+              test -x "$bin_dir/Wuwei"
+              # Keep data outside the signed code directory but reachable beside wuwei-hostd.
               resources="$app/Contents/Resources"
               for item in hostd-dist LICENSE THIRD-PARTY-NOTICES.md; do
                 ln -s "../Resources/$item" "$bin_dir/$item"
               done
               ;;
-            Windows) test -s "$bin_dir/Leaf.exe" ;;
-            Linux) test -x "$bin_dir/leaf" ;;
+            Windows) test -s "$bin_dir/Wuwei.exe" ;;
+            Linux) test -x "$bin_dir/wuwei" ;;
           esac
 
-          cp "hostd-artifacts/hostd-${{ matrix.platform }}/${{ matrix.hostd_bin }}" "$bin_dir/leaf-hostd${{ matrix.ext }}"
+          cp "hostd-artifacts/hostd-${{ matrix.platform }}/${{ matrix.hostd_bin }}" "$bin_dir/wuwei-hostd${{ matrix.ext }}"
           mkdir -p "$resources/hostd-dist"
-          cp hostd-artifacts/*/leaf-hostd-linux-* hostd-artifacts/*/leaf-hostd-darwin-* "$resources/hostd-dist/"
+          cp hostd-artifacts/*/wuwei-hostd-linux-* hostd-artifacts/*/wuwei-hostd-darwin-* "$resources/hostd-dist/"
           cp LICENSE hostd/THIRD-PARTY-NOTICES.md "$resources/"
           if [[ "$RUNNER_OS" != Windows ]]; then
-            chmod 755 "$bin_dir/leaf-hostd" "$bin_dir"/hostd-dist/*
+            chmod 755 "$bin_dir/wuwei-hostd" "$bin_dir"/hostd-dist/*
           fi
           if [[ "$RUNNER_OS" == macOS ]]; then
-            codesign --force --sign - "$bin_dir/leaf-hostd"
+            codesign --force --sign - "$bin_dir/wuwei-hostd"
             codesign --force --sign - "$app"
             codesign --verify --deep --strict "$app"
           fi
@@ -294,19 +294,19 @@ jobs:
       - name: Archive desktop app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path build/windows-amd64 -DestinationPath "dist-desktop/leaf-desktop-${{ matrix.platform }}.zip"
+        run: Compress-Archive -Path build/windows-amd64 -DestinationPath "dist-desktop/wuwei-desktop-${{ matrix.platform }}.zip"
 
       - name: Archive desktop app (macOS)
         if: runner.os == 'macOS'
-        run: tar -czf "dist-desktop/leaf-desktop-${{ matrix.platform }}.tar.gz" -C build/darwin-arm64 Leaf.app
+        run: tar -czf "dist-desktop/wuwei-desktop-${{ matrix.platform }}.tar.gz" -C build/darwin-arm64 Wuwei.app
 
       - name: Archive desktop app (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           # Exclude MyGo's installers and archives produced before the helper was bundled.
-          tar -czf "dist-desktop/leaf-desktop-${{ matrix.platform }}.tar.gz" -C build \
-            linux-amd64/{leaf,leaf.desktop,leaf.png,leaf-hostd,hostd-dist,LICENSE,THIRD-PARTY-NOTICES.md}
+          tar -czf "dist-desktop/wuwei-desktop-${{ matrix.platform }}.tar.gz" -C build \
+            linux-amd64/{wuwei,wuwei.desktop,wuwei.png,wuwei-hostd,hostd-dist,LICENSE,THIRD-PARTY-NOTICES.md}
 
       - uses: actions/upload-artifact@v7
         with:
@@ -315,12 +315,12 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # 4. Publish CLI and desktop bundles, standalone leaf-hostd binaries
+  # 4. Publish CLI and desktop bundles, standalone wuwei-hostd binaries
   #    + SHA256SUMS.txt
   # ---------------------------------------------------------------------------
   publish:
     name: Publish GitHub Release
-    needs: [hostd, leaf, desktop]
+    needs: [hostd, wuwei, desktop]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
@@ -333,7 +333,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: leaf-*
+          pattern: wuwei-*
           path: publish/
           merge-multiple: true
 
@@ -346,12 +346,12 @@ jobs:
       - name: Collect standalone binaries and generate SHA256 checksums
         shell: bash
         run: |
-          cp hostd-artifacts/*/leaf-hostd-* publish/
+          cp hostd-artifacts/*/wuwei-hostd-* publish/
           # Each standalone artifact carries the same notice. Publish it once.
           notices=(hostd-artifacts/*/THIRD-PARTY-NOTICES.md)
           cp "${notices[0]}" publish/
           cd publish
-          sha256sum leaf-* THIRD-PARTY-NOTICES.md > SHA256SUMS.txt
+          sha256sum wuwei-* THIRD-PARTY-NOTICES.md > SHA256SUMS.txt
           ls -lh
 
       - name: Create GitHub Release
@@ -361,5 +361,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" publish/* \
             --verify-tag \
-            --title "Leaf $GITHUB_REF_NAME" \
+            --title "Wuwei $GITHUB_REF_NAME" \
             --generate-notes

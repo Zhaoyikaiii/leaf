@@ -226,7 +226,7 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
   initialTag: string; initialView?: SchemaView | null; activeNote?: string; vectors?: Status['vectors']; nodes: GlobalNode[]
   close: () => void; choose: (p: string) => void; openIndex: () => void; nodeTypes: string[]; revision: number
 }) {
-  const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), listId = useId(), desk = useDesk(), storageKey = 'leaf.filters.' + desk.root
+  const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), listId = useId(), desk = useDesk(), storageKey = 'wuwei.filters.' + desk.root
   const [activeSchemaView, setActiveSchemaView] = useState(initialView?.name || '')
   const [state, setState] = useState<QueryBuilderState>(() => initialView ? stateFromSchemaView(initialView, activeNote) : emptyQueryState(initialTag, 'entity', activeNote))
   const [expanded, setExpanded] = useState(() => !!initialTag || (!!initialView && stateFromSchemaView(initialView, activeNote).kind === 'entity'))
@@ -284,8 +284,8 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
         <input aria-label={tr('视图名称')} placeholder={tr('保存为常用查询视图')} value={name} onChange={(e) => setName(e.target.value)} />
         <button className="plain-button" disabled={!name.trim() || !ready} onClick={() => persist([...saved.filter((v) => v.name !== name.trim()), {name: name.trim(), state: effectiveState}])}>{tr('保存到本机')}</button>
         {(!term || textMode === 'keyword') && (
-          <button type="button" className="plain-button" disabled={!name.trim() || !ready} title={tr('复制 YAML，保存到知识库的 .leaf/views.yaml 即可共享')}
-            onClick={async () => { try { await copyText(stringify({views: [sharedView(name, requestBody)]})); setShareMessage(tr('已复制。请保存到 .leaf/views.yaml。已有文件时，仅追加 views 下的列表项。')) } catch (err) { setShareMessage(errorText(err)) } }}>{tr('复制共享视图')}</button>
+          <button type="button" className="plain-button" disabled={!name.trim() || !ready} title={tr('复制 YAML，保存到知识库的 .wuwei/views.yaml 即可共享')}
+            onClick={async () => { try { await copyText(stringify({views: [sharedView(name, requestBody)]})); setShareMessage(tr('已复制。请保存到 .wuwei/views.yaml。已有文件时，仅追加 views 下的列表项。')) } catch (err) { setShareMessage(errorText(err)) } }}>{tr('复制共享视图')}</button>
         )}
       </div>
       {shareMessage && <p role="status" className="query-muted">{shareMessage}</p>}

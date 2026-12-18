@@ -1,4 +1,4 @@
-// Package hostclient connects Leaf to an external or privately started leaf-hostd.
+// Package hostclient connects Wuwei to an external or privately started wuwei-hostd.
 package hostclient
 
 import (
@@ -21,7 +21,7 @@ import (
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
 
-	hostv1 "leaf.local/app/internal/hostpb/leaf/host/v1"
+	hostv1 "wuwei.local/app/internal/hostpb/wuwei/host/v1"
 )
 
 type Options struct {
@@ -42,10 +42,10 @@ type Client struct {
 
 // FindBinary searches the supplied PATH without changing the process environment.
 func FindBinary(pathEnv string) (string, bool) {
-	if bin := strings.TrimSpace(os.Getenv("LEAF_HOSTD_BIN")); bin != "" {
+	if bin := strings.TrimSpace(os.Getenv("WUWEI_HOSTD_BIN")); bin != "" {
 		return lookPath(bin, pathEnv)
 	}
-	name := "leaf-hostd"
+	name := "wuwei-hostd"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -57,7 +57,7 @@ func FindBinary(pathEnv string) (string, bool) {
 	if path, err := exec.LookPath(filepath.Join("bin", name)); err == nil {
 		return path, true
 	}
-	return lookPath("leaf-hostd", pathEnv)
+	return lookPath("wuwei-hostd", pathEnv)
 }
 
 func lookPath(name, pathEnv string) (string, bool) {
@@ -86,7 +86,7 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	c := &Client{addr: cmp.Or(strings.TrimSpace(opts.Addr), strings.TrimSpace(os.Getenv("LEAF_HOSTD_ADDR")))}
+	c := &Client{addr: cmp.Or(strings.TrimSpace(opts.Addr), strings.TrimSpace(os.Getenv("WUWEI_HOSTD_ADDR")))}
 	if c.addr == "" {
 		if opts.Binary == "" {
 			path := os.Getenv("PATH")
@@ -99,12 +99,12 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 			var ok bool
 			opts.Binary, ok = FindBinary(path)
 			if !ok {
-				return nil, errors.New("leaf-hostd not found (set LEAF_HOSTD_BIN or LEAF_HOSTD_ADDR)")
+				return nil, errors.New("wuwei-hostd not found (set WUWEI_HOSTD_BIN or WUWEI_HOSTD_ADDR)")
 			}
 		}
 		if err := c.start(ctx, opts); err != nil {
 			c.Close()
-			return nil, fmt.Errorf("start leaf-hostd: %w", err)
+			return nil, fmt.Errorf("start wuwei-hostd: %w", err)
 		}
 	}
 	conn, err := grpc.NewClient(c.addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -116,7 +116,7 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	}
 	if err != nil {
 		c.Close()
-		return nil, fmt.Errorf("connect to leaf-hostd at %s: %w", c.addr, cmp.Or(ctx.Err(), err))
+		return nil, fmt.Errorf("connect to wuwei-hostd at %s: %w", c.addr, cmp.Or(ctx.Err(), err))
 	}
 	return c, nil
 }
@@ -172,7 +172,7 @@ func (c *Client) start(ctx context.Context, opts Options) error {
 			HookURL string `json:"hook_url"`
 		}
 		if json.Unmarshal([]byte(line), &msg) != nil || msg.Addr == "" {
-			return errors.New("invalid leaf-hostd ready message")
+			return errors.New("invalid wuwei-hostd ready message")
 		}
 		c.addr, c.hookURL = msg.Addr, msg.HookURL
 		return nil
@@ -255,7 +255,7 @@ func (c *Client) Raw() hostv1.HostServiceClient {
 	return c.raw
 }
 
-var errNoClient = errors.New("leaf-hostd client is unavailable")
+var errNoClient = errors.New("wuwei-hostd client is unavailable")
 
 func call[Req, Res any](c *Client, ctx context.Context, req *Req, rpc func(hostv1.HostServiceClient, context.Context, *Req, ...grpc.CallOption) (Res, error)) (Res, error) {
 	var zero Res

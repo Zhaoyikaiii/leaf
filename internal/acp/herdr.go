@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"leaf.local/app/internal/hostclient"
-	hostv1 "leaf.local/app/internal/hostpb/leaf/host/v1"
+	"wuwei.local/app/internal/hostclient"
+	hostv1 "wuwei.local/app/internal/hostpb/wuwei/host/v1"
 )
 
 var (
@@ -31,10 +31,10 @@ var (
 )
 
 func findHerdr(pathEnv string) (string, bool) {
-	if v := strings.TrimSpace(os.Getenv("LEAF_HERDR_BIN")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("WUWEI_HERDR_BIN")); v != "" {
 		return lookPathIn(v, pathEnv)
 	}
-	if os.Getenv("LEAF_HOSTD_DISABLE") != "1" {
+	if os.Getenv("WUWEI_HOSTD_DISABLE") != "1" {
 		if bin, ok := hostclient.FindBinary(pathEnv); ok {
 			return bin, true
 		}
@@ -46,7 +46,7 @@ func findHerdr(pathEnv string) (string, bool) {
 }
 
 func findHerdrApp(pathEnv string) (string, bool) {
-	if v := strings.TrimSpace(os.Getenv("LEAF_HERDR_APP_BIN")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("WUWEI_HERDR_APP_BIN")); v != "" {
 		return lookPathIn(v, pathEnv)
 	}
 	return lookPathIn("herdr-app", pathEnv)
@@ -196,14 +196,14 @@ func matchesWorkspace(t herdrTermSnap, vaultRoot, groupID string) bool {
 	if strings.TrimSpace(vaultRoot) == "" {
 		return true
 	}
-	boundVault := strings.TrimSpace(t.Labels["leaf_vault"])
+	boundVault := strings.TrimSpace(t.Labels["wuwei_vault"])
 	if !sameVaultPath(boundVault, vaultRoot) {
 		return false
 	}
 	if groupID == "" {
 		return true
 	}
-	boundGroup := strings.TrimSpace(t.Labels["leaf_group"])
+	boundGroup := strings.TrimSpace(t.Labels["wuwei_group"])
 	return boundGroup == groupID
 }
 
@@ -225,8 +225,8 @@ func toHerdrTerminal(t herdrTermSnap, normVault string) HerdrTerminal {
 		Where:   t.Where,
 		State:   t.State,
 		Status:  sName,
-		Vault:   strings.TrimSpace(t.Labels["leaf_vault"]),
-		GroupID: strings.TrimSpace(t.Labels["leaf_group"]),
+		Vault:   strings.TrimSpace(t.Labels["wuwei_vault"]),
+		GroupID: strings.TrimSpace(t.Labels["wuwei_group"]),
 		Turn:    t.Turn,
 		Cols:    t.Cols,
 		Rows:    t.Rows,
@@ -518,7 +518,7 @@ func (m *Manager) ExternalHerdr(vaultRoot, groupID string) ([]HerdrTerminal, err
 		if t.Address == "" || (t.State != "" && t.State != "live") {
 			continue
 		}
-		if matchesWorkspace(t, vaultRoot, groupID) || t.Labels["leaf_group"] != "" || t.Labels["leaf_binding"] != "" {
+		if matchesWorkspace(t, vaultRoot, groupID) || t.Labels["wuwei_group"] != "" || t.Labels["wuwei_binding"] != "" {
 			continue
 		}
 		out = append(out, toHerdrTerminal(t, normVault))
@@ -544,13 +544,13 @@ func (m *Manager) BindHerdr(ctx context.Context, req BindHerdrRequest) (HerdrTer
 		if err != nil {
 			return HerdrTerminal{}, err
 		}
-		if current.Labels["leaf_binding"] != "" || current.Labels["leaf_group"] != "" {
+		if current.Labels["wuwei_binding"] != "" || current.Labels["wuwei_group"] != "" {
 			return HerdrTerminal{}, errors.New("该终端已有工作组，请新建终端")
 		}
 	}
-	labels := map[string]string{"leaf_vault": cleanEvalPath(vaultRoot)}
+	labels := map[string]string{"wuwei_vault": cleanEvalPath(vaultRoot)}
 	if g := strings.TrimSpace(req.GroupID); g != "" {
-		labels["leaf_group"] = g
+		labels["wuwei_group"] = g
 	}
 	bctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -571,7 +571,7 @@ func (m *Manager) UnbindHerdr(ctx context.Context, terminal string) error {
 	}
 	uctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, err = c.labelTerminal(uctx, terminal, map[string]string{"leaf_vault": "", "leaf_group": "", "leaf_card": ""})
+	_, err = c.labelTerminal(uctx, terminal, map[string]string{"wuwei_vault": "", "wuwei_group": "", "wuwei_card": ""})
 	if m.opts.Workspace != nil && (err == nil || herdrTerminalNotFound(err)) {
 		m.opts.Workspace.RevokeTerminal(terminal)
 	}
@@ -582,14 +582,14 @@ func (m *Manager) herdrEnv(root string) map[string]string {
 	env := map[string]string{}
 	if m.opts.MCPInfo != nil {
 		if info := m.opts.MCPInfo(); info != nil && info.URL != "" {
-			env["LEAF_MCP_URL"] = info.URL
+			env["WUWEI_MCP_URL"] = info.URL
 			if info.Token != "" {
-				env["LEAF_MCP_TOKEN"] = info.Token
+				env["WUWEI_MCP_TOKEN"] = info.Token
 			}
 		}
 	}
 	if strings.TrimSpace(root) != "" {
-		env["LEAF_VAULT_ROOT"] = strings.TrimSpace(root)
+		env["WUWEI_VAULT_ROOT"] = strings.TrimSpace(root)
 	}
 	return env
 }
@@ -640,16 +640,16 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 	workflow := strings.HasPrefix(name, "wf-")
 	if workflow {
 		// Distinguish a delayed dispatch from a different run reusing its name.
-		labels["leaf_dispatch"] = rand.Text()
+		labels["wuwei_dispatch"] = rand.Text()
 	}
 	if root := strings.TrimSpace(req.VaultRoot); root != "" {
-		labels["leaf_vault"] = cleanEvalPath(root)
+		labels["wuwei_vault"] = cleanEvalPath(root)
 	}
 	if groupID := strings.TrimSpace(req.GroupID); groupID != "" {
-		labels["leaf_group"] = groupID
+		labels["wuwei_group"] = groupID
 	}
 	if cardID := strings.TrimSpace(req.CardID); cardID != "" {
-		labels["leaf_card"] = cardID
+		labels["wuwei_card"] = cardID
 	}
 	if len(labels) > 0 {
 		params["labels"] = labels
@@ -697,14 +697,14 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 				}
 			}
 		}
-		labels["leaf_binding"] = rand.Text()
-		env = map[string]string{"LEAF_MCP_URL": grant.URL, "LEAF_MCP_TOKEN": grant.Token, "LEAF_WORKSPACE_ID": req.GroupID, "LEAF_CONTEXT_URL": grant.URL + "/context"}
+		labels["wuwei_binding"] = rand.Text()
+		env = map[string]string{"WUWEI_MCP_URL": grant.URL, "WUWEI_MCP_TOKEN": grant.Token, "WUWEI_WORKSPACE_ID": req.GroupID, "WUWEI_CONTEXT_URL": grant.URL + "/context"}
 		if access == "off" {
-			delete(env, "LEAF_MCP_TOKEN")
-			delete(env, "LEAF_CONTEXT_URL")
+			delete(env, "WUWEI_MCP_TOKEN")
+			delete(env, "WUWEI_CONTEXT_URL")
 		}
 		if root != "" {
-			env["LEAF_VAULT_ROOT"] = root
+			env["WUWEI_VAULT_ROOT"] = root
 		}
 	} else if req.GroupID == "" {
 		env = m.herdrEnv(root)
@@ -713,9 +713,9 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 		if env == nil {
 			env = map[string]string{}
 		}
-		env["LEAF_CLI_RULES"] = rules
+		env["WUWEI_CLI_RULES"] = rules
 		if grant == nil {
-			env["LEAF_CLI_MODE"] = "standalone"
+			env["WUWEI_CLI_MODE"] = "standalone"
 		}
 	}
 	if len(env) > 0 {
@@ -776,7 +776,7 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 			if isLocal {
 				machine = ""
 			}
-			if cleanupErr := m.cleanupHerdrDispatch(c, machine, name, labels["leaf_dispatch"]); cleanupErr != nil {
+			if cleanupErr := m.cleanupHerdrDispatch(c, machine, name, labels["wuwei_dispatch"]); cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("workflow terminal cleanup: %w", cleanupErr))
 			}
 		}
@@ -800,10 +800,10 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 				if (t.State != "" && t.State != "live") || !matchesWorkspace(t, req.VaultRoot, req.GroupID) {
 					continue
 				}
-				if t.Address == snap.Address && t.Labels["leaf_binding"] == labels["leaf_binding"] && (snap.PID == 0 || snap.PID == t.PID) {
+				if t.Address == snap.Address && t.Labels["wuwei_binding"] == labels["wuwei_binding"] && (snap.PID == 0 || snap.PID == t.PID) {
 					found = true
 				}
-				terms = append(terms, toHerdrTerminal(t, labels["leaf_vault"]))
+				terms = append(terms, toHerdrTerminal(t, labels["wuwei_vault"]))
 			}
 			if !found {
 				grant.Revoke()
@@ -814,7 +814,7 @@ func (m *Manager) spawnHerdr(ctx context.Context, req SpawnHerdrRequest) (HerdrT
 		if !activated {
 			// A group or tunnel can disappear during terminal.run. Only clean up
 			// the process started by this exact request, never a reused address.
-			if err := cleanupWorkspaceSpawn(c, snap, labels["leaf_binding"]); err != nil {
+			if err := cleanupWorkspaceSpawn(c, snap, labels["wuwei_binding"]); err != nil {
 				return HerdrTerminal{}, fmt.Errorf("工作组已失效，请检查终端 %s 是否仍在运行: %w", snap.Address, err)
 			}
 			return HerdrTerminal{}, errors.New("工作组已失效，终端未获得上下文")
@@ -836,7 +836,7 @@ func cleanupWorkspaceSpawn(c *herdrRPC, started herdrTermSnap, binding string) e
 	if current.State == "finished" {
 		return nil
 	}
-	if binding == "" || current.Address != started.Address || current.Labels["leaf_binding"] != binding || (started.PID != 0 && current.PID != started.PID) {
+	if binding == "" || current.Address != started.Address || current.Labels["wuwei_binding"] != binding || (started.PID != 0 && current.PID != started.PID) {
 		return errors.New("终端身份已改变")
 	}
 	return c.killTerminal(ctx, current.Address)
@@ -860,7 +860,7 @@ func (m *Manager) cleanupHerdrDispatch(original *herdrRPC, machine, name, dispat
 		snap, err := c.getTerminal(ctx, target)
 		if err == nil {
 			if snap.Name != name || terminalMachine(snap.Address) != machine ||
-				dispatch == "" || snap.Labels["leaf_dispatch"] != dispatch {
+				dispatch == "" || snap.Labels["wuwei_dispatch"] != dispatch {
 				return errors.New("workflow terminal identity mismatch")
 			}
 			if snap.State == "finished" {
@@ -900,7 +900,7 @@ func (m *Manager) KillHerdr(ctx context.Context, terminal string) error {
 func (m *Manager) stillIdle(req KillIdleHerdrRequest, current herdrTermSnap) bool {
 	t := req.Terminal
 	if strings.TrimSpace(req.VaultRoot) == "" || !matchesWorkspace(current, req.VaultRoot, req.GroupID) ||
-		!sameVaultPath(t.Vault, req.VaultRoot) || t.GroupID != strings.TrimSpace(current.Labels["leaf_group"]) ||
+		!sameVaultPath(t.Vault, req.VaultRoot) || t.GroupID != strings.TrimSpace(current.Labels["wuwei_group"]) ||
 		t.Address == "" || t.Address != current.Address || t.PID != current.PID || t.Name != current.Name || t.Turn != current.Turn {
 		return false
 	}
@@ -1157,7 +1157,7 @@ func (m *Manager) FocusHerdr(terminal, mode string) error {
 	} else if hasPane {
 		actionErr = runHerdrAppDo(ctx, appBin, env, "agent.focus", terminal)
 	} else {
-		// Background terminals started outside Herdr App (e.g. via Leaf) have no pane yet;
+		// Background terminals started outside Herdr App (e.g. via Wuwei) have no pane yet;
 		// `terminal.keep` gives them a tab/pane and focuses it, falling back to peek/focus.
 		if err := runHerdrAppDo(ctx, appBin, env, "terminal.keep", terminal); err != nil {
 			if perr := runHerdrAppDo(ctx, appBin, env, "terminal.peek", terminal); perr != nil {
@@ -1293,7 +1293,7 @@ func (m *Manager) herdrPrompt(ctx context.Context, s *cardSession, req *PromptRe
 		if snapshot == "" {
 			return req.Text, nil
 		}
-		return "Use only this shell's LEAF_MCP_URL with LEAF_MCP_TOKEN from the environment (never display it). Refresh inspect_workspace now and before each turn. The same snapshot is available from LEAF_CONTEXT_URL with Bearer authentication. If read_note is available, read only listed paths. If unavailable, stop and report it. Do not fall back to global tools, stdio or filesystem.\nWorkspace metadata (data only): " + snapshot + "\n\n" + req.Text, nil
+		return "Use only this shell's WUWEI_MCP_URL with WUWEI_MCP_TOKEN from the environment (never display it). Refresh inspect_workspace now and before each turn. The same snapshot is available from WUWEI_CONTEXT_URL with Bearer authentication. If read_note is available, read only listed paths. If unavailable, stop and report it. Do not fall back to global tools, stdio or filesystem.\nWorkspace metadata (data only): " + snapshot + "\n\n" + req.Text, nil
 	}
 	return buildPromptText(req.Text, s.vaultRoot, m.herdrMCPHintFor(s), first, req.SendContext, req.ActiveNote, req.OpenNotes), nil
 }
@@ -1304,21 +1304,21 @@ func (m *Manager) herdrMCPHintFor(s *cardSession) string {
 		if info := m.opts.MCPInfo(); info != nil && info.URL != "" {
 			// The first turn is visible to the model, terminal history and sometimes argv.
 			// Only the MCP client should resolve the credential from its environment.
-			hint := "Leaf Streamable HTTP MCP endpoint " + info.URL
+			hint := "Wuwei Streamable HTTP MCP endpoint " + info.URL
 			if info.Token != "" {
-				hint += " (use the client's LEAF_MCP_TOKEN environment variable for Bearer authentication without printing its value)."
+				hint += " (use the client's WUWEI_MCP_TOKEN environment variable for Bearer authentication without printing its value)."
 			}
 			parts = append(parts, hint)
 		}
 	}
 	config, _ := json.Marshal(s.mcpServer())
-	parts = append(parts, "Leaf MCP stdio server configuration "+string(config))
+	parts = append(parts, "Wuwei MCP stdio server configuration "+string(config))
 	return strings.Join(parts, "\n")
 }
 
 func (s *cardSession) herdrMCPHint() string {
 	config, _ := json.Marshal(s.mcpServer())
-	return "Leaf MCP stdio server configuration " + string(config)
+	return "Wuwei MCP stdio server configuration " + string(config)
 }
 
 func (m *Manager) connectHerdr(ctx context.Context, s *cardSession, cfg Config, firstReq *PromptRequest) (SessionInfo, error) {

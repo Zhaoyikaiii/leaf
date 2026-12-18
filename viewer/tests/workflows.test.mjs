@@ -6,7 +6,7 @@ import {describeRun, findingLevel, latestRuns, liveRunIndicator, liveWorkflowRun
 import {buildDirectFollowUpPrompt, buildFollowUpPrompt, buildIdeaPrompt, parseFollowUpIdeas, previewFollowUpTitles, combineFollowUpDrafts, followUpActivity, followUpDraftKey, followUpNotePath, toggleFollowUp, followUpDirections, followUpTargets, followUpSpan} from '../src/workflowFollowUp.ts'
 import {buildCron, buildTraces, buildWorkflowAIPrompt, clampWindowFrame, connect, defaultWindowFrame, describeCron, dragWindowFrame, duplicateFlow, extractTraceOutcome, fitView, formatUpcomingRun, freshID, hasTrigger, ids, isValidCron, layout, minWindowWidth, nextCronRuns, nodeHeight, nodeIssues, nodeWidth, parseAgentTrace, parseApprovalPrompt, parseSchedule, placeBlock, readDraft, removeNode, resizeWindowFrame, toFlow, writeDraft} from '../src/workflows.ts'
 
-const sample = () => readDraft(readFileSync(new URL('../../examples/Workspace/.leaf/workflows.yaml', import.meta.url), 'utf8'))
+const sample = () => readDraft(readFileSync(new URL('../../examples/Workspace/.wuwei/workflows.yaml', import.meta.url), 'utf8'))
 
 test('workflow indicators pulse only for active runs and prioritize pending approvals', () => {
   const paused = {status:'paused'}, running = {status:'running'}, blocked = {status:'blocked', terminal:'t1'}

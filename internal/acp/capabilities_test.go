@@ -64,7 +64,7 @@ func TestCapabilityCatalogAndLaunchers(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	t.Setenv("LEAF_MCP_URL", "http://127.0.0.1:12345/mcp/workspace")
+	t.Setenv("WUWEI_MCP_URL", "http://127.0.0.1:12345/mcp/workspace")
 	write := func(name, body string) {
 		path := filepath.Join(home, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -74,11 +74,11 @@ func TestCapabilityCatalogAndLaunchers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(".codex/config.toml", "[mcp_servers.leaf]\ncommand='leaf'\n[mcp_servers.docs]\ncommand='fake'\nenabled_tools=['lookup']\n[mcp_servers.extra]\ncommand='fake'\n[[skills.config]]\nname='existing'\nenabled=false\n")
+	write(".codex/config.toml", "[mcp_servers.wuwei]\ncommand='wuwei'\n[mcp_servers.docs]\ncommand='fake'\nenabled_tools=['lookup']\n[mcp_servers.extra]\ncommand='fake'\n[[skills.config]]\nname='existing'\nenabled=false\n")
 	write("../.agents/skills/unrelated/SKILL.md", "outside the project")
 	write(".agents/skills/folder/SKILL.md", "---\nname: deploy\n---\n")
 	write(".claude/skills/review/SKILL.md", "test")
-	write(".claude/.claude.json", `{"mcpServers":{"docs":{"command":"fake","env":{"TEST":"private-value"}},"leaf":{"command":"leaf"}}}`)
+	write(".claude/.claude.json", `{"mcpServers":{"docs":{"command":"fake","env":{"TEST":"private-value"}},"wuwei":{"command":"wuwei"}}}`)
 	write(".gemini/config/mcp_config.json", `{"mcpServers":{"other":{"command":"fake"}}}`)
 	cat, err := DiscoverCapabilities(t.Context(), "mcp", home)
 	if err != nil || strings.Join(cat["codex"].Servers, ",") != "docs,extra" || strings.Join(cat["claude"].Servers, ",") != "docs" || len(cat["agy"].Servers) != 1 {
@@ -89,22 +89,22 @@ func TestCapabilityCatalogAndLaunchers(t *testing.T) {
 		t.Fatalf("skill catalog: %v %v", skills, err)
 	}
 	test := `
-r = {"mcp":"only","servers":["docs","leaf"],"tools":{"docs":["lookup","write"]},"skills":"only","skill_names":["review"]}
+r = {"mcp":"only","servers":["docs","wuwei"],"tools":{"docs":["lookup","write"]},"skills":"only","skill_names":["review"]}
 args = codex_args(r, True)
 assert 'mcp_servers.docs.enabled_tools=["lookup"]' in args
-assert "mcp_servers.leaf.enabled=false" in args and "mcp_servers.extra.enabled=false" in args
-assert any("leaf_workspace=" in a for a in args)
+assert "mcp_servers.wuwei.enabled=false" in args and "mcp_servers.extra.enabled=false" in args
+assert any("wuwei_workspace=" in a for a in args)
 assert any("deploy" in a and "existing" in a for a in args)
-assert not any("leaf_workspace=" in a for a in codex_args(dict(r,workspace="off"),True))
-assert not any("leaf_workspace=" in a for a in codex_args(r,False))
+assert not any("wuwei_workspace=" in a for a in codex_args(dict(r,workspace="off"),True))
+assert not any("wuwei_workspace=" in a for a in codex_args(r,False))
 with tempfile.TemporaryDirectory() as d:
     args = claude_args(dict(r,skills="except"),True,d)
     assert "--strict-mcp-config" in args and "private-value" not in str(args)
     assert "Skill(review *)" in str(args)
-    assert set(json.loads((Path(d)/"mcp.json").read_text())["mcpServers"]) == {"leaf_workspace","docs"}
+    assert set(json.loads((Path(d)/"mcp.json").read_text())["mcpServers"]) == {"wuwei_workspace","docs"}
     assert "--disable-slash-commands" in claude_args({"skills":"off"},False,d)
 `
-	cmd := exec.Command(python, "-I", "-c", "__file__='leaf_cli.py'\n__name__='unit'\n"+workspaceCLI+test)
+	cmd := exec.Command(python, "-I", "-c", "__file__='wuwei_cli.py'\n__name__='unit'\n"+workspaceCLI+test)
 	cmd.Dir = home
 	if data, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("launcher: %v %s", err, data)

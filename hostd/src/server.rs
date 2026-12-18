@@ -105,7 +105,7 @@ impl HostServiceImpl {
             Err(e) => Some(e),
         };
         if let Some(warning) = warning {
-            eprintln!("leaf-hostd: remote provisioning: {warning}");
+            eprintln!("wuwei-hostd: remote provisioning: {warning}");
         }
         Ok(())
     }
@@ -119,7 +119,7 @@ impl HostServiceImpl {
                 .connect_peer(machine.clone(), self.bus.clone())
                 .await
         {
-            eprintln!("leaf-hostd: federation for {}: {e}", machine.name);
+            eprintln!("wuwei-hostd: federation for {}: {e}", machine.name);
         }
     }
 
@@ -290,7 +290,7 @@ impl HostService for HostServiceImpl {
             self.remote.hook_url(&req.machine)
         };
         if let Some(url) = hook {
-            req.env.insert("LEAF_HOSTD_HOOK_URL".into(), url);
+            req.env.insert("WUWEI_HOSTD_HOOK_URL".into(), url);
         }
         let agent = self
             .herdr
@@ -348,9 +348,9 @@ impl HostService for HostServiceImpl {
                 )
                 .await
             } else if let Some(id) = r.agent_id.strip_prefix("agy-conv:") {
-                let base = std::env::var("LEAF_AGY_API_BASE")
+                let base = std::env::var("WUWEI_AGY_API_BASE")
                     .or_else(|_| std::env::var("AGY_API_BASE"))
-                    .map_err(|_| "set LEAF_AGY_API_BASE to the local agy URL")?;
+                    .map_err(|_| "set WUWEI_AGY_API_BASE to the local agy URL")?;
                 adapters::send_agy_conversation(
                     &base,
                     Some(id),
@@ -690,7 +690,7 @@ pub async fn start_grpc_server(
 
 pub async fn run_daemon(listen: SocketAddr, hook_listen: SocketAddr) -> Result<(), String> {
     let hostname = sysinfo::System::host_name().unwrap_or_else(|_| "local".into());
-    let machine_id = std::env::var("LEAF_MACHINE_ID").unwrap_or_else(|_| hostname.clone());
+    let machine_id = std::env::var("WUWEI_MACHINE_ID").unwrap_or_else(|_| hostname.clone());
     let launcher_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let bus = EventBus::new();
     // The service injects the appropriate hook URL into spawn requests. A
@@ -723,7 +723,7 @@ pub async fn run_daemon(listen: SocketAddr, hook_listen: SocketAddr) -> Result<(
         }
         tokio::select!{
             r=tokio::signal::ctrl_c()=>r.map_err(|e|e.to_string()),
-            _=ssh_session_closed(), if std::env::var_os("LEAF_HOSTD_EXIT_ON_EOF").is_some()=>Ok(()),
+            _=ssh_session_closed(), if std::env::var_os("WUWEI_HOSTD_EXIT_ON_EOF").is_some()=>Ok(()),
             _=&mut server=>Err("gRPC server stopped".into()),
             _=&mut hook=>Err("hook server stopped".into()),
         }
@@ -761,7 +761,7 @@ mod tests {
             hook_endpoint: "http://127.0.0.1:4567/hook".into(),
             herdr: Arc::new(MockHerdrBackend::new(bus.clone())),
             remote: RemoteManager::new(),
-            launcher_exe: "leaf-hostd".into(),
+            launcher_exe: "wuwei-hostd".into(),
             bus,
         }
     }
@@ -804,7 +804,7 @@ mod tests {
 
     #[tokio::test]
     async fn tonic_federation() {
-        if std::env::var_os("LEAF_TEST_IDLE_CLI").is_some() {
+        if std::env::var_os("WUWEI_TEST_IDLE_CLI").is_some() {
             // A real, idle process for both daemons' unmanaged scans.
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
             return;
@@ -822,7 +822,7 @@ mod tests {
         std::fs::copy(std::env::current_exe().unwrap(), &cli).unwrap();
         let mut idle = tokio::process::Command::new(cli)
             .args(["--exact", "server::tests::tonic_federation"])
-            .env("LEAF_TEST_IDLE_CLI", "1")
+            .env("WUWEI_TEST_IDLE_CLI", "1")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .kill_on_drop(true)

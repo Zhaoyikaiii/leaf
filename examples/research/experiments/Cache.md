@@ -7,7 +7,7 @@ collected: 2026-12-11
 created_at: 2026-12-11T16:30:00+08:00
 method: replay
 tags: [performance]
-part_of: "[[/projects/Leaf.md]]"
+part_of: "[[/projects/Wuwei.md]]"
 topic: "[[/topics/Caching.md]]"
 ---
 # Cache benchmark

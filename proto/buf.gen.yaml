@@ -3,7 +3,7 @@ managed:
   enabled: true
   override:
     - file_option: go_package_prefix
-      value: leaf.local/app/internal/hostpb
+      value: wuwei.local/app/internal/hostpb
 plugins:
   - local: protoc-gen-go
     out: ../internal/hostpb

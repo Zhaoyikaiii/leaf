@@ -23,7 +23,7 @@ const wideLayout = matchMedia('(min-width:800px)')
 const {theme, palette} = document.documentElement.dataset
 
 function canvasOption(key: CanvasOption) {
-  try { return localStorage.getItem('leaf.canvas.' + key) !== 'false' } catch { return true }
+  try { return localStorage.getItem('wuwei.canvas.' + key) !== 'false' } catch { return true }
 }
 
 export const useView = create<ViewState>(set => ({
@@ -32,7 +32,7 @@ export const useView = create<ViewState>(set => ({
   grid: canvasOption('grid'),
   minimap: canvasOption('minimap'),
   setCanvasOption: (key, enabled) => {
-    try { localStorage.setItem('leaf.canvas.' + key, String(enabled)) } catch {}
+    try { localStorage.setItem('wuwei.canvas.' + key, String(enabled)) } catch {}
     set({[key]: enabled})
   },
   sidebar: wideLayout.matches ? 'views' : null,

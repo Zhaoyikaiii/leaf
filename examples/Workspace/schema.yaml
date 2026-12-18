@@ -1,6 +1,6 @@
 # 省略 match 的实体按笔记中的 kind 匹配。严格校验可选。
 guidelines: |
-  在项目卡片上新建任务，Leaf 自动填写所属项目和待办状态。
+  在项目卡片上新建任务，Wuwei 自动填写所属项目和待办状态。
   自由笔记放在 notes/ 中，只需 Markdown 正文。
 
 properties:

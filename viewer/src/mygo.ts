@@ -322,7 +322,7 @@ export interface PermissionRequest {
   title: string;
   tool_name?: string;
   kind?: string;
-  is_leaf_mcp: boolean;
+  is_wuwei_mcp: boolean;
   input?: string;
   options: PermissionOption[];
 }
@@ -592,7 +592,7 @@ export interface ToolEvent {
   title?: string;
   kind?: string;
   status?: string;
-  is_leaf_mcp: boolean;
+  is_wuwei_mcp: boolean;
   input?: string;
   output?: string;
   locations?: string[];
@@ -905,11 +905,12 @@ export const Desktop = {
   mcpCommand: bind<[], string>("Desktop.MCPCommand", () => []),
   openRecent: bind<[string], string>("Desktop.OpenRecent", (root: string) => [root]),
   preferences: bind<[], Settings>("Desktop.Preferences", () => []),
+  removeRecent: bind<[string], string>("Desktop.RemoveRecent", (root: string) => [root]),
   setLanguage: bind<[string], void>("Desktop.SetLanguage", (preference: string) => [preference]),
   /** The viewer owns the saved preference. Match native controls and menus to it. */
   setTheme: bind<[string], void>("Desktop.SetTheme", (preference: string) => [preference]),
   syncWorkspaceState: bind<[WorkspaceStateSnapshot], void>("Desktop.SyncWorkspaceState", (snap: WorkspaceStateSnapshot) => [snap]),
-  tryAtlas: bind<[], string>("Desktop.TryAtlas", () => []),
+  tryDemo: bind<[], string>("Desktop.TryDemo", () => []),
 } as const;
 
 export const Agent = {
@@ -946,9 +947,9 @@ export const Agent = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
-  leafIndex: event<IndexEvent>("leaf:index"),
-  leafCommand: event<string>("leaf:command"),
-  leafAgent: event<Event>("leaf:agent"),
-  leafHerdr: event<boolean>("leaf:herdr"),
-  leafWorkspace: event<WorkspaceGroupAction>("leaf:workspace"),
+  wuweiIndex: event<IndexEvent>("wuwei:index"),
+  wuweiCommand: event<string>("wuwei:command"),
+  wuweiAgent: event<Event>("wuwei:agent"),
+  wuweiHerdr: event<boolean>("wuwei:herdr"),
+  wuweiWorkspace: event<WorkspaceGroupAction>("wuwei:workspace"),
 } as const;

@@ -9,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"leaf.local/app/examples"
+	"wuwei.local/app/examples"
 )
 
 func TestWorkspacePreset(t *testing.T) {
 	// 新用户可以直接保存含有插件字段和未来链接的草稿，模板创建仍会检查必要的归属关系。
 	for _, tc := range []struct{ path, status string }{
-		{"projects/leaf-onboarding/tasks/draft.md", "todo"},
-		{"projects/leaf-onboarding/tasks/current.md", "in_progress"},
+		{"projects/wuwei-onboarding/tasks/draft.md", "todo"},
+		{"projects/wuwei-onboarding/tasks/current.md", "in_progress"},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			s, root := fixture(t)
@@ -37,7 +37,7 @@ func TestWorkspacePreset(t *testing.T) {
 			if err != nil || len(issues) != 1 || issues[0].Code != "link" {
 				t.Fatal(issues, err)
 			}
-			parent, err := s.Note(ctx, "projects/leaf-onboarding/README.md")
+			parent, err := s.Note(ctx, "projects/wuwei-onboarding/README.md")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -183,7 +183,7 @@ func TestCanvasNoteWithBody(t *testing.T) {
 		Path: "Source - AI解释.md",
 		Properties: map[string]string{
 			"kind":    "ai_explanation",
-			"author":  "Leaf AI",
+			"author":  "Wuwei AI",
 			"created": "2026-12-12",
 		},
 		Body:         "## 核心结论\n\n```mermaid\ngraph LR\nA-->B\n```",
@@ -204,7 +204,7 @@ func TestCanvasNoteWithBody(t *testing.T) {
 	if !strings.Contains(note.Content, "ai_explains:") ||
 		!strings.Contains(note.Content, "[[/Source.md]]") ||
 		!strings.Contains(note.Content, "kind: ai_explanation") ||
-		!strings.Contains(note.Content, "author: Leaf AI") ||
+		!strings.Contains(note.Content, "author: Wuwei AI") ||
 		!strings.Contains(note.Content, "```mermaid") {
 		t.Fatalf("unexpected note content:\n%s", note.Content)
 	}
@@ -247,7 +247,7 @@ entities:
 		}
 	}
 	assertRejected()
-	req.Properties = map[string]string{"owner": "Leaf"}
+	req.Properties = map[string]string{"owner": "Wuwei"}
 	req.Body = "[[Missing]]"
 	assertRejected()
 	req.Body = "Generated text"
