@@ -5,6 +5,7 @@ import {LauncherBadge} from './LauncherBadge'
 import {LanguageSelect, useLanguage} from './Language'
 import {Appearance} from './Appearance'
 import {tr} from './i18n.ts'
+import {shortcutKeys} from './shortcuts'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
 import {useWalk} from './useWalk'
@@ -55,8 +56,7 @@ export default function App() {
   const {folder, query, kind, relation, connected, trail} = group.scope, center = trail.at(-1)?.path ?? null
   const [menu, setMenu] = useState<'filter' | 'notes' | null>(null), [groupAction, setGroupAction] = useState<GroupAction | null>(null)
   const hasFilter = !!(query || kind || relation || connected)
-  const mac = document.documentElement.dataset.platform === 'darwin'
-  const command = mac || /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
+  const {mac, command} = shortcutKeys()
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
   const [dialog, setDialog] = useState<'search' | 'index' | 'help' | null>(null)
@@ -454,7 +454,7 @@ export default function App() {
           </main>
         </div>
         {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
-        {dialog === 'help' && <HelpModal command={command} close={() => setDialog(null)} />}
+        {dialog === 'help' && <HelpModal close={() => setDialog(null)} />}
         {dialog === 'search' && (
           <Search key={searchView ? 'view:' + searchView.name : 'tag:' + searchTag} initialTag={searchTag} initialView={searchView} activeNote={walk.active || center || ''}
             close={() => { setDialog(null); setSearchView(null) }} choose={(p) => { setDialog(null); setSearchView(null); addCard(p) }}

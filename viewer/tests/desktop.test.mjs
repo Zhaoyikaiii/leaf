@@ -1,6 +1,49 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {initDesktopRuntime} from '../src/desktop.ts'
+import {isTileShortcut, shortcutKeys} from '../src/shortcuts.ts'
+
+test('walk and group shortcuts follow the desktop runtime or web platform', () => {
+  // 原生窗口以运行时平台为准，网页版才根据浏览器识别 Apple 键盘。
+  const cases = [
+    ['darwin', 'Linux x86_64', '⌘', '⌥'],
+    ['win32', 'MacIntel', 'Ctrl ', 'Alt+'],
+    ['linux', 'Linux x86_64', 'Ctrl ', 'Alt+'],
+    ['web', 'MacIntel', '⌘', '⌥'],
+    ['web', 'iPad', '⌘', '⌥'],
+    ['web', 'Win32', 'Ctrl ', 'Alt+'],
+    ['web', 'Linux x86_64', 'Ctrl ', 'Alt+'],
+  ]
+  for (const [platform, browser, command, alt] of cases) {
+    const keys = shortcutKeys(platform, browser)
+    assert.equal(keys.mac, platform === 'darwin')
+    assert.deepEqual([keys.command, keys.alt, keys.tile, keys.back, keys.forward],
+      [command, alt, alt + 'T', alt + '←', alt + '→'], platform + ' / ' + browser)
+  }
+})
+
+test('tiling needs exactly Option or Alt with physical T and at least two visible notes', () => {
+  const base = {code: 'KeyT', key: 't', altKey: true}
+  const cases = [
+    // macOS 的 Option 改变输入字符，实体键仍是 KeyT。
+    ['macOS Option+T', {key: '†'}, 2, true],
+    ['Windows and Linux Alt+T', {}, 3, true],
+    ['different physical key', {code: 'KeyY'}, 2, false],
+    // 普通输入、浏览器新标签页和其他组合键都不能触发平铺。
+    ['typing t', {altKey: false}, 2, false],
+    ['Ctrl+T', {altKey: false, ctrlKey: true}, 2, false],
+    ['Command+T', {altKey: false, metaKey: true}, 2, false],
+    ['Ctrl+Alt+T', {ctrlKey: true}, 2, false],
+    ['Command+Option+T', {metaKey: true}, 2, false],
+    ['Shift+Alt+T', {shiftKey: true}, 2, false],
+    // 与工具栏按钮的显示条件一致，收起的笔记和终端不计入可见笔记数。
+    ['one visible note', {}, 1, false],
+    ['empty canvas', {}, 0, false],
+  ]
+  for (const [name, event, count, expected] of cases) {
+    assert.equal(isTileShortcut({...base, ...event}, count), expected, name)
+  }
+})
 
 test('desktop material respects native accessibility changes and web needs no bridge', t => {
   const root = {dataset: {}, toggleAttribute(name, value) { this[name] = value }}

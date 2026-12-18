@@ -4,7 +4,7 @@ import {place, type Rect} from './boardGeometry'
 import type {Point} from './graphDrawing'
 import * as groups from './groupState'
 import type {GroupState, Scope, WorkspaceActionRequest} from './groupState'
-import {activate, change, closeCard, closeUnpinned, minimize, openCard, restoreAll, splitCards, step, togglePin, toggleSize, type Placement, type WalkState} from './walkState'
+import {activate, change, closeCard, closeUnpinned, minimize, openCard, restoreAll, splitCards, step, tileCards, togglePin, toggleSize, type Placement, type WalkState} from './walkState'
 
 export type {Card} from './walkState'
 export type {Group, Scope} from './groupState'
@@ -74,6 +74,7 @@ export function useWalk(root: string) {
       closeUnpinned: () => walk(closeUnpinned),
       togglePin: (path: string) => walk((p) => togglePin(p, path)),
       change: (path: string, rect: Rect) => walk((p) => change(p, path, rect)),
+      tile: (width: number, height: number) => walk((p) => tileCards(p, width, height)),
       toggleSize: (path: string, width: number, height: number) => walk((p) => toggleSize(p, path, width, height)),
       step: (delta: number) => walk((p) => step(p, delta)),
       activate: (path: string) => walk((p) => activate(p, path)),

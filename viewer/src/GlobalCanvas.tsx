@@ -6,10 +6,11 @@ import {native} from './api'
 import {geometry, initial, project, hit, paint, drawMini, miniFrame, readPalette, type Point, type Camera} from './graphDrawing'
 import type {GlobalData} from './globalTypes'
 import {Icon} from './Icon'
-import {WalkLayer, WalkBar, WalkDock, readingArea, type Board} from './WalkLayer'
+import {WalkLayer, WalkBar, WalkDock, readingArea, tileVisibleNotes, type Board} from './WalkLayer'
 import {OutlineHost} from './NoteOutline'
 import {bounds, canvasPoint, type Rect} from './boardGeometry'
 import {stepCameraZoom, wheelZoom, zoomAround} from './cameraZoom'
+import {isTileShortcut} from './shortcuts'
 
 interface Props extends GlobalData {
   filterControls: ReactNode
@@ -331,8 +332,14 @@ export default function GlobalCanvas(props: Props) {
     const key = (e: KeyboardEvent) => {
       if (e.type === 'keyup') { if (e.code === 'Space') { space = false; delete plot.dataset.space; cursor() } return }
       const inField = !!(document.querySelector('dialog[open], .popover') || (e.target instanceof HTMLElement && e.target.closest('input,select,textarea,[contenteditable],.herdr-screen[data-control=true]')))
-      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !inField) { e.preventDefault(); live.current.board.walk.step(e.key === 'ArrowLeft' ? -1 : 1); return }
-      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented || inField) return
+      if (inField || e.isComposing || e.defaultPrevented) return
+      if (isTileShortcut(e, sheets().length)) {
+        e.preventDefault()
+        if (!e.repeat) tileVisibleNotes(plot, live.current.board.walk)
+        return
+      }
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); live.current.board.walk.step(e.key === 'ArrowLeft' ? -1 : 1); return }
+      if (e.altKey || e.ctrlKey || e.metaKey) return
       if (e.code === 'Space') {
         if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return
         e.preventDefault(); space = true; plot.dataset.space = 'true'; hover = -1; cursor(); draw()

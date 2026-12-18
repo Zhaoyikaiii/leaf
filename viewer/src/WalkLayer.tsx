@@ -3,7 +3,8 @@ import {memo, useCallback, useMemo, useRef, useState, type PointerEvent, type Re
 import {CardContent, type Connections} from './CardContent'
 import {Icon} from './Icon'
 import {nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
-import {connector, type Rect} from './boardGeometry'
+import {connector, noteSize, type Rect} from './boardGeometry'
+import {shortcutKeys} from './shortcuts'
 import type {Card, Group, Walk} from './useWalk'
 import type {AgentController} from './useAgentCards'
 import type {CanvasTerminalsController} from './useCanvasTerminals'
@@ -88,11 +89,11 @@ function Sheet({board, card, active, onLive}: {board: Board; card: Card; active:
   const {walk, links, revision, cards} = board, {path} = card, note = cards.get(path)
   const sheetRef = useRef<HTMLElement>(null)
   const open = useCallback((to: string) => walk.open(to, path), [walk.open, path])
-  const frame = useCardDrag(sheetRef, card, {minW: 276, maxW: 1440, minH: 224, maxH: 1600}, (next) => walk.change(path, next), (next) => onLive('note:' + path, next))
+  const frame = useCardDrag(sheetRef, card, noteSize, (next) => walk.change(path, next), (next) => onLive('note:' + path, next))
 
   const toggleSize = (el: HTMLElement) => {
     const vp = el.closest('.global-plot')!, width = Math.min(1120, Math.max(282, vp.clientWidth - libraryInset(vp) - 48))
-    walk.toggleSize(path, width, Math.max(224, readingArea(vp, width).height))
+    walk.toggleSize(path, width, Math.max(noteSize.minH, readingArea(vp, width).height))
   }
   const [visited, setVisited] = useState(!card.minimized)
   if (!visited) { if (card.minimized) return null; setVisited(true) }
@@ -143,9 +144,9 @@ export function WalkLayer({board, plane, overview = false}: {board: Board; plane
     for (const w of wireEls.current.values()) {
       if (w.aKey !== key && w.bKey !== key) continue
       const a = liveRects.current.get(w.aKey) || baseRects.current.get(w.aKey), b = liveRects.current.get(w.bKey) || baseRects.current.get(w.bKey)
-      if (a && b) w.el.setAttribute('d', connector(a, b))
+      if (a && b) w.el.setAttribute('d', connector(a, b, visible))
     }
-  }, [])
+  }, [visible])
   const bindWire = (wireKey: string, aKey: string, bKey: string) => (el: SVGPathElement | null) => {
     if (el) wireEls.current.set(wireKey, {el, aKey, bKey}); else wireEls.current.delete(wireKey)
   }
@@ -167,7 +168,7 @@ export function WalkLayer({board, plane, overview = false}: {board: Board; plane
         </defs>
         {wires.map(({from, to, both}) => {
           const a = byPath.get(from), b = byPath.get(to), k = JSON.stringify([from, to])
-          return a && b ? <path ref={bindWire(k, 'note:' + from, 'note:' + to)} className="walk-edge" data-active={active === to || active === from} key={k} d={connector(a, b)} markerStart={both ? 'url(#walk-arrow)' : 'url(#walk-pin)'} markerEnd="url(#walk-arrow)" /> : null
+          return a && b ? <path ref={bindWire(k, 'note:' + from, 'note:' + to)} className="walk-edge" data-active={active === to || active === from} key={k} d={connector(a, b, visible)} markerStart={both ? 'url(#walk-arrow)' : 'url(#walk-pin)'} markerEnd="url(#walk-arrow)" /> : null
         })}
       </svg>
       {groups.map((group) => <GroupSheets key={group.id} board={board} group={group} onLive={onLive} />)}
@@ -215,17 +216,29 @@ export function WalkLayer({board, plane, overview = false}: {board: Board; plane
   )
 }
 
+export function tileVisibleNotes(plot: Element, walk: Walk) {
+  const area = readingArea(plot, plot.clientWidth)
+  walk.tile(area.width - 32, area.height)
+}
+
 export function WalkBar({board}: {board: Board}) {
   const {walk, terminals} = board, {visible, history, index} = walk
   const visibleCount = visible.length + (terminals?.visible.length || 0)
   if (!visibleCount && history.length < 2) return null
+  const {tile, back, forward} = shortcutKeys()
   return (
     <div className="walk-controls">
       {history.length > 1 && (
         <div className="walk-history" role="group" aria-label={tr('访问历史')}>
-          <button className="icon-button" aria-label={tr('上一个访问的笔记')} title={tr('后退  ⌥ ←')} disabled={index <= 0} onClick={() => walk.step(-1)}><Icon name="left" /></button>
-          <button className="icon-button" aria-label={tr('下一个访问的笔记')} title={tr('前进  ⌥ →')} disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
+          <button className="icon-button" aria-label={tr('上一个访问的笔记')} title={tr('后退  {0}', back)} disabled={index <= 0} onClick={() => walk.step(-1)}><Icon name="left" /></button>
+          <button className="icon-button" aria-label={tr('下一个访问的笔记')} title={tr('前进  {0}', forward)} disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
         </div>
+      )}
+      {visible.length > 1 && (
+        <button className="icon-button tile-all" title={tr('平铺 {0} 张笔记卡片 ({1})', visible.length, tile)} aria-label={tr('平铺笔记卡片')} aria-keyshortcuts="Alt+T"
+          onClick={(e) => tileVisibleNotes(e.currentTarget.closest('.global-plot')!, walk)}>
+          <Icon name="layoutGrid" /><kbd>{tile}</kbd>
+        </button>
       )}
       {visibleCount > 0 && <button className="icon-button dock-all" title={tr('将 {0} 张卡片收进 Dock', visibleCount)} aria-label={tr('全部收起到 Dock')}
         onClick={() => { walk.minimizeAll(); terminals?.minimizeAll() }}><Icon name="dock" /></button>}
