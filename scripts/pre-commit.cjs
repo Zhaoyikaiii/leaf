@@ -64,10 +64,13 @@ function check() {
     // Check the staged index snapshot without stashing local unstaged edits.
     let paths = ''
     if (goChanged) {
-      paths += git(['ls-files', '-z', '--', 'go.mod', 'go.sum', 'main.go', 'cmd/', 'internal/', 'examples/'])
+      paths += git(['ls-files', '-z', '--', 'go.mod', 'go.sum', 'main.go', 'cmd/', 'internal/'])
     }
     if (viewer) {
       paths += git(['ls-files', '-z', '--', 'viewer/'])
+    }
+    if (goChanged || viewer) {
+      paths += git(['ls-files', '-z', '--', 'examples/'])
     }
     if (rustChanged || protoChanged) {
       paths += git(['ls-files', '-z', '--', 'hostd/', 'proto/'])

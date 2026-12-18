@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {english, singular} from '../src/locales/en.ts'
 import {parseLanguage, resolveLanguage, setLanguage, tr} from '../src/i18n.ts'
 import {herdrSummary, providerDetail, proxySummary} from '../src/agentLabels.ts'
+import {shortcutKeys} from '../src/shortcuts.ts'
 
 test('system language selects Simplified Chinese for Chinese locales and English otherwise', () => {
   assert.equal(parseLanguage('unexpected'), 'system')
@@ -41,6 +42,23 @@ test('switching languages preserves paths, handles counts, and leaves external d
   assert.equal(tr('关闭 {0}', path), '关闭 ' + path)
   assert.equal(tr('{0} 篇', 2), '2 篇')
   assert.equal(proxySummary({source: 'none'}), '未检测到代理（直连）')
+})
+
+test('tile and navigation hints keep the platform shortcut when switching languages', () => {
+  // 界面语言只决定文案，快捷键随系统变化；英文单复数只取决于卡片数。
+  const cases = [
+    ['en', 'darwin', 2, 'Tile 2 note cards (⌥T)', 'Tile note cards', 'Click a wiki link / ⌥← · ⌥→'],
+    ['en', 'win32', 1, 'Tile 1 note card (Alt+T)', 'Tile note cards', 'Click a wiki link / Alt+← · Alt+→'],
+    ['zh-CN', 'darwin', 2, '平铺 2 张笔记卡片 (⌥T)', '平铺笔记卡片', '点正文双链 / ⌥← · ⌥→'],
+    ['zh-CN', 'linux', 3, '平铺 3 张笔记卡片 (Alt+T)', '平铺笔记卡片', '点正文双链 / Alt+← · Alt+→'],
+  ]
+  for (const [locale, platform, count, title, label, history] of cases) {
+    setLanguage(locale)
+    const {tile, back, forward} = shortcutKeys(platform)
+    assert.equal(tr('平铺 {0} 张笔记卡片 ({1})', count, tile), title)
+    assert.equal(tr('平铺笔记卡片'), label)
+    assert.equal(tr('点正文双链 / {0} · {1}', back, forward), history)
+  }
 })
 
 test('web preference survives reload and follows browser changes only in system mode', async (t) => {

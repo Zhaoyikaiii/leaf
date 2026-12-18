@@ -5,6 +5,7 @@ import {LauncherBadge} from './LauncherBadge'
 import {LanguageSelect, useLanguage} from './Language'
 import {Appearance} from './Appearance'
 import {tr} from './i18n.ts'
+import {shortcutKeys} from './shortcuts'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
 import {useWalk} from './useWalk'
@@ -55,8 +56,7 @@ export default function App() {
   const {folder, query, kind, relation, connected, trail} = group.scope, center = trail.at(-1)?.path ?? null
   const [menu, setMenu] = useState<'filter' | 'notes' | null>(null), [groupAction, setGroupAction] = useState<GroupAction | null>(null)
   const hasFilter = !!(query || kind || relation || connected)
-  const mac = document.documentElement.dataset.platform === 'darwin'
-  const command = mac || /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
+  const {mac, command} = shortcutKeys()
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
   const [dialog, setDialog] = useState<'search' | 'index' | 'help' | null>(null)
@@ -66,7 +66,7 @@ export default function App() {
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
   const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
   const workflowGuard = useMemo(() => createWorkflowGuard(), [])
-  const {sidebar, setSidebar, toggleSidebar, closeDrawer, sidebarWidth, theme, palette, labels, grid, minimap} = useView()
+  const {sidebar, setSidebar, toggleSidebar, closeDrawer, sidebarWidth, theme, palette, graph, labels, grid, minimap, setCanvasOption} = useView()
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const filterInput = useRef<HTMLInputElement>(null)
 
@@ -222,9 +222,10 @@ export default function App() {
   const {open, minimizeAll} = walk
   const chooseFolder = useCallback((f: string) => setScope({...resetFilters, folder: f, trail: []}), [setScope])
   const local = useCallback((path: string) => {
+    setCanvasOption('graph', true)
     minimizeAll(); setScope({...resetFilters, folder: '', trail: center === path ? trail : [...trail, {path, folder, query, kind, relation, connected}]})
     closeDrawer()
-  }, [setScope, minimizeAll, center, trail, folder, query, kind, relation, connected, closeDrawer])
+  }, [setCanvasOption, setScope, minimizeAll, center, trail, folder, query, kind, relation, connected, closeDrawer])
   const addCard = useCallback((path: string) => {
     setMenu(null); setWorkflowsFocused(false); open(path); closeDrawer()
   }, [open, closeDrawer])
@@ -374,6 +375,11 @@ export default function App() {
                 <button className="icon-button settings-launch" aria-pressed={sidebar === 'settings'}
                   aria-controls={sidebar === 'settings' ? 'settings-panel' : undefined} data-index={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'}
                   title={indexIssue || tr('应用设置')} aria-label={tr('设置')} onClick={() => selectSidebar('settings')}><Icon name="settings" /></button>
+                <i className="divider" aria-hidden="true" />
+                <button type="button" className="icon-button graph-toggle" disabled={!desk.root} aria-pressed={graph}
+                  aria-label={graph ? tr('关闭脑图') : tr('开启脑图')}
+                  title={graph ? tr('关闭脑图') : tr('开启脑图')}
+                  onClick={() => setCanvasOption('graph', !graph)}><Icon name="network" /></button>
               </nav>
               <section className="map-area" style={sidebarWidth ? {'--sidebar-width': `clamp(320px, ${sidebarWidth}px, 100cqw - 320px)`} as React.CSSProperties : undefined} aria-label={tr('无限画布')} data-grid={grid}
                 onPointerDownCapture={(e) => {
@@ -423,7 +429,7 @@ export default function App() {
                   </div>
                 ) : (
                   <>
-                    <GlobalCanvas key={walk.root} {...visible} center={center} board={board} filterControls={filterControls} motion={motion} labels={labels} minimap={minimap} grid={grid} />
+                    <GlobalCanvas key={walk.root} {...visible} center={center} board={board} filterControls={filterControls} motion={motion} showGraph={graph} labels={labels} minimap={minimap} grid={grid} />
                     {!visible.nodes.length && !walk.items.length && (
                       <div className="plot-message">
                         <Icon name="network" /><h2>{data.nodes.length ? tr('没有匹配的笔记') : tr('还没有已索引的笔记')}</h2>
@@ -448,7 +454,7 @@ export default function App() {
           </main>
         </div>
         {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
-        {dialog === 'help' && <HelpModal command={command} close={() => setDialog(null)} />}
+        {dialog === 'help' && <HelpModal close={() => setDialog(null)} />}
         {dialog === 'search' && (
           <Search key={searchView ? 'view:' + searchView.name : 'tag:' + searchTag} initialTag={searchTag} initialView={searchView} activeNote={walk.active || center || ''}
             close={() => { setDialog(null); setSearchView(null) }} choose={(p) => { setDialog(null); setSearchView(null); addCard(p) }}
