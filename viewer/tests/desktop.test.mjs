@@ -157,11 +157,14 @@ test('desktop vault controls create blank vaults without presets and offer the d
   }
 })
 
-test('settings expose all workspace tabs including machines, MCP, and skill', async () => {
+test('settings expose all workspace tabs including shortcuts, machines, MCP, and skill', async () => {
   const render = await vaultRenderer(true)
   const tabs = Array.from(render('en', undefined, 'vault')
     .matchAll(/role="tab"[^>]*aria-label="([^"]+)"/g), m => m[1])
-  assert.deepEqual(tabs, ['Vault', 'Writing &amp; search', 'Appearance', 'Machines &amp; terminals', 'MCP', 'Skill'])
+  assert.deepEqual(tabs, ['Vault', 'Writing &amp; search', 'Appearance', 'Shortcuts', 'Machines &amp; terminals', 'MCP', 'Skill'])
+  const shortcutsHtml = render('zh-CN', undefined, 'shortcuts')
+  assert.match(shortcutsHtml, /命令与快捷键/)
+  assert.match(shortcutsHtml, /查看工作流实时状态/)
 })
 
 test('MCP setup offers direct registration on desktop and keeps copy actions on web', async () => {

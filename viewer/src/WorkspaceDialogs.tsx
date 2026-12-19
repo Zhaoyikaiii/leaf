@@ -2,11 +2,15 @@ import {useMutation} from '@tanstack/react-query'
 import {CapabilityPanel} from './CapabilityPanel'
 import {HostMonitorPanel} from './HostMonitorPanel'
 import {herdrSummary, providerName} from './agentLabels'
-import type {SettingsTab} from './store'
+import {useView, type SettingsTab} from './store'
 import {tr} from './i18n.ts'
+import {
+  COMMAND_DEFS, categoryLabel, eventToCombo, findShortcutConflict, formatCombo,
+  fuzzyScoreText, resolveShortcut, type CommandCategory, type CommandId,
+} from './commands'
 import {buildMcpGuide, mcpClients, mcpVerificationPrompt, type McpPreset} from './mcpGuide'
 import {shortcutKeys} from './shortcuts'
-import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
+import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {Modal} from './Search'
 import {Icon} from './Icon'
 import {readNote, useDesk, type Job} from './desk'
@@ -49,6 +53,7 @@ const settingsTabs = (): {id: SettingsTab; label: string; icon?: string}[] => [
   {id: 'vault', label: tr('知识库'), icon: 'database'},
   {id: 'writing', label: tr('写作与搜索'), icon: 'edit'},
   {id: 'appearance', label: tr('外观'), icon: 'sun'},
+  {id: 'shortcuts', label: tr('快捷键'), icon: 'code'},
   {id: 'machines', label: tr('机器与终端'), icon: 'terminal'},
   {id: 'mcp', label: 'MCP'},
   {id: 'skill', label: 'Skill'},
@@ -429,6 +434,7 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
         <div key={tab} className="settings-body">
           {tab === 'vault' && <VaultSettings {...vault} />}
           {tab === 'appearance' && appearance}
+          {tab === 'shortcuts' && <ShortcutsSettings />}
           {tab === 'writing' && (
             <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('写作与搜索')}>
               <section className="settings-section">
@@ -697,21 +703,176 @@ export function IndexModal({close, ...index}: IndexProps & {close: () => void}) 
   )
 }
 
-export function HelpModal({close}: {close: () => void}) {
-  const {command, alt, tile, back, forward} = shortcutKeys()
+const CATEGORY_ORDER: readonly CommandCategory[] = ['ui', 'canvas', 'workspace', 'workflow', 'settings']
+
+function ShortcutsSettings() {
+  const keybindings = useView(s => s.keybindings)
+  const setKeybinding = useView(s => s.setKeybinding)
+  const resetKeybinding = useView(s => s.resetKeybinding)
+  const resetAllKeybindings = useView(s => s.resetAllKeybindings)
+  const [query, setQuery] = useState('')
+  const [recording, setRecording] = useState<CommandId | null>(null)
+  const [notice, setNotice] = useState('')
+  const hasCustom = Object.keys(keybindings).length > 0
+
+  useEffect(() => {
+    if (!recording) return
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') {
+        setRecording(null)
+        return
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        setKeybinding(recording, '')
+        setNotice(tr('已清空快捷键'))
+        setRecording(null)
+        return
+      }
+      const combo = eventToCombo(e)
+      if (!combo) return
+      const conflictId = findShortcutConflict(combo, recording, keybindings)
+      setKeybinding(recording, combo)
+      if (conflictId) {
+        const other = COMMAND_DEFS.find(d => d.id === conflictId)
+        setNotice(tr('已绑定 {0}（原「{1}」的快捷键已清空）', formatCombo(combo), other ? other.title() : conflictId))
+      } else {
+        setNotice(tr('已绑定 {0}', formatCombo(combo)))
+      }
+      setRecording(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recording, keybindings, setKeybinding])
+
+  const grouped = useMemo(() => {
+    const q = query.trim()
+    return CATEGORY_ORDER.map(cat => {
+      const items = COMMAND_DEFS.filter(def => {
+        if (def.category !== cat) return false
+        if (!q) return true
+        const current = formatCombo(resolveShortcut(def.id, keybindings))
+        return [def.title(), def.description?.() || '', current, def.id, ...def.keywords]
+          .some(field => fuzzyScoreText(field, q) !== null)
+      })
+      return {category: cat, items}
+    }).filter(g => g.items.length > 0)
+  }, [query, keybindings])
+
+  return (
+    <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('快捷键')}>
+      <section className="settings-section">
+        <div className="kb-head">
+          <h3>{tr('命令与快捷键')}</h3>
+          <button type="button" className="text-button" disabled={!hasCustom} onClick={() => { resetAllKeybindings(); setNotice(tr('已恢复全部默认快捷键')) }}>
+            {tr('恢复全部默认')}
+          </button>
+        </div>
+        <p className="kb-hint">{tr('点击任意命令右侧的快捷键即可录制新按键；按 Backspace 清空，按 Esc 取消。悬停在操作按钮上会自动显示最新快捷键。')}</p>
+        <input
+          className="kb-filter"
+          type="search"
+          aria-label={tr('筛选命令')}
+          placeholder={tr('搜索命令或快捷键…')}
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+        />
+        {notice && <p className="kb-notice" role="status">{notice}</p>}
+      </section>
+
+      {grouped.length === 0 ? (
+        <p className="kb-empty" role="status">{tr('没有匹配的命令。')}</p>
+      ) : (
+        grouped.map(({category, items}) => (
+          <section className="settings-section kb-group" key={category}>
+            <h4>{categoryLabel(category)}</h4>
+            <div className="kb-list">
+              {items.map(def => {
+                const combo = resolveShortcut(def.id, keybindings)
+                const formatted = formatCombo(combo)
+                const isCustom = Object.prototype.hasOwnProperty.call(keybindings, def.id)
+                const isRec = recording === def.id
+                return (
+                  <div className="kb-row" key={def.id} data-recording={isRec || undefined}>
+                    <div className="kb-info">
+                      <strong>{def.title()}</strong>
+                      {def.description && <small>{def.description()}</small>}
+                    </div>
+                    <div className="kb-actions">
+                      <button
+                        type="button"
+                        className="kb-bind-btn"
+                        data-recording={isRec || undefined}
+                        aria-pressed={isRec}
+                        onClick={() => { setNotice(''); setRecording(isRec ? null : def.id) }}
+                        title={isRec ? tr('请按下新的快捷键，Esc 取消') : tr('点击重新录制快捷键')}
+                      >
+                        {isRec ? tr('请按键…') : formatted ? <kbd>{formatted}</kbd> : <span className="kb-unset">{tr('未设置')}</span>}
+                      </button>
+                      {isCustom && (
+                        <button
+                          type="button"
+                          className="icon-button kb-reset-btn"
+                          title={tr('恢复默认快捷键')}
+                          aria-label={tr('恢复「{0}」的默认快捷键', def.title())}
+                          onClick={() => { resetKeybinding(def.id); setRecording(null); setNotice('') }}
+                        >
+                          <Icon name="refresh" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        ))
+      )}
+    </div>
+  )
+}
+
+export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?: () => void}) {
+  const keybindings = useView(s => s.keybindings)
+  const {alt} = shortcutKeys()
+  const keyOf = (id: CommandId) => formatCombo(resolveShortcut(id, keybindings)) || tr('未设置')
   const shortcuts = [
-    [tr('在画布打开笔记'), tr('点节点、侧栏笔记或搜索结果')], [tr('切换工作组'), alt + '1–9'], [tr('新建工作组'), alt + '0'],
-    [tr('组内笔记 / 整理卡片'), tr('点当前组名 / 点卡片工作组图标')], [tr('工作组设置'), tr('右键组名或按 Shift + F10')],
-    ...(native ? [[tr('新建文件夹'), command + 'Shift N']] : []),
-    [tr('保留固定笔记'), tr('点图钉固定，批量关闭未固定卡片')], [tr('沿链接展开 / 后退前进'), tr('点正文双链 / {0} · {1}', back, forward)],
-    [tr('移动 / 调整大小 / 展开阅读'), tr('拖标题栏 / 拖右下角 / 双击标题栏')], [tr('平铺笔记卡片'), tile],
-    [tr('收进 Dock / 查看局部关系'), tr('点卡片 − / 点连线图标')], [tr('平移画布 / 缩放'), tr('拖空白处或按住空格 / 滚轮或双指捏合')], [tr('选择与平移工具 / 适应全图'), 'V · H / F · 0'],
-    [tr('搜索与关联查询'), command + 'K'], [tr('筛选画布与列表'), '/'], [tr('新建笔记'), tr('双击空白处 / {0}N', command)], [tr('切换 AI 面板 / 新建会话'), command + 'J / ' + command + 'Shift J'],
-    [tr('编辑段落 / 源码 / 保存'), tr('点击段落 / 点「源码」 / {0}S', command)], [tr('跟随双链 / 格式化'), tr('{0}点击双链 / {1}B · Shift H', command, command)], [tr('关闭或返回'), 'Esc'],
+    [tr('打开搜索与命令面板'), keyOf('palette.open')],
+    [tr('打开快捷命令面板'), keyOf('palette.commands')],
+    [tr('切换快捷视图侧栏'), keyOf('sidebar.views')],
+    [tr('知识库结构（Schema）'), keyOf('sidebar.schema')],
+    [tr('查看工作流实时状态'), keyOf('sidebar.workflows')],
+    [tr('打开工作流可视化设计器'), keyOf('workflow.designer')],
+    [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
+    [tr('显示 / 隐藏背景脑图'), keyOf('canvas.graph')],
+    [tr('筛选画布笔记'), keyOf('canvas.filter')],
+    [tr('新建笔记'), tr('双击空白处 / {0}', keyOf('note.create'))],
+    ...(native ? [[tr('新建文件夹'), keyOf('folder.create')]] : []),
+    [tr('平铺笔记卡片'), keyOf('canvas.tile')],
+    [tr('全部卡片收起到 Dock'), keyOf('canvas.dockAll')],
+    [tr('展开 Dock 中所有卡片'), keyOf('canvas.restoreAll')],
+    [tr('沿链接展开 / 后退前进'), tr('点正文双链 / {0} · {1}', keyOf('canvas.back'), keyOf('canvas.forward'))],
+    [tr('切换工作组'), alt + '1–9'],
+    [tr('新建工作组'), keyOf('group.new')],
+    [tr('切换或新建知识库'), keyOf('vault.switch')],
+    [tr('切换深色 / 浅色外观'), keyOf('theme.toggle')],
+    [tr('打开应用设置'), keyOf('sidebar.settings')],
+    [tr('关闭或返回'), 'Esc'],
   ]
   return (
     <Modal title={tr('操作指南')} close={close}>
-      <div className="modal-head"><h2>{tr('操作指南')}</h2><button className="icon-button" aria-label={tr('关闭操作指南')} onClick={close}><Icon name="close" /></button></div>
+      <div className="modal-head">
+        <h2>{tr('操作指南')}</h2>
+        <div className="flex-row">
+          {onCustomize && (
+            <button type="button" className="plain-button" onClick={() => { close(); onCustomize() }}>
+              {tr('自定义快捷键')}
+            </button>
+          )}
+          <button className="icon-button" aria-label={tr('关闭操作指南')} onClick={close}><Icon name="close" /></button>
+        </div>
+      </div>
       <div className="shortcuts">{shortcuts.map(([label, key]) => <div key={label}><span>{label}</span><kbd>{key}</kbd></div>)}</div>
     </Modal>
   )

@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
+import {toAriaKeyShortcuts, withShortcutHint} from './commands'
 import {Icon} from './Icon'
 import {LauncherBadge} from './LauncherBadge'
 import {useLanguage} from './Language'
@@ -10,12 +11,30 @@ import {buildTraces, describeCron, describeRun, extractTraceOutcome, formatDurat
 import {WorkflowApprovalToast, WorkflowCompletionToast} from './WorkflowApprovalToast'
 import {useWorkflowApprovalRecords, useWorkflowJobs, WorkflowApprovalButtons, WorkflowPauseButton, WorkflowScheduleButton} from './WorkflowControls'
 
+export interface WorkflowLiveSnapshot {
+  summary: string
+  tone: 'neutral' | 'running' | 'warn' | 'danger'
+  nextRun?: string
+  workflows: {
+    id: string
+    name: string
+    enabled: boolean
+    cron?: string
+    statusLabel: string
+    statusTone: 'neutral' | 'accent' | 'running' | 'warn' | 'danger'
+    canRunNow: boolean
+  }[]
+  runNow: (id: string) => void
+}
+
 type Props = {
   root: string
   revision: number
   panel: HTMLElement | null
   toggle: () => void
   onOpenDesigner: (target?: OpenDesignerTarget) => void
+  shortcutCombo?: string
+  onSnapshot?: (snap: WorkflowLiveSnapshot) => void
 }
 
 function formatRunTime(iso?: string): string {
@@ -25,7 +44,7 @@ function formatRunTime(iso?: string): string {
   return d.toLocaleString([], {month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false})
 }
 
-export function WorkflowStatusMenu({root, revision, panel, toggle, onOpenDesigner}: Props) {
+export function WorkflowStatusMenu({root, revision, panel, toggle, onOpenDesigner, shortcutCombo = '', onSnapshot}: Props) {
   const open = !!panel
   const {locale} = useLanguage()
   const {view, setView, refresh, error, setError, loadError, runningId, requestRun, runDialog} = useWorkflowJobs(root, open)
@@ -103,7 +122,57 @@ export function WorkflowStatusMenu({root, revision, panel, toggle, onOpenDesigne
   ].filter(item => item.count)
   const idle = loadError ? tr('状态未知') : !view ? tr('读取中…') : view.error ? tr('配置错误') : tr('空闲')
   const summary = !loadError && counts.length ? counts.map(c => c.count + ' ' + c.label).join(' · ') : idle
-  const title = tr('工作流状态与记录') + ' · ' + summary
+  const tone: WorkflowLiveSnapshot['tone'] = (loadError || failures.length || view?.error) ? 'danger'
+    : approvalCount ? 'warn'
+    : runningCount ? 'running'
+    : 'neutral'
+  const nextArmed = useMemo(() => [...armed].sort((a, b) => (a.next_run || '').localeCompare(b.next_run || ''))[0], [armed])
+  const requestRunRef = useRef(requestRun)
+  requestRunRef.current = requestRun
+
+  useEffect(() => {
+    if (!onSnapshot) return
+    const schedById = new Map(scheduled.map(j => [j.workflow_id, j]))
+    const list = (view?.workflows || []).map(w => {
+      const live = liveRecords.find(r => r.workflow_id === w.id)
+      const latest = latestRecordByWorkflow.get(w.id)
+      const job = schedById.get(w.id)
+      const upcoming = job?.next_run ? formatUpcomingRun(job.next_run, nowDate) : null
+      let statusLabel = w.enabled === false ? tr('已暂停') : upcoming ? tr('定时 · {0}', upcoming.relative || upcoming.clock) : tr('空闲')
+      let statusTone: WorkflowLiveSnapshot['workflows'][number]['statusTone'] = 'neutral'
+      if (live) {
+        statusLabel = live.status === 'blocked' ? tr('待审批') : live.status === 'paused' ? tr('已暂停') : tr('运行中')
+        statusTone = live.status === 'blocked' ? 'warn' : live.status === 'running' ? 'running' : 'neutral'
+      } else if (latest && !latest.acknowledged && extractTraceOutcome(latest).verdict === 'error') {
+        statusLabel = tr('上次失败')
+        statusTone = 'danger'
+      } else if (job?.enabled) {
+        statusTone = 'accent'
+      }
+      return {
+        id: w.id,
+        name: w.name || w.id,
+        enabled: w.enabled !== false,
+        cron: w.trigger?.cron || job?.cron,
+        statusLabel,
+        statusTone,
+        canRunNow: !!job,
+      }
+    })
+    const nextUpcoming = nextArmed?.next_run ? formatUpcomingRun(nextArmed.next_run, nowDate) : null
+    onSnapshot({
+      summary,
+      tone,
+      nextRun: nextUpcoming ? tr('下次定时：{0} · {1}', nextArmed!.name || nextArmed!.workflow_id, nextUpcoming.relative || nextUpcoming.clock) : undefined,
+      workflows: list,
+      runNow: (id: string) => {
+        const job = schedById.get(id)
+        if (job) void requestRunRef.current(job)
+      },
+    })
+  }, [onSnapshot, view?.workflows, scheduled, liveRecords, latestRecordByWorkflow, summary, tone, nextArmed, nowDate])
+
+  const title = withShortcutHint(tr('工作流状态与记录') + ' · ' + summary, shortcutCombo)
   const highlighted = useMemo(() => open && !loadError
     ? [...liveRecords, ...failures].map(record => ({record, outcome: extractTraceOutcome(record)}))
     : [], [open, loadError, liveRecords, failures, locale])
@@ -116,7 +185,8 @@ export function WorkflowStatusMenu({root, revision, panel, toggle, onOpenDesigne
   return (
     <>
       <button type="button" className="icon-button wf-launch" disabled={!root} aria-label={tr('工作流')}
-        aria-pressed={open} aria-description={summary} aria-controls={panel?.id} title={title} onClick={toggle}>
+        aria-pressed={open} aria-description={summary} aria-controls={panel?.id}
+        aria-keyshortcuts={toAriaKeyShortcuts(shortcutCombo)} title={title} onClick={toggle}>
         <Icon name="workflow" />
         <LauncherBadge summary={summary} running={loadError ? 0 : runningCount}
           pending={!loadError && approvalCount > 0} failed={!loadError && failures.length > 0} />

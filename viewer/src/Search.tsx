@@ -3,6 +3,7 @@ import {tr} from './i18n.ts'
 import {useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react'
 import {useMutation} from '@tanstack/react-query'
 import {errorText, native, post, readStorage, saveSharedView, type SearchItem, type Status} from './api'
+import {categoryLabel, filterCommands, formatCombo, type CommandItem} from './commands'
 import {quickOpen} from './quickOpen'
 import {format, nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {Icon} from './Icon'
@@ -221,12 +222,24 @@ function hydrateView(v: SavedView): QueryBuilderState {
   return {...emptyQueryState(v.tags || '', 'entity'), q: v.q || '', textMode: v.mode && v.mode !== 'graph_only' ? v.mode : 'keyword', regex: !!v.regex, nodeType: v.nodeType || '', where: v.property && v.value ? [{key: v.property, op: 'eq', value: v.value}] : []}
 }
 
-export function Search({initialTag, initialView = null, initialExpanded = false, activeNote = '', vectors, nodes, close, choose, openIndex, nodeTypes, revision}: {
-  initialTag: string; initialView?: SchemaView | null; initialExpanded?: boolean; activeNote?: string; vectors?: Status['vectors']; nodes: GlobalNode[]
+export interface WorkflowBanner {
+  summary: string
+  tone: 'neutral' | 'running' | 'warn' | 'danger'
+  detail?: string
+  onOpen: () => void
+}
+
+export function Search({
+  initialTag, initialView = null, initialExpanded = false, initialMode = 'search', activeNote = '',
+  vectors, nodes, commands = [], workflowBanner, close, choose, openIndex, nodeTypes, revision,
+}: {
+  initialTag: string; initialView?: SchemaView | null; initialExpanded?: boolean; initialMode?: 'search' | 'commands'
+  activeNote?: string; vectors?: Status['vectors']; nodes: GlobalNode[]; commands?: CommandItem[]; workflowBanner?: WorkflowBanner
   close: () => void; choose: (p: string) => void; openIndex: () => void; nodeTypes: string[]; revision: number
 }) {
   const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), listId = useId(), desk = useDesk()
   const storageKey = 'wuwei.filters.' + desk.root, legacyStorageKey = 'leaf.filters.' + desk.root
+  const [paletteMode, setPaletteMode] = useState<'search' | 'commands'>(initialMode)
   const [activeSchemaView, setActiveSchemaView] = useState(initialView?.name || '')
   const [state, setState] = useState<QueryBuilderState>(() => initialView ? stateFromSchemaView(initialView, activeNote) : emptyQueryState(initialTag, 'entity', activeNote))
   const [expanded, setExpanded] = useState(() => initialExpanded || !!initialTag || (!!initialView && stateFromSchemaView(initialView, activeNote).kind === 'entity'))
@@ -256,38 +269,65 @@ export function Search({initialTag, initialView = null, initialExpanded = false,
   const activePreset = presets.some((p) => p.id === preset) ? preset : presets[0].id
   const term = textMode === 'grep' ? q : q.trim(), useRegex = textMode === 'grep' && regex
   const effectiveState = useMemo(() => ({...state, preset: activePreset}), [state, activePreset]), propertyKeys = useMemo(() => allPropertyKeys(desk.schema), [desk.schema])
+  const commandOnly = paletteMode === 'commands' || q.trimStart().startsWith('>')
+  const enabledCommands = useMemo(() => commands.filter(c => !c.disabled), [commands])
   const available = !!(vectors?.enabled && vectors.indexed > 0), partial = available && vectors && vectors.indexed < vectors.total && (textMode === 'hybrid' || textMode === 'semantic')
-  const needsIndex = textMode === 'semantic' && !available, fallback = textMode === 'hybrid' && !available, tooLong = Array.from(term).length > 1000
-  const ready = isQueryReady(effectiveState, rootAnchor) && !composing && (!needsIndex || !term) && !tooLong
+  const needsIndex = !commandOnly && textMode === 'semantic' && !available, fallback = textMode === 'hybrid' && !available, tooLong = Array.from(term).length > 1000
+  const ready = !commandOnly && isQueryReady(effectiveState, rootAnchor) && !composing && (!needsIndex || !term) && !tooLong
   const hasAdvanced = kind === 'entity' && hasEntityFilters({...effectiveState, nodeType: ''})
-  const shortcuts = useMemo(() => (kind === 'entity' && ready && !hasAdvanced && !!term && (textMode === 'keyword' || textMode === 'hybrid') ? quickOpen(nodes, term, filter) : []), [kind, ready, hasAdvanced, term, textMode, nodes, filter])
+  const shortcuts = useMemo(() => (!commandOnly && kind === 'entity' && ready && !hasAdvanced && !!term && (textMode === 'keyword' || textMode === 'hybrid') ? quickOpen(nodes, term, filter) : []), [commandOnly, kind, ready, hasAdvanced, term, textMode, nodes, filter])
+  const matchedCommands = useMemo(() => {
+    if (!enabledCommands.length) return []
+    if (commandOnly) return filterCommands(enabledCommands, q)
+    if (kind === 'entity' && !hasAdvanced && (textMode === 'keyword' || textMode === 'hybrid')) {
+      if (term) return filterCommands(enabledCommands, term).slice(0, 5)
+      if (!expanded) return enabledCommands.slice(0, 6)
+    }
+    return []
+  }, [enabledCommands, commandOnly, q, kind, hasAdvanced, textMode, term, expanded])
   const requestBody = useMemo(() => buildQueryRequest(effectiveState, desk.schema, rootAnchor), [effectiveState, desk.schema, rootAnchor])
   const viewToSave = useMemo(() => ({...sharedView(name, requestBody), description: existing?.description}), [name, requestBody, existing?.description])
   const {response} = useQueryResults(requestBody, ready, revision, 130, fallback)
-  useEffect(() => setActive(0), [requestBody, ready])
+  useEffect(() => setActive(0), [requestBody, ready, commandOnly, q])
 
   const scopeCounts = ready && response && !response.error && (kind === 'relation' || folder.trim()) ? response.entity_counts || {} : undefined
   const propertyCounts = ready && response && !response.error && (kind === 'relation' || folder.trim() || filter) ? response.property_counts || {} : undefined
   const entityOptions = useMemo(() => scopedEntityOptions(nodeTypes, scopeCounts, filter, nodeTypeLabel), [nodeTypes, scopeCounts, filter, locale])
   const propertyOptions = useMemo(() => scopedPropertyOptions(desk.schema, propertyKeys, propertyCounts, filter, where.map((c) => c.key)), [desk.schema, propertyKeys, propertyCounts, filter, where])
   const totalScoped = scopeCounts ? Object.values(scopeCounts).reduce((s, n) => s + n, 0) : undefined, results = ready && response ? response.items : []
-  const items: SearchItem[] = shortcuts.length ? [...shortcuts.map((n) => ({path: n.path, title: n.title, snippet: '', score: 0, depth: 0})), ...results.filter((r) => !shortcuts.some((n) => n.path === r.path))] : results
+  const noteItems: SearchItem[] = commandOnly ? [] : (shortcuts.length ? [...shortcuts.map((n) => ({path: n.path, title: n.title, snippet: '', score: 0, depth: 0})), ...results.filter((r) => !shortcuts.some((n) => n.path === r.path))] : results)
+  type PaletteEntry =
+    | {type: 'command'; key: string; cmd: CommandItem}
+    | {type: 'note'; key: string; item: SearchItem; isShortcut: boolean}
+  const entries: PaletteEntry[] = useMemo(() => [
+    ...matchedCommands.map(cmd => ({type: 'command' as const, key: 'cmd:' + cmd.id, cmd})),
+    ...noteItems.map((item, idx) => ({type: 'note' as const, key: 'note:' + item.path, item, isShortcut: idx < shortcuts.length})),
+  ], [matchedCommands, noteItems, shortcuts.length])
   const textModes = searchModes()
   const currentTextMode = textModes.find((m) => m.id === textMode)!
-  const hint = kind === 'relation' ? tr('可选：在关联结果中继续按关键词过滤') : useRegex ? tr('输入正则表达式') : currentTextMode.hint
+  const hint = commandOnly ? tr('模糊搜索快捷命令（界面、工作区、工作流…）') : kind === 'relation' ? tr('可选：在关联结果中继续按关键词过滤') : useRegex ? tr('输入正则表达式') : tr('搜索笔记或输入命令（> 仅搜命令）')
   const help = kind === 'relation' ? tr('先选择起点笔记和关系（例如：从某项目出发 → 所有下级 → 目标实体 task + status ≠ done）。') : useRegex ? tr('使用 Go 正则表达式逐行匹配原文。') : fallback ? tr('向量索引尚未就绪，当前使用全文搜索。') : currentTextMode.help
 
+  const runEntry = (entry: PaletteEntry) => {
+    if (entry.type === 'command') {
+      close()
+      entry.cmd.run()
+    } else {
+      choose(entry.item.path)
+    }
+  }
   const navigate = (e: KeyboardEvent<HTMLInputElement>) => {
     if (composing || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
     if (e.key === 'Escape') { e.preventDefault(); close() }
-    else if (e.key === 'Enter' && items[active]) { e.preventDefault(); choose(items[active].path) }
-    else if (items.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    else if (e.key === 'Enter' && entries[active]) { e.preventDefault(); runEntry(entries[active]) }
+    else if (entries.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault()
-      const next = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+      const next = (active + (e.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length
       setActive(next); list.current?.children[next]?.scrollIntoView({block: 'nearest'})
     }
   }
-  const literal = term && items.length && !useRegex && textMode !== 'semantic' ? new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), textMode === 'grep' ? 'u' : 'iu') : null
+  const highlightTerm = commandOnly ? q.replace(/^>\s*/, '').trim() : term
+  const literal = highlightTerm && entries.length && !useRegex && textMode !== 'semantic' ? new RegExp(highlightTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), textMode === 'grep' ? 'u' : 'iu') : null
   const highlight = (text: string) => { const m = literal?.exec(text); return m ? <>{text.slice(0, m.index)}<mark>{m[0]}</mark>{text.slice(m.index + m[0].length)}</> : text }
 
   const savedViewsUI = (
@@ -315,31 +355,48 @@ export function Search({initialTag, initialView = null, initialExpanded = false,
   )
 
   return (
-    <Modal title={tr('搜索笔记')} close={() => { if (!composing) close() }} className="search-modal">
+    <Modal title={commandOnly ? tr('快捷命令') : tr('搜索笔记')} close={() => { if (!composing) close() }} className="search-modal">
       <div className="search-field">
-        <Icon name="search" />
-        <input ref={input} autoFocus aria-label={tr('搜索笔记')} placeholder={hint} value={q} role="combobox" aria-autocomplete="list" aria-expanded={!!items.length}
-          aria-controls={items.length ? listId : undefined} aria-activedescendant={items[active] ? listId + '-' + active : undefined}
+        <Icon name={commandOnly ? 'bolt' : 'search'} />
+        <input ref={input} autoFocus aria-label={commandOnly ? tr('快捷命令') : tr('搜索笔记')} placeholder={hint} value={q} role="combobox" aria-autocomplete="list" aria-expanded={!!entries.length}
+          aria-controls={entries.length ? listId : undefined} aria-activedescendant={entries[active] ? listId + '-' + active : undefined}
           autoComplete="off" autoCorrect="off" spellCheck={false} autoCapitalize="off" onChange={(e) => patch({q: e.currentTarget.value})} onKeyDown={navigate}
           onCompositionStart={() => setComposing(true)} onCompositionEnd={(e) => { patch({q: e.currentTarget.value}); setComposing(false) }} />
         <button className="icon-button" onClick={close} aria-label={tr('关闭搜索')}><Icon name="close" /></button>
       </div>
       <div className="search-modes" role="group" aria-label={tr('检索类型')}>
         <div className="query-kind-tabs" role="tablist" aria-label={tr('查询方式')}>
-          <button role="tab" aria-selected={kind === 'entity'} onClick={() => kind !== 'entity' && patch({kind: 'entity'})}>{tr('实体检索')}</button>
-          <button role="tab" aria-selected={kind === 'relation'} onClick={() => kind !== 'relation' && patch({kind: 'relation', ...(!anchor && activeNote ? {anchor: activeNote} : {})})}>{tr('关联检索')}</button>
+          <button role="tab" aria-selected={!commandOnly && kind === 'entity'} onClick={() => { setPaletteMode('search'); if (q.trimStart().startsWith('>')) patch({q: q.replace(/^>\s*/, ''), kind: 'entity'}); else if (kind !== 'entity') patch({kind: 'entity'}); input.current?.focus() }}>{tr('实体检索')}</button>
+          <button role="tab" aria-selected={!commandOnly && kind === 'relation'} onClick={() => { setPaletteMode('search'); const nextQ = q.trimStart().startsWith('>') ? q.replace(/^>\s*/, '') : q; patch({q: nextQ, kind: 'relation', ...(!anchor && activeNote ? {anchor: activeNote} : {})}); input.current?.focus() }}>{tr('关联检索')}</button>
+          {enabledCommands.length > 0 && (
+            <button role="tab" aria-selected={commandOnly} onClick={() => { setPaletteMode('commands'); input.current?.focus() }}>{tr('快捷命令')}</button>
+          )}
         </div>
-        <div className="mode-pills">
-          {textModes.map((m) => <button key={m.id} aria-pressed={textMode === m.id} title={m.hint} aria-label={tr('{0}搜索', m.name)} onClick={() => { patch({textMode: m.id}); input.current?.focus() }}>{m.name}</button>)}
-          {textMode === 'grep' && <button className="search-regex" aria-pressed={regex} aria-label={tr('正则表达式')} title={tr('使用正则表达式')} onClick={() => { patch({regex: !regex}); input.current?.focus() }}>.*</button>}
-        </div>
-        {kind === 'entity' && <button className="mode-pill-btn" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>{tr('条件{0}', hasAdvanced ? ' ·' : '')}</button>}
-        {native && <button className="mode-pill-btn" onClick={() => { close(); desk.file('replace', q) }}>{tr('全库替换')}</button>}
+        {!commandOnly && (
+          <>
+            <div className="mode-pills">
+              {textModes.map((m) => <button key={m.id} aria-pressed={textMode === m.id} title={m.hint} aria-label={tr('{0}搜索', m.name)} onClick={() => { patch({textMode: m.id}); input.current?.focus() }}>{m.name}</button>)}
+              {textMode === 'grep' && <button className="search-regex" aria-pressed={regex} aria-label={tr('正则表达式')} title={tr('使用正则表达式')} onClick={() => { patch({regex: !regex}); input.current?.focus() }}>.*</button>}
+            </div>
+            {kind === 'entity' && <button className="mode-pill-btn" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>{tr('条件{0}', hasAdvanced ? ' ·' : '')}</button>}
+            {native && <button className="mode-pill-btn" onClick={() => { close(); desk.file('replace', q) }}>{tr('全库替换')}</button>}
+          </>
+        )}
       </div>
-      <QuickViewChips views={desk.info.views} activeView={activeSchemaView} className="search-quick-views"
-        onSelect={(v) => { const h = stateFromSchemaView(v, activeNote); setActiveSchemaView(v.name); setName(v.name); setState(h); if (h.kind === 'entity') setExpanded(true) }} />
+      {!commandOnly && (
+        <QuickViewChips views={desk.info.views} activeView={activeSchemaView} className="search-quick-views"
+          onSelect={(v) => { const h = stateFromSchemaView(v, activeNote); setActiveSchemaView(v.name); setName(v.name); setState(h); if (h.kind === 'entity') setExpanded(true) }} />
+      )}
+      {commandOnly && workflowBanner && (
+        <button type="button" className="palette-wf-strip" data-tone={workflowBanner.tone} onClick={() => { close(); workflowBanner.onOpen() }}>
+          <i className="palette-wf-dot" aria-hidden="true" />
+          <strong>{tr('工作流状态')}</strong>
+          <span>{workflowBanner.summary}</span>
+          {workflowBanner.detail && <small>{workflowBanner.detail}</small>}
+        </button>
+      )}
 
-      {kind === 'relation' && (
+      {!commandOnly && kind === 'relation' && (
         <div className="search-filters">
           <div className="query-clause">
             <span className="query-label">{tr('从')}</span>
@@ -370,7 +427,7 @@ export function Search({initialTag, initialView = null, initialExpanded = false,
         </div>
       )}
 
-      {kind === 'entity' && expanded && (
+      {!commandOnly && kind === 'entity' && expanded && (
         <div className="search-filters">
           <div className="query-clause">
             <span className="query-label">{tr('找')}</span>
@@ -395,31 +452,61 @@ export function Search({initialTag, initialView = null, initialExpanded = false,
         {needsIndex && term ? <div className="search-message">{tr('语义搜索需要向量索引。')}<button className="text-button" onClick={openIndex}>{tr('查看索引')}</button></div>
           : composing ? <p className="search-message">{tr('等待输入完成…')}</p>
           : tooLong ? <p className="search-message" role="alert">{tr('搜索内容最多可输入 1,000 个字符。')}</p>
-          : !ready ? <p className="search-message">{help}</p>
-          : !response && !shortcuts.length ? <p className="search-message" role="status">{tr('正在搜索…')}</p>
-          : response?.error ? <p className="search-message" role="alert" title={response.error}>{response.error.includes('invalid grep expression:') ? tr('正则表达式无效。请检查括号、转义字符和重复次数。') : response.error}</p>
-          : !items.length ? <p className="search-message" role="status">{tr('没有找到匹配的笔记。')}</p>
+          : !commandOnly && !ready && !entries.length ? <p className="search-message">{help}</p>
+          : !commandOnly && ready && !response && !entries.length ? <p className="search-message" role="status">{tr('正在搜索…')}</p>
+          : !commandOnly && response?.error ? <p className="search-message" role="alert" title={response.error}>{response.error.includes('invalid grep expression:') ? tr('正则表达式无效。请检查括号、转义字符和重复次数。') : response.error}</p>
+          : !entries.length ? <p className="search-message" role="status">{commandOnly ? tr('没有找到匹配的快捷命令。') : tr('没有找到匹配的笔记。')}</p>
           : (
-            <div ref={list} id={listId} className="search-results" role="listbox" aria-label={tr('搜索结果')}>
-              {items.map((item, i) => (
-                <button className="search-result" key={item.path} id={listId + '-' + i} type="button" tabIndex={-1} role="option" aria-selected={i === active}
-                  onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => choose(item.path)}>
-                  <Icon name="file" />
-                  <span>
-                    <strong>{highlight(item.title || item.path)}{i < shortcuts.length && <em>{tr('快速打开')}</em>}{item.depth > 0 && <em>{tr('第 {0} 层', item.depth)}</em>}</strong>
-                    <small title={item.path}>{highlight(item.path)}{item.line ? tr(' · 第 {0} 行', item.line) : ''}{item.ancestors?.length ? ' · ' + item.ancestors.map((a) => a.title || a.path).join(' ← ') : ''}</small>
-                    {item.snippet && <span className="snippet">{highlight(item.snippet)}</span>}
-                  </span>
-                  {i === active && <kbd className="search-return" aria-hidden="true">↩</kbd>}
-                </button>
-              ))}
+            <div ref={list} id={listId} className="search-results" role="listbox" aria-label={commandOnly ? tr('快捷命令') : tr('搜索结果')}>
+              {entries.map((entry, i) => {
+                if (entry.type === 'command') {
+                  const {cmd} = entry
+                  const keyLabel = cmd.shortcut ? formatCombo(cmd.shortcut) : ''
+                  return (
+                    <button className="search-result command-result" key={entry.key} id={listId + '-' + i} type="button" tabIndex={-1} role="option" aria-selected={i === active}
+                      onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => runEntry(entry)}>
+                      <Icon name={cmd.icon} />
+                      <span>
+                        <strong>
+                          {highlight(cmd.title)}
+                          <em>{categoryLabel(cmd.category)}</em>
+                          {cmd.badge && <em className="cmd-badge" data-tone={cmd.badgeTone || 'neutral'}>{cmd.badge}</em>}
+                        </strong>
+                        {cmd.description && <small>{highlight(cmd.description)}</small>}
+                      </span>
+                      {keyLabel && <kbd className="cmd-shortcut">{keyLabel}</kbd>}
+                      {i === active && <kbd className="search-return" aria-hidden="true">↩</kbd>}
+                    </button>
+                  )
+                }
+                const {item, isShortcut} = entry
+                return (
+                  <button className="search-result" key={entry.key} id={listId + '-' + i} type="button" tabIndex={-1} role="option" aria-selected={i === active}
+                    onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => runEntry(entry)}>
+                    <Icon name="file" />
+                    <span>
+                      <strong>{highlight(item.title || item.path)}{isShortcut && <em>{tr('快速打开')}</em>}{item.depth > 0 && <em>{tr('第 {0} 层', item.depth)}</em>}</strong>
+                      <small title={item.path}>{highlight(item.path)}{item.line ? tr(' · 第 {0} 行', item.line) : ''}{item.ancestors?.length ? ' · ' + item.ancestors.map((a) => a.title || a.path).join(' ← ') : ''}</small>
+                      {item.snippet && <span className="snippet">{highlight(item.snippet)}</span>}
+                    </span>
+                    {i === active && <kbd className="search-return" aria-hidden="true">↩</kbd>}
+                  </button>
+                )
+              })}
             </div>
           )}
       </div>
       <div className="search-footer">
-        <span role="status">{items.length ? (response ? tr('显示 {0} 条结果', items.length) : tr('正在搜索正文…')) : ''}{fallback && term ? tr(' 仅全文匹配') : ''}</span>
-        {partial && <button className="coverage" onClick={openIndex} title={tr('语义检索仅覆盖已生成向量的文本块，点击查看索引')}>{tr('向量覆盖 {0}%', Math.min(99, Math.round((100 * vectors.indexed) / vectors.total)))}</button>}
-        <span><kbd>↑</kbd><kbd>↓</kbd>{tr(' 选择')}</span><span><kbd>↩</kbd>{tr(' 打开')}</span><span><kbd>esc</kbd>{tr(' 关闭')}</span>
+        <span role="status">
+          {commandOnly
+            ? tr('共 {0} 条命令', entries.length)
+            : entries.length
+              ? (response || !ready ? tr('显示 {0} 条结果', entries.length) : tr('正在搜索正文…'))
+              : ''}
+          {!commandOnly && fallback && term ? tr(' 仅全文匹配') : ''}
+        </span>
+        {!commandOnly && partial && <button className="coverage" onClick={openIndex} title={tr('语义检索仅覆盖已生成向量的文本块，点击查看索引')}>{tr('向量覆盖 {0}%', Math.min(99, Math.round((100 * vectors.indexed) / vectors.total)))}</button>}
+        <span><kbd>↑</kbd><kbd>↓</kbd>{tr(' 选择')}</span><span><kbd>↩</kbd>{entries[active]?.type === 'command' ? tr(' 执行') : tr(' 打开')}</span><span><kbd>esc</kbd>{tr(' 关闭')}</span>
       </div>
     </Modal>
   )

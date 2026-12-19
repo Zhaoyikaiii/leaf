@@ -6,9 +6,10 @@ import {LauncherBadge} from './LauncherBadge'
 import {LanguageSelect, useLanguage} from './Language'
 import {Appearance} from './Appearance'
 import {tr} from './i18n.ts'
-import {shortcutKeys} from './shortcuts'
+import {COMMAND_DEFS, formatCombo, matchesCombo, resolveShortcut, toAriaKeyShortcuts, withShortcutHint, type CommandId, type CommandItem} from './commands'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
+import {tileVisibleNotes} from './WalkLayer'
 import {useWalk} from './useWalk'
 import type {Placement} from './walkState'
 import {GroupBar, GroupDialog, type GroupAction} from './Groups'
@@ -16,11 +17,11 @@ import {nodeTypeLabel, normalizeGraph, type GlobalData} from './globalTypes'
 import {agentApi, api, consumeWorkspaceActions, errorText, native, onIndexEvent, onMenuCommand, onWorkspaceAction, post, type Status, type WorkspaceGroupEvent} from './api'
 import {Library, SidebarResize} from './Library'
 import {Icon} from './Icon'
-import {Search} from './Search'
+import {Search, type WorkflowBanner} from './Search'
 import {WorkflowDesigner} from './WorkflowDesigner'
 import {createWorkflowGuard} from './workflowGuard'
 import type {OpenDesignerTarget, WorkflowFocusRequest} from './workflows'
-import {WorkflowStatusMenu} from './WorkflowStatusMenu'
+import {WorkflowStatusMenu, type WorkflowLiveSnapshot} from './WorkflowStatusMenu'
 import {SchemaOverview} from './SchemaOverview'
 import {Desk, useWorkspace} from './desk'
 import {HelpModal, IndexModal, SettingsPanel, VaultControls, WorkspaceDialogs} from './WorkspaceDialogs'
@@ -63,17 +64,17 @@ export default function App() {
   const {folder, query, kind, relation, connected, trail} = group.scope, center = trail.at(-1)?.path ?? null
   const [menu, setMenu] = useState<'filter' | 'notes' | null>(null), [groupAction, setGroupAction] = useState<GroupAction | null>(null)
   const hasFilter = !!(query || kind || relation || connected)
-  const {mac, command} = shortcutKeys()
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
   const [dialog, setDialog] = useState<'search' | 'index' | 'help' | null>(null)
   const [workflowPanel, setWorkflowPanel] = useState<HTMLElement | null>(null)
+  const [workflowSnap, setWorkflowSnap] = useState<WorkflowLiveSnapshot | null>(null)
   const [workflowsOpen, setWorkflowsOpen] = useState(false)
   const [workflowsFocused, setWorkflowsFocused] = useState(false)
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
   const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
   const workflowGuard = useMemo(() => createWorkflowGuard(), [])
-  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, palette, graph, labels, grid, minimap, setCanvasOption} =
+  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, setTheme, palette, graph, labels, grid, minimap, setCanvasOption, keybindings} =
     useView(useShallow(({sidebarWidth, ...view}) => view))
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const filterInput = useRef<HTMLInputElement>(null)
@@ -178,6 +179,7 @@ export default function App() {
   }, [data, cards, links, center, folder, text, kind, connected, relation])
 
   const [searchTag, setSearchTag] = useState(''), [searchView, setSearchView] = useState<SchemaView | null>(null), [searchExpand, setSearchExpand] = useState(false)
+  const [searchMode, setSearchMode] = useState<'search' | 'commands'>('search')
   const [sidebarView, setSidebarView] = useState<{name: string; activeNote: string} | null>(), [viewDays, setViewDays] = useState(0)
   useEffect(() => setViewDays(0), [walk.root])
   const selectView = useCallback((name: string | null) => setSidebarView(name === null ? null : {name, activeNote: walk.active || center || ''}), [walk.active, center])
@@ -207,8 +209,10 @@ export default function App() {
     if (sidebar === 'settings') setSidebar(null)
     setSchemaModal({explainPath})
   }, [sidebar, setSidebar])
-  const search = useCallback((tag = '', expand = false) => { setSearchTag(tag); setSearchView(null); setSearchExpand(expand); setMenu(null); setDialog('search') }, [])
-  const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setSearchExpand(false); setMenu(null); setDialog('search'); closeDrawer() }
+  const search = useCallback((tag = '', expand = false, mode: 'search' | 'commands' = 'search') => {
+    setSearchTag(tag); setSearchView(null); setSearchExpand(expand); setSearchMode(mode); setMenu(null); setDialog('search')
+  }, [])
+  const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setSearchExpand(false); setSearchMode('search'); setMenu(null); setDialog('search'); closeDrawer() }
 
   const minimizeWorkflows = useCallback(() => { setWorkflowsMinimized(true); setWorkflowsFocused(false) }, [])
   const openSettings = useCallback((tab?: SettingsTab) => {
@@ -266,32 +270,66 @@ export default function App() {
   }, [closeDrawer])
   const back = () => { const prev = trail.at(-1); if (prev) setScope({folder: prev.folder, query: prev.query, kind: prev.kind, relation: prev.relation, connected: prev.connected, trail: trail.slice(0, -1)}) }
 
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented || groupAction || desk.job || schemaModal) return
-      if (e.key === 'Escape' && sidebar === 'settings' && document.querySelector<HTMLElement>('.settings-sidebar .agent-model-menu')?.offsetHeight) return
-      if (e.target instanceof HTMLElement && e.target.closest('.herdr-screen[data-control=true]')) return
-      if (desk.root && !dialog && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
-        if (e.shiftKey && !native) return
-        e.preventDefault(); setMenu(null); desk.file(e.shiftKey ? 'mkdir' : 'create', folder); return
-      }
-      if (desk.root && !dialog && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); setMenu(null); agents.togglePanel(e.shiftKey); return }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && (!dialog || dialog === 'search')) { e.preventDefault(); dialog ? setDialog(null) : search(); return }
-      if (dialog) return
-      if (e.key === 'Escape') { if (menu) setMenu(null); else if (sidebar) setSidebar(null); else if (hoverPeek) { clearPeekTimer(); setHoverPeek(false) } else if (center) back(); return }
-      if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]')) return
-      if (desk.root && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code)) {
-        if (e.code === 'Digit0') { e.preventDefault(); setMenu(null); setGroupAction({type: 'new'}); return }
-        const target = groups[Number(e.code.slice(-1)) - 1]
-        if (target) { e.preventDefault(); setMenu(null); selectGroup(target.id) }
-        return
-      }
-      if (e.key === '/' && desk.root) { e.preventDefault(); setMenu('filter'); filterInput.current?.focus() }
-      if (e.key === '?') { setMenu(null); setDialog('help') }
-      if ((!native || mac) && (e.ctrlKey || e.metaKey) && e.key === '\\') { e.preventDefault(); setSidebar(sidebar ? null : 'views') }
+  const toggleThemeMode = useCallback(() => {
+    const isDark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+    setTheme(isDark ? 'light' : 'dark')
+  }, [theme, setTheme])
+  const runTileCommand = useCallback(() => {
+    const plot = document.querySelector<HTMLElement>('.global-plot')
+    if (plot) tileVisibleNotes(plot, walk)
+  }, [walk])
+
+  const welcome = !!status && !status.root
+  const {data: recent = [], error: recentError, refetch: refreshRecent} = useQuery({
+    queryKey: ['recent-vaults', desk.root],
+    enabled: native && (welcome || dialog === 'search' || (sidebar === 'settings' && settingsTab === 'vault')),
+    queryFn: async () => (await Desktop.preferences()).recent || [],
+    gcTime: 0,
+  })
+  const handleGlobalKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.isComposing || e.defaultPrevented || groupAction || desk.job) return
+    if (e.key === 'Escape' && sidebar === 'settings' && document.querySelector<HTMLElement>('.settings-sidebar .agent-model-menu')?.offsetHeight) return
+    if (e.target instanceof HTMLElement && e.target.closest('.herdr-screen[data-control=true]')) return
+    const inInput = !!(e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]'))
+    const match = (id: CommandId) => matchesCombo(e, resolveShortcut(id, keybindings))
+
+    if (match('palette.open') && (!dialog || dialog === 'search') && !schemaModal) {
+      e.preventDefault(); dialog === 'search' && searchMode === 'search' ? setDialog(null) : search('', false, 'search'); return
     }
-    window.addEventListener('keydown', keys); return () => window.removeEventListener('keydown', keys)
-  }, [dialog, groupAction, schemaModal, menu, sidebar, hoverPeek, clearPeekTimer, setSidebar, center, trail, groups, selectGroup, setScope, desk, folder, agents.togglePanel])
+    if (match('palette.commands') && (!dialog || dialog === 'search') && !schemaModal) {
+      e.preventDefault(); dialog === 'search' && searchMode === 'commands' ? setDialog(null) : search('', false, 'commands'); return
+    }
+    if (schemaModal || dialog) return
+    if (e.key === 'Escape') { if (menu) setMenu(null); else if (sidebar) setSidebar(null); else if (hoverPeek) { clearPeekTimer(); setHoverPeek(false) } else if (center) back(); return }
+
+    if (desk.root && match('sidebar.terminal')) { e.preventDefault(); setMenu(null); agents.togglePanel(false); return }
+    if (desk.root && (e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyJ') { e.preventDefault(); setMenu(null); agents.togglePanel(true); return }
+    if (desk.root && match('note.create')) { e.preventDefault(); setMenu(null); desk.file('create', folder); return }
+    if (desk.root && native && match('folder.create')) { e.preventDefault(); setMenu(null); desk.file('mkdir', folder); return }
+    if (desk.root && match('sidebar.views')) { e.preventDefault(); selectSidebar('views'); return }
+    if (desk.root && match('sidebar.schema')) { e.preventDefault(); setMenu(null); setSchemaModal(cur => (cur ? null : {})); return }
+    if (desk.root && match('sidebar.workflows')) { e.preventDefault(); selectSidebar('workflows'); return }
+    if (desk.root && match('workflow.designer')) { e.preventDefault(); openWorkflowDesigner(); return }
+    if (match('sidebar.settings')) { e.preventDefault(); selectSidebar('settings'); return }
+    if (desk.root && match('canvas.graph')) { e.preventDefault(); setCanvasOption('graph', !graph); return }
+    if (desk.root && native && match('canvas.searchReplace')) { e.preventDefault(); setMenu(null); desk.file('replace', ''); return }
+    if (match('vault.switch')) { e.preventDefault(); showLibrary(); return }
+    if (match('theme.toggle')) { e.preventDefault(); toggleThemeMode(); return }
+
+    if (inInput) return
+    if (desk.root && match('group.new')) { e.preventDefault(); setMenu(null); setGroupAction({type: 'new'}); return }
+    if (desk.root && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+      const target = groups[Number(e.code.slice(-1)) - 1]
+      if (target) { e.preventDefault(); setMenu(null); selectGroup(target.id) }
+      return
+    }
+    if (desk.root && match('canvas.filter')) { e.preventDefault(); setMenu('filter'); filterInput.current?.focus(); return }
+    if (match('help.shortcuts')) { e.preventDefault(); setMenu(null); setDialog('help'); return }
+  })
+  useEffect(() => {
+    window.addEventListener('keydown', handleGlobalKey)
+    return () => window.removeEventListener('keydown', handleGlobalKey)
+  }, [])
 
   async function submitIndex(action: 'reindex' | 'vectors') {
     if (actionReq.current || switching.current) return
@@ -356,7 +394,6 @@ export default function App() {
   const vectors = status?.vectors, indexBusy = !!(status?.indexing || vectors?.busy)
   const indexIssue = statusError || status?.error || status?.watchError || vectors?.error
   const indexProps = {status, data, submitting, indexBusy, issue: actionError || indexIssue, submit: (act: 'reindex' | 'vectors') => void submitIndex(act)}
-  const welcome = !!status && !status.root
   const peekAllowed = !!desk.root && !schemaModal && !dialog
   const effectiveSidebar: Sidebar | null = sidebar ?? (hoverPeek && peekAllowed ? 'views' : null)
   const showSidebar = !!effectiveSidebar && (!!desk.root || effectiveSidebar === 'settings')
@@ -373,12 +410,6 @@ export default function App() {
     clearPeekTimer()
     peekTimer.current = window.setTimeout(() => setHoverPeek(false), 260)
   }
-  const {data: recent = [], error: recentError, refetch: refreshRecent} = useQuery({
-    queryKey: ['recent-vaults', desk.root],
-    enabled: native && (welcome || (sidebar === 'settings' && settingsTab === 'vault')),
-    queryFn: async () => (await Desktop.preferences()).recent || [],
-    gcTime: 0,
-  })
   function removeRecent(path: string) {
     changeLibrary(async () => {
       const next = await Desktop.removeRecent(path)
@@ -388,10 +419,147 @@ export default function App() {
   }
   const vaultControls = {choose: changeLibrary, busy: switchBusy, recent, removeRecent}
   const vaultError = libraryError || (recentError ? errorText(recentError) : '')
+  const shortcutOf = (id: CommandId) => resolveShortcut(id, keybindings)
+  const paletteCombo = shortcutOf('palette.open')
+  const viewsCombo = shortcutOf('sidebar.views')
+  const schemaCombo = shortcutOf('sidebar.schema')
+  const wfCombo = shortcutOf('sidebar.workflows')
+  const termCombo = shortcutOf('sidebar.terminal')
+  const settingsCombo = shortcutOf('sidebar.settings')
+  const graphCombo = shortcutOf('canvas.graph')
+  const filterCombo = shortcutOf('canvas.filter')
+
+  const workflowBanner: WorkflowBanner | undefined = desk.root && workflowSnap ? {
+    summary: workflowSnap.summary,
+    tone: workflowSnap.tone,
+    detail: workflowSnap.nextRun,
+    onOpen: () => selectSidebar('workflows'),
+  } : undefined
+
+  const paletteCommands = useMemo<CommandItem[]>(() => {
+    const defMap = new Map(COMMAND_DEFS.map(d => [d.id, d]))
+    const make = (id: CommandId, run: () => void, extra?: Partial<CommandItem>): CommandItem => {
+      const def = defMap.get(id)!
+      return {
+        id,
+        commandId: id,
+        category: def.category,
+        title: def.title(),
+        description: def.description?.(),
+        keywords: def.keywords,
+        icon: def.icon,
+        shortcut: resolveShortcut(id, keybindings),
+        run,
+        ...extra,
+      }
+    }
+    const items: CommandItem[] = [
+      make('sidebar.workflows', () => selectSidebar('workflows'), {
+        disabled: !desk.root,
+        badge: workflowSnap?.summary,
+        badgeTone: workflowSnap?.tone || 'neutral',
+        description: workflowSnap?.nextRun || defMap.get('sidebar.workflows')?.description?.(),
+      }),
+      make('workflow.designer', () => openWorkflowDesigner(), {disabled: !desk.root}),
+      make('workflow.runs', () => openWorkflowDesigner({panel: 'activity'}), {disabled: !desk.root}),
+      make('sidebar.schema', () => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }, {disabled: !desk.root}),
+      make('sidebar.views', () => selectSidebar('views'), {disabled: !desk.root}),
+      make('sidebar.terminal', () => selectSidebar('terminal'), {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
+      make('canvas.tile', runTileCommand, {disabled: !desk.root || !walk.visible.length}),
+      make('canvas.dockAll', () => { walk.minimizeAll(); canvasTerminals.minimizeAll() }, {disabled: !desk.root || (!walk.visible.length && !canvasTerminals.visible.length)}),
+      make('canvas.restoreAll', () => { walk.restoreAll(); canvasTerminals.restoreAll() }, {disabled: !desk.root || (!walk.docked.length && !canvasTerminals.docked.length)}),
+      make('canvas.graph', () => setCanvasOption('graph', !graph), {disabled: !desk.root, badge: graph ? tr('已开启') : tr('已关闭')}),
+      make('canvas.filter', () => { setMenu('filter'); window.setTimeout(() => filterInput.current?.focus(), 0) }, {disabled: !desk.root}),
+      make('note.create', () => desk.file('create', folder), {disabled: !desk.root}),
+      make('folder.create', () => desk.file('mkdir', folder), {disabled: !desk.root || !native}),
+      make('canvas.back', () => walk.step(-1), {disabled: !desk.root || walk.index <= 0}),
+      make('canvas.forward', () => walk.step(1), {disabled: !desk.root || walk.index >= walk.history.length - 1}),
+      make('canvas.searchReplace', () => desk.file('replace', ''), {disabled: !desk.root || !native}),
+      make('group.new', () => setGroupAction({type: 'new'}), {disabled: !desk.root}),
+      make('vault.switch', showLibrary),
+      make('vault.reindex', () => void submitIndex('reindex'), {disabled: !desk.root || submitting}),
+      make('settings.keybindings', () => openSettings('shortcuts')),
+      make('sidebar.settings', () => selectSidebar('settings')),
+      make('theme.toggle', toggleThemeMode, {badge: theme === 'dark' ? tr('深色') : theme === 'light' ? tr('浅色') : tr('跟随系统')}),
+      make('help.shortcuts', () => setDialog('help')),
+    ]
+
+    if (desk.root) {
+      groups.forEach((g, idx) => {
+        const current = g.id === group.id
+        const label = g.name || tr('默认')
+        items.push({
+          id: `group.switch:${g.id}`,
+          category: 'workspace',
+          title: tr('切换工作组：{0}', label),
+          description: tr('{0} 张卡片', g.walk.items.length),
+          keywords: ['group', 'workspace', 'switch', '工作组', '工作区', '切换', label],
+          icon: 'groups',
+          shortcut: idx < 9 ? `Alt+Digit${idx + 1}` : undefined,
+          badge: current ? tr('当前') : undefined,
+          badgeTone: current ? 'accent' : 'neutral',
+          run: () => selectGroup(g.id),
+        })
+      })
+    }
+
+    if (native && recent.length > 1) {
+      for (const p of recent) {
+        if (!p || p === desk.root) continue
+        const name = p.split(/[\\/]/).filter(Boolean).at(-1) || p
+        items.push({
+          id: `vault.open:${p}`,
+          category: 'workspace',
+          title: tr('切换知识库：{0}', name),
+          description: p,
+          keywords: ['vault', 'workspace', 'switch', 'library', '知识库', '工作区', '切换', name, p],
+          icon: 'folderOpen',
+          run: () => void changeLibrary(() => Desktop.openRecent(p)),
+        })
+      }
+    }
+
+    if (desk.root && workflowSnap) {
+      for (const w of workflowSnap.workflows) {
+        items.push({
+          id: `workflow.inspect:${w.id}`,
+          category: 'workflow',
+          title: tr('工作流：{0}', w.name),
+          description: w.cron ? tr('定时表达式：{0}', w.cron) : w.id,
+          keywords: ['workflow', 'status', '工作流', '状态', w.id, w.name, w.cron || ''],
+          icon: 'workflow',
+          badge: w.statusLabel,
+          badgeTone: w.statusTone,
+          run: () => openWorkflowDesigner({workflowId: w.id}),
+        })
+        if (w.canRunNow) {
+          items.push({
+            id: `workflow.run:${w.id}`,
+            category: 'workflow',
+            title: tr('立即运行工作流：{0}', w.name),
+            description: tr('立即触发一次「{0}」执行', w.name),
+            keywords: ['workflow', 'run', 'trigger', '立即运行', '巡检', '工作流', w.id, w.name],
+            icon: 'play',
+            badge: w.statusLabel,
+            badgeTone: w.statusTone,
+            run: () => { selectSidebar('workflows'); workflowSnap.runNow(w.id) },
+          })
+        }
+      }
+    }
+
+    return items
+  }, [
+    keybindings, desk, workflowSnap, terminals.summary, terminals.running, terminals.pending,
+    runTileCommand, walk, canvasTerminals, graph, folder, submitting, theme, toggleThemeMode,
+    groups, group.id, selectGroup, recent, openWorkflowDesigner, openSettings, setCanvasOption, locale,
+  ])
+
   const filterControls = (
     <>
       <button className="icon-button filter-button" aria-label={tr('筛选')} aria-expanded={menu === 'filter'} data-active={hasFilter}
-        title={tr('筛选  /')} onClick={() => setMenu(menu === 'filter' ? null : 'filter')}><Icon name="funnel" /></button>
+        aria-keyshortcuts={toAriaKeyShortcuts(filterCombo)}
+        title={withShortcutHint(tr('筛选'), filterCombo)} onClick={() => setMenu(menu === 'filter' ? null : 'filter')}><Icon name="funnel" /></button>
       {menu === 'filter' && (
         <div className="popover filters" role="group" aria-label={tr('筛选笔记')}>
           <header><strong>{tr('筛选笔记')}</strong><button className="text-button" disabled={!hasFilter} onClick={clear}>{tr('重置')}</button></header>
@@ -419,25 +587,31 @@ export default function App() {
             <div className="workspace-body">
               <nav className="canvas-actions" aria-label={tr('画布导航')} onPointerEnter={keepPeek}>
                 <button className="icon-button quick-routes" disabled={!desk.root} aria-label={tr('快捷视图')} aria-pressed={sidebar === 'views'}
-                  title={tr('快捷视图') + '  ' + (mac ? '⌃⌘S' : command + '\\')} onClick={() => selectSidebar('views')}><Icon name="groups" /></button>
+                  aria-keyshortcuts={toAriaKeyShortcuts(viewsCombo)}
+                  title={withShortcutHint(tr('快捷视图'), viewsCombo)} onClick={() => selectSidebar('views')}><Icon name="groups" /></button>
                 <button className="icon-button schema-launch" disabled={!desk.root} aria-label={tr('知识库结构')} aria-pressed={!!schemaModal}
-                  title={tr('知识库结构（Schema）')} onClick={() => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }}><Icon name="layers" /></button>
+                  aria-keyshortcuts={toAriaKeyShortcuts(schemaCombo)}
+                  title={withShortcutHint(tr('知识库结构（Schema）'), schemaCombo)} onClick={() => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }}><Icon name="layers" /></button>
                 <WorkflowStatusMenu key={desk.root} root={desk.root} revision={revision}
-                  panel={workflowPanel} toggle={() => selectSidebar('workflows')} onOpenDesigner={openWorkflowDesigner} />
+                  panel={workflowPanel} toggle={() => selectSidebar('workflows')} onOpenDesigner={openWorkflowDesigner}
+                  shortcutCombo={wfCombo} onSnapshot={setWorkflowSnap} />
                 <button className="icon-button herdr-launch" disabled={!desk.root} aria-pressed={agents.panelOpen} aria-label={tr('终端')}
                   aria-controls={agents.panelOpen ? 'agent-panel' : undefined} aria-description={terminals.summary || undefined}
-                  title={[tr('终端'), terminals.summary, herdrSummary(agents.herdr), command + 'J'].filter(Boolean).join(' · ')}
+                  aria-keyshortcuts={toAriaKeyShortcuts(termCombo)}
+                  title={withShortcutHint([tr('终端'), terminals.summary, herdrSummary(agents.herdr)].filter(Boolean).join(' · '), termCombo)}
                   onClick={() => selectSidebar('terminal')}>
                   <Icon name="terminal" />
                   <LauncherBadge summary={terminals.summary} running={terminals.running} pending={terminals.pending > 0} />
                 </button>
                 <button className="icon-button settings-launch" aria-pressed={sidebar === 'settings'}
                   aria-controls={sidebar === 'settings' ? 'settings-panel' : undefined} data-index={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'}
-                  title={indexIssue || tr('应用设置')} aria-label={tr('设置')} onClick={() => selectSidebar('settings')}><Icon name="settings" /></button>
+                  aria-keyshortcuts={toAriaKeyShortcuts(settingsCombo)}
+                  title={withShortcutHint(indexIssue || tr('应用设置'), settingsCombo)} aria-label={tr('设置')} onClick={() => selectSidebar('settings')}><Icon name="settings" /></button>
                 <i className="divider" aria-hidden="true" />
                 <button type="button" className="icon-button graph-toggle" disabled={!desk.root} aria-pressed={graph}
                   aria-label={graph ? tr('关闭脑图') : tr('开启脑图')}
-                  title={graph ? tr('关闭脑图') : tr('开启脑图')}
+                  aria-keyshortcuts={toAriaKeyShortcuts(graphCombo)}
+                  title={withShortcutHint(graph ? tr('关闭脑图') : tr('开启脑图'), graphCombo)}
                   onClick={() => setCanvasOption('graph', !graph)}><Icon name="network" /></button>
               </nav>
               <MapArea aria-label={tr('无限画布')} data-grid={grid}
@@ -452,7 +626,9 @@ export default function App() {
                 <div className="library" data-open={showSidebar} data-peek={isPeeking} aria-hidden={!showSidebar}
                   onPointerEnter={keepPeek} onPointerLeave={leavePeek}>
                   {desk.root && effectiveSidebar === 'views' && <>
-                    <button className="open-search" onClick={() => search()}><Icon name="search" /><span>{tr('搜索笔记')}</span><kbd>{command}K</kbd></button>
+                    <button className="open-search" aria-keyshortcuts={toAriaKeyShortcuts(paletteCombo)} title={withShortcutHint(tr('搜索笔记或执行命令'), paletteCombo)} onClick={() => search()}>
+                      <Icon name="search" /><span>{tr('搜索与命令')}</span>{paletteCombo && <kbd>{formatCombo(paletteCombo)}</kbd>}
+                    </button>
                     <Library key={JSON.stringify([walk.root, group.id])} data={data} active={walk.active}
                       openNote={addCard} focus={local} view={sidebarView ?? undefined} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView}
                       folder={folder} selectFolder={chooseFolder} kind={kind} setKind={setKind} onNewView={() => search('', true)} />
@@ -531,10 +707,13 @@ export default function App() {
           </main>
         </div>
         {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
-        {dialog === 'help' && <HelpModal close={() => setDialog(null)} />}
+        {dialog === 'help' && <HelpModal close={() => setDialog(null)} onCustomize={() => openSettings('shortcuts')} />}
         {dialog === 'search' && (
-          <Search key={searchView ? 'view:' + searchView.name : `tag:${searchTag}:${searchExpand}`} initialTag={searchTag} initialView={searchView} initialExpanded={searchExpand} activeNote={walk.active || center || ''}
-            close={() => { setDialog(null); setSearchView(null); setSearchExpand(false) }} choose={(p) => { setDialog(null); setSearchView(null); setSearchExpand(false); addCard(p) }}
+          <Search key={searchView ? 'view:' + searchView.name : `tag:${searchTag}:${searchExpand}:${searchMode}`}
+            initialTag={searchTag} initialView={searchView} initialExpanded={searchExpand} initialMode={searchMode}
+            activeNote={walk.active || center || ''} commands={paletteCommands} workflowBanner={workflowBanner}
+            close={() => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search') }}
+            choose={(p) => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search'); addCard(p) }}
             vectors={vectors} nodes={data.nodes} nodeTypes={nodeTypes} revision={revision} openIndex={() => setDialog('index')} />
         )}
         {dialog === 'index' && <IndexModal {...indexProps} close={() => setDialog(null)} />}
