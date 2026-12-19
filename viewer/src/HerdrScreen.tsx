@@ -339,12 +339,15 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
             return false
           }
         }
-        if ((ev.altKey || ev.ctrlKey) && !ev.metaKey && ev.code === 'Tab') {
+        if ((ev.altKey || ev.ctrlKey) && !ev.metaKey && (ev.code === 'Tab' || ev.key === 'Tab')) {
           ev.preventDefault()
           ev.stopPropagation()
           clearEsc()
           term.blur()
-          window.dispatchEvent(new CustomEvent('wuwei:switch-open-note', {detail: {delta: ev.shiftKey ? -1 : 1}}))
+          const termCard = grid.closest<HTMLElement>('.terminal-card')
+          window.dispatchEvent(new CustomEvent('wuwei:switch-open-note', {
+            detail: {delta: ev.shiftKey ? -1 : 1, fromTerminalId: termCard?.dataset.terminalId || '', fromSidebar: sidebar},
+          }))
           return false
         }
         const stroke = eventToStroke(ev)
@@ -474,6 +477,17 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
             window.dispatchEvent(new CustomEvent('wuwei:switch-group', {detail: {index: digit - 1}}))
             return
           }
+        }
+        if ((e.altKey || e.ctrlKey) && !e.metaKey && (e.code === 'Tab' || e.key === 'Tab')) {
+          e.preventDefault()
+          e.stopPropagation()
+          terminal.current?.blur()
+          const el = e.currentTarget
+          const termCard = el.closest<HTMLElement>('.terminal-card')
+          window.dispatchEvent(new CustomEvent('wuwei:switch-open-note', {
+            detail: {delta: e.shiftKey ? -1 : 1, fromTerminalId: termCard?.dataset.terminalId || '', fromSidebar: !!el.closest('.agent-panel')},
+          }))
+          return
         }
         if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
         const dirMap: Record<string, 'left' | 'right' | 'up' | 'down'> = {

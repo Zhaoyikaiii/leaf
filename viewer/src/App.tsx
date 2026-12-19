@@ -481,24 +481,62 @@ export default function App() {
     }
   }, [walk, canvasTerminals, agents.panelOpen])
 
-  const cycleOpenNotes = useCallback((delta: 1 | -1 = 1) => {
-    const openNotes = walk.items.filter(c => !c.minimized).sort((a, b) => a.x - b.x || a.y - b.y || a.path.localeCompare(b.path))
-    if (openNotes.length < 2) return
-    const activePath = walk.active || openNotes[0].path
-    const idx = Math.max(0, openNotes.findIndex(c => c.path === activePath))
-    const next = openNotes[(idx + delta + openNotes.length) % openNotes.length]
+  const cycleOpenNotes = useCallback((delta: 1 | -1 = 1, from?: {fromTerminalId?: string; fromSidebar?: boolean}) => {
+    type CycleEntry =
+      | {key: string; kind: 'note'; path: string; x: number; y: number}
+      | {key: string; kind: 'term'; id: string; x: number; y: number}
+      | {key: 'sidebar-term'; kind: 'sidebar-term'; x: number; y: number}
+
+    const canvasEntries: CycleEntry[] = [
+      ...walk.items
+        .filter(c => !c.minimized)
+        .map(c => ({key: 'note:' + c.path, kind: 'note' as const, path: c.path, x: c.x, y: c.y})),
+      ...canvasTerminals.visible.map(t => ({key: 'term:' + t.id, kind: 'term' as const, id: t.id, x: t.x, y: t.y})),
+    ].sort((a, b) => a.x - b.x || a.y - b.y || a.key.localeCompare(b.key))
+
+    const entries: CycleEntry[] = agents.panelOpen
+      ? [{key: 'sidebar-term', kind: 'sidebar-term', x: -Infinity, y: -Infinity}, ...canvasEntries]
+      : canvasEntries
+
+    if (entries.length < 2) return
+
+    const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const fromSidebar = from?.fromSidebar ?? !!activeEl?.closest('.agent-panel')
+    const fromTermId =
+      from?.fromTerminalId ||
+      activeEl?.closest<HTMLElement>('.terminal-card')?.dataset.terminalId ||
+      (canvasTerminals.activeId && canvasTerminals.visible.some(t => t.id === canvasTerminals.activeId) ? canvasTerminals.activeId : '')
+
+    let currentKey = ''
+    if (fromSidebar && agents.panelOpen) currentKey = 'sidebar-term'
+    else if (fromTermId) currentKey = 'term:' + fromTermId
+    else if (walk.active) currentKey = 'note:' + walk.active
+
+    const idx = Math.max(0, entries.findIndex(e => e.key === currentKey))
+    const next = entries[(idx + delta + entries.length) % entries.length]
     if (!next) return
-    walk.locate(next.path)
-    window.requestAnimationFrame(() => focusCanvasFromTerminal())
-  }, [walk])
+
+    if (next.kind === 'term') {
+      canvasTerminals.activate(next.id)
+      window.requestAnimationFrame(() => focusCanvasTerminalById(next.id))
+    } else if (next.kind === 'sidebar-term') {
+      canvasTerminals.deactivate()
+      focusActiveTerminal()
+    } else {
+      canvasTerminals.deactivate()
+      walk.locate(next.path)
+      focusCanvasFromTerminal(next.path)
+      window.requestAnimationFrame(() => focusCanvasFromTerminal(next.path))
+    }
+  }, [walk, canvasTerminals, agents.panelOpen])
 
   const onSpatialSwitchEvent = useEffectEvent((ev: Event) => {
     const detail = (ev as CustomEvent<{dir: SpatialDirection; fromTerminalId?: string; fromSidebar?: boolean}>).detail
     if (detail?.dir) spatialFocusCanvas(detail.dir, detail)
   })
   const onSwitchOpenNoteEvent = useEffectEvent((ev: Event) => {
-    const delta = (ev as CustomEvent<{delta?: 1 | -1}>).detail?.delta ?? 1
-    cycleOpenNotes(delta)
+    const detail = (ev as CustomEvent<{delta?: 1 | -1; fromTerminalId?: string; fromSidebar?: boolean}>).detail
+    cycleOpenNotes(detail?.delta ?? 1, detail)
   })
   const onTerminalFullscreenEvent = useEffectEvent((ev: Event) => {
     const tid = (ev as CustomEvent<{terminalId?: string}>).detail?.terminalId
@@ -700,6 +738,18 @@ export default function App() {
         return
       }
     }
+    if (desk.root && !schemaModal && !dialog && inTerminal && (e.code === 'Tab' || e.key === 'Tab') && ((e.altKey && !e.ctrlKey && !e.metaKey) || (e.ctrlKey && !e.altKey && !e.metaKey))) {
+      const openCount = walk.items.filter(c => !c.minimized).length + canvasTerminals.visible.length + (agents.panelOpen ? 1 : 0)
+      if (openCount >= 2) {
+        e.preventDefault()
+        clearPendingSeq()
+        cycleOpenNotes(e.shiftKey ? -1 : 1, {
+          fromTerminalId: targetEl?.closest<HTMLElement>('.terminal-card')?.dataset.terminalId || '',
+          fromSidebar: !!targetEl?.closest('.agent-panel'),
+        })
+        return
+      }
+    }
     if (targetEl?.closest('.herdr-screen[data-control=true]')) return
     const inInput = !!targetEl?.closest('input,textarea,select,[contenteditable]')
     const toggleTermSeq = resolveShortcut('terminal.toggle', keybindings)
@@ -809,8 +859,9 @@ export default function App() {
         return
       }
     }
-    if (desk.root && e.code === 'Tab' && ((e.altKey && !e.ctrlKey && !e.metaKey) || (e.ctrlKey && !e.altKey && !e.metaKey))) {
-      if (walk.items.filter(c => !c.minimized).length >= 2) {
+    if (desk.root && (e.code === 'Tab' || e.key === 'Tab') && ((e.altKey && !e.ctrlKey && !e.metaKey) || (e.ctrlKey && !e.altKey && !e.metaKey))) {
+      const openCount = walk.items.filter(c => !c.minimized).length + canvasTerminals.visible.length + (agents.panelOpen ? 1 : 0)
+      if (openCount >= 2) {
         e.preventDefault(); clearPendingSeq(); cycleOpenNotes(e.shiftKey ? -1 : 1)
         return
       }
@@ -1092,7 +1143,7 @@ export default function App() {
       make('card.down', () => focusDirection('down'), {disabled: walk.visible.length < 2}),
       make('card.prev', () => focusDirection('left'), {disabled: walk.visible.length < 2}),
       make('card.next', () => focusDirection('right'), {disabled: walk.visible.length < 2}),
-      make('card.switchOpen', () => cycleOpenNotes(1), {disabled: walk.items.filter(c => !c.minimized).length < 2}),
+      make('card.switchOpen', () => cycleOpenNotes(1), {disabled: walk.items.filter(c => !c.minimized).length + canvasTerminals.visible.length + (agents.panelOpen ? 1 : 0) < 2}),
       make('focus.left', () => spatialFocusCanvas('left'), {disabled: walk.visible.length + canvasTerminals.visible.length < 1}),
       make('focus.right', () => spatialFocusCanvas('right'), {disabled: walk.visible.length + canvasTerminals.visible.length < 1}),
       make('focus.up', () => spatialFocusCanvas('up'), {disabled: walk.visible.length + canvasTerminals.visible.length < 2}),
@@ -1218,7 +1269,7 @@ export default function App() {
     return items
   }, [
     keybindings, desk, workflowSnap, terminals.summary, terminals.running, terminals.pending,
-    runTileCommand, walk, canvasTerminals, graph, folder, submitting, theme, toggleThemeMode,
+    runTileCommand, walk, canvasTerminals, agents.panelOpen, graph, folder, submitting, theme, toggleThemeMode,
     groups, group.id, selectGroup, cycleGroup, recent, openWorkflowDesigner, openSettings, setCanvasOption, search,
     noteFind, openNoteFind, stepNoteFind, dispatchNoteMotion, breadcrumbPath, copyCurrentPath, revealCurrentPath, locale,
   ])
