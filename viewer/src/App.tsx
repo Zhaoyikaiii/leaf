@@ -385,9 +385,12 @@ export default function App() {
         return
       }
     }
-    await canvasTerminals.place(target)
+    const placedId = await canvasTerminals.place(target, walk.viewportCenter.current)
     if (agents.panelOpen) agents.hide()
-  }, [desk, group.id, clearPeekTimer, workflowsOpen, workflowsMinimized, minimizeWorkflows, agents, canvasTerminals])
+    if (placedId) {
+      window.requestAnimationFrame(() => focusCanvasTerminalById(placedId))
+    }
+  }, [desk, group.id, clearPeekTimer, workflowsOpen, workflowsMinimized, minimizeWorkflows, agents, canvasTerminals, walk.viewportCenter])
 
   const spatialFocusCanvas = useCallback((dir: SpatialDirection, from?: {fromTerminalId?: string; fromSidebar?: boolean}) => {
     const noteItems = walk.visible.map(c => ({path: 'note:' + c.path, x: c.x, y: c.y, w: c.w, h: c.h}))
@@ -521,8 +524,8 @@ export default function App() {
   }, [theme, setTheme])
   const runTileCommand = useCallback(() => {
     const plot = document.querySelector<HTMLElement>('.global-plot')
-    if (plot) tileVisibleNotes(plot, walk)
-  }, [walk])
+    if (plot) tileVisibleNotes(plot, walk, canvasTerminals)
+  }, [walk, canvasTerminals])
 
   const runResizeFocused = useCallback((delta: 1 | -1) => {
     const target = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path

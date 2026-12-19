@@ -292,8 +292,21 @@ export const WalkLayer = memo(function WalkLayer({board, plane, overview = false
   )
 })
 
-export function tileVisibleNotes(plot: Element, walk: Walk) {
+export function tileVisibleNotes(plot: Element, walk: Walk, terminals?: CanvasTerminalsController) {
   const area = tilingArea(plot)
+  const visTerms = terminals?.visible || []
+  if (visTerms.length > 0 && walk.visible.length > 0 && area.width >= 760) {
+    const GAP = 14
+    const termW = Math.min(540, Math.max(360, Math.round(area.width * 0.34)))
+    const noteW = Math.max(360, area.width - termW - GAP)
+    walk.tile(noteW, area.height)
+    const rowH = Math.max(240, Math.floor((area.height - GAP * (visTerms.length - 1)) / visTerms.length))
+    visTerms.forEach((t, i) => {
+      const h = i === visTerms.length - 1 ? area.height - i * (rowH + GAP) : rowH
+      terminals!.move(t.id, {x: noteW + GAP, y: i * (rowH + GAP), w: area.width - noteW - GAP, h})
+    })
+    return
+  }
   walk.tile(area.width, area.height)
 }
 
@@ -331,7 +344,7 @@ export const WalkBar = memo(function WalkBar({board}: {board: Board}) {
         <button className="icon-button tile-all" aria-label={tr('平铺笔记卡片')} aria-keyshortcuts={toAriaKeyShortcuts(tileCombo, leaderKey)}
           title={tileText ? tr('平铺 {0} 张笔记卡片 ({1})', tileCount, tileText) : tr('平铺笔记卡片')}
           aria-description={tileText ? tr('平铺 {0} 张笔记卡片 ({1})', tileCount, tileText) : tr('平铺笔记卡片')}
-          onClick={(e) => tileVisibleNotes(e.currentTarget.closest('.global-plot')!, walk)}>
+          onClick={(e) => tileVisibleNotes(e.currentTarget.closest('.global-plot')!, walk, terminals)}>
           <Icon name="layoutGrid" />
         </button>
       )}

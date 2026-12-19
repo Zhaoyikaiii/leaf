@@ -41,7 +41,7 @@ export interface CanvasTerminalsController {
   visible: CanvasTerminalCard[]
   docked: CanvasTerminalCard[]
   activeId: string | null
-  place: (term: HerdrTerminal, point?: Point) => Promise<void>
+  place: (term: HerdrTerminal, point?: Point) => Promise<string | null>
   move: (id: string, rect: Rect) => void
   activate: (id: string) => void
   minimize: (id: string) => void
@@ -235,21 +235,34 @@ export function useCanvasTerminals(
     }
   }, [herdr, herdrScope, scopeKey, switchingVault, root, gKey, items.length, updateGroup, connectCard])
 
-  const placeCard = useCallback(async (term: HerdrTerminal, point?: Point) => {
-    if (!root || currentVault.current !== vault || (term.group_id && term.group_id !== gKey)) return
+  const placeCard = useCallback(async (term: HerdrTerminal, point?: Point): Promise<string | null> => {
+    if (!root || currentVault.current !== vault || (term.group_id && term.group_id !== gKey)) return null
     const currentCards = byGroupRef.current[gKey] || []
     const existing = currentCards.find((c) => c.terminal === term.address)
     if (existing) {
-      if (existing.minimized) {
-        updateGroup(gKey, (prev) => prev.map((c) => (c.id === existing.id ? {...c, minimized: false} : c)))
+      const needsReposition = !!point && (
+        existing.minimized ||
+        Math.abs((existing.x + existing.w / 2) - point.x) > 360 ||
+        Math.abs((existing.y + existing.h / 2) - point.y) > 260
+      )
+      if (existing.minimized || needsReposition) {
+        updateGroup(gKey, (prev) => prev.map((c) => (
+          c.id === existing.id
+            ? {
+                ...c,
+                minimized: false,
+                ...(needsReposition && point ? {x: Math.round(point.x - c.w / 2), y: Math.round(point.y - c.h / 2)} : {}),
+              }
+            : c
+        )))
       }
       setActiveByGroup((prev) => ({...prev, [gKey]: existing.id}))
       if (!existing.sessionId || existing.status !== 'ready') {
         await connectCard(gKey, existing.id, existing.terminal)
       }
-      return
+      return existing.id
     }
-    const w = 560, h = 400
+    const w = 580, h = 420
     const occupied: Rect[] = [...noteRects(), ...currentCards.filter((c) => !c.minimized).map((c) => ({x: c.x, y: c.y, w: c.w, h: c.h}))]
     const rect = point
       ? {x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h}
@@ -273,6 +286,7 @@ export function useCanvasTerminals(
     updateGroup(gKey, (prev) => [...prev, card])
     setActiveByGroup((prev) => ({...prev, [gKey]: id}))
     await connectCard(gKey, id, term.address)
+    return id
   }, [root, vault, gKey, noteRects, viewportCenter, updateGroup, connectCard])
 
   const move = useCallback((id: string, rect: Rect) => {
