@@ -18,7 +18,7 @@ import {useWalk} from './useWalk'
 import type {Placement} from './walkState'
 import {GroupBar, GroupDialog, type GroupAction} from './Groups'
 import {nodeTypeLabel, normalizeGraph, type GlobalData} from './globalTypes'
-import {agentApi, api, consumeWorkspaceActions, errorText, gitApi, native, onIndexEvent, onMenuCommand, onWorkspaceAction, post, type Status, type WorkspaceGroupEvent} from './api'
+import {agentApi, api, consumeWorkspaceActions, copyText, errorText, gitApi, native, onIndexEvent, onMenuCommand, onWorkspaceAction, post, revealInFinder, type Status, type WorkspaceGroupEvent} from './api'
 import {Library, SidebarResize} from './Library'
 import {Icon} from './Icon'
 import {Search, type PaletteMode, type WorkflowBanner} from './Search'
@@ -28,6 +28,7 @@ import {WorkspaceNotePicker} from './WorkspaceNotePicker'
 import {AgentUsageModal} from './AgentUsageModal'
 import {GitCommitModal} from './GitCommitModal'
 import {GitDiffModal} from './GitDiffModal'
+import {buildBreadcrumbSegments, joinVaultPath} from './diffView'
 import {focusActiveTerminal, focusCanvasFromTerminal, focusCanvasTerminalById, focusLeftSidebar} from './HerdrScreen'
 import {pickSpatialCard, type SpatialDirection} from './cardSpatial'
 import {tabPeers} from './walkState'
@@ -868,6 +869,36 @@ export default function App() {
   const settingsCombo = shortcutOf('sidebar.settings')
   const graphCombo = shortcutOf('canvas.graph')
   const filterCombo = shortcutOf('canvas.filter')
+  const revealCombo = shortcutOf('note.revealInFinder')
+  const copyRelCombo = shortcutOf('note.copyRelPath')
+
+  const breadcrumbPath = walk.active || center || folder || ''
+  const breadcrumbIsFolder = !walk.active && !center && !!folder
+  const [breadcrumbCopied, setBreadcrumbCopied] = useState(false)
+  const breadcrumbCopyTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(breadcrumbCopyTimer.current), [])
+
+  const copyCurrentPath = useCallback((relative: boolean) => {
+    if (!desk.root) return
+    const target = relative
+      ? (breadcrumbPath || '.')
+      : joinVaultPath(desk.root, breadcrumbPath)
+    void copyText(target).then(() => {
+      setBreadcrumbCopied(true)
+      window.clearTimeout(breadcrumbCopyTimer.current)
+      breadcrumbCopyTimer.current = window.setTimeout(() => setBreadcrumbCopied(false), 1200)
+      desk.setIssue(relative ? tr('已复制相对路径：{0}', target) : tr('已复制路径：{0}', target))
+    }).catch(e => {
+      desk.setIssue(tr('复制路径失败 · {0}', errorText(e)))
+    })
+  }, [desk, breadcrumbPath])
+
+  const revealCurrentPath = useCallback(() => {
+    if (!desk.root) return
+    void revealInFinder(breadcrumbPath).catch(e => {
+      desk.setIssue(tr('打开目录失败 · {0}', errorText(e)))
+    })
+  }, [desk, breadcrumbPath])
 
   const workflowBanner: WorkflowBanner | undefined = desk.root && workflowSnap ? {
     summary: workflowSnap.summary,
@@ -1003,6 +1034,9 @@ export default function App() {
       make('canvas.graph', () => setCanvasOption('graph', !graph), {disabled: !desk.root, badge: graph ? tr('已开启') : tr('已关闭')}),
       make('canvas.filter', () => { setMenu('filter'); window.setTimeout(() => filterInput.current?.focus(), 0) }, {disabled: !desk.root}),
       make('note.create', () => desk.file('create', folder), {disabled: !desk.root}),
+      make('note.copyPath', () => copyCurrentPath(false), {disabled: !desk.root}),
+      make('note.copyRelPath', () => copyCurrentPath(true), {disabled: !desk.root || !breadcrumbPath}),
+      make('note.revealInFinder', revealCurrentPath, {disabled: !desk.root}),
       make('folder.create', () => desk.file('mkdir', folder), {disabled: !desk.root || !native}),
       make('canvas.back', () => walk.step(-1), {disabled: !desk.root || walk.index <= 0}),
       make('canvas.forward', () => walk.step(1), {disabled: !desk.root || walk.index >= walk.history.length - 1}),
@@ -1088,7 +1122,7 @@ export default function App() {
     keybindings, desk, workflowSnap, terminals.summary, terminals.running, terminals.pending,
     runTileCommand, walk, canvasTerminals, graph, folder, submitting, theme, toggleThemeMode,
     groups, group.id, selectGroup, cycleGroup, recent, openWorkflowDesigner, openSettings, setCanvasOption, search,
-    noteFind, openNoteFind, stepNoteFind, dispatchNoteMotion, locale,
+    noteFind, openNoteFind, stepNoteFind, dispatchNoteMotion, breadcrumbPath, copyCurrentPath, revealCurrentPath, locale,
   ])
 
   const boundSequences = useMemo<BoundSequence[]>(() => {
@@ -1130,6 +1164,25 @@ export default function App() {
     </>
   )
   const scopeTitle = center ? cards.get(center)?.title || tr('关联笔记') : folder.split('/').at(-2)
+  const vaultLabel = useMemo(() => {
+    if (status?.name) return status.name
+    if (!desk.root) return ''
+    return desk.root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || desk.root
+  }, [status?.name, desk.root])
+  const breadcrumbs = useMemo(
+    () => (desk.root ? buildBreadcrumbSegments(vaultLabel, breadcrumbPath, breadcrumbIsFolder) : []),
+    [desk.root, vaultLabel, breadcrumbPath, breadcrumbIsFolder],
+  )
+
+  const gitBarQuery = useQuery({
+    queryKey: ['git-status-bar', desk.root, revision],
+    queryFn: ({signal}) => gitApi.status(signal),
+    enabled: !!desk.root,
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
+  })
+  const gitBar = gitBarQuery.data
+
   const showGroup = useCallback((action: GroupAction) => { setMenu(null); setGroupAction(action) }, [])
   const organize = useCallback((path: string) => showGroup({type: 'transfer', path}), [showGroup])
   const board = {walk, cards, links, revision, search, local, create: (point?: {x: number; y: number}) => desk.newNote(folder, {point}), organize, agents, terminals: canvasTerminals}
@@ -1319,6 +1372,91 @@ export default function App() {
                 )}
               </MapArea>
             </div>
+            {!!desk.root && (
+              <footer className="workspace-statusbar" aria-label={tr('工作区路径与状态栏')}>
+                <nav className="path-breadcrumb workspace-breadcrumb" aria-label={tr('当前路径面包屑')}>
+                  {breadcrumbs.map((seg, idx) => (
+                    <span className="breadcrumb-part" key={`${seg.path}-${idx}`}>
+                      {idx > 0 && <span className="breadcrumb-sep" aria-hidden="true">›</span>}
+                      <button
+                        type="button"
+                        className="breadcrumb-btn"
+                        data-root={seg.isRoot || undefined}
+                        data-current={seg.isFile || undefined}
+                        title={
+                          seg.isRoot
+                            ? tr('查看知识库根目录：{0}', desk.root)
+                            : seg.isFile
+                              ? tr('聚焦笔记：{0}', seg.path)
+                              : tr('筛选文件夹：{0}', seg.path)
+                        }
+                        onClick={() => {
+                          if (seg.isRoot) {
+                            chooseFolder('')
+                            if (sidebar !== 'views') setSidebar('views')
+                          } else if (seg.isFile) {
+                            walk.locate(seg.path)
+                          } else {
+                            chooseFolder(seg.path)
+                            if (sidebar !== 'views') setSidebar('views')
+                          }
+                        }}
+                      >
+                        {seg.label}
+                      </button>
+                    </span>
+                  ))}
+                  {!!breadcrumbPath && (
+                    <button
+                      type="button"
+                      className="breadcrumb-copy"
+                      aria-label={tr('复制当前路径')}
+                      title={withShortcutHint(tr('复制路径：{0}', breadcrumbPath), copyRelCombo, leaderKey)}
+                      onClick={() => copyCurrentPath(true)}
+                    >
+                      <Icon name={breadcrumbCopied ? 'check' : 'copy'} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="breadcrumb-copy"
+                    aria-label={tr('在访达 / 资源管理器中显示')}
+                    title={withShortcutHint(tr('在访达 / 资源管理器中显示'), revealCombo, leaderKey)}
+                    onClick={revealCurrentPath}
+                  >
+                    <Icon name="folderOpen" />
+                  </button>
+                  {breadcrumbCopied && <span className="breadcrumb-copied">{tr('已复制')}</span>}
+                </nav>
+                <div className="statusbar-right">
+                  {gitBar?.is_repo && gitBar.branch && (
+                    <button
+                      type="button"
+                      className="statusbar-btn"
+                      title={withShortcutHint(
+                        gitBar.files?.length ? tr('查看 Git 差异（{0} 处变更）', gitBar.files.length) : tr('查看 Git 差异'),
+                        resolveShortcut('git.diff', keybindings),
+                        leaderKey,
+                      )}
+                      onClick={() => setDialog('gitDiff')}
+                    >
+                      <Icon name="gitBranch" />
+                      <code>{gitBar.branch}</code>
+                      {!!gitBar.files?.length && <span className="statusbar-badge">{gitBar.files.length}</span>}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="statusbar-btn"
+                    aria-pressed={agents.panelOpen}
+                    title={withShortcutHint(tr('切换终端'), termCombo, leaderKey)}
+                    onClick={() => selectSidebar('terminal')}
+                  >
+                    <Icon name="terminal" />
+                  </button>
+                </div>
+              </footer>
+            )}
           </main>
         </div>
         {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}

@@ -862,6 +862,19 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 	mux.HandleFunc("POST /api/git/push", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, RunGitPush(r.Context(), h.activeRoot()))
 	})
+	mux.HandleFunc("POST /api/reveal", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Path string `json:"path"`
+		}
+		if !agentBody.decode(w, r, &req) {
+			return
+		}
+		if err := RevealPath(h.activeRoot(), req.Path); err != nil {
+			apiError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, okMap)
+	})
 	mux.HandleFunc("GET /api/agent/herdr/models", func(w http.ResponseWriter, r *http.Request) {
 		provider := r.URL.Query().Get("provider")
 		if err := r.Context().Err(); err != nil {

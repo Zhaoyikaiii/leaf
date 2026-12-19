@@ -75,6 +75,9 @@ export type CommandId =
   | 'canvas.graph'
   | 'canvas.filter'
   | 'note.create'
+  | 'note.copyPath'
+  | 'note.copyRelPath'
+  | 'note.revealInFinder'
   | 'folder.create'
   | 'canvas.tile'
   | 'canvas.dockAll'
@@ -660,6 +663,33 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     title: () => tr('新建笔记'),
   },
   {
+    id: 'note.copyPath',
+    category: 'canvas',
+    defaultShortcut: '<Leader> KeyY KeyP',
+    icon: 'copy',
+    keywords: ['copy', 'path', 'absolute', 'yank', 'yp', 'fuzhi', '复制路径', '复制绝对路径'],
+    title: () => tr('复制绝对路径（SPC y p）'),
+    description: () => tr('复制当前焦点笔记、目录或知识库的完整本地路径'),
+  },
+  {
+    id: 'note.copyRelPath',
+    category: 'canvas',
+    defaultShortcut: '<Leader> KeyY KeyR',
+    icon: 'copy',
+    keywords: ['copy', 'relative', 'path', 'yank', 'yr', 'xiangdui', '复制相对路径', '相对路径'],
+    title: () => tr('复制相对路径（SPC y r）'),
+    description: () => tr('复制当前焦点笔记或目录相对于知识库根目录的路径'),
+  },
+  {
+    id: 'note.revealInFinder',
+    category: 'canvas',
+    defaultShortcut: '<Leader> KeyF KeyO',
+    icon: 'folderOpen',
+    keywords: ['finder', 'explorer', 'reveal', 'open', 'folder', 'show', 'fo', 'fangda', '访达', '资源管理器', '在访达中显示', '打开所在目录'],
+    title: () => tr('在访达 / 资源管理器中显示（SPC f o）'),
+    description: () => tr('在系统文件管理器（Finder / Explorer）中定位当前笔记或目录'),
+  },
+  {
     id: 'folder.create',
     category: 'canvas',
     defaultShortcut: '<Leader> KeyN KeyD',
@@ -1147,6 +1177,7 @@ function prefixGroupLabel(prefix: readonly string[], nextStroke: string, leaderK
       case 'KeyU': return tr('+界面与外观')
       case 'KeyS': return tr('+结构与替换')
       case 'KeyT': return tr('+终端')
+      case 'KeyY': return tr('+复制路径 (Yank)')
     }
   }
   if (prefix.length === 0) {

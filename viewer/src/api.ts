@@ -35,6 +35,7 @@ export interface Document { content_hash: string; entity?: string; path: string;
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export const copyText = async (text: string) => { if (native) return Desktop.copyPath(text); await navigator.clipboard.writeText(text) }
+export const revealInFinder = (relPath: string) => (native ? Desktop.revealPath(relPath) : webPost<void>('reveal', {path: relPath}))
 
 export function readStorage<T>(key: string, fallback: T, session = false): T {
   try { const raw = (session && !native ? sessionStorage : localStorage).getItem(key); return raw ? (JSON.parse(raw) as T) : fallback }

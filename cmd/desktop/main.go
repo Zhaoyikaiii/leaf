@@ -314,7 +314,10 @@ func uiText(zh, en string) string {
 	return en
 }
 
-func (d *Desktop) CopyPath(path string) error  { return mygo.Clipboard.Write(transfer.TextData(path)) }
+func (d *Desktop) CopyPath(path string) error { return mygo.Clipboard.Write(transfer.TextData(path)) }
+func (d *Desktop) RevealPath(relPath string) error {
+	return wuwei.RevealPath(d.Preferences().Root, relPath)
+}
 func (d *Desktop) MCPCommand() (string, error) { return os.Executable() }
 
 func (d *Desktop) InstallMCP(clientID, cli string) (wuwei.MCPInstallResult, error) {

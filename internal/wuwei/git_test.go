@@ -101,7 +101,7 @@ func TestGitStatusCommitPushPullRoundTrip(t *testing.T) {
 	}
 
 	diffRes := InspectGitDiff(ctx, repo)
-	if !diffRes.IsRepo || len(diffRes.Files) < 2 {
+	if !diffRes.IsRepo || len(diffRes.Files) < 2 || diffRes.HeadCommit == "" || diffRes.RepoName != "vault" {
 		t.Fatalf("unexpected git diff: %+v", diffRes)
 	}
 	var sawReadme, sawNote bool

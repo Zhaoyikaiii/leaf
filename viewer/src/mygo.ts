@@ -180,7 +180,9 @@ export interface GitDiffFile {
 export interface GitDiffResult {
   available: boolean;
   is_repo: boolean;
+  repo_name?: string;
   branch?: string;
+  head_commit?: string;
   files?: GitDiffFile[];
   error?: string;
 }
@@ -1053,6 +1055,7 @@ export const Desktop = {
   openRecent: bind<[string], string>("Desktop.OpenRecent", (root: string) => [root]),
   preferences: bind<[], Settings>("Desktop.Preferences", () => []),
   removeRecent: bind<[string], string>("Desktop.RemoveRecent", (root: string) => [root]),
+  revealPath: bind<[string], void>("Desktop.RevealPath", (relPath: string) => [relPath]),
   setLanguage: bind<[string], void>("Desktop.SetLanguage", (preference: string) => [preference]),
   /** The viewer owns the saved preference. Match native controls and menus to it. */
   setTheme: bind<[string], void>("Desktop.SetTheme", (preference: string) => [preference]),

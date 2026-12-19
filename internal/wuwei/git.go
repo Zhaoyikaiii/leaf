@@ -56,11 +56,13 @@ type GitDiffFile struct {
 
 // GitDiffResult aggregates unified diffs for all working-tree and staged changes.
 type GitDiffResult struct {
-	Available bool          `json:"available"`
-	IsRepo    bool          `json:"is_repo"`
-	Branch    string        `json:"branch,omitempty"`
-	Files     []GitDiffFile `json:"files,omitempty"`
-	Error     string        `json:"error,omitempty"`
+	Available  bool          `json:"available"`
+	IsRepo     bool          `json:"is_repo"`
+	RepoName   string        `json:"repo_name,omitempty"`
+	Branch     string        `json:"branch,omitempty"`
+	HeadCommit string        `json:"head_commit,omitempty"`
+	Files      []GitDiffFile `json:"files,omitempty"`
+	Error      string        `json:"error,omitempty"`
 }
 
 func runGitCommand(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
@@ -374,8 +376,8 @@ func InspectGitDiff(ctx context.Context, root string) GitDiffResult {
 	if !st.IsRepo {
 		return GitDiffResult{Available: st.Available, IsRepo: false, Error: st.Error}
 	}
-	_, headErr := runGitCommand(ctx, st.RepoRoot, 4*time.Second, "rev-parse", "--verify", "HEAD")
-	hasHead := headErr == nil
+	headHash, headErr := runGitCommand(ctx, st.RepoRoot, 4*time.Second, "rev-parse", "--short", "HEAD")
+	hasHead := headErr == nil && headHash != ""
 
 	const maxFiles = 150
 	limit := min(len(st.Files), maxFiles)
@@ -395,11 +397,11 @@ func InspectGitDiff(ctx context.Context, root string) GitDiffResult {
 		}
 		var patch string
 		if hasHead {
-			patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "HEAD", "--no-color", "--", f.Path)
+			patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "HEAD", "-U6", "--no-color", "--", f.Path)
 		} else {
-			patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "--cached", "--no-color", "--", f.Path)
+			patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "--cached", "-U6", "--no-color", "--", f.Path)
 			if patch == "" {
-				patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "--no-color", "--", f.Path)
+				patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "-U6", "--no-color", "--", f.Path)
 			}
 		}
 		adds, dels := countPatchLines(patch)
@@ -412,9 +414,11 @@ func InspectGitDiff(ctx context.Context, root string) GitDiffResult {
 		})
 	}
 	return GitDiffResult{
-		Available: true,
-		IsRepo:    true,
-		Branch:    st.Branch,
-		Files:     out,
+		Available:  true,
+		IsRepo:     true,
+		RepoName:   filepath.Base(st.RepoRoot),
+		Branch:     st.Branch,
+		HeadCommit: headHash,
+		Files:      out,
 	}
 }
