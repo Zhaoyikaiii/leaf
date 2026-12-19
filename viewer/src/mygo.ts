@@ -302,8 +302,12 @@ export interface NoteSchemaExplanation {
   description?: string;
   matched_conditions: string[];
   path_rules?: string[];
+  naming?: SchemaNamingInfo;
+  layout?: SchemaLayoutInfo;
+  paths_since?: string;
   required_keys?: string[];
   required_headings?: string[];
+  constraints?: SchemaConstraintInfo[];
   effective_properties: SchemaPropertyInfo[];
   guidelines: SchemaGuidelineInfo[];
 }
@@ -454,6 +458,14 @@ export interface ScheduledJob {
   last_error?: string;
 }
 
+export interface SchemaConstraintInfo {
+  when: Record<string, string>;
+  require?: string[];
+  forbid?: string[];
+  message?: string;
+  source?: string;
+}
+
 export interface SchemaEntityInfo {
   entity: string;
   description?: string;
@@ -466,6 +478,10 @@ export interface SchemaEntityInfo {
   protected_blocks?: string[];
   note_count: number;
   path_rules?: string[];
+  naming?: SchemaNamingInfo;
+  layout?: SchemaLayoutInfo;
+  paths_since?: string;
+  constraints?: SchemaConstraintInfo[];
 }
 
 export interface SchemaFileInfo {
@@ -490,6 +506,27 @@ export interface SchemaHierarchyInfo {
   enabled: boolean;
 }
 
+export interface SchemaLayoutInfo {
+  directories?: string;
+  optional_files?: string[];
+  allowed_directories?: string[];
+  allow_extra_files?: boolean;
+}
+
+export interface SchemaNamingInfo {
+  filename?: string;
+  filename_regex?: string;
+  parent_dir_regex?: string;
+  unique_parent_prefix_regex?: string;
+}
+
+export interface SchemaObservedEdge {
+  from: string;
+  to: string;
+  relation: string;
+  count: number;
+}
+
 export interface SchemaOverview {
   has_root_schema: boolean;
   enforce_lint: boolean;
@@ -497,10 +534,13 @@ export interface SchemaOverview {
   total_notes: number;
   fallback_note_count: number;
   entity_counts: Record<string, number>;
+  relation_counts?: Record<string, number>;
+  observed_edges?: SchemaObservedEdge[];
   files: SchemaFileInfo[];
   entities: SchemaEntityInfo[];
   properties: SchemaPropertyInfo[];
   relations: SchemaRelationInfo[];
+  constraints?: SchemaConstraintInfo[];
   hierarchies: SchemaHierarchyInfo[];
   views: ViewRule[];
   views_error?: string;
@@ -515,6 +555,8 @@ export interface SchemaPropertyInfo {
   values?: string[];
   min?: number;
   max?: number;
+  unique?: boolean;
+  transitions?: Record<string, string[]>;
   default?: string;
   source?: string;
 }

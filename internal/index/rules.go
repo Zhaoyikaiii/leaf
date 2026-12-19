@@ -1112,27 +1112,58 @@ type SchemaFileInfo struct {
 	KeyCount    int    `json:"key_count"`
 	HasGuide    bool   `json:"has_guidelines"`
 }
+type SchemaNamingInfo struct {
+	Filename                string `json:"filename,omitempty"`
+	FilenameRegex           string `json:"filename_regex,omitempty"`
+	ParentDirRegex          string `json:"parent_dir_regex,omitempty"`
+	UniqueParentPrefixRegex string `json:"unique_parent_prefix_regex,omitempty"`
+}
+type SchemaLayoutInfo struct {
+	Directories        string   `json:"directories,omitempty"`
+	OptionalFiles      []string `json:"optional_files,omitempty"`
+	AllowedDirectories []string `json:"allowed_directories,omitempty"`
+	AllowExtraFiles    bool     `json:"allow_extra_files,omitempty"`
+}
+type SchemaConstraintInfo struct {
+	When    map[string]string `json:"when"`
+	Require []string          `json:"require,omitempty"`
+	Forbid  []string          `json:"forbid,omitempty"`
+	Message string            `json:"message,omitempty"`
+	Source  string            `json:"source,omitempty"`
+}
+type SchemaObservedEdge struct {
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Relation string `json:"relation"`
+	Count    int    `json:"count"`
+}
 type SchemaPropertyInfo struct {
-	Name    string   `json:"name"`
-	Type    string   `json:"type"`
-	Values  []string `json:"values,omitempty"`
-	Min     *float64 `json:"min,omitempty"`
-	Max     *float64 `json:"max,omitempty"`
-	Default string   `json:"default,omitempty"`
-	Source  string   `json:"source,omitempty"`
+	Name        string              `json:"name"`
+	Type        string              `json:"type"`
+	Values      []string            `json:"values,omitempty"`
+	Min         *float64            `json:"min,omitempty"`
+	Max         *float64            `json:"max,omitempty"`
+	Unique      bool                `json:"unique,omitempty"`
+	Transitions map[string][]string `json:"transitions,omitempty"`
+	Default     string              `json:"default,omitempty"`
+	Source      string              `json:"source,omitempty"`
 }
 type SchemaEntityInfo struct {
-	Entity           string               `json:"entity"`
-	Description      string               `json:"description,omitempty"`
-	ScopeDir         string               `json:"scope_dir,omitempty"`
-	SourceFile       string               `json:"source_file"`
-	Conditions       []string             `json:"conditions"`
-	RequiredKeys     []string             `json:"required_keys,omitempty"`
-	RequiredHeadings []string             `json:"required_headings,omitempty"`
-	Properties       []SchemaPropertyInfo `json:"properties,omitempty"`
-	ProtectedBlocks  []string             `json:"protected_blocks,omitempty"`
-	NoteCount        int                  `json:"note_count"`
-	PathRules        []string             `json:"path_rules,omitempty"`
+	Entity           string                 `json:"entity"`
+	Description      string                 `json:"description,omitempty"`
+	ScopeDir         string                 `json:"scope_dir,omitempty"`
+	SourceFile       string                 `json:"source_file"`
+	Conditions       []string               `json:"conditions"`
+	RequiredKeys     []string               `json:"required_keys,omitempty"`
+	RequiredHeadings []string               `json:"required_headings,omitempty"`
+	Properties       []SchemaPropertyInfo   `json:"properties,omitempty"`
+	ProtectedBlocks  []string               `json:"protected_blocks,omitempty"`
+	NoteCount        int                    `json:"note_count"`
+	PathRules        []string               `json:"path_rules,omitempty"`
+	Naming           *SchemaNamingInfo      `json:"naming,omitempty"`
+	Layout           *SchemaLayoutInfo      `json:"layout,omitempty"`
+	PathsSince       string                 `json:"paths_since,omitempty"`
+	Constraints      []SchemaConstraintInfo `json:"constraints,omitempty"`
 }
 type SchemaRelationInfo struct {
 	Name           string   `json:"name"`
@@ -1157,36 +1188,43 @@ type SchemaGuidelineInfo struct {
 	Text       string `json:"text"`
 }
 type SchemaOverview struct {
-	HasRootSchema        bool                  `json:"has_root_schema"`
-	EnforceLint          bool                  `json:"enforce_lint"`
-	SupersessionRelation string                `json:"supersession_relation,omitempty"`
-	TotalNotes           int                   `json:"total_notes"`
-	FallbackNoteCount    int                   `json:"fallback_note_count"`
-	EntityCounts         map[string]int        `json:"entity_counts"`
-	Files                []SchemaFileInfo      `json:"files"`
-	Entities             []SchemaEntityInfo    `json:"entities"`
-	Properties           []SchemaPropertyInfo  `json:"properties"`
-	Relations            []SchemaRelationInfo  `json:"relations"`
-	Hierarchies          []SchemaHierarchyInfo `json:"hierarchies"`
-	Views                []ViewRule            `json:"views"`
-	ViewsError           string                `json:"views_error,omitempty"`
-	Guidelines           []SchemaGuidelineInfo `json:"guidelines"`
-	IgnorePaths          []string              `json:"ignore_paths"`
-	RawRootYAML          string                `json:"raw_root_yaml"`
+	HasRootSchema        bool                   `json:"has_root_schema"`
+	EnforceLint          bool                   `json:"enforce_lint"`
+	SupersessionRelation string                 `json:"supersession_relation,omitempty"`
+	TotalNotes           int                    `json:"total_notes"`
+	FallbackNoteCount    int                    `json:"fallback_note_count"`
+	EntityCounts         map[string]int         `json:"entity_counts"`
+	RelationCounts       map[string]int         `json:"relation_counts,omitempty"`
+	ObservedEdges        []SchemaObservedEdge   `json:"observed_edges,omitempty"`
+	Files                []SchemaFileInfo       `json:"files"`
+	Entities             []SchemaEntityInfo     `json:"entities"`
+	Properties           []SchemaPropertyInfo   `json:"properties"`
+	Relations            []SchemaRelationInfo   `json:"relations"`
+	Constraints          []SchemaConstraintInfo `json:"constraints,omitempty"`
+	Hierarchies          []SchemaHierarchyInfo  `json:"hierarchies"`
+	Views                []ViewRule             `json:"views"`
+	ViewsError           string                 `json:"views_error,omitempty"`
+	Guidelines           []SchemaGuidelineInfo  `json:"guidelines"`
+	IgnorePaths          []string               `json:"ignore_paths"`
+	RawRootYAML          string                 `json:"raw_root_yaml"`
 }
 type NoteSchemaExplanation struct {
-	Path                string                `json:"path"`
-	Entity              string                `json:"entity"`
-	Fallback            bool                  `json:"fallback"`
-	SourceFile          string                `json:"source_file,omitempty"`
-	RuleIndex           int                   `json:"rule_index,omitempty"`
-	Description         string                `json:"description,omitempty"`
-	MatchedConditions   []string              `json:"matched_conditions"`
-	PathRules           []string              `json:"path_rules,omitempty"`
-	RequiredKeys        []string              `json:"required_keys,omitempty"`
-	RequiredHeadings    []string              `json:"required_headings,omitempty"`
-	EffectiveProperties []SchemaPropertyInfo  `json:"effective_properties"`
-	Guidelines          []SchemaGuidelineInfo `json:"guidelines"`
+	Path                string                 `json:"path"`
+	Entity              string                 `json:"entity"`
+	Fallback            bool                   `json:"fallback"`
+	SourceFile          string                 `json:"source_file,omitempty"`
+	RuleIndex           int                    `json:"rule_index,omitempty"`
+	Description         string                 `json:"description,omitempty"`
+	MatchedConditions   []string               `json:"matched_conditions"`
+	PathRules           []string               `json:"path_rules,omitempty"`
+	Naming              *SchemaNamingInfo      `json:"naming,omitempty"`
+	Layout              *SchemaLayoutInfo      `json:"layout,omitempty"`
+	PathsSince          string                 `json:"paths_since,omitempty"`
+	RequiredKeys        []string               `json:"required_keys,omitempty"`
+	RequiredHeadings    []string               `json:"required_headings,omitempty"`
+	Constraints         []SchemaConstraintInfo `json:"constraints,omitempty"`
+	EffectiveProperties []SchemaPropertyInfo   `json:"effective_properties"`
+	Guidelines          []SchemaGuidelineInfo  `json:"guidelines"`
 }
 
 func formatRuleConditions(e EntityRule) []string {
@@ -1201,10 +1239,65 @@ func formatRuleConditions(e EntityRule) []string {
 	return slices.DeleteFunc(conds, func(s string) bool { return s == "" })
 }
 func toSchemaPropInfo(name string, r PropertyRule, src string) SchemaPropertyInfo {
-	return SchemaPropertyInfo{name, r.Type, slices.Clone(r.Values), r.Min, r.Max, iff(r.Default != nil, fmt.Sprint(r.Default), ""), src}
+	var trans map[string][]string
+	if len(r.Transitions) > 0 {
+		trans = make(map[string][]string, len(r.Transitions))
+		for k, v := range r.Transitions {
+			trans[k] = slices.Clone(v)
+		}
+	}
+	return SchemaPropertyInfo{
+		Name:        name,
+		Type:        r.Type,
+		Values:      slices.Clone(r.Values),
+		Min:         r.Min,
+		Max:         r.Max,
+		Unique:      r.Unique,
+		Transitions: trans,
+		Default:     iff(r.Default != nil, fmt.Sprint(r.Default), ""),
+		Source:      src,
+	}
+}
+func toSchemaNamingInfo(n *EntityNaming) *SchemaNamingInfo {
+	if n == nil || *n == (EntityNaming{}) {
+		return nil
+	}
+	return &SchemaNamingInfo{
+		Filename:                n.Filename,
+		FilenameRegex:           n.FilenameRegex,
+		ParentDirRegex:          n.ParentDirRegex,
+		UniqueParentPrefixRegex: n.UniqueParentPrefixRegex,
+	}
+}
+func toSchemaLayoutInfo(l *EntityLayout) *SchemaLayoutInfo {
+	if l == nil {
+		return nil
+	}
+	return &SchemaLayoutInfo{
+		Directories:        l.Directories,
+		OptionalFiles:      slices.Clone(l.OptionalFiles),
+		AllowedDirectories: slices.Clone(l.AllowedDirectories),
+		AllowExtraFiles:    l.AllowExtraFiles,
+	}
+}
+func toSchemaConstraints(list []ConditionalConstraint, src string) []SchemaConstraintInfo {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]SchemaConstraintInfo, 0, len(list))
+	for _, c := range list {
+		out = append(out, SchemaConstraintInfo{
+			When:    maps.Clone(c.When),
+			Require: slices.Clone(c.Require),
+			Forbid:  slices.Clone(c.Forbid),
+			Message: c.Message,
+			Source:  src,
+		})
+	}
+	return out
 }
 func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview, error) {
-	out := SchemaOverview{EntityCounts: map[string]int{}, Files: []SchemaFileInfo{}, Entities: []SchemaEntityInfo{},
+	out := SchemaOverview{EntityCounts: map[string]int{}, RelationCounts: map[string]int{}, Files: []SchemaFileInfo{}, Entities: []SchemaEntityInfo{},
 		Properties: []SchemaPropertyInfo{}, Relations: []SchemaRelationInfo{}, Hierarchies: []SchemaHierarchyInfo{},
 		Guidelines: []SchemaGuidelineInfo{}, IgnorePaths: []string{}}
 	dir, err := os.OpenRoot(root)
@@ -1233,9 +1326,11 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 		return out, err
 	}
 	hits := map[*EntityRule]int{}
+	docEntity := make(map[string]string, len(g.docs))
 	for i := range g.docs {
 		d := &g.docs[i]
 		ent := cmp.Or(d.Entity, "note")
+		docEntity[d.Path] = ent
 		out.EntityCounts[ent]++
 		out.TotalNotes++
 		if grp := byEntity[ent]; len(grp) == 0 && ent == "note" {
@@ -1249,6 +1344,38 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 				hits[note.entityRule]++
 			}
 		}
+	}
+	type edgeTriple struct{ from, to, rel string }
+	observedCounts := map[edgeTriple]int{}
+	for src, edges := range g.out {
+		fromEnt, okFrom := docEntity[src]
+		if !okFrom {
+			continue
+		}
+		for _, edge := range edges {
+			toEnt, okTo := docEntity[edge.target]
+			if !okTo || edge.target == src {
+				continue
+			}
+			rel := edge.kind.Value().relation
+			if rel == "" {
+				continue
+			}
+			out.RelationCounts[rel]++
+			observedCounts[edgeTriple{fromEnt, toEnt, rel}]++
+		}
+	}
+	if len(observedCounts) > 0 {
+		out.ObservedEdges = make([]SchemaObservedEdge, 0, len(observedCounts))
+		for k, count := range observedCounts {
+			out.ObservedEdges = append(out.ObservedEdges, SchemaObservedEdge{From: k.from, To: k.to, Relation: k.rel, Count: count})
+		}
+		slices.SortFunc(out.ObservedEdges, func(a, b SchemaObservedEdge) int {
+			if a.Count != b.Count {
+				return cmp.Compare(b.Count, a.Count)
+			}
+			return cmp.Or(cmp.Compare(a.Relation, b.Relation), cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
+		})
 	}
 	addFile := func(fp, scope string, raw []byte) {
 		var sub Schema
@@ -1266,8 +1393,27 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 		for _, k := range slices.Sorted(maps.Keys(e.Properties)) {
 			props = append(props, toSchemaPropInfo(k, e.Properties[k], src+" · "+e.Entity))
 		}
-		out.Entities = append(out.Entities, SchemaEntityInfo{e.Entity, e.Description, e.ScopeDir, src, formatRuleConditions(e),
-			slices.Clone(e.RequiredKeys), slices.Clone(e.RequiredHeadings), props, slices.Sorted(maps.Keys(e.ProtectedBlocks)), hits[&rules.Entities[i]], e.pathSpecs()})
+		out.Entities = append(out.Entities, SchemaEntityInfo{
+			Entity:           e.Entity,
+			Description:      e.Description,
+			ScopeDir:         e.ScopeDir,
+			SourceFile:       src,
+			Conditions:       formatRuleConditions(e),
+			RequiredKeys:     slices.Clone(e.RequiredKeys),
+			RequiredHeadings: slices.Clone(e.RequiredHeadings),
+			Properties:       props,
+			ProtectedBlocks:  slices.Sorted(maps.Keys(e.ProtectedBlocks)),
+			NoteCount:        hits[&rules.Entities[i]],
+			PathRules:        e.pathSpecs(),
+			Naming:           toSchemaNamingInfo(e.Naming),
+			Layout:           toSchemaLayoutInfo(e.Layout),
+			PathsSince:       e.PathsSince,
+			Constraints:      toSchemaConstraints(e.Constraints, src+" · "+e.Entity),
+		})
+	}
+	out.Constraints = append(out.Constraints, toSchemaConstraints(rules.Constraints, schemaFilename)...)
+	for _, sc := range rules.scopedConstraints {
+		out.Constraints = append(out.Constraints, toSchemaConstraints(sc.Constraints, sourceFileForDir(sc.Dir))...)
 	}
 	for _, k := range slices.Sorted(maps.Keys(rules.Properties)) {
 		out.Properties = append(out.Properties, toSchemaPropInfo(k, rules.Properties[k], schemaFilename))
@@ -1319,6 +1465,8 @@ func (s *Store) ExplainNote(_ context.Context, root, notePath string) (NoteSchem
 		out.SourceFile, out.Description, out.MatchedConditions = r.source, r.Description, formatRuleConditions(r)
 		out.RequiredKeys, out.RequiredHeadings = slices.Clone(r.RequiredKeys), slices.Clone(r.RequiredHeadings)
 		out.PathRules = r.pathSpecs()
+		out.Naming, out.Layout, out.PathsSince = toSchemaNamingInfo(r.Naming), toSchemaLayoutInfo(r.Layout), r.PathsSince
+		out.Constraints = toSchemaConstraints(r.Constraints, r.source+" · "+r.Entity)
 		for i := range rules.Entities {
 			if &rules.Entities[i] == p.entityRule {
 				out.RuleIndex = i + 1

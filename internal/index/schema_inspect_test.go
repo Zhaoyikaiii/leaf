@@ -358,6 +358,125 @@ func TestSchemaViewValidationRejectsInvalidFields(t *testing.T) {
 	}
 }
 
+func TestInspectSchemaStructuredRulesAndRelations(t *testing.T) {
+	vault := t.TempDir()
+	schema := `properties:
+  code:
+    type: string
+    unique: true
+  status:
+    type: enum
+    values: [todo, in_progress, done]
+    default: todo
+    transitions:
+      todo: [in_progress]
+      in_progress: [done]
+      done: []
+constraints:
+  - when: {status: done}
+    require: [summary]
+    message: 完成前需要填写摘要
+entities:
+  - entity: sprint
+    description: 迭代总览
+    match: {path: "sprints/*/README.md"}
+  - entity: task
+    description: 迭代任务
+    match: {path: "sprints/**", frontmatter: {key: kind, equals: task}}
+    required_keys: [status, belongs_to]
+    required_headings: [背景, 方案]
+    naming:
+      filename: README.md
+      parent_dir_regex: '^[0-9]{2}\.[a-z][a-zA-Z0-9]*$'
+      unique_parent_prefix_regex: '^[0-9]{2}\.'
+    layout:
+      directories: "sprints/*/*"
+      optional_files: [00.问题.md, 01.根因.md]
+      allowed_directories: [evidence]
+      allow_extra_files: false
+    constraints:
+      - when: {status: in_progress}
+        forbid: [archived_at]
+relations:
+  - name: belongs_to
+    from: task
+    to: sprint
+    is_hierarchy: true
+  - name: depends_on
+    from: task
+    to: task
+    acyclic: true
+`
+	writeTestFiles(t, vault, map[string]string{
+		"schema.yaml":                    schema,
+		"sprints/s01/README.md":          "# Sprint 01\n",
+		"sprints/s01/01.alpha/README.md": "---\nkind: task\nstatus: in_progress\nbelongs_to: \"[[/sprints/s01/README.md]]\"\n---\n# Alpha\n\n## 背景\n\n## 方案\n",
+		"sprints/s01/02.beta/README.md":  "---\nkind: task\nstatus: todo\nbelongs_to: \"[[/sprints/s01/README.md]]\"\ndepends_on: \"[[/sprints/s01/01.alpha/README.md]]\"\n---\n# Beta\n\n## 背景\n\n## 方案\n",
+	})
+
+	store, err := Open(filepath.Join(t.TempDir(), "index.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	if _, err := store.Reconcile(context.Background(), vault, nil); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	ov, err := store.InspectSchema(context.Background(), vault)
+	if err != nil {
+		t.Fatalf("inspect schema failed: %v", err)
+	}
+
+	var taskRule *SchemaEntityInfo
+	for i := range ov.Entities {
+		if ov.Entities[i].Entity == "task" {
+			taskRule = &ov.Entities[i]
+		}
+	}
+	if taskRule == nil {
+		t.Fatalf("missing task rule in %+v", ov.Entities)
+	}
+	if taskRule.Naming == nil || taskRule.Naming.Filename != "README.md" || taskRule.Naming.ParentDirRegex == "" || taskRule.Naming.UniqueParentPrefixRegex == "" {
+		t.Fatalf("unexpected naming info: %+v", taskRule.Naming)
+	}
+	if taskRule.Layout == nil || taskRule.Layout.Directories != "sprints/*/*" || len(taskRule.Layout.OptionalFiles) != 2 || len(taskRule.Layout.AllowedDirectories) != 1 || taskRule.Layout.AllowExtraFiles {
+		t.Fatalf("unexpected layout info: %+v", taskRule.Layout)
+	}
+	if len(taskRule.Constraints) != 1 || taskRule.Constraints[0].When["status"] != "in_progress" {
+		t.Fatalf("unexpected entity constraints: %+v", taskRule.Constraints)
+	}
+	if len(ov.Constraints) != 1 || ov.Constraints[0].Message != "完成前需要填写摘要" {
+		t.Fatalf("unexpected global constraints: %+v", ov.Constraints)
+	}
+	var sawUnique, sawTransitions bool
+	for _, p := range ov.Properties {
+		if p.Name == "code" && p.Unique {
+			sawUnique = true
+		}
+		if p.Name == "status" && len(p.Transitions["todo"]) == 1 && p.Transitions["todo"][0] == "in_progress" {
+			sawTransitions = true
+		}
+	}
+	if !sawUnique || !sawTransitions {
+		t.Fatalf("expected unique and transitions in properties: %+v", ov.Properties)
+	}
+	if ov.RelationCounts["belongs_to"] != 2 || ov.RelationCounts["depends_on"] != 1 {
+		t.Fatalf("unexpected relation counts: %+v", ov.RelationCounts)
+	}
+	if len(ov.ObservedEdges) < 2 {
+		t.Fatalf("expected observed edges, got %+v", ov.ObservedEdges)
+	}
+
+	ex, err := store.ExplainNote(context.Background(), vault, "sprints/s01/01.alpha/README.md")
+	if err != nil {
+		t.Fatalf("explain note failed: %v", err)
+	}
+	if ex.Naming == nil || ex.Naming.Filename != "README.md" || ex.Layout == nil || len(ex.Constraints) != 1 {
+		t.Fatalf("unexpected explain note structured rules: %+v", ex)
+	}
+}
+
 func writeTestFiles(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for rel, content := range files {

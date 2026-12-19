@@ -198,7 +198,11 @@ export default function App() {
     })
     walk.syncRuntimeMeta(agents.herdr?.machines, activeTerms)
   }, [walk.root, agents.herdr?.machines, agents.herdr?.terminals, canvasTerminals.items, walk.syncRuntimeMeta])
-  const openSchema = useCallback((explainPath?: string) => { setMenu(null); setSchemaModal({explainPath}) }, [])
+  const openSchema = useCallback((explainPath?: string) => {
+    setMenu(null)
+    if (sidebar === 'settings') setSidebar(null)
+    setSchemaModal({explainPath})
+  }, [sidebar, setSidebar])
   const search = useCallback((tag = '') => { setSearchTag(tag); setSearchView(null); setMenu(null); setDialog('search') }, [])
   const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setMenu(null); setDialog('search'); closeDrawer() }
 
@@ -397,6 +401,8 @@ export default function App() {
               <nav className="canvas-actions" aria-label={tr('画布导航')}>
                 <button className="icon-button quick-routes" disabled={!desk.root} aria-label={tr('快捷视图')} aria-pressed={sidebar === 'views'}
                   title={tr('快捷视图') + '  ' + (mac ? '⌃⌘S' : command + '\\')} onClick={() => selectSidebar('views')}><Icon name="groups" /></button>
+                <button className="icon-button schema-launch" disabled={!desk.root} aria-label={tr('知识库结构')} aria-pressed={!!schemaModal}
+                  title={tr('知识库结构（Schema）')} onClick={() => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }}><Icon name="layers" /></button>
                 <WorkflowStatusMenu key={desk.root} root={desk.root} revision={revision}
                   panel={workflowPanel} toggle={() => selectSidebar('workflows')} onOpenDesigner={openWorkflowDesigner} />
                 <button className="icon-button herdr-launch" disabled={!desk.root} aria-pressed={agents.panelOpen} aria-label={tr('终端')}
@@ -489,6 +495,11 @@ export default function App() {
                       close={closeWorkflows} />
                   </div>
                 )}
+                {schemaModal && !!status?.root && (
+                  <SchemaOverview explainPath={schemaModal.explainPath} close={() => setSchemaModal(null)}
+                    filterEntity={kind => { if (sidebar === 'settings') setSidebar(null); setKind(kind) }}
+                    runView={view => { if (sidebar === 'settings') setSidebar(null); openView(view) }} />
+                )}
               </MapArea>
             </div>
           </main>
@@ -500,8 +511,6 @@ export default function App() {
             close={() => { setDialog(null); setSearchView(null) }} choose={(p) => { setDialog(null); setSearchView(null); addCard(p) }}
             vectors={vectors} nodes={data.nodes} nodeTypes={nodeTypes} revision={revision} openIndex={() => setDialog('index')} />
         )}
-        {schemaModal && !!status?.root && <SchemaOverview explainPath={schemaModal.explainPath} close={() => setSchemaModal(null)} filterEntity={kind => { if (sidebar === 'settings') setSidebar(null); setKind(kind) }}
-          runView={view => { if (sidebar === 'settings') setSidebar(null); openView(view) }} />}
         {dialog === 'index' && <IndexModal {...indexProps} close={() => setDialog(null)} />}
         {desk.job && <WorkspaceDialogs moved={walk.relocate} />}
         {desk.issue && <div className="workspace-message" role="alert">{desk.issue}<button className="icon-button" aria-label={tr('关闭提示')} onClick={() => desk.setIssue('')}><Icon name="close" /></button></div>}
