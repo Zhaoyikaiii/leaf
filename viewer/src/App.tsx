@@ -79,7 +79,7 @@ export default function App() {
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
   const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
   const workflowGuard = useMemo(() => createWorkflowGuard(), [])
-  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, setTheme, palette, graph, labels, grid, minimap, setCanvasOption, leaderKey, keybindings, noteFind, openNoteFind, stepNoteFind, closeNoteFind} =
+  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, setTheme, palette, graph, labels, grid, minimap, setCanvasOption, leaderKey, keybindings, noteFind, openNoteFind, stepNoteFind, closeNoteFind, dispatchNoteMotion} =
     useView(useShallow(({sidebarWidth, ...view}) => view))
   const [pendingStrokes, setPendingStrokes] = useState<string[]>([])
   const seqTimer = useRef<number | undefined>(undefined)
@@ -495,6 +495,13 @@ export default function App() {
       }
     }
     const activeOpenNote = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path || ''
+    const orderedVisible = [...walk.visible].sort((a, b) => a.x - b.x || a.y - b.y)
+    const cycleCard = (delta: number) => {
+      if (orderedVisible.length < 2) return
+      const idx = Math.max(0, orderedVisible.findIndex(c => c.path === activeOpenNote))
+      const next = orderedVisible[(idx + delta + orderedVisible.length) % orderedVisible.length]
+      if (next) walk.locate(next.path)
+    }
     const items: CommandItem[] = [
       make('palette.open', () => search('', false, 'search')),
       make('palette.commands', () => search('', false, 'commands')),
@@ -508,6 +515,20 @@ export default function App() {
       }, {disabled: !desk.root || !activeOpenNote}),
       make('note.findNext', () => stepNoteFind(1), {disabled: !noteFind}),
       make('note.findPrev', () => stepNoteFind(-1), {disabled: !noteFind}),
+      make('note.scrollDown', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'scrollDown'), {disabled: !activeOpenNote}),
+      make('note.scrollUp', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'scrollUp'), {disabled: !activeOpenNote}),
+      make('note.halfPageDown', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'halfPageDown'), {disabled: !activeOpenNote}),
+      make('note.halfPageUp', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'halfPageUp'), {disabled: !activeOpenNote}),
+      make('note.scrollTop', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'scrollTop'), {disabled: !activeOpenNote}),
+      make('note.scrollBottom', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'scrollBottom'), {disabled: !activeOpenNote}),
+      make('note.prevHeading', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'prevHeading'), {disabled: !activeOpenNote}),
+      make('note.nextHeading', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'nextHeading'), {disabled: !activeOpenNote}),
+      make('note.toggleSource', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'toggleSource'), {disabled: !activeOpenNote}),
+      make('card.prev', () => cycleCard(-1), {disabled: orderedVisible.length < 2}),
+      make('card.next', () => cycleCard(1), {disabled: orderedVisible.length < 2}),
+      make('card.center', () => activeOpenNote && walk.locate(activeOpenNote), {disabled: !activeOpenNote}),
+      make('card.minimize', () => activeOpenNote && walk.minimize(activeOpenNote), {disabled: !activeOpenNote}),
+      make('card.close', () => activeOpenNote && walk.close(activeOpenNote), {disabled: !activeOpenNote}),
       make('sidebar.workflows', () => selectSidebar('workflows'), {
         disabled: !desk.root,
         badge: workflowSnap?.summary,
@@ -609,7 +630,7 @@ export default function App() {
     keybindings, desk, workflowSnap, terminals.summary, terminals.running, terminals.pending,
     runTileCommand, walk, canvasTerminals, graph, folder, submitting, theme, toggleThemeMode,
     groups, group.id, selectGroup, cycleGroup, recent, openWorkflowDesigner, openSettings, setCanvasOption, search,
-    noteFind, openNoteFind, stepNoteFind, locale,
+    noteFind, openNoteFind, stepNoteFind, dispatchNoteMotion, locale,
   ])
 
   const boundSequences = useMemo<BoundSequence[]>(() => {
@@ -793,7 +814,12 @@ export default function App() {
                           </span>
                         ))}
                       </div>
-                      <span className="which-key-esc">Esc</span>
+                      <div className="which-key-meta">
+                        <button type="button" className="which-key-guide" onClick={() => { clearPendingSeq(); setDialog('help') }}>
+                          {tr('g ? 教程')}
+                        </button>
+                        <span className="which-key-esc">Esc</span>
+                      </div>
                     </header>
                     <div className="which-key-grid">
                       {whichKeyHints.map(item => (

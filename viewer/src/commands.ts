@@ -23,6 +23,20 @@ export type CommandId =
   | 'note.findBackward'
   | 'note.findNext'
   | 'note.findPrev'
+  | 'note.scrollDown'
+  | 'note.scrollUp'
+  | 'note.halfPageDown'
+  | 'note.halfPageUp'
+  | 'note.scrollTop'
+  | 'note.scrollBottom'
+  | 'note.prevHeading'
+  | 'note.nextHeading'
+  | 'note.toggleSource'
+  | 'card.prev'
+  | 'card.next'
+  | 'card.center'
+  | 'card.minimize'
+  | 'card.close'
   | 'sidebar.views'
   | 'sidebar.schema'
   | 'sidebar.workflows'
@@ -141,6 +155,118 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     icon: 'arrowUp',
     keywords: ['find', 'prev', 'previous', 'match', 'motion', '上一个匹配'],
     title: () => tr('笔记内查找：上一个匹配'),
+  },
+  {
+    id: 'note.scrollDown',
+    category: 'canvas',
+    defaultShortcut: 'KeyJ',
+    icon: 'down',
+    keywords: ['scroll', 'down', 'motion', 'nvim', 'j', '向下滚动'],
+    title: () => tr('当前笔记向下滚动'),
+  },
+  {
+    id: 'note.scrollUp',
+    category: 'canvas',
+    defaultShortcut: 'KeyK',
+    icon: 'arrowUp',
+    keywords: ['scroll', 'up', 'motion', 'nvim', 'k', '向上滚动'],
+    title: () => tr('当前笔记向上滚动'),
+  },
+  {
+    id: 'note.halfPageDown',
+    category: 'canvas',
+    defaultShortcut: 'Mod+KeyD',
+    icon: 'down',
+    keywords: ['page', 'half', 'down', 'scroll', 'ctrl+d', '向下翻半页'],
+    title: () => tr('当前笔记向下翻半页'),
+  },
+  {
+    id: 'note.halfPageUp',
+    category: 'canvas',
+    defaultShortcut: 'Mod+KeyU',
+    icon: 'arrowUp',
+    keywords: ['page', 'half', 'up', 'scroll', 'ctrl+u', '向上翻半页'],
+    title: () => tr('当前笔记向上翻半页'),
+  },
+  {
+    id: 'note.scrollTop',
+    category: 'canvas',
+    defaultShortcut: 'KeyG KeyG',
+    icon: 'arrowUp',
+    keywords: ['top', 'start', 'gg', 'motion', '顶部', '回到顶部'],
+    title: () => tr('跳转到当前笔记顶部'),
+  },
+  {
+    id: 'note.scrollBottom',
+    category: 'canvas',
+    defaultShortcut: 'Shift+KeyG',
+    icon: 'down',
+    keywords: ['bottom', 'end', 'G', 'motion', '底部', '跳到底部'],
+    title: () => tr('跳转到当前笔记底部'),
+  },
+  {
+    id: 'note.prevHeading',
+    category: 'canvas',
+    defaultShortcut: 'BracketLeft BracketLeft',
+    icon: 'arrowUp',
+    keywords: ['heading', 'section', 'prev', 'outline', 'motion', '上一个标题'],
+    title: () => tr('跳转到上一个标题'),
+  },
+  {
+    id: 'note.nextHeading',
+    category: 'canvas',
+    defaultShortcut: 'BracketRight BracketRight',
+    icon: 'down',
+    keywords: ['heading', 'section', 'next', 'outline', 'motion', '下一个标题'],
+    title: () => tr('跳转到下一个标题'),
+  },
+  {
+    id: 'note.toggleSource',
+    category: 'canvas',
+    defaultShortcut: 'KeyI',
+    icon: 'edit',
+    keywords: ['insert', 'edit', 'source', 'markdown', '源码', '编辑模式'],
+    title: () => tr('切换当前笔记源码编辑模式'),
+  },
+  {
+    id: 'card.prev',
+    category: 'canvas',
+    defaultShortcut: 'Shift+KeyH',
+    icon: 'left',
+    keywords: ['card', 'buffer', 'prev', 'left', 'focus', 'H', '上一张卡片'],
+    title: () => tr('聚焦上一张笔记卡片'),
+  },
+  {
+    id: 'card.next',
+    category: 'canvas',
+    defaultShortcut: 'Shift+KeyL',
+    icon: 'right',
+    keywords: ['card', 'buffer', 'next', 'right', 'focus', 'L', '下一张卡片'],
+    title: () => tr('聚焦下一张笔记卡片'),
+  },
+  {
+    id: 'card.center',
+    category: 'canvas',
+    defaultShortcut: 'KeyZ KeyZ',
+    icon: 'focus',
+    keywords: ['center', 'focus', 'zz', 'viewport', '居中当前卡片'],
+    title: () => tr('将当前卡片居中显示'),
+  },
+  {
+    id: 'card.minimize',
+    category: 'canvas',
+    defaultShortcut: 'KeyZ KeyM',
+    icon: 'dock',
+    keywords: ['fold', 'minimize', 'dock', 'zm', '收起当前卡片'],
+    title: () => tr('收起当前卡片到 Dock'),
+  },
+  {
+    id: 'card.close',
+    category: 'canvas',
+    defaultShortcut: '<Leader> KeyB KeyD',
+    icon: 'close',
+    keywords: ['buffer', 'delete', 'close', 'bd', '关闭当前卡片'],
+    title: () => tr('关闭当前笔记卡片'),
   },
   {
     id: 'sidebar.views',
@@ -343,8 +469,9 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     category: 'settings',
     defaultShortcut: 'KeyG Shift+Slash',
     icon: 'help',
-    keywords: ['help', 'shortcuts', 'cheatsheet', 'keymap', 'bangzhu', '帮助', '快捷键说明'],
-    title: () => tr('查看快捷键与帮助'),
+    keywords: ['help', 'tutorial', 'guide', 'nvim', 'shortcuts', 'cheatsheet', 'keymap', 'jiaocheng', '教程', '帮助', '快捷键说明'],
+    title: () => tr('打开 Neovim 教程与快捷键指南'),
+    description: () => tr('交互式上手练习与完整 Leader / Motion 速查表'),
   },
 ] as const
 
@@ -704,6 +831,7 @@ function prefixGroupLabel(prefix: readonly string[], nextStroke: string, leaderK
     switch (nextStroke) {
       case 'KeyF': return tr('+查找与命令')
       case 'KeyA': return tr('+工作流')
+      case 'KeyB': return tr('+卡片 (Buffer)')
       case 'KeyC': return tr('+画布')
       case 'KeyW': return tr('+工作区')
       case 'KeyN': return tr('+新建')
@@ -716,6 +844,7 @@ function prefixGroupLabel(prefix: readonly string[], nextStroke: string, leaderK
     if (nextStroke === 'BracketLeft') return tr('+上一个 (Motion)')
     if (nextStroke === 'BracketRight') return tr('+下一个 (Motion)')
     if (nextStroke === 'KeyG') return tr('+跳转与帮助')
+    if (nextStroke === 'KeyZ') return tr('+居中与收起')
   }
   return tr('+分组')
 }

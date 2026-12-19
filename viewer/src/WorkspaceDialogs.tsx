@@ -6,7 +6,7 @@ import {useView, type SettingsTab} from './store'
 import {tr} from './i18n.ts'
 import {
   COMMAND_DEFS, LEADER_OPTIONS, LEADER_TOKEN, categoryLabel, eventToStroke,
-  findShortcutConflict, formatCombo, fuzzyScoreText, isModifiedStroke,
+  expandSequence, findShortcutConflict, formatCombo, fuzzyScoreText, isModifiedStroke,
   resolveShortcut, type CommandCategory, type CommandId, type LeaderKey,
 } from './commands'
 import {buildMcpGuide, mcpClients, mcpVerificationPrompt, type McpPreset} from './mcpGuide'
@@ -890,43 +890,183 @@ function ShortcutsSettings() {
   )
 }
 
+const TOUR_STORAGE_KEY = 'wuwei.nvimTour.v1'
+
+function readTourDone(): Set<string> {
+  try {
+    const raw = localStorage.getItem(TOUR_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
 export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?: () => void}) {
   const leaderKey = useView(s => s.leaderKey)
   const keybindings = useView(s => s.keybindings)
   const {command} = shortcutKeys()
+  const [tab, setTab] = useState<'tutorial' | 'cheatsheet'>('tutorial')
+  const [done, setDone] = useState<Set<string>>(readTourDone)
+  const [typed, setTyped] = useState<string[]>([])
   const keyOf = (id: CommandId) => formatCombo(resolveShortcut(id, keybindings), leaderKey) || tr('未设置')
   const leaderLabel = LEADER_OPTIONS.find(o => o.id === leaderKey)?.short ?? 'SPC'
-  const shortcuts = [
-    [tr('打开搜索与命令面板'), `${keyOf('palette.open')} / ${command.trim()}+K`],
-    [tr('打开快捷命令面板'), keyOf('palette.commands')],
-    [tr('全局全文搜索'), keyOf('vault.grep')],
-    [tr('当前笔记内查找（正向 / 倒序）'), `${keyOf('note.findForward')} · ${keyOf('note.findBackward')}`],
-    [tr('笔记内查找：下一个 / 上一个'), `${keyOf('note.findNext')} · ${keyOf('note.findPrev')}`],
-    [tr('筛选画布脑图节点'), keyOf('canvas.filter')],
-    [tr('切换快捷视图侧栏'), keyOf('sidebar.views')],
-    [tr('知识库结构（Schema）'), keyOf('sidebar.schema')],
-    [tr('查看工作流实时状态'), keyOf('sidebar.workflows')],
-    [tr('打开工作流可视化设计器'), keyOf('workflow.designer')],
-    [tr('查看工作流执行历史'), keyOf('workflow.runs')],
-    [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
-    [tr('显示 / 隐藏背景脑图'), keyOf('canvas.graph')],
-    [tr('新建笔记'), tr('双击空白处 / {0}', keyOf('note.create'))],
-    ...(native ? [[tr('新建文件夹'), keyOf('folder.create')]] : []),
-    [tr('平铺笔记卡片'), keyOf('canvas.tile')],
-    [tr('全部卡片收起到 Dock'), keyOf('canvas.dockAll')],
-    [tr('展开 Dock 中所有卡片'), keyOf('canvas.restoreAll')],
-    [tr('沿链接展开 / 后退前进'), tr('点正文双链 / {0} · {1}', keyOf('canvas.back'), keyOf('canvas.forward'))],
-    [tr('切换工作组'), `${leaderLabel} 1–9 / ${keyOf('group.prev')} · ${keyOf('group.next')}`],
-    [tr('新建工作组'), keyOf('group.new')],
-    [tr('切换或新建知识库'), keyOf('vault.switch')],
-    [tr('切换深色 / 浅色外观'), keyOf('theme.toggle')],
-    [tr('打开应用设置'), keyOf('sidebar.settings')],
-    [tr('关闭或返回'), 'Esc'],
+
+  const markDone = useCallback((id: string) => {
+    setDone(prev => {
+      if (prev.has(id)) return prev
+      const next = new Set(prev)
+      next.add(id)
+      try { localStorage.setItem(TOUR_STORAGE_KEY, JSON.stringify([...next])) } catch {}
+      return next
+    })
+  }, [])
+
+  const resetTour = () => {
+    setDone(new Set())
+    setTyped([])
+    try { localStorage.removeItem(TOUR_STORAGE_KEY) } catch {}
+  }
+
+  useEffect(() => {
+    if (tab !== 'tutorial') return
+    const seqOf = (id: CommandId) => expandSequence(resolveShortcut(id, keybindings), leaderKey).join(' ')
+    const matchesAny = (seq: string, ids: CommandId[]) => ids.some(id => {
+      const target = seqOf(id)
+      return !!target && (seq === target || seq.endsWith(` ${target}`))
+    })
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.key === 'Escape' || e.key === 'Tab' || e.key === 'Enter') return
+      const stroke = eventToStroke(e)
+      if (!stroke) return
+      e.preventDefault()
+      e.stopPropagation()
+      const next = [...typed, stroke].slice(-3)
+      setTyped(next)
+      const seq = next.join(' ')
+
+      if (stroke === leaderKey) markDone('leader')
+      if (matchesAny(seq, ['note.scrollDown', 'note.scrollUp', 'note.halfPageDown', 'note.halfPageUp', 'note.scrollTop', 'note.scrollBottom'])) {
+        markDone('scroll')
+      }
+      if (matchesAny(seq, ['note.prevHeading', 'note.nextHeading', 'card.prev', 'card.next'])) {
+        markDone('motion')
+      }
+      if (matchesAny(seq, ['note.findForward', 'note.findBackward', 'note.findNext', 'note.findPrev'])) {
+        markDone('local-find')
+      }
+      if (stroke === 'Mod+KeyK' || matchesAny(seq, ['vault.grep', 'palette.open', 'palette.commands'])) {
+        markDone('global-grep')
+      }
+      if (matchesAny(seq, ['canvas.tile', 'sidebar.workflows'])) {
+        markDone('workflow-tile')
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [tab, typed, leaderKey, keybindings, markDone])
+
+  const missions = [
+    {
+      id: 'leader',
+      keys: leaderLabel,
+      title: tr('唤出 Which-Key 引导面板'),
+      desc: tr('在 Normal 模式下按 Leader 键，底部会列出全部命令分组。'),
+    },
+    {
+      id: 'scroll',
+      keys: `${keyOf('note.scrollDown')} / ${keyOf('note.scrollUp')} · ${keyOf('note.scrollTop')} / ${keyOf('note.scrollBottom')}`,
+      title: tr('笔记内流畅滚动与跳顶/底'),
+      desc: tr('阅读当前笔记时无需伸手摸鼠标，配合 {0} / {1} 半页翻动。', keyOf('note.halfPageDown'), keyOf('note.halfPageUp')),
+    },
+    {
+      id: 'motion',
+      keys: `${keyOf('note.prevHeading')} / ${keyOf('note.nextHeading')} · ${keyOf('card.prev')} / ${keyOf('card.next')}`,
+      title: tr('在标题与多张卡片之间切换'),
+      desc: tr('按段落标题跳跃，或像 Neovim 分屏一样在左右笔记卡片间切换焦点。'),
+    },
+    {
+      id: 'local-find',
+      keys: `${keyOf('note.findForward')} · ${keyOf('note.findBackward')} → ${keyOf('note.findNext')} / ${keyOf('note.findPrev')}`,
+      title: tr('当前笔记内正向 / 倒序高亮查找'),
+      desc: tr('实时高亮所有匹配并自动滚到匹配行号，支持智能大小写（smartcase）。'),
+    },
+    {
+      id: 'global-grep',
+      keys: `${keyOf('vault.grep')} · ${command.trim()}+K`,
+      title: tr('全局全文搜索与模糊命令面板'),
+      desc: tr('跨全库逐行检索正文，或按 {0}+K 模糊输入中英文关键词直接回车执行命令。', command.trim()),
+    },
+    {
+      id: 'workflow-tile',
+      keys: `${keyOf('canvas.tile')} · ${keyOf('sidebar.workflows')}`,
+      title: tr('一键平铺画布或查看工作流状态'),
+      desc: tr('随时整理画布卡片布局，或查看定时巡检与工作流实时状态。'),
+    },
   ]
+
+  const groups: {title: string; rows: [string, string][]}[] = [
+    {
+      title: tr('查找与命令'),
+      rows: [
+        [tr('打开搜索与命令面板'), `${keyOf('palette.open')} / ${command.trim()}+K`],
+        [tr('打开快捷命令面板'), keyOf('palette.commands')],
+        [tr('全局全文搜索'), keyOf('vault.grep')],
+        [tr('当前笔记内查找（正向 / 倒序）'), `${keyOf('note.findForward')} · ${keyOf('note.findBackward')}`],
+        [tr('笔记内查找：下一个 / 上一个'), `${keyOf('note.findNext')} · ${keyOf('note.findPrev')}`],
+        [tr('全库查找与替换'), keyOf('canvas.searchReplace')],
+        [tr('筛选画布脑图节点'), keyOf('canvas.filter')],
+      ],
+    },
+    {
+      title: tr('笔记阅读与 Motion'),
+      rows: [
+        [tr('当前笔记向下 / 向上滚动'), `${keyOf('note.scrollDown')} · ${keyOf('note.scrollUp')}`],
+        [tr('当前笔记向下 / 向上翻半页'), `${keyOf('note.halfPageDown')} · ${keyOf('note.halfPageUp')}`],
+        [tr('跳转到顶部 / 底部'), `${keyOf('note.scrollTop')} · ${keyOf('note.scrollBottom')}`],
+        [tr('跳转到上一个 / 下一个标题'), `${keyOf('note.prevHeading')} · ${keyOf('note.nextHeading')}`],
+        [tr('切换当前笔记源码编辑模式'), keyOf('note.toggleSource')],
+        [tr('沿链接展开 / 后退前进'), tr('点正文双链 / {0} · {1}', keyOf('canvas.back'), keyOf('canvas.forward'))],
+      ],
+    },
+    {
+      title: tr('卡片与画布'),
+      rows: [
+        [tr('聚焦上一张 / 下一张卡片'), `${keyOf('card.prev')} · ${keyOf('card.next')}`],
+        [tr('居中当前卡片 / 收起当前卡片'), `${keyOf('card.center')} · ${keyOf('card.minimize')}`],
+        [tr('关闭当前笔记卡片'), keyOf('card.close')],
+        [tr('平铺笔记卡片'), keyOf('canvas.tile')],
+        [tr('全部卡片收起 / 展开 Dock'), `${keyOf('canvas.dockAll')} · ${keyOf('canvas.restoreAll')}`],
+        [tr('新建笔记'), tr('双击空白处 / {0}', keyOf('note.create'))],
+        ...(native ? [[tr('新建文件夹'), keyOf('folder.create')] as [string, string]] : []),
+      ],
+    },
+    {
+      title: tr('界面、工作区与工作流'),
+      rows: [
+        [tr('切换快捷视图侧栏'), keyOf('sidebar.views')],
+        [tr('知识库结构（Schema）'), keyOf('sidebar.schema')],
+        [tr('查看工作流实时状态'), keyOf('sidebar.workflows')],
+        [tr('打开工作流设计器 / 执行历史'), `${keyOf('workflow.designer')} · ${keyOf('workflow.runs')}`],
+        [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
+        [tr('切换工作组'), `${leaderLabel} 1–9 / ${keyOf('group.prev')} · ${keyOf('group.next')}`],
+        [tr('新建工作组 / 切换知识库'), `${keyOf('group.new')} · ${keyOf('vault.switch')}`],
+        [tr('显示脑图 / 切换明暗外观'), `${keyOf('canvas.graph')} · ${keyOf('theme.toggle')}`],
+        [tr('打开应用设置 / 退出或取消'), `${keyOf('sidebar.settings')} · Esc`],
+      ],
+    },
+  ]
+
   return (
-    <Modal title={tr('操作指南')} close={close}>
+    <Modal title={tr('Neovim 快捷键教程')} close={close} className="help-modal">
       <div className="modal-head">
-        <h2>{tr('操作指南')}</h2>
+        <div className="help-head-left">
+          <h2>{tr('Neovim 快捷键指南')}</h2>
+          <div className="query-kind-tabs" role="tablist" aria-label={tr('指南视图')}>
+            <button type="button" role="tab" aria-selected={tab === 'tutorial'} onClick={() => setTab('tutorial')}>{tr('交互教程')}</button>
+            <button type="button" role="tab" aria-selected={tab === 'cheatsheet'} onClick={() => setTab('cheatsheet')}>{tr('完整速查')}</button>
+          </div>
+        </div>
         <div className="flex-row">
           {onCustomize && (
             <button type="button" className="plain-button" onClick={() => { close(); onCustomize() }}>
@@ -936,7 +1076,68 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
           <button className="icon-button" aria-label={tr('关闭操作指南')} onClick={close}><Icon name="close" /></button>
         </div>
       </div>
-      <div className="shortcuts">{shortcuts.map(([label, key]) => <div key={label}><span>{label}</span><kbd>{key}</kbd></div>)}</div>
+
+      {tab === 'tutorial' ? (
+        <div className="nvim-tour">
+          <div className="nvim-tour-concepts">
+            <div>
+              <strong>{tr('1. Normal 浏览 vs 编辑输入')}</strong>
+              <p>{tr('不在输入框打字时即处于 Normal 模式，单键与序列直接控制滚动、查找与切卡；按 {0} 进入源码编辑，按 Esc 返回。', keyOf('note.toggleSource'))}</p>
+            </div>
+            <div>
+              <strong>{tr('2. Leader 引导 + Which-Key')}</strong>
+              <p>{tr('当前 Leader 键为 {0}。按下后底部会弹出 Which-Key 引导栏，按语义分组（f 查找 / a 工作流 / c 画布 / w 工作区）操作，无需死记。', leaderLabel)}</p>
+            </div>
+            <div>
+              <strong>{tr('3. 局部查找 vs 全局搜索')}</strong>
+              <p>{tr('当前笔记内用 {0} 正向或 {1} 倒序查找（{2}/{3} 跳转匹配行）；全库逐行搜索用 {4}；模糊执行命令用 {5}+K。', keyOf('note.findForward'), keyOf('note.findBackward'), keyOf('note.findNext'), keyOf('note.findPrev'), keyOf('vault.grep'), command.trim())}</p>
+            </div>
+          </div>
+
+          <div className="nvim-tour-practice">
+            <div className="nvim-tour-bar">
+              <strong>{tr('按键实战练习（{0} / {1}）', done.size, missions.length)}</strong>
+              <div className="nvim-tour-status">
+                {typed.length > 0 && (
+                  <kbd className="nvim-tour-echo">{formatCombo(typed.map(s => (s === leaderKey ? LEADER_TOKEN : s)).join(' '), leaderKey)}</kbd>
+                )}
+                {done.size > 0 && (
+                  <button type="button" className="text-button" onClick={resetTour}>{tr('重置练习')}</button>
+                )}
+              </div>
+            </div>
+            <p className="nvim-tour-sub">{tr('直接在此窗口敲击键盘体验，命中后自动勾选通关。')}</p>
+            <ul className="nvim-tour-list">
+              {missions.map(m => {
+                const ok = done.has(m.id)
+                return (
+                  <li key={m.id} data-done={ok || undefined}>
+                    <span className="nvim-tour-check" aria-hidden="true">{ok ? <Icon name="check" /> : <i />}</span>
+                    <div className="nvim-tour-copy">
+                      <strong>{m.title}</strong>
+                      <small>{m.desc}</small>
+                    </div>
+                    <kbd>{m.keys}</kbd>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </div>
+      ) : (
+        <div className="nvim-cheatsheet">
+          {groups.map(g => (
+            <section className="nvim-cheat-group" key={g.title}>
+              <h3>{g.title}</h3>
+              <div className="shortcuts">
+                {g.rows.map(([label, key]) => (
+                  <div key={label}><span>{label}</span><kbd>{key}</kbd></div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
     </Modal>
   )
 }

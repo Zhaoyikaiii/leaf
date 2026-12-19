@@ -18,6 +18,23 @@ export interface NoteFindState {
   step?: {delta: 1 | -1; seq: number}
 }
 
+export type NoteMotionKind =
+  | 'scrollDown'
+  | 'scrollUp'
+  | 'halfPageDown'
+  | 'halfPageUp'
+  | 'scrollTop'
+  | 'scrollBottom'
+  | 'prevHeading'
+  | 'nextHeading'
+  | 'toggleSource'
+
+export interface NoteMotionState {
+  path: string
+  kind: NoteMotionKind
+  seq: number
+}
+
 interface ViewState extends Record<CanvasOption, boolean> {
   setCanvasOption: (key: CanvasOption, enabled: boolean) => void
   sidebar: Sidebar | null
@@ -40,6 +57,8 @@ interface ViewState extends Record<CanvasOption, boolean> {
   openNoteFind: (path: string, direction: FindDirection) => void
   stepNoteFind: (delta: 1 | -1) => void
   closeNoteFind: () => void
+  noteMotion: NoteMotionState | null
+  dispatchNoteMotion: (path: string, kind: NoteMotionKind) => void
 }
 
 const wideLayout = typeof matchMedia === 'function' ? matchMedia('(min-width:800px)') : {matches: true}
@@ -127,4 +146,8 @@ export const useView = create<ViewState>(set => ({
     },
   } : state)),
   closeNoteFind: () => set({noteFind: null}),
+  noteMotion: null,
+  dispatchNoteMotion: (path, kind) => set(state => ({
+    noteMotion: {path, kind, seq: (state.noteMotion?.seq || 0) + 1},
+  })),
 }))

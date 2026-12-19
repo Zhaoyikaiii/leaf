@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   COMMAND_DEFS,
+  LEADER_OPTIONS,
   buildWhichKeyHints,
   eventToStroke,
   expandSequence,
@@ -36,6 +37,13 @@ test('Neovim Leader and Motion sequences normalize, expand, and format cleanly',
   assert.equal(formatCombo('BracketLeft KeyH', 'Space'), '[ h')
   assert.equal(formatCombo('BracketRight KeyB', 'Space'), '] b')
   assert.equal(formatCombo('KeyG Shift+Slash', 'Space'), 'g ?')
+  assert.equal(formatCombo('KeyG KeyG', 'Space'), 'g g')
+  assert.equal(formatCombo('Shift+KeyG', 'Space'), 'G')
+  assert.equal(formatCombo('BracketLeft BracketLeft', 'Space'), '[ [')
+  assert.equal(formatCombo('BracketRight BracketRight', 'Space'), '] ]')
+  assert.equal(formatCombo('KeyZ KeyZ', 'Space'), 'z z')
+  assert.equal(formatCombo('KeyZ KeyM', 'Space'), 'z m')
+  assert.equal(formatCombo('<Leader> KeyB KeyD', 'Space'), 'SPC b d')
   assert.equal(formatCombo('Mod+KeyK', 'Space', 'windows', 'Win32'), 'Ctrl+K')
   assert.equal(formatCombo('Mod+KeyK', 'Space', 'darwin', 'MacIntel'), '⌘K')
 
@@ -86,7 +94,32 @@ test('prefix conflict detection catches both exact and prefix collisions', () =>
   assert.equal(findShortcutConflict('<Leader> KeyA', 'sidebar.schema', parsed, 'Space'), 'sidebar.workflows')
   assert.equal(findShortcutConflict('<Leader> KeyX KeyY', 'sidebar.schema', parsed, 'Space'), 'sidebar.views')
   assert.equal(findShortcutConflict('<Leader> KeyZ KeyZ', 'sidebar.schema', parsed, 'Space'), null)
-  assert.ok(COMMAND_DEFS.length >= 25)
+  assert.ok(COMMAND_DEFS.length >= 40)
+})
+
+test('all default Neovim COMMAND_DEFS have zero exact or prefix collisions across every leader key', () => {
+  for (const opt of LEADER_OPTIONS) {
+    const leader = opt.id
+    const bindings = COMMAND_DEFS
+      .filter(def => def.defaultShortcut)
+      .map(def => ({id: def.id, strokes: expandSequence(def.defaultShortcut, leader), label: def.id}))
+    for (let i = 0; i < bindings.length; i++) {
+      for (let j = i + 1; j < bindings.length; j++) {
+        const a = bindings[i].strokes
+        const b = bindings[j].strokes
+        const minLen = Math.min(a.length, b.length)
+        const overlap = minLen > 0 && a.slice(0, minLen).every((s, idx) => s === b[idx])
+        assert.equal(overlap, false, `Collision for leader ${leader}: ${bindings[i].id} (${a.join(' ')}) vs ${bindings[j].id} (${b.join(' ')})`)
+      }
+    }
+    assert.deepEqual(stepSequence(['KeyG'], 'KeyG', bindings), {status: 'match', id: 'note.scrollTop'})
+    assert.deepEqual(stepSequence(['KeyG'], 'Shift+Slash', bindings), {status: 'match', id: 'help.shortcuts'})
+    assert.deepEqual(stepSequence(['BracketLeft'], 'BracketLeft', bindings), {status: 'match', id: 'note.prevHeading'})
+    assert.deepEqual(stepSequence(['BracketRight'], 'BracketRight', bindings), {status: 'match', id: 'note.nextHeading'})
+    assert.deepEqual(stepSequence(['KeyZ'], 'KeyZ', bindings), {status: 'match', id: 'card.center'})
+    assert.deepEqual(stepSequence(['KeyZ'], 'KeyM', bindings), {status: 'match', id: 'card.minimize'})
+    assert.deepEqual(stepSequence([leader, 'KeyB'], 'KeyD', bindings), {status: 'match', id: 'card.close'})
+  }
 })
 
 test('filterCommands supports fuzzy Chinese, English, and multi-token queries', () => {

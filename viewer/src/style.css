@@ -630,7 +630,34 @@ button.folder-arrow:hover{color:var(--ink);background:var(--hover)}
 .index-root{user-select:text;font:11px/1.6 ui-monospace,monospace;color:var(--muted);margin:6px 0 10px;overflow-wrap:anywhere}
 .index-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-top:1px solid var(--line)}
 .index-row h3{font-size:13px;font-weight:600}.index-row p{font-size:12px;color:var(--muted);margin-top:2px}
-.shortcuts{margin-top:8px}.shortcuts>div{min-height:31px;border-top:1px solid var(--line);font-size:12.5px}
+.shortcuts{margin-top:8px}.shortcuts>div{min-height:31px;border-top:1px solid var(--line);font-size:12.5px}.shortcuts kbd{font:500 11px/1.35 var(--mono);font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:4px;border:1px solid var(--hairline);background:var(--soft);color:var(--ink);white-space:nowrap}
+.help-modal{width:min(640px,calc(100% - 24px))}
+.help-head-left{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+.nvim-tour{display:flex;flex-direction:column;gap:14px;margin-top:12px}
+.nvim-tour-concepts{display:grid;border-top:1px solid var(--line)}
+.nvim-tour-concepts>div{display:flex;flex-direction:column;gap:2px;padding:9px 2px;border-bottom:1px solid var(--line)}
+.nvim-tour-concepts strong{font-size:12.5px;font-weight:600;color:var(--ink);letter-spacing:-.015em}
+.nvim-tour-concepts p{margin:0;font-size:12px;line-height:1.55;color:var(--muted)}
+.nvim-tour-practice{display:flex;flex-direction:column;gap:6px}
+.nvim-tour-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}
+.nvim-tour-bar strong{font-size:12.5px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.nvim-tour-status{display:inline-flex;align-items:center;gap:8px}
+.nvim-tour-echo{padding:1px 6px;border-radius:4px;border:1px solid var(--hairline);background:var(--active);color:var(--accent);font:600 11px/1.4 var(--mono);font-variant-numeric:tabular-nums}
+.nvim-tour-sub{margin:0;font-size:11.5px;color:var(--muted)}
+.nvim-tour-list{list-style:none;margin:2px 0 0;padding:0;border-top:1px solid var(--line)}
+.nvim-tour-list li{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line);transition:background-color 120ms ease-out}
+.nvim-tour-list li[data-done=true] .nvim-tour-copy strong{color:var(--muted)}
+.nvim-tour-check{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;flex:none;border:1px solid var(--line);color:var(--accent);background:transparent}
+.nvim-tour-check i{width:5px;height:5px;border-radius:50%;background:var(--faint)}
+.nvim-tour-list li[data-done=true] .nvim-tour-check{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:var(--active)}
+.nvim-tour-check .icon{width:11px;height:11px}
+.nvim-tour-copy{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+.nvim-tour-copy strong{font-size:12.5px;font-weight:500;color:var(--ink)}
+.nvim-tour-copy small{font-size:11.5px;color:var(--muted);line-height:1.45}
+.nvim-tour-list kbd{flex:none;padding:2px 6px;border-radius:4px;border:1px solid var(--hairline);background:var(--soft);color:var(--ink);font:500 11px/1.35 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.nvim-cheatsheet{display:flex;flex-direction:column;gap:14px;margin-top:12px}
+.nvim-cheat-group h3{margin:0;font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:-.01em}
+.nvim-cheat-group .shortcuts{margin-top:6px}
 .workspace-message{position:fixed;z-index:60;bottom:28px;left:50%;transform:translateX(-50%);max-width:85%;gap:8px;padding:6px 8px 6px 13px;background:var(--raised);box-shadow:var(--elev);border-radius:var(--r-sm);font-size:12.5px;user-select:text}
 .search-modal{width:min(620px,calc(100% - 24px));padding:0;margin-top:min(10dvh,96px);height:min(560px,80dvh);overflow:auto}.search-modal[open]{display:flex;flex-direction:column}
 .search-field{flex:none;gap:10px;padding:12px 14px 10px 16px;border-bottom:1px solid var(--line)}.search-field>.icon{width:18px;height:18px;color:var(--muted)}.search-field input{font-size:15.5px}
@@ -708,6 +735,9 @@ button.folder-arrow:hover{color:var(--ink);background:var(--hover)}
 .which-key-crumb{display:inline-flex;align-items:center;gap:4px}
 .which-key-crumb i{font-style:normal;color:var(--faint);font-size:11px}
 .which-key-prefix kbd{padding:1px 6px;border-radius:4px;background:var(--active);color:var(--accent);font:600 11px/1.45 var(--mono);letter-spacing:.02em}
+.which-key-meta{display:inline-flex;align-items:center;gap:8px}
+.which-key-guide{height:20px;padding:0 6px;border-radius:4px;color:var(--muted);font:500 11px/1 var(--mono);transition:background-color 120ms ease-out,color 120ms ease-out}
+.which-key-guide:hover{background:var(--hover);color:var(--ink)}
 .which-key-esc{font:500 10.5px/1.2 var(--mono);color:var(--faint)}
 .which-key-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:2px 6px}
 .which-key-item{display:flex;align-items:center;gap:6px;min-height:26px;padding:2px 6px;border-radius:var(--r-xs);text-align:left;font-size:12px;color:var(--text);transition:background-color 120ms ease-out,color 120ms ease-out}

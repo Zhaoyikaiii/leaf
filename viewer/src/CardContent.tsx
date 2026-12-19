@@ -195,6 +195,57 @@ function NotePanels({note, cards, links, revision, open, active}: NoteContentPro
   const findInputRef = useRef<HTMLInputElement>(null)
   const noteFind = useView(s => s.noteFind)
   const closeNoteFind = useView(s => s.closeNoteFind)
+  const noteMotion = useView(s => s.noteMotion)
+  const lastMotionSeqRef = useRef(0)
+
+  useEffect(() => {
+    if (!noteMotion || noteMotion.path !== note.path || noteMotion.seq === lastMotionSeqRef.current) return
+    lastMotionSeqRef.current = noteMotion.seq
+    if (noteMotion.kind === 'toggleSource') {
+      if (doc && !recover) {
+        setTab('document')
+        setSource(s => !s)
+        setLintPanel(0)
+      }
+      return
+    }
+    const viewport = docPanelRef.current
+    if (!viewport) return
+    if (tab !== 'document') setTab('document')
+    const scroller = source ? viewport.querySelector<HTMLElement>('.cm-scroller') || viewport : viewport
+    switch (noteMotion.kind) {
+      case 'scrollDown':
+        scroller.scrollBy({top: 96, behavior: 'smooth'})
+        break
+      case 'scrollUp':
+        scroller.scrollBy({top: -96, behavior: 'smooth'})
+        break
+      case 'halfPageDown':
+        scroller.scrollBy({top: Math.max(160, Math.round(scroller.clientHeight * 0.5)), behavior: 'smooth'})
+        break
+      case 'halfPageUp':
+        scroller.scrollBy({top: -Math.max(160, Math.round(scroller.clientHeight * 0.5)), behavior: 'smooth'})
+        break
+      case 'scrollTop':
+        scroller.scrollTo({top: 0, behavior: 'smooth'})
+        break
+      case 'scrollBottom':
+        scroller.scrollTo({top: scroller.scrollHeight, behavior: 'smooth'})
+        break
+      case 'prevHeading':
+      case 'nextHeading': {
+        const headings = Array.from(viewport.querySelectorAll<HTMLElement>('.reading h1, .reading h2, .reading h3, .reading h4, .reading h5, .reading h6'))
+        if (!headings.length) break
+        const offsets = headings.map(h => headingOffset(viewport, h))
+        const curTop = viewport.scrollTop
+        const target = noteMotion.kind === 'nextHeading'
+          ? offsets.find(y => y > curTop + 20)
+          : [...offsets].reverse().find(y => y < curTop - 20)
+        if (target !== undefined) viewport.scrollTo({top: Math.max(0, target - 12), behavior: 'smooth'})
+        break
+      }
+    }
+  }, [noteMotion, note.path, doc, recover, tab, source])
   const findOpen = !!noteFind && noteFind.path === note.path
   const [findDir, setFindDir] = useState<FindDirection>('forward')
   const [findQuery, setFindQuery] = useState('')
