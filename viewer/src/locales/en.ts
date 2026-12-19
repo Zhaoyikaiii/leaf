@@ -1997,6 +1997,15 @@ export const english = {
   "切换当前工作区终端（Ctrl+/）": "Toggle workspace terminal (Ctrl+/)",
   "显示或隐藏与当前知识库和工作组关联的终端，终端内按 Ctrl+/ 也可直接收起": "Show or hide the terminal scoped to the current vault & workspace group (works inside terminal too)",
   "切换当前工作区终端 / 切换焦点": "Toggle workspace terminal / focus",
+  "最小化当前笔记到 Dock": "Minimize active note to Dock",
+  "按 Ctrl+↓ 或 z m 将当前笔记最小化收起到 Dock": "Minimize the focused note to the Dock with Ctrl+↓ or z m",
+  "切换到最小化区（Dock）": "Focus minimized Dock (g m)",
+  "聚焦底部最小化区，支持 h/l 或 ←/→ 选择，按 Ctrl+↑ 或回车打开": "Jump focus to the bottom Dock; select with h/l or ←/→ and open with Ctrl+↑ or Enter",
+  "从最小化区恢复 / 打开笔记": "Restore / open note from Dock",
+  "在最小化区按 Ctrl+↑ 打开选中笔记，或在画布直接恢复最近最小化的笔记": "Press Ctrl+↑ in the Dock to open the focused item, or on canvas to restore the latest minimized note",
+  "居中当前卡片 / 最小化当前笔记": "Center card / minimize active note",
+  "切换到最小化区 / 恢复笔记": "Focus minimized Dock / restore note",
+  "终端字号（Ctrl++ / Ctrl+- 调整，点击或 Ctrl+0 还原）": "Terminal font size (Ctrl++ / Ctrl+- to zoom, click or Ctrl+0 to reset)",
 } as const
 
 export type Message = keyof typeof english

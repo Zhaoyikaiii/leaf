@@ -425,6 +425,37 @@ export default function App() {
     if (plot) toggleFullscreenNote(plot, walk, target)
   }, [walk])
 
+  const focusMinimizedDock = useCallback(() => {
+    if (!walk.docked.length && !canvasTerminals.docked.length) return
+    setMenu(null)
+    if (group.dockCollapsed) walk.setDockCollapsed(false)
+    window.requestAnimationFrame(() => {
+      const btn = document.querySelector<HTMLButtonElement>('.walk-dock .dock-note')
+      btn?.focus()
+      btn?.scrollIntoView({block: 'nearest', inline: 'nearest'})
+    })
+  }, [walk, canvasTerminals.docked.length, group.dockCollapsed])
+
+  const restoreFromDock = useCallback(() => {
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.walk-dock .dock-note') : null
+    if (focused?.dataset.dockPath) {
+      walk.open(focused.dataset.dockPath)
+      window.requestAnimationFrame(() => focusCanvasFromTerminal())
+      return
+    }
+    if (focused?.dataset.dockTerminal) {
+      canvasTerminals.restore(focused.dataset.dockTerminal)
+      return
+    }
+    const lastNote = walk.docked.at(-1)
+    if (lastNote) {
+      walk.open(lastNote.path)
+      return
+    }
+    const lastTerm = canvasTerminals.docked.at(-1)
+    if (lastTerm) canvasTerminals.restore(lastTerm.id)
+  }, [walk, canvasTerminals])
+
   const cycleGroup = useCallback((delta: number) => {
     if (groups.length < 2) return
     const idx = groups.findIndex(g => g.id === group.id)
@@ -461,6 +492,33 @@ export default function App() {
       clearPendingSeq()
       toggleCanvasTerminalFocus()
       return
+    }
+    if (!schemaModal && !dialog && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.target instanceof HTMLElement && e.target.closest('.walk-dock')) {
+      const dockBtns = [...document.querySelectorAll<HTMLButtonElement>('.walk-dock .dock-note')]
+      const curBtn = e.target.closest<HTMLButtonElement>('.dock-note')
+      const idx = curBtn ? dockBtns.indexOf(curBtn) : -1
+      if (e.key === 'Escape') {
+        e.preventDefault(); focusCanvasFromTerminal(); return
+      }
+      if (dockBtns.length > 0 && (e.key === 'h' || e.key === 'l' || e.key === 'j' || e.key === 'k' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault()
+        const delta = (e.key === 'l' || e.key === 'j' || e.key === 'ArrowRight') ? 1 : -1
+        const next = dockBtns[((idx < 0 ? 0 : idx) + delta + dockBtns.length) % dockBtns.length]
+        next?.focus()
+        next?.scrollIntoView({block: 'nearest', inline: 'nearest'})
+        return
+      }
+      if ((e.key === 'd' || e.key === 'Delete' || e.key === 'Backspace') && curBtn) {
+        e.preventDefault()
+        if (curBtn.dataset.dockPath) walk.close(curBtn.dataset.dockPath)
+        else if (curBtn.dataset.dockTerminal) canvasTerminals.remove(curBtn.dataset.dockTerminal)
+        window.requestAnimationFrame(() => {
+          const remaining = [...document.querySelectorAll<HTMLButtonElement>('.walk-dock .dock-note')]
+          if (remaining.length) remaining[Math.min(Math.max(0, idx), remaining.length - 1)]?.focus()
+          else focusCanvasFromTerminal()
+        })
+        return
+      }
     }
     if (!schemaModal && !dialog && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.target instanceof HTMLElement && e.target.closest('.library[data-open=true]')) {
       if (e.key === 'j' || e.key === 'k') {
@@ -509,6 +567,22 @@ export default function App() {
     if (desk.root && matchesCombo(e, 'Mod+Enter')) {
       if (walk.visible.length > 0) {
         e.preventDefault(); clearPendingSeq(); runToggleFullscreen()
+        return
+      }
+    }
+    if (desk.root && matchesCombo(e, 'Mod+ArrowDown')) {
+      e.preventDefault(); clearPendingSeq()
+      if (e.target instanceof HTMLElement && e.target.closest('.walk-dock')) {
+        focusCanvasFromTerminal()
+      } else {
+        const activePath = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path
+        if (activePath) walk.minimize(activePath)
+      }
+      return
+    }
+    if (desk.root && matchesCombo(e, 'Mod+ArrowUp')) {
+      if (walk.docked.length > 0 || canvasTerminals.docked.length > 0) {
+        e.preventDefault(); clearPendingSeq(); restoreFromDock()
         return
       }
     }
@@ -752,6 +826,8 @@ export default function App() {
       make('card.fullscreen', runToggleFullscreen, {disabled: !activeOpenNote}),
       make('card.center', () => activeOpenNote && walk.locate(activeOpenNote), {disabled: !activeOpenNote}),
       make('card.minimize', () => activeOpenNote && walk.minimize(activeOpenNote), {disabled: !activeOpenNote}),
+      make('dock.focus', focusMinimizedDock, {disabled: !desk.root || (!walk.docked.length && !canvasTerminals.docked.length)}),
+      make('dock.restore', restoreFromDock, {disabled: !desk.root || (!walk.docked.length && !canvasTerminals.docked.length)}),
       make('card.close', () => activeOpenNote && walk.close(activeOpenNote), {disabled: !activeOpenNote}),
       make('sidebar.workflows', () => selectSidebar('workflows'), {
         disabled: !desk.root,

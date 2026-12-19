@@ -80,6 +80,32 @@ const TERMINAL_FONT_FAMILY = [
   'monospace',
 ].join(', ')
 
+const TERMINAL_FONT_STORAGE_KEY = 'wuwei.terminalFontSize.v1'
+const DEFAULT_TERMINAL_FONT_SIZE = 14
+const MIN_TERMINAL_FONT_SIZE = 10
+const MAX_TERMINAL_FONT_SIZE = 26
+
+function clampTerminalFontSize(n: number) {
+  return Math.max(MIN_TERMINAL_FONT_SIZE, Math.min(MAX_TERMINAL_FONT_SIZE, Math.round(n)))
+}
+
+function readTerminalFontSize(): number {
+  try {
+    const raw = localStorage.getItem(TERMINAL_FONT_STORAGE_KEY)
+    const parsed = raw ? Number(raw) : NaN
+    return Number.isFinite(parsed) ? clampTerminalFontSize(parsed) : DEFAULT_TERMINAL_FONT_SIZE
+  } catch {
+    return DEFAULT_TERMINAL_FONT_SIZE
+  }
+}
+
+function writeTerminalFontSize(size: number) {
+  const next = clampTerminalFontSize(size)
+  try { localStorage.setItem(TERMINAL_FONT_STORAGE_KEY, String(next)) } catch {}
+  window.dispatchEvent(new CustomEvent('wuwei:terminal-font-size', {detail: next}))
+  return next
+}
+
 const darkTerminal = {
   background: '#12151a',
   foreground: '#e4e8f0',
@@ -143,6 +169,8 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
   const [issue, setIssue] = useState(''), [retry, setRetry] = useState(0)
   const [selection, setSelection] = useState('')
   const [size, setSize] = useState('')
+  const [fontSize, setFontSize] = useState<number>(readTerminalFontSize)
+  const fontSizeRef = useRef(fontSize); fontSizeRef.current = fontSize
   const [following, setFollowing] = useState(true), [pending, setPending] = useState(false)
   const autoFocusRef = useRef(autoFocus); autoFocusRef.current = autoFocus
 
@@ -188,11 +216,34 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
       }
       const term = new Terminal({
         disableStdin: true, scrollback: 3000, scrollOnUserInput: false, cursorInactiveStyle: 'outline',
-        fontSize: 14, lineHeight: 1.25, fontWeight: '400', fontWeightBold: '600', customGlyphs: true,
+        fontSize: fontSizeRef.current, lineHeight: 1.25, fontWeight: '400', fontWeightBold: '600', customGlyphs: true,
         fontFamily: TERMINAL_FONT_FAMILY,
         allowTransparency: sidebar, theme: theme(),
       })
       t = term
+      const syncTerminalSize = () => {
+        if (signal.aborted || box.clientWidth < 40 || box.clientHeight < 40) return
+        const {cols, rows} = panelSize(term, grid, box)
+        if (cols === term.cols && rows === term.rows) return
+        term.resize(cols, rows)
+        setSize(cols + ' × ' + rows)
+        send({action: 'resize', cols, rows})
+      }
+      const applyFontSize = (nextSize: number) => {
+        const clamped = clampTerminalFontSize(nextSize)
+        if (term.options.fontSize !== clamped) term.options.fontSize = clamped
+        setFontSize(clamped)
+        window.requestAnimationFrame(() => {
+          if (signal.aborted) return
+          view.current?.layout(false)
+          syncTerminalSize()
+        })
+      }
+      const onFontSync = (ev: Event) => {
+        const next = (ev as CustomEvent<number>).detail
+        if (typeof next === 'number' && Number.isFinite(next)) applyFontSize(next)
+      }
+      window.addEventListener('wuwei:terminal-font-size', onFontSync, {signal})
       let escPending: string[] = []
       let escTimer: number | undefined
       const clearEsc = () => {
@@ -203,6 +254,26 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
       signal.addEventListener('abort', clearEsc, {once: true})
       term.attachCustomKeyEventHandler((ev) => {
         if (ev.type !== 'keydown') return true
+        if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+          if (ev.code === 'Equal' || ev.code === 'NumpadAdd' || ev.key === '+' || ev.key === '=') {
+            ev.preventDefault()
+            ev.stopPropagation()
+            writeTerminalFontSize(fontSizeRef.current + 1)
+            return false
+          }
+          if (ev.code === 'Minus' || ev.code === 'NumpadSubtract' || ev.key === '-') {
+            ev.preventDefault()
+            ev.stopPropagation()
+            writeTerminalFontSize(fontSizeRef.current - 1)
+            return false
+          }
+          if (ev.code === 'Digit0' || ev.code === 'Numpad0') {
+            ev.preventDefault()
+            ev.stopPropagation()
+            writeTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE)
+            return false
+          }
+        }
         const stroke = eventToStroke(ev)
         if (!stroke) return true
         const toggleTarget = toggleTermStrokesRef.current
@@ -317,6 +388,10 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
           : selection ? <><span>{tr('已选中 {0} 字', selection.length)}</span><button onClick={() => void copyText(selection)}><Icon name="copy" />{tr('复制')}</button><button onClick={() => save(selection)}>{tr('存为笔记')}</button></>
           : <>
             <span>{size || tr('正在连接终端…')}</span>
+            <button type="button" title={tr('终端字号（Ctrl++ / Ctrl+- 调整，点击或 Ctrl+0 还原）')}
+              onClick={() => { writeTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE); terminal.current?.focus() }}>
+              {fontSize}px
+            </button>
             {escapeLabel && (
               <button type="button" title={tr('离开终端焦点回到画布 ({0})', escapeLabel)}
                 onClick={() => { terminal.current?.blur(); focusCanvasFromTerminal() }}>

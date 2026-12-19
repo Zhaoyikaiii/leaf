@@ -49,6 +49,8 @@ export type CommandId =
   | 'card.fullscreen'
   | 'card.center'
   | 'card.minimize'
+  | 'dock.focus'
+  | 'dock.restore'
   | 'card.close'
   | 'sidebar.views'
   | 'sidebar.schema'
@@ -391,9 +393,30 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     id: 'card.minimize',
     category: 'canvas',
     defaultShortcut: 'KeyZ KeyM',
+    globalChord: 'Mod+ArrowDown',
     icon: 'dock',
-    keywords: ['fold', 'minimize', 'dock', 'zm', '收起当前卡片'],
-    title: () => tr('收起当前卡片到 Dock'),
+    keywords: ['fold', 'minimize', 'dock', 'zm', 'ctrl+down', '最小化', '收起当前卡片'],
+    title: () => tr('最小化当前笔记到 Dock'),
+    description: () => tr('按 Ctrl+↓ 或 z m 将当前笔记最小化收起到 Dock'),
+  },
+  {
+    id: 'dock.focus',
+    category: 'canvas',
+    defaultShortcut: 'KeyG KeyM',
+    icon: 'layers',
+    keywords: ['dock', 'minimized', 'focus', 'gm', '最小化区', '切换到最小化区'],
+    title: () => tr('切换到最小化区（Dock）'),
+    description: () => tr('聚焦底部最小化区，支持 h/l 或 ←/→ 选择，按 Ctrl+↑ 或回车打开'),
+  },
+  {
+    id: 'dock.restore',
+    category: 'canvas',
+    defaultShortcut: 'Mod+ArrowUp',
+    globalChord: 'Mod+ArrowUp',
+    icon: 'arrowUp',
+    keywords: ['dock', 'restore', 'open', 'unminimize', 'ctrl+up', '恢复最小化', '打开最小化笔记'],
+    title: () => tr('从最小化区恢复 / 打开笔记'),
+    description: () => tr('在最小化区按 Ctrl+↑ 打开选中笔记，或在画布直接恢复最近最小化的笔记'),
   },
   {
     id: 'card.close',

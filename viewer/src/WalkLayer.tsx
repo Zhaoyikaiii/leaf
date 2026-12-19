@@ -356,7 +356,7 @@ export function WalkDock({board}: {board: Board}) {
           const note = cards.get(path), title = note?.title || path
           return (
             <div className="dock-item" key={path}>
-              <button className="dock-note" title={tr('{0}展开 · {1}', (pinned ? tr('已固定 · ') : ''), path)} aria-label={tr('展开 {0}', title)} onClick={() => walk.open(path)}>
+              <button className="dock-note" data-dock-path={path} title={tr('{0}展开 · {1}', (pinned ? tr('已固定 · ') : ''), path)} aria-label={tr('展开 {0}', title)} onClick={() => walk.open(path)}>
                 <i style={{color: note ? nodeColor(note) : 'var(--muted)'}}><Icon name={pinned ? 'pin' : 'file'} /></i><span>{title}</span>
               </button>
               <button className="dock-close" title={tr('关闭卡片')} aria-label={tr('关闭 {0}', title)} onClick={() => walk.close(path)}><Icon name="close" /></button>
@@ -368,7 +368,7 @@ export function WalkDock({board}: {board: Board}) {
           const color = machineAccent(card.machine, !card.machine)
           return (
             <div className="dock-item" key={card.id}>
-              <button className="dock-note" title={tr('展开终端 · {0} · {1}', card.machine || tr('本机'), card.terminal)} aria-label={tr('展开终端 {0}', title)}
+              <button className="dock-note" data-dock-terminal={card.id} title={tr('展开终端 · {0} · {1}', card.machine || tr('本机'), card.terminal)} aria-label={tr('展开终端 {0}', title)}
                 onClick={() => terminals!.restore(card.id)}>
                 <i style={{color}}><Icon name="terminal" /></i><span>{card.machine ? `${card.machine} · ` : ''}{title}</span>
               </button>
