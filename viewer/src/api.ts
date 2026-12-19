@@ -26,6 +26,7 @@ export type AgentStreamEvent = Omit<Event, 'runtime' | 'terminal'> & {runtime?: 
 
 export interface Status {
   root: string; name: string; indexing: boolean; revision: number; error?: string; watchError?: string
+  has_workflows: boolean
   vectors: {enabled: boolean; indexed: number; total: number; busy: boolean; error?: string}
 }
 export type {QueryItem as SearchItem} from './mygo'

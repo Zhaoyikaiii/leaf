@@ -282,6 +282,12 @@ export interface MCPInfo {
   port?: number;
 }
 
+export interface MCPInstallResult {
+  client: string;
+  config_path: string;
+  backup_path?: string;
+}
+
 export interface ModelChoice {
   id: string;
   name: string;
@@ -899,6 +905,7 @@ export const Desktop = {
    * confirmations, and keeps the path in the vault that opened the menu.
    */
   fileMenu: bind<[boolean], string>("Desktop.FileMenu", (folder: boolean) => [folder]),
+  installMCP: bind<[string, string], MCPInstallResult>("Desktop.InstallMCP", (clientID: string, cli: string) => [clientID, cli]),
   /**
    * Language returns the preference, which can differ from the displayed locale
    * when the user follows the system language.

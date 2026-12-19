@@ -645,7 +645,6 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .schema-modal .schema-tabs{flex:none;overflow-x:auto}
 .schema-tabs button{white-space:nowrap}
 .schema-body>*{flex:none}
-.workspace-body:has(.vault-welcome) .canvas-actions>:not(.settings-launch){display:none}
 .vault-welcome{flex:1;min-height:0;overflow:auto;padding:48px 24px 64px}
 .vault-welcome>section{max-width:640px;margin-inline:auto;border:1px solid var(--hairline);border-radius:var(--r-md);background:var(--paper);padding:24px}
 .vault-welcome header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
@@ -780,7 +779,10 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .appearance-mode>div{background:var(--selected);padding:2px;border-radius:var(--r-sm);gap:0}
 .appearance-mode button{height:28px;padding:0 12px;font-size:13px;color:var(--muted);border-radius:var(--r-xs)}
 .appearance-mode button[aria-pressed=true]{background:var(--raised);box-shadow:var(--float);color:var(--ink);font-weight:600}
-.canvas-options,.palette-list{border-top:1px solid var(--line);padding-top:16px}
+.workbench-option,.canvas-options,.palette-list{border-top:1px solid var(--line);padding-top:16px}
+.settings-sidebar .workbench-option label{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
+.workbench-option input{margin:0;width:14px;height:14px;accent-color:var(--accent);cursor:pointer}
+.workbench-option p{line-height:1.5;text-wrap:pretty}
 .canvas-options{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px}
 .canvas-options h3{margin-right:auto}
 @media(max-width:480px){.canvas-options h3{flex-basis:100%}}
@@ -803,10 +805,12 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .mcp-clients button{min-height:28px;padding:0 8px;border-radius:var(--r-xs);color:var(--muted);font-size:12px;font-weight:500}
 .mcp-clients button[aria-pressed=true]{background:var(--active);color:var(--accent)}
 .mcp-code{min-width:0;margin:0;padding:8px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-sm);font:11px/1.5 var(--mono)}
-.mcp-code code,.mcp-steps code,.mcp-advanced :is(input,code){font-family:var(--mono);font-variant-numeric:tabular-nums}
+.mcp-code code,.mcp-steps code,.mcp-advanced :is(input,code),.mcp-install code{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .mcp-actions{gap:4px}
 .mcp-actions button{min-height:28px;height:auto;max-width:100%;padding-inline:8px;white-space:normal;font-size:12px}
 .mcp-actions .text-button{padding-inline:4px}
+.mcp-install{display:grid;gap:4px;user-select:text;color:var(--text);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.mcp-install[role=alert]{color:var(--danger)}
 @container settings (max-width:344px){
   .mcp-clients button{padding-inline:4px}
 }

@@ -294,6 +294,21 @@ func uiText(zh, en string) string {
 func (d *Desktop) CopyPath(path string) error  { return mygo.Clipboard.Write(transfer.TextData(path)) }
 func (d *Desktop) MCPCommand() (string, error) { return os.Executable() }
 
+func (d *Desktop) InstallMCP(clientID, cli string) (wuwei.MCPInstallResult, error) {
+	prefs := d.Preferences()
+	if strings.TrimSpace(prefs.Root) == "" {
+		return wuwei.MCPInstallResult{}, errors.New(uiText("请先打开一个知识库", "Open a vault first."))
+	}
+	if strings.TrimSpace(cli) == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return wuwei.MCPInstallResult{}, err
+		}
+		cli = exe
+	}
+	return wuwei.InstallMCPClient(clientID, cli, prefs.Root, prefs.Model)
+}
+
 func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	if !d.opening.TryLock() {
 		return "", nil

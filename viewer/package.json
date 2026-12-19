@@ -6,7 +6,7 @@
   "scripts": {
     "lint": "tsc --noEmit && eslint . --max-warnings 0 && stylelint \"src/**/*.css\" --max-warnings 0",
     "pretest": "npm run lint",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test": "node --no-experimental-webstorage --experimental-strip-types --test tests/*.test.mjs",
     "build:desktop": "tsc --noEmit && node build.mjs --desktop",
     "build": "tsc --noEmit && node build.mjs",
     "preview": "esbuild --serve=127.0.0.1:5173 --servedir=dist",

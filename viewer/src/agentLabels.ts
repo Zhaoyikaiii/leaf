@@ -41,6 +41,10 @@ export function terminalHeading(card: TerminalCard & Pick<AgentCardState, 'agent
   return {name, state, label: terminalLabels()[state]}
 }
 
+export function isLiveTerminal({address, state}: HerdrTerminal) {
+  return !!address && (!state || state === 'live')
+}
+
 // The sidebar and its badge must agree even when a session receives a
 // permission request before the next workspace snapshot arrives.
 export function groupTerminals(terminals: HerdrTerminal[], cards: TerminalCard[]) {
@@ -48,8 +52,8 @@ export function groupTerminals(terminals: HerdrTerminal[], cards: TerminalCard[]
   const running = new Set(cards.filter(c => c.turnId || ['running', 'connecting', 'cancelling'].includes(c.status)).map(c => c.terminal))
   const unique = new Map<string, {group: TerminalGroup; term: HerdrTerminal}>()
   for (const term of terminals) {
-    const {address, state, status} = term
-    if (!address || (state && state !== 'live')) continue
+    if (!isLiveTerminal(term)) continue
+    const {address, status} = term
     const group = terminalGroup(status, waiting.has(address), running.has(address))
     const prev = unique.get(address)
     if (!prev || terminalOrder.indexOf(group) < terminalOrder.indexOf(prev.group)) unique.set(address, {group, term})

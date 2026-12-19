@@ -9,6 +9,7 @@ require (
 	github.com/gomlx/go-huggingface v0.4.51
 	github.com/knights-analytics/hugot v0.9.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/yuin/goldmark v1.8.7
 	go.abhg.dev/goldmark/wikilink v0.6.0
 	golang.org/x/sys v0.51.0

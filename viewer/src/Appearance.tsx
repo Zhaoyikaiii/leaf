@@ -6,7 +6,7 @@ import {useView} from './store'
 export function Appearance() {
   const hint = tr('外观更改立即生效，自动保存在此设备上。')
   const themeNames = {system: tr('跟随系统'), light: tr('浅色'), dark: tr('深色')}
-  const {theme, setTheme, palette, setPalette, graph, labels, grid, minimap, setCanvasOption} = useView()
+  const {theme, setTheme, palette, setPalette, graph, labels, grid, minimap, setCanvasOption, workbench, setWorkbench} = useView()
   return (
     <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('外观')}>
       <section className="appearance-mode">
@@ -18,6 +18,13 @@ export function Appearance() {
         </div>
       </section>
       <LanguageSelect />
+      <section className="workbench-option">
+        <label>
+          {tr('高级工作台模式')}
+          <input type="checkbox" checked={workbench} aria-describedby="workbench-hint" onChange={e => setWorkbench(e.target.checked)} />
+        </label>
+        <p id="workbench-hint">{tr('显示工作流设计器、Herdr 终端、远端机器与 Skill 管理')}</p>
+      </section>
       <section className="canvas-options">
         <h3>{tr('画布')}</h3>
         <label title={hint}><input type="checkbox" checked={graph} onChange={e => setCanvasOption('graph', e.target.checked)} />{tr('显示脑图')}</label>

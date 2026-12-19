@@ -1,3 +1,4 @@
+import {useMutation} from '@tanstack/react-query'
 import {CapabilityPanel} from './CapabilityPanel'
 import {HostMonitorPanel} from './HostMonitorPanel'
 import {herdrSummary, providerName} from './agentLabels'
@@ -55,6 +56,7 @@ const settingsTabs = (): {id: SettingsTab; label: string; icon?: string}[] => [
 
 type SettingsProps = {
   groups: {id: string; name: string}[]
+  workbench: boolean
   tab: SettingsTab
   setTab: (tab: SettingsTab) => void
   agents: Pick<AgentController, 'providers' | 'configError' | 'configLoaded' | 'reloadConfig' | 'refreshHerdr'>
@@ -287,11 +289,18 @@ function McpSetup({defaultCli, model, herdrInfo, setMessage}: {
     const value = readStorage<unknown>('wuwei.mcp.command', null)
     return typeof value === 'string' && value.trim() ? value : null
   })
-  const cli = customCli ?? defaultCli
+  const cli = (customCli ?? defaultCli).trim()
   const guide = buildMcpGuide(client.id, {cli, root, model})
   const mcp = herdrInfo?.mcp
+  const canInstall = native && client.id !== 'generic'
+  const install = useMutation({
+    networkMode: 'always',
+    mutationFn: () => Desktop.installMCP(client.id, cli),
+    onMutate: () => setMessage(''),
+  })
 
   function changeCli(value: string) {
+    install.reset()
     setCustomCli(value)
     setMessage('')
     try {
@@ -307,35 +316,48 @@ function McpSetup({defaultCli, model, herdrInfo, setMessage}: {
   return <>
     <div className="mcp-clients" role="group" aria-label={tr('MCP 客户端')}>
       {mcpClients.map(item => (
-        <button type="button" key={item.id} aria-pressed={client.id === item.id}
-          onClick={() => { setClient(item); setMessage('') }}>
+        <button type="button" key={item.id} aria-pressed={client.id === item.id} disabled={install.isPending}
+          onClick={() => { setClient(item); install.reset(); setMessage('') }}>
           {item.id === 'generic' ? tr(item.label) : item.label}
         </button>
       ))}
     </div>
     <pre className="mcp-code"><code>{guide.primaryCode}</code></pre>
     <div className="flex-row mcp-actions">
-      <button type="button" className="primary-button" disabled={!cli.trim()}
+      {canInstall && (
+        <button type="button" className="primary-button" disabled={!cli || install.isPending} aria-busy={install.isPending}
+          onClick={() => install.mutate()}>
+          {install.isPending ? tr('正在写入…') : tr('一键写入配置')}
+        </button>
+      )}
+      <button type="button" className={canInstall ? 'plain-button' : 'primary-button'} disabled={!cli}
         onClick={() => copy(guide.primaryCode, guide.primaryKind === 'command' ? tr('已复制一键命令') : tr('已复制 {0} 配置', 'JSON'))}>
         {guide.primaryKind === 'command' ? tr('复制一键命令') : tr('复制配置')}
       </button>
       {guide.primaryKind === 'command' && (
-        <button type="button" className="plain-button" disabled={!cli.trim()}
+        <button type="button" className="plain-button" disabled={!cli}
           onClick={() => copy(guide.altCode, tr('已复制 {0} 配置', guide.altFormat))}>{tr('复制 {0} 配置', guide.altFormat)}</button>
       )}
       <button type="button" className="text-button" onClick={() => copy(tr(mcpVerificationPrompt), tr('已复制验证提示词'))}>
         {tr('复制验证提示词')}
       </button>
     </div>
+    {install.error && <p role="alert" className="mcp-install">{tr('写入配置失败 · {0}', errorText(install.error))}</p>}
+    {install.data && (
+      <div className="mcp-install" role="status">
+        <div>{tr('配置已写入')} <code>{install.data.config_path}</code></div>
+        {install.data.backup_path && <div>{tr('原配置已备份至')} <code>{install.data.backup_path}</code></div>}
+      </div>
+    )}
     <ol className="mcp-steps">
-      {client.steps.map(step => <li key={step}>
+      {client.steps.slice(install.data ? 1 : 0).map(step => <li key={step}>
         {tr(step).split('`').map((part, i) => i % 2 ? <code key={i}>{part}</code> : part)}
       </li>)}
     </ol>
     <details className="mcp-advanced">
       <summary>{mcp?.url ? tr('高级选项（可执行路径与 HTTP MCP）') : tr('高级选项（可执行路径）')}</summary>
       <label>{tr('Wuwei 可执行文件')}
-        <input value={cli} onChange={e => changeCli(e.target.value)} onBlur={() => { if (!cli.trim()) setCustomCli(null) }} />
+        <input value={customCli ?? defaultCli} disabled={install.isPending} onChange={e => changeCli(e.target.value)} onBlur={() => { if (!cli) setCustomCli(null) }} />
       </label>
       {mcp?.url && (
         <div className="herdr-mcp-box" title={tr('此配置可读取整个知识库。工作组终端请使用环境变量中的专用地址和令牌。')}>
@@ -362,15 +384,15 @@ function McpSetup({defaultCli, model, herdrInfo, setMessage}: {
   </>
 }
 
-export function SettingsPanel({groups, tab, setTab, agents, provider, setProvider, appearance, vault}: SettingsProps) {
+export function SettingsPanel({groups, workbench, tab, setTab, agents, provider, setProvider, appearance, vault}: SettingsProps) {
   const desk = useDesk()
-  const tabs = settingsTabs()
+  const tabs = settingsTabs().filter(({id}) => workbench || id === tab || (id !== 'machines' && id !== 'skill'))
   const modelHint = tr('模型按知识库和智能体保存。留空使用智能体默认模型，已连接的终端保持原配置。')
   const bgeHint = tr('下载 tokenizer.json 和 onnx/model.onnx，选择模型目录后，在「索引管理」中建立向量。')
   const machineHint = tr('安装并启动 Herdr（hc）后，可管理本机和远端 SSH 终端。')
   const {providers, configLoaded, configError, reloadConfig} = agents
   const [model, setModel] = useState(''), [message, setMessage] = useState('')
-  const [defaultCli, setDefaultCli] = useState('wuwei')
+  const [defaultCli, setDefaultCli] = useState(native ? '' : 'wuwei')
   const [herdrInfo, setHerdrInfo] = useState<HerdrInfo | null>(null)
   const [herdrError, setHerdrError] = useState('')
   const [mTarget, setMTarget] = useState(''), [mName, setMName] = useState(''), [mVia, setMVia] = useState(''), [mBusy, setMBusy] = useState(false)

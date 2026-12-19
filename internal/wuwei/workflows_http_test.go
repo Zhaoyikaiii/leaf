@@ -53,6 +53,11 @@ func TestWorkflowAPI(t *testing.T) {
 			}
 		}
 	}
+	var status map[string]any
+	call("GET", "status", nil, false, 200, &status)
+	if status["has_workflows"] != false {
+		t.Fatalf("unexpected workflows in a new vault: %v", status)
+	}
 	var view index.WorkflowView
 	call("GET", "workflows", nil, false, 200, &view)
 	if view.Error != "" || len(view.Workflows) != 0 {
@@ -70,6 +75,10 @@ func TestWorkflowAPI(t *testing.T) {
 	call("PUT", "workflows", index.WorkflowSave{YAML: "workflows: ["}, true, 400, nil)
 	call("PUT", "workflows", index.WorkflowSave{Root: "stale", YAML: raw}, true, 400, nil)
 	call("PUT", "workflows", save, true, 200, &view)
+	call("GET", "status", nil, false, 200, &status)
+	if status["has_workflows"] != true {
+		t.Fatalf("saved workflows missing from vault status: %v", status)
+	}
 	call("PUT", "workflows", save, true, 409, nil)
 	if view.YAML != raw || len(view.Workflows) != 1 {
 		t.Fatal(view)

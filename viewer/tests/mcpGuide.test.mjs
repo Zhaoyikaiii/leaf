@@ -39,11 +39,15 @@ test('buildMcpGuide supplies the matching command and configuration for each cli
   const cases = [
     ['claude-code', {primaryKind: 'command', primaryCode: 'claude ' + command, altCode: json, altFormat: 'JSON'}],
     ['codex', {primaryKind: 'command', primaryCode: 'codex ' + command, altCode: toml, altFormat: 'TOML'}],
-    // Cursor 和通用客户端只展示 JSON，不提供重复的备用配置。
+    // 仅使用 JSON 的客户端不提供重复的备用配置。
     ['cursor', {primaryKind: 'json', primaryCode: json}],
+    ['claude-desktop', {primaryKind: 'json', primaryCode: json}],
     ['generic', {primaryKind: 'json', primaryCode: json}],
   ]
   assert.deepEqual(mcpClients.map(c => c.id), cases.map(([id]) => id))
+  const desktop = mcpClients.find(c => c.id === 'claude-desktop')
+  assert.equal(desktop.label, 'Claude Desktop')
+  assert.match(desktop.steps[0], /claude_desktop_config\.json/)
   for (const [id, expected] of cases) assert.deepEqual(buildMcpGuide(id, input), expected, id)
 })
 

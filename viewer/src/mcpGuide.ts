@@ -17,6 +17,13 @@ export const mcpClients = [
     ],
   },
   {
+    id: 'claude-desktop', label: 'Claude Desktop',
+    steps: [
+      '在 Claude Desktop 的设置 → 开发者中选择「编辑配置」，将上方 JSON 合并到 `claude_desktop_config.json`。',
+      '完全退出并重新打开 Claude Desktop，发送验证提示词确认连接成功。',
+    ],
+  },
+  {
     id: 'generic', label: '通用 JSON',
     steps: [
       '复制上方配置，将 `wuwei` 加到客户端配置文件（如 `claude_desktop_config.json`）的 `mcpServers` 中。',
@@ -51,7 +58,7 @@ type McpGuide =
 export function buildMcpGuide(client: McpPreset['id'], {cli, root, model}: {cli: string; root: string; model?: string}): McpGuide {
   const args = mcpArgs(root, model)
   const json = JSON.stringify({mcpServers: {wuwei: {command: cli, args}}}, null, 2)
-  if (client === 'cursor' || client === 'generic') return {primaryKind: 'json', primaryCode: json}
+  if (client === 'cursor' || client === 'claude-desktop' || client === 'generic') return {primaryKind: 'json', primaryCode: json}
 
   const codex = client === 'codex'
   return {

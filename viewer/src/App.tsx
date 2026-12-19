@@ -1,7 +1,7 @@
 import {useMutation, useQuery} from '@tanstack/react-query'
 import {useShallow} from 'zustand/react/shallow'
 import {useView, type SettingsTab, type Sidebar} from './store'
-import {herdrSummary, terminalActivity} from './agentLabels'
+import {herdrSummary, isLiveTerminal, terminalActivity} from './agentLabels'
 import {LauncherBadge} from './LauncherBadge'
 import {LanguageSelect, useLanguage} from './Language'
 import {Appearance} from './Appearance'
@@ -73,7 +73,7 @@ export default function App() {
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
   const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
   const workflowGuard = useMemo(() => createWorkflowGuard(), [])
-  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, palette, graph, labels, grid, minimap, setCanvasOption} =
+  const {sidebar, setSidebar, toggleSidebar, closeDrawer, workbench, theme, palette, graph, labels, grid, minimap, setCanvasOption} =
     useView(useShallow(({sidebarWidth, ...view}) => view))
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const filterInput = useRef<HTMLInputElement>(null)
@@ -109,6 +109,9 @@ export default function App() {
   }, [])
   useEffect(() => () => { statusReq.current?.abort(); actionReq.current?.abort(); switching.current?.abort() }, [])
 
+  const closeWorkflows = useCallback(() => {
+    setWorkflowsOpen(false); setWorkflowsFocused(false); setWorkflowsMinimized(false); setWorkflowFocusReq(undefined)
+  }, [])
   const checkStatus = useCallback(async (force = false, approvedRevision?: number) => {
     if (switching.current && !force) return
     statusReq.current?.abort()
@@ -121,6 +124,7 @@ export default function App() {
       if (changed && !workflowGuard.allowRootChange(next.root, approvedRevision)) return
       statusSnap.current = next; setStatus(next); setStatusError('')
       if (changed) {
+        closeWorkflows()
         storeGen.current++; actionReq.current?.abort(); pending.current = null
         setData(empty); setLoading(!!next.root); setLoadError(''); setActionError(''); setLibraryError(''); setGroupAction(null); setMenu(null); setDialog(null)
       }
@@ -129,7 +133,7 @@ export default function App() {
       if (completedScan || (!next.vectors.busy && pending.current === 'vectors')) pending.current = null
     } catch (e) { if (!ctl.signal.aborted) setStatusError(errorText(e)) }
     finally { if (statusReq.current === ctl) statusReq.current = null; if (!ctl.signal.aborted) setStatusReady(true) }
-  }, [workflowGuard])
+  }, [workflowGuard, closeWorkflows])
 
   useEffect(() => onIndexEvent(() => { void checkStatus() }), [checkStatus])
   useEffect(() => {
@@ -183,6 +187,20 @@ export default function App() {
   const [schemaModal, setSchemaModal] = useState<{explainPath?: string} | null>(null)
   const agents = useAgentCards(walk.root, group.id, checkStatus)
   const terminals = terminalActivity(agents.herdr, agents.cards)
+  const hasVaultWorkflows = !!status?.has_workflows || workflowsOpen
+  const hasLiveTerminals = !!agents.herdr?.terminals?.some(isLiveTerminal)
+  const showWorkflows = workbench || hasVaultWorkflows
+  const showTerminal = workbench || hasLiveTerminals || agents.panelOpen
+  const wasWorkbench = useRef(workbench)
+  useEffect(() => {
+    // Only dismiss an empty terminal on the transition off. Cmd/Ctrl+J can reopen it.
+    const turnedOff = wasWorkbench.current && !workbench
+    wasWorkbench.current = workbench
+    if ((sidebar === 'workflows' && !showWorkflows) || (sidebar === 'terminal' && turnedOff && !hasLiveTerminals)) {
+      setSidebar('views')
+    }
+    if (turnedOff && (settingsTab === 'machines' || settingsTab === 'skill')) setSettingsTab('appearance')
+  }, [workbench, sidebar, showWorkflows, hasLiveTerminals, settingsTab, setSidebar])
   const visibleRef = useRef(walk.visible); visibleRef.current = walk.visible
   const canvasTerminals = useCanvasTerminals(walk.root, group.id, agents.herdr, agents.herdrScope, () => visibleRef.current, () => walk.viewportCenter.current)
   useEffect(() => {
@@ -238,9 +256,6 @@ export default function App() {
   const addCard = useCallback((path: string) => {
     setMenu(null); setWorkflowsFocused(false); open(path); closeDrawer()
   }, [open, closeDrawer])
-  const closeWorkflows = useCallback(() => {
-    setWorkflowsOpen(false); setWorkflowsFocused(false); setWorkflowsMinimized(false); setWorkflowFocusReq(undefined)
-  }, [])
   const selectSidebar = (mode: Sidebar) => {
     setMenu(null)
     if (workflowsOpen && !workflowsMinimized) {
@@ -394,17 +409,21 @@ export default function App() {
             </header>
             <div className="workspace-body">
               <nav className="canvas-actions" aria-label={tr('画布导航')}>
-                <button className="icon-button quick-routes" aria-label={tr('快捷视图')} aria-pressed={sidebar === 'views'}
+                <button className="icon-button quick-routes" disabled={!desk.root} aria-label={tr('快捷视图')} aria-pressed={sidebar === 'views'}
                   title={tr('快捷视图') + '  ' + (mac ? '⌃⌘S' : command + '\\')} onClick={() => selectSidebar('views')}><Icon name="groups" /></button>
-                <WorkflowStatusMenu key={desk.root} root={desk.root} revision={revision}
-                  panel={workflowPanel} toggle={() => selectSidebar('workflows')} onOpenDesigner={openWorkflowDesigner} />
-                <button className="icon-button herdr-launch" disabled={!desk.root} aria-pressed={agents.panelOpen} aria-label={tr('终端')}
-                  aria-controls={agents.panelOpen ? 'agent-panel' : undefined} aria-description={terminals.summary || undefined}
-                  title={[tr('终端'), terminals.summary, herdrSummary(agents.herdr), command + 'J'].filter(Boolean).join(' · ')}
-                  onClick={() => selectSidebar('terminal')}>
-                  <Icon name="terminal" />
-                  <LauncherBadge summary={terminals.summary} running={terminals.running} pending={terminals.pending > 0} />
-                </button>
+                {showWorkflows && (
+                  <WorkflowStatusMenu key={desk.root} root={desk.root} revision={revision}
+                    panel={workflowPanel} toggle={() => selectSidebar('workflows')} onOpenDesigner={openWorkflowDesigner} />
+                )}
+                {showTerminal && (
+                  <button className="icon-button herdr-launch" disabled={!desk.root} aria-pressed={agents.panelOpen} aria-label={tr('终端')}
+                    aria-controls={agents.panelOpen ? 'agent-panel' : undefined} aria-description={terminals.summary || undefined}
+                    title={[tr('终端'), terminals.summary, herdrSummary(agents.herdr), command + 'J'].filter(Boolean).join(' · ')}
+                    onClick={() => selectSidebar('terminal')}>
+                    <Icon name="terminal" />
+                    <LauncherBadge summary={terminals.summary} running={terminals.running} pending={terminals.pending > 0} />
+                  </button>
+                )}
                 <button className="icon-button settings-launch" aria-pressed={sidebar === 'settings'}
                   aria-controls={sidebar === 'settings' ? 'settings-panel' : undefined} data-index={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'}
                   title={indexIssue || tr('应用设置')} aria-label={tr('设置')} onClick={() => selectSidebar('settings')}><Icon name="settings" /></button>
@@ -429,7 +448,7 @@ export default function App() {
                     <aside id="workflow-panel" className="wf-sidebar" aria-label={tr('工作流状态与记录')} ref={setWorkflowPanel} />
                   )}
                   {sidebar === 'settings' && (
-                    <SettingsPanel key={'settings-' + desk.root} tab={settingsTab} setTab={setSettingsTab}
+                    <SettingsPanel key={'settings-' + desk.root} tab={settingsTab} setTab={setSettingsTab} workbench={workbench}
                       groups={groups} agents={agents} provider={defaultAgent.isPending ? defaultAgent.variables : agents.config.default_provider ?? ''}
                       setProvider={defaultAgent.mutate}
                       vault={{...indexProps, ...vaultControls, error: vaultError,

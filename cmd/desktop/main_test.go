@@ -31,6 +31,54 @@ func TestDesktopRejectsInvalidTheme(t *testing.T) {
 	}
 }
 
+func TestDesktopInstallMCP(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	d := &Desktop{}
+	if _, err := d.InstallMCP("cursor", ""); err == nil || err.Error() != uiText("请先打开一个知识库", "Open a vault first.") {
+		t.Fatalf("install without vault: %v", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ cli, want, root, model string }{
+		{"  ", exe, "First vault", "BGE model"},
+		{"custom-wuwei", "custom-wuwei", "Second vault", ""},
+	} {
+		d.setPreferences(settings{Root: tc.root, Model: tc.model})
+		result, err := d.InstallMCP("cursor", tc.cli)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(home, ".cursor", "mcp.json")
+		if result.Client != "cursor" || result.ConfigPath != path {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			MCPServers map[string]struct {
+				Command string
+				Args    []string
+			}
+		}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"mcp", "-root", tc.root}
+		if tc.model != "" {
+			want = append(want, "-model", tc.model)
+		}
+		if got := cfg.MCPServers["wuwei"]; got.Command != tc.want || !slices.Equal(got.Args, want) {
+			t.Fatalf("unexpected registration: %+v", got)
+		}
+	}
+}
+
 func savedSettings(t *testing.T, path string) settings {
 	t.Helper()
 	data, err := os.ReadFile(path)
