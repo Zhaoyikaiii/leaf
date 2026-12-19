@@ -2,8 +2,22 @@ import {tr} from './i18n.ts'
 import {useEffect, useRef, useState} from 'react'
 import type {Terminal} from '@xterm/xterm'
 import {agentApi, copyText, errorText, type HerdrTerminal} from './api'
+import {eventToStroke, expandSequence, formatCombo, resolveShortcut, stepSequence} from './commands'
+import {useView} from './store'
 import {Icon} from './Icon'
 import {terminalScroll} from './terminalScroll'
+
+export function focusCanvasFromTerminal() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  const target =
+    document.querySelector<HTMLElement>('.card[data-active=true] .card-body-scroll') ||
+    document.querySelector<HTMLElement>('.card .card-body-scroll') ||
+    document.querySelector<HTMLElement>('.global-plot')
+  if (target) {
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
+    target.focus({preventScroll: true})
+  }
+}
 
 const TERMINAL_FONT_FAMILY = [
   '"JetBrainsMono NFM"',
@@ -88,6 +102,12 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
   const host = useRef<HTMLDivElement>(null), viewport = useRef<HTMLDivElement>(null)
   const view = useRef<ReturnType<typeof terminalScroll> | null>(null)
   const terminal = useRef<Terminal | null>(null)
+  const keybindings = useView(s => s.keybindings)
+  const leaderKey = useView(s => s.leaderKey)
+  const escapeSeq = resolveShortcut('terminal.escapeFocus', keybindings)
+  const escapeLabel = formatCombo(escapeSeq, leaderKey)
+  const escapeStrokesRef = useRef<string[]>([])
+  escapeStrokesRef.current = expandSequence(escapeSeq, leaderKey)
   const [issue, setIssue] = useState(''), [retry, setRetry] = useState(0)
   const [selection, setSelection] = useState('')
   const [size, setSize] = useState('')
@@ -141,6 +161,40 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
         allowTransparency: sidebar, theme: theme(),
       })
       t = term
+      let escPending: string[] = []
+      let escTimer: number | undefined
+      const clearEsc = () => {
+        window.clearTimeout(escTimer)
+        escTimer = undefined
+        escPending = []
+      }
+      signal.addEventListener('abort', clearEsc, {once: true})
+      term.attachCustomKeyEventHandler((ev) => {
+        if (ev.type !== 'keydown') return true
+        const target = escapeStrokesRef.current
+        if (!target.length) return true
+        const stroke = eventToStroke(ev)
+        if (!stroke) return true
+        const res = stepSequence(escPending, stroke, [{id: 'escape', strokes: target, label: ''}])
+        if (res.status === 'match') {
+          ev.preventDefault()
+          ev.stopPropagation()
+          clearEsc()
+          term.blur()
+          focusCanvasFromTerminal()
+          return false
+        }
+        if (res.status === 'pending') {
+          ev.preventDefault()
+          ev.stopPropagation()
+          escPending = res.strokes
+          window.clearTimeout(escTimer)
+          escTimer = window.setTimeout(() => { escPending = [] }, 1600)
+          return false
+        }
+        if (escPending.length) clearEsc()
+        return true
+      })
       for (const code of [8, 52]) term.parser.registerOscHandler(code, () => true)
       term.open(grid)
       if (sidebar) {
@@ -222,6 +276,12 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
           : selection ? <><span>{tr('已选中 {0} 字', selection.length)}</span><button onClick={() => void copyText(selection)}><Icon name="copy" />{tr('复制')}</button><button onClick={() => save(selection)}>{tr('存为笔记')}</button></>
           : <>
             <span>{size || tr('正在连接终端…')}</span>
+            {escapeLabel && (
+              <button type="button" title={tr('离开终端焦点回到画布 ({0})', escapeLabel)}
+                onClick={() => { terminal.current?.blur(); focusCanvasFromTerminal() }}>
+                {tr('离开焦点')} <kbd>{escapeLabel}</kbd>
+              </button>
+            )}
             <button aria-pressed={following} data-pending={pending} title={following ? tr('暂停跟随，终端继续输出') : tr('回到最新输出并恢复跟随')}
               onClick={() => { view.current?.follow(!following); terminal.current?.focus() }}>
               {following ? tr('跟随输出') : tr('↓ 回到底部')}

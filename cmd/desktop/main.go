@@ -194,6 +194,22 @@ func (d *Desktop) SyncWorkspaceState(snap wuwei.WorkspaceStateSnapshot) error {
 	return wuwei.SyncWorkspaceState(d.library, snap)
 }
 
+func (d *Desktop) GitStatus(ctx context.Context) wuwei.GitStatus {
+	return wuwei.InspectGitStatus(ctx, d.Preferences().Root)
+}
+
+func (d *Desktop) GitPull(ctx context.Context) wuwei.GitActionResult {
+	return wuwei.RunGitPull(ctx, d.Preferences().Root)
+}
+
+func (d *Desktop) GitCommit(ctx context.Context, message string, files []string) wuwei.GitActionResult {
+	return wuwei.RunGitCommit(ctx, d.Preferences().Root, message, files)
+}
+
+func (d *Desktop) GitPush(ctx context.Context) wuwei.GitActionResult {
+	return wuwei.RunGitPush(ctx, d.Preferences().Root)
+}
+
 func (d *Desktop) ConsumeWorkspaceActions() []wuwei.WorkspaceGroupAction {
 	d.uiMu.Lock()
 	d.workspaceReady = true

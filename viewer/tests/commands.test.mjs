@@ -114,7 +114,13 @@ test('all default Neovim COMMAND_DEFS have zero exact or prefix collisions acros
     }
     assert.deepEqual(stepSequence([leader], leader, bindings), {status: 'match', id: 'vault.findByName'})
     assert.deepEqual(stepSequence([leader, 'KeyG'], 'KeyU', bindings), {status: 'match', id: 'agent.usage'})
+    assert.deepEqual(stepSequence([leader, 'KeyG'], 'KeyP', bindings), {status: 'match', id: 'git.pull'})
+    assert.deepEqual(stepSequence([leader, 'KeyG'], 'KeyC', bindings), {status: 'match', id: 'git.commit'})
+    assert.deepEqual(stepSequence([leader, 'KeyG'], 'Shift+KeyP', bindings), {status: 'match', id: 'git.push'})
+    assert.deepEqual(stepSequence([leader, 'KeyG'], 'KeyT', bindings), {status: 'match', id: 'terminal.open'})
+    assert.deepEqual(stepSequence([], 'Mod+Backslash', bindings), {status: 'match', id: 'terminal.escapeFocus'})
     assert.deepEqual(stepSequence(['KeyG'], 'KeyA', bindings), {status: 'match', id: 'agent.workspace'})
+    assert.deepEqual(stepSequence(['KeyG'], 'KeyV', bindings), {status: 'match', id: 'views.picker'})
     assert.deepEqual(stepSequence(['KeyG'], 'KeyR', bindings), {status: 'match', id: 'note.relations'})
     assert.deepEqual(stepSequence(['KeyG'], 'Space', bindings), {status: 'match', id: 'note.openTarget'})
     assert.deepEqual(stepSequence(['KeyG'], 'KeyG', bindings), {status: 'match', id: 'note.scrollTop'})

@@ -1,0 +1,229 @@
+package wuwei
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// GitFileStatus describes one modified, staged, or untracked path in the vault repository.
+type GitFileStatus struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Staged bool   `json:"staged"`
+}
+
+// GitStatus summarizes repository state for the active vault root.
+type GitStatus struct {
+	Available bool            `json:"available"`
+	IsRepo    bool            `json:"is_repo"`
+	RepoRoot  string          `json:"repo_root,omitempty"`
+	Branch    string          `json:"branch,omitempty"`
+	Upstream  string          `json:"upstream,omitempty"`
+	Ahead     int             `json:"ahead"`
+	Behind    int             `json:"behind"`
+	Files     []GitFileStatus `json:"files,omitempty"`
+	Error     string          `json:"error,omitempty"`
+}
+
+// GitActionResult reports the outcome of a git pull, commit, or push operation.
+type GitActionResult struct {
+	OK      bool   `json:"ok"`
+	Action  string `json:"action"` // "pull" | "commit" | "push"
+	Branch  string `json:"branch,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Summary string `json:"summary"`
+	Output  string `json:"output,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+func runGitCommand(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		return "", errors.New("未检测到 git 可执行文件")
+	}
+	tctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(tctx, gitBin, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	hideGitWindow(cmd)
+
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err = cmd.Run()
+	out := strings.TrimSpace(buf.String())
+	if err != nil {
+		if tctx.Err() == context.DeadlineExceeded {
+			return out, errors.New("git 命令执行超时")
+		}
+		if out != "" {
+			return out, errors.New(out)
+		}
+		return out, err
+	}
+	return out, nil
+}
+
+func parseGitPorcelainStatus(raw string) (branch, upstream string, ahead, behind int, files []GitFileStatus) {
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "## ") {
+			header := strings.TrimPrefix(line, "## ")
+			// Strip optional bracketed tracking info: "main...origin/main [ahead 2, behind 1]"
+			if idx := strings.Index(header, " ["); idx != -1 && strings.HasSuffix(header, "]") {
+				track := header[idx+2 : len(header)-1]
+				header = header[:idx]
+				for _, part := range strings.Split(track, ",") {
+					part = strings.TrimSpace(part)
+					if n, ok := strings.CutPrefix(part, "ahead "); ok {
+						ahead, _ = strconv.Atoi(strings.TrimSpace(n))
+					} else if n, ok := strings.CutPrefix(part, "behind "); ok {
+						behind, _ = strconv.Atoi(strings.TrimSpace(n))
+					}
+				}
+			}
+			header = strings.TrimPrefix(header, "No commits yet on ")
+			header = strings.TrimPrefix(header, "Initial commit on ")
+			if b, u, ok := strings.Cut(header, "..."); ok {
+				branch = strings.TrimSpace(b)
+				upstream = strings.TrimSpace(u)
+			} else {
+				branch = strings.TrimSpace(header)
+			}
+			continue
+		}
+		if len(line) < 4 {
+			continue
+		}
+		xy := line[:2]
+		path := strings.TrimSpace(line[3:])
+		// Handle quoted or renamed paths ("old -> new").
+		if _, renamed, ok := strings.Cut(path, " -> "); ok {
+			path = strings.TrimSpace(renamed)
+		}
+		path = strings.Trim(path, `"`)
+		staged := xy[0] != ' ' && xy[0] != '?'
+		code := strings.TrimSpace(xy)
+		if code == "" {
+			code = "M"
+		}
+		files = append(files, GitFileStatus{
+			Path:   filepath.ToSlash(path),
+			Status: code,
+			Staged: staged,
+		})
+	}
+	return branch, upstream, ahead, behind, files
+}
+
+// InspectGitStatus returns branch, upstream tracking, and changed files for a vault root.
+func InspectGitStatus(ctx context.Context, root string) GitStatus {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return GitStatus{Error: "尚未打开知识库"}
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return GitStatus{Available: false, Error: "未检测到 git 可执行文件"}
+	}
+	top, err := runGitCommand(ctx, root, 6*time.Second, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return GitStatus{Available: true, IsRepo: false, Error: "当前知识库目录不是 Git 仓库"}
+	}
+	raw, err := runGitCommand(ctx, top, 8*time.Second, "status", "--porcelain=v1", "-b", "-uall")
+	if err != nil {
+		return GitStatus{Available: true, IsRepo: true, RepoRoot: top, Error: err.Error()}
+	}
+	branch, upstream, ahead, behind, files := parseGitPorcelainStatus(raw)
+	return GitStatus{
+		Available: true,
+		IsRepo:    true,
+		RepoRoot:  top,
+		Branch:    branch,
+		Upstream:  upstream,
+		Ahead:     ahead,
+		Behind:    behind,
+		Files:     files,
+	}
+}
+
+// RunGitPull executes `git pull` in the vault's git repository.
+func RunGitPull(ctx context.Context, root string) GitActionResult {
+	st := InspectGitStatus(ctx, root)
+	if !st.IsRepo {
+		return GitActionResult{OK: false, Action: "pull", Error: st.Error}
+	}
+	out, err := runGitCommand(ctx, st.RepoRoot, 30*time.Second, "pull")
+	if err != nil {
+		return GitActionResult{OK: false, Action: "pull", Branch: st.Branch, Output: out, Error: err.Error()}
+	}
+	summary := "已拉取最新变更"
+	if strings.Contains(out, "Already up to date") || strings.Contains(out, "Already up-to-date") {
+		summary = "已是最新（无需拉取）"
+	} else if st.Branch != "" {
+		summary = fmt.Sprintf("已从远端拉取到 %s", st.Branch)
+	}
+	return GitActionResult{OK: true, Action: "pull", Branch: st.Branch, Summary: summary, Output: out}
+}
+
+// RunGitCommit stages the specified files (or all changes when files is empty) and commits them.
+func RunGitCommit(ctx context.Context, root, message string, files []string) GitActionResult {
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return GitActionResult{OK: false, Action: "commit", Error: "提交说明不能为空"}
+	}
+	st := InspectGitStatus(ctx, root)
+	if !st.IsRepo {
+		return GitActionResult{OK: false, Action: "commit", Error: st.Error}
+	}
+	if len(files) == 0 {
+		if out, err := runGitCommand(ctx, st.RepoRoot, 15*time.Second, "add", "-A"); err != nil {
+			return GitActionResult{OK: false, Action: "commit", Branch: st.Branch, Output: out, Error: err.Error()}
+		}
+	} else {
+		args := append([]string{"add", "--"}, files...)
+		if out, err := runGitCommand(ctx, st.RepoRoot, 15*time.Second, args...); err != nil {
+			return GitActionResult{OK: false, Action: "commit", Branch: st.Branch, Output: out, Error: err.Error()}
+		}
+	}
+	out, err := runGitCommand(ctx, st.RepoRoot, 20*time.Second, "commit", "-m", msg)
+	if err != nil {
+		return GitActionResult{OK: false, Action: "commit", Branch: st.Branch, Output: out, Error: err.Error()}
+	}
+	hash, _ := runGitCommand(ctx, st.RepoRoot, 5*time.Second, "rev-parse", "--short", "HEAD")
+	summary := "已提交变更"
+	if hash != "" {
+		summary = fmt.Sprintf("已提交 %s", hash)
+	}
+	return GitActionResult{OK: true, Action: "commit", Branch: st.Branch, Commit: hash, Summary: summary, Output: out}
+}
+
+// RunGitPush executes `git push` in the vault's git repository.
+func RunGitPush(ctx context.Context, root string) GitActionResult {
+	st := InspectGitStatus(ctx, root)
+	if !st.IsRepo {
+		return GitActionResult{OK: false, Action: "push", Error: st.Error}
+	}
+	out, err := runGitCommand(ctx, st.RepoRoot, 30*time.Second, "push")
+	if err != nil {
+		return GitActionResult{OK: false, Action: "push", Branch: st.Branch, Output: out, Error: err.Error()}
+	}
+	summary := "已推送到远端"
+	if strings.Contains(out, "Everything up-to-date") {
+		summary = "远端已是最新（无需推送）"
+	} else if st.Branch != "" {
+		summary = fmt.Sprintf("已推送 %s 到远端", st.Branch)
+	}
+	return GitActionResult{OK: true, Action: "push", Branch: st.Branch, Summary: summary, Output: out}
+}

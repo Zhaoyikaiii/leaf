@@ -740,7 +740,7 @@ function ShortcutsSettings() {
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         setRecording(null)
         setDraft([])
         return
@@ -1023,6 +1023,7 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
         [tr('打开快捷命令面板'), keyOf('palette.commands')],
         [tr('全局全文搜索'), keyOf('vault.grep')],
         [tr('当前笔记关系树（Relation）'), keyOf('note.relations')],
+        [tr('快捷视图树（Quick Views）'), keyOf('views.picker')],
         [tr('快速打开目标笔记 / 链接'), keyOf('note.openTarget')],
         [tr('当前笔记内查找（正向 / 倒序）'), `${keyOf('note.findForward')} · ${keyOf('note.findBackward')}`],
         [tr('笔记内查找：下一个 / 上一个'), `${keyOf('note.findNext')} · ${keyOf('note.findPrev')}`],
@@ -1063,6 +1064,8 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
         [tr('打开工作流设计器 / 执行历史'), `${keyOf('workflow.designer')} · ${keyOf('workflow.runs')}`],
         [tr('查看 Agent 用量与剩余额度'), keyOf('agent.usage')],
         [tr('打开当前工作区 Agent'), keyOf('agent.workspace')],
+        [tr('打开终端 / 离开终端焦点'), `${keyOf('terminal.open')} · ${keyOf('terminal.escapeFocus')}`],
+        [tr('Git 拉取 / 提交 / 推送'), `${keyOf('git.pull')} · ${keyOf('git.commit')} · ${keyOf('git.push')}`],
         [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
         [tr('切换工作组'), `${leaderLabel} 1–9 / ${keyOf('group.prev')} · ${keyOf('group.next')}`],
         [tr('新建工作组 / 切换知识库'), `${keyOf('group.new')} · ${keyOf('vault.switch')}`],

@@ -97,9 +97,9 @@ export function AgentUsageModal({close, onOpenWorkspaceAgent}: {close: () => voi
   }, [refetch])
 
   const ordered = useMemo(() => {
-    const list = data?.providers || []
+    const list = (data?.providers || []).filter(p => p.installed)
     return [...list].sort((a, b) => {
-      const rank = (p: ProviderUsage) => (p.status === 'ok' ? 0 : p.installed ? 1 : 2)
+      const rank = (p: ProviderUsage) => (p.status === 'ok' ? 0 : p.status === 'local_only' ? 1 : 2)
       return rank(a) - rank(b)
     })
   }, [data?.providers])

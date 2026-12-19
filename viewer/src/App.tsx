@@ -18,12 +18,15 @@ import {useWalk} from './useWalk'
 import type {Placement} from './walkState'
 import {GroupBar, GroupDialog, type GroupAction} from './Groups'
 import {nodeTypeLabel, normalizeGraph, type GlobalData} from './globalTypes'
-import {agentApi, api, consumeWorkspaceActions, errorText, native, onIndexEvent, onMenuCommand, onWorkspaceAction, post, type Status, type WorkspaceGroupEvent} from './api'
+import {agentApi, api, consumeWorkspaceActions, errorText, gitApi, native, onIndexEvent, onMenuCommand, onWorkspaceAction, post, type Status, type WorkspaceGroupEvent} from './api'
 import {Library, SidebarResize} from './Library'
 import {Icon} from './Icon'
 import {Search, type PaletteMode, type WorkflowBanner} from './Search'
 import {RelationPicker} from './RelationPicker'
+import {QuickViewPicker} from './QuickViewPicker'
 import {AgentUsageModal} from './AgentUsageModal'
+import {GitCommitModal} from './GitCommitModal'
+import {focusCanvasFromTerminal} from './HerdrScreen'
 import {pickSpatialCard, type SpatialDirection} from './cardSpatial'
 import {tabPeers} from './walkState'
 import type {TextMode} from './queryBuilder'
@@ -75,7 +78,8 @@ export default function App() {
   const hasFilter = !!(query || kind || relation || connected)
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
-  const [dialog, setDialog] = useState<'search' | 'index' | 'help' | 'relations' | 'usage' | null>(null)
+  const [dialog, setDialog] = useState<'search' | 'index' | 'help' | 'relations' | 'views' | 'usage' | 'git' | null>(null)
+  const [relationAnchorOverride, setRelationAnchorOverride] = useState('')
   const [workflowPanel, setWorkflowPanel] = useState<HTMLElement | null>(null)
   const [workflowSnap, setWorkflowSnap] = useState<WorkflowLiveSnapshot | null>(null)
   const [workflowsOpen, setWorkflowsOpen] = useState(false)
@@ -300,6 +304,45 @@ export default function App() {
     }
     agents.togglePanel(true)
   }, [desk.root, clearPeekTimer, workflowsOpen, workflowsMinimized, minimizeWorkflows, agents])
+
+  const openShellTerminal = useCallback(async () => {
+    if (!desk.root) return
+    setMenu(null); clearPeekTimer(); setHoverPeek(false)
+    if (workflowsOpen && !workflowsMinimized) minimizeWorkflows()
+    const isShell = (p?: string) => !p || /^(shell|pwsh|powershell|cmd|bash|zsh|sh|fish|nu|nushell)$/i.test(p)
+    const existing = agents.herdr?.terminals?.find(t => isShell(t.agent || t.program))
+    if (existing) {
+      await agents.openTerminalInPanel(existing)
+      return
+    }
+    if (!agents.herdr?.available) {
+      agents.openHub()
+      return
+    }
+    try {
+      const term = await agents.spawnTerminal({vault_root: desk.root, group_id: group.id, cwd: desk.root})
+      await agents.openTerminalInPanel(term)
+    } catch (e) {
+      desk.setIssue(tr('打开终端失败 · {0}', errorText(e)))
+    }
+  }, [desk, group.id, clearPeekTimer, workflowsOpen, workflowsMinimized, minimizeWorkflows, agents])
+
+  const runGitQuickAction = useCallback(async (action: 'pull' | 'push') => {
+    if (!desk.root) return
+    setMenu(null)
+    desk.setIssue(action === 'pull' ? tr('正在执行 Git Pull…') : tr('正在执行 Git Push…'))
+    try {
+      const res = action === 'pull' ? await gitApi.pull() : await gitApi.push()
+      if (!res.ok) {
+        desk.setIssue(`Git ${action === 'pull' ? 'Pull' : 'Push'} · ${res.error || tr('操作失败')}`)
+        return
+      }
+      desk.setIssue(`Git ${action === 'pull' ? 'Pull' : 'Push'} · ${res.summary}`)
+      if (action === 'pull') refresh()
+    } catch (e) {
+      desk.setIssue(`Git ${action === 'pull' ? 'Pull' : 'Push'} · ${errorText(e)}`)
+    }
+  }, [desk, refresh])
   const openWorkflowDesigner = useCallback((target?: OpenDesignerTarget) => {
     setMenu(null); closeDrawer()
     setWorkflowsOpen(true); setWorkflowsMinimized(false); setWorkflowsFocused(true)
@@ -339,6 +382,16 @@ export default function App() {
     if (e.key === 'Escape' && sidebar === 'settings' && document.querySelector<HTMLElement>('.settings-sidebar .agent-model-menu')?.offsetHeight) return
     if (e.target instanceof HTMLElement && e.target.closest('.herdr-screen[data-control=true]')) return
     const inInput = !!(e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]'))
+    const inTerminalArea = !!(e.target instanceof HTMLElement && e.target.closest('.agent-panel,.terminal-canvas-card'))
+    if (inTerminalArea) {
+      const escSeq = resolveShortcut('terminal.escapeFocus', keybindings)
+      if (escSeq && matchesCombo(e, escSeq)) {
+        e.preventDefault()
+        clearPendingSeq()
+        focusCanvasFromTerminal()
+        return
+      }
+    }
 
     // Global chords (e.g. Ctrl+K / Ctrl+Shift+P / Ctrl+J / Ctrl+N) always work even from inputs.
     if (matchesCombo(e, 'Mod+KeyK') && (!dialog || dialog === 'search') && !schemaModal) {
@@ -558,7 +611,8 @@ export default function App() {
       make('palette.commands', () => search('', false, 'commands')),
       make('vault.findByName', () => search('', false, 'files'), {disabled: !desk.root}),
       make('vault.grep', () => search('', false, 'search', 'grep'), {disabled: !desk.root}),
-      make('note.relations', () => { setMenu(null); setDialog('relations') }, {disabled: !desk.root || !relationAnchor}),
+      make('note.relations', () => { setMenu(null); setRelationAnchorOverride(''); setDialog('relations') }, {disabled: !desk.root || !relationAnchor}),
+      make('views.picker', () => { setMenu(null); setDialog('views') }, {disabled: !desk.root}),
       make('note.openTarget', openTarget, {disabled: !desk.root}),
       make('note.findForward', () => {
         if (activeOpenNote) { setMenu(null); openNoteFind(activeOpenNote, 'forward') }
@@ -598,8 +652,13 @@ export default function App() {
       make('sidebar.schema', () => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }, {disabled: !desk.root}),
       make('sidebar.views', () => selectSidebar('views'), {disabled: !desk.root}),
       make('sidebar.terminal', () => selectSidebar('terminal'), {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
+      make('terminal.open', () => void openShellTerminal(), {disabled: !desk.root}),
+      make('terminal.escapeFocus', focusCanvasFromTerminal),
       make('agent.workspace', openWorkspaceAgent, {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
       make('agent.usage', () => { setMenu(null); setDialog('usage') }),
+      make('git.pull', () => void runGitQuickAction('pull'), {disabled: !desk.root}),
+      make('git.commit', () => { setMenu(null); setDialog('git') }, {disabled: !desk.root}),
+      make('git.push', () => void runGitQuickAction('push'), {disabled: !desk.root}),
       make('canvas.tile', runTileCommand, {disabled: !desk.root || !walk.visible.length}),
       make('canvas.dockAll', () => { walk.minimizeAll(); canvasTerminals.minimizeAll() }, {disabled: !desk.root || (!walk.visible.length && !canvasTerminals.visible.length)}),
       make('canvas.restoreAll', () => { walk.restoreAll(); canvasTerminals.restoreAll() }, {disabled: !desk.root || (!walk.docked.length && !canvasTerminals.docked.length)}),
@@ -914,13 +973,30 @@ export default function App() {
         </div>
         {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
         {dialog === 'help' && <HelpModal close={() => setDialog(null)} onCustomize={() => openSettings('shortcuts')} />}
-        {dialog === 'relations' && (walk.active || walk.visible[0]?.path || center) && (
+        {dialog === 'relations' && (relationAnchorOverride || walk.active || walk.visible[0]?.path || center) && (
           <RelationPicker
-            initialPath={walk.active || walk.visible[0]?.path || center || ''}
+            initialPath={relationAnchorOverride || walk.active || walk.visible[0]?.path || center || ''}
             nodes={cards}
             edges={data.edges}
             openPaths={new Set(walk.items.filter(c => !c.minimized).map(c => c.path))}
             onOpen={(target, from) => { setMenu(null); setWorkflowsFocused(false); walk.open(target, from); closeDrawer() }}
+            close={() => { setRelationAnchorOverride(''); setDialog(null) }}
+          />
+        )}
+        {dialog === 'views' && desk.root && (
+          <QuickViewPicker
+            views={desk.info.views}
+            nodes={cards}
+            nodeList={data.nodes}
+            activeNote={walk.active || center || ''}
+            openPaths={new Set(walk.items.filter(c => !c.minimized).map(c => c.path))}
+            revision={revision}
+            onOpen={(target, keepOpen) => {
+              setMenu(null); setWorkflowsFocused(false); walk.open(target); if (!keepOpen) closeDrawer()
+            }}
+            onInspectRelations={target => { setRelationAnchorOverride(target); setDialog('relations') }}
+            onEditView={view => openView(view)}
+            onCreateView={() => search('', true, 'search')}
             close={() => setDialog(null)}
           />
         )}
@@ -928,6 +1004,13 @@ export default function App() {
           <AgentUsageModal
             close={() => setDialog(null)}
             onOpenWorkspaceAgent={desk.root ? openWorkspaceAgent : undefined}
+          />
+        )}
+        {dialog === 'git' && desk.root && (
+          <GitCommitModal
+            close={() => setDialog(null)}
+            onPulled={refresh}
+            onMessage={msg => desk.setIssue(msg)}
           />
         )}
         {dialog === 'search' && (

@@ -155,6 +155,38 @@ export interface Evidence {
   snippet: string;
 }
 
+/** GitActionResult reports the outcome of a git pull, commit, or push operation. */
+export interface GitActionResult {
+  ok: boolean;
+  /** "pull" | "commit" | "push" */
+  action: string;
+  branch?: string;
+  commit?: string;
+  summary: string;
+  output?: string;
+  error?: string;
+}
+
+/** GitFileStatus describes one modified, staged, or untracked path in the vault repository. */
+export interface GitFileStatus {
+  path: string;
+  status: string;
+  staged: boolean;
+}
+
+/** GitStatus summarizes repository state for the active vault root. */
+export interface GitStatus {
+  available: boolean;
+  is_repo: boolean;
+  repo_root?: string;
+  branch?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  files?: GitFileStatus[];
+  error?: string;
+}
+
 export interface HerdrFrame {
   cols?: number;
   rows?: number;
@@ -988,6 +1020,10 @@ export const Desktop = {
    * confirmations, and keeps the path in the vault that opened the menu.
    */
   fileMenu: bind<[boolean], string>("Desktop.FileMenu", (folder: boolean) => [folder]),
+  gitCommit: bind<[string, string[]], GitActionResult>("Desktop.GitCommit", (message: string, files: string[]) => [message, files]),
+  gitPull: bind<[], GitActionResult>("Desktop.GitPull", () => []),
+  gitPush: bind<[], GitActionResult>("Desktop.GitPush", () => []),
+  gitStatus: bind<[], GitStatus>("Desktop.GitStatus", () => []),
   installMCP: bind<[string, string], MCPInstallResult>("Desktop.InstallMCP", (clientID: string, cli: string) => [clientID, cli]),
   /**
    * Language returns the preference, which can differ from the displayed locale

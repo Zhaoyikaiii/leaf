@@ -840,6 +840,25 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 	mux.HandleFunc("GET /api/agent/usage", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, h.ensureAgent().Usage(r.Context()))
 	})
+	mux.HandleFunc("GET /api/git/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, InspectGitStatus(r.Context(), h.activeRoot()))
+	})
+	mux.HandleFunc("POST /api/git/pull", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, RunGitPull(r.Context(), h.activeRoot()))
+	})
+	mux.HandleFunc("POST /api/git/commit", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Message string   `json:"message"`
+			Files   []string `json:"files,omitempty"`
+		}
+		if !agentBody.decode(w, r, &req) {
+			return
+		}
+		writeJSON(w, http.StatusOK, RunGitCommit(r.Context(), h.activeRoot(), req.Message, req.Files))
+	})
+	mux.HandleFunc("POST /api/git/push", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, RunGitPush(r.Context(), h.activeRoot()))
+	})
 	mux.HandleFunc("GET /api/agent/herdr/models", func(w http.ResponseWriter, r *http.Request) {
 		provider := r.URL.Query().Get("provider")
 		if err := r.Context().Err(); err != nil {

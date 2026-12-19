@@ -21,6 +21,7 @@ export type CommandId =
   | 'vault.findByName'
   | 'vault.grep'
   | 'note.relations'
+  | 'views.picker'
   | 'note.openTarget'
   | 'note.findForward'
   | 'note.findBackward'
@@ -48,8 +49,13 @@ export type CommandId =
   | 'sidebar.schema'
   | 'sidebar.workflows'
   | 'sidebar.terminal'
+  | 'terminal.open'
+  | 'terminal.escapeFocus'
   | 'agent.workspace'
   | 'agent.usage'
+  | 'git.pull'
+  | 'git.commit'
+  | 'git.push'
   | 'sidebar.settings'
   | 'canvas.graph'
   | 'canvas.filter'
@@ -148,6 +154,15 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     keywords: ['relation', 'references', 'gr', 'tree', 'treesitter', 'links', 'backlinks', 'guanlian', '关系树', '关联笔记'],
     title: () => tr('打开当前笔记关系树（Relation）'),
     description: () => tr('类 Treesitter 分组浮窗浏览出入链与实时预览，支持 hjkl 下钻与 g SPC 打开'),
+  },
+  {
+    id: 'views.picker',
+    category: 'ui',
+    defaultShortcut: 'KeyG KeyV',
+    icon: 'funnel',
+    keywords: ['views', 'quick views', 'gv', 'treesitter', 'filter', 'saved', 'kuaijieshitu', '快捷视图', '视图树'],
+    title: () => tr('打开快捷视图树（Quick Views）'),
+    description: () => tr('选择已保存的快捷视图，以类 Treesitter 树形浮窗预览并直接操作笔记'),
   },
   {
     id: 'note.openTarget',
@@ -387,6 +402,24 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     title: () => tr('切换终端与 AI 面板'),
   },
   {
+    id: 'terminal.open',
+    category: 'workspace',
+    defaultShortcut: '<Leader> KeyG KeyT',
+    icon: 'terminal',
+    keywords: ['terminal', 'shell', 'open', 'gt', 'zhongduan', '打开终端', '命令行'],
+    title: () => tr('打开终端（Shell）'),
+    description: () => tr('在当前知识库工作区直接打开或聚焦交互式 Shell 终端'),
+  },
+  {
+    id: 'terminal.escapeFocus',
+    category: 'ui',
+    defaultShortcut: 'Mod+Backslash',
+    icon: 'left',
+    keywords: ['terminal', 'escape', 'blur', 'focus', 'leave', 'normal', 'zhongduan', '离开终端焦点', '切换焦点'],
+    title: () => tr('离开终端焦点（回到画布）'),
+    description: () => tr('从终端输入焦点立即切回画布 Normal 模式，可在快捷键设置中自定义'),
+  },
+  {
     id: 'agent.workspace',
     category: 'workspace',
     defaultShortcut: 'KeyG KeyA',
@@ -403,6 +436,33 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     keywords: ['usage', 'quota', 'limit', 'remaining', 'credits', 'agent', 'agy', 'codex', 'claude', 'gemini', 'edu', 'yongliang', '额度', '用量', '剩余'],
     title: () => tr('查看 Agent 用量与剩余额度'),
     description: () => tr('汇总各 Agent（Antigravity / Codex / Claude / Gemini）的剩余额度、重置时间与近期用量'),
+  },
+  {
+    id: 'git.pull',
+    category: 'workspace',
+    defaultShortcut: '<Leader> KeyG KeyP',
+    icon: 'download',
+    keywords: ['git', 'pull', 'sync', 'fetch', 'gp', '拉取', '同步'],
+    title: () => tr('Git Pull（拉取远端变更）'),
+    description: () => tr('在当前知识库仓库执行 git pull 并自动刷新索引'),
+  },
+  {
+    id: 'git.commit',
+    category: 'workspace',
+    defaultShortcut: '<Leader> KeyG KeyC',
+    icon: 'check',
+    keywords: ['git', 'commit', 'status', 'stage', 'gc', '提交', '变更'],
+    title: () => tr('Git Commit（查看变更并提交）'),
+    description: () => tr('查看当前仓库修改文件、填写提交说明并一键提交或推送'),
+  },
+  {
+    id: 'git.push',
+    category: 'workspace',
+    defaultShortcut: '<Leader> KeyG Shift+KeyP',
+    icon: 'arrowUp',
+    keywords: ['git', 'push', 'remote', 'gP', '推送', '上传'],
+    title: () => tr('Git Push（推送到远端）'),
+    description: () => tr('将当前知识库仓库的本地提交推送到远端分支'),
   },
   {
     id: 'sidebar.settings',
@@ -647,7 +707,7 @@ const ARIA_KEY_NAMES: Record<string, string> = {
   Escape: 'Escape',
 }
 
-const VALID_CODE = /^(Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Arrow(?:Left|Right|Up|Down)|Backslash|Slash|Comma|Period|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|Space|Enter|Backspace|Delete|Tab)$/
+const VALID_CODE = /^(Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Arrow(?:Left|Right|Up|Down)|Backslash|Slash|Comma|Period|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|Space|Enter|Backspace|Delete|Tab|Escape)$/
 
 export function normalizeStroke(raw: string): string {
   const trimmed = raw.trim()
@@ -916,7 +976,7 @@ function prefixGroupLabel(prefix: readonly string[], nextStroke: string, leaderK
   if (prefix.length === 1 && prefix[0] === leaderKey) {
     switch (nextStroke) {
       case 'KeyF': return tr('+查找与命令')
-      case 'KeyG': return tr('+Agent 与额度')
+      case 'KeyG': return tr('+Git / 终端 / 额度')
       case 'KeyA': return tr('+工作流')
       case 'KeyB': return tr('+卡片 (Buffer)')
       case 'KeyC': return tr('+画布')
