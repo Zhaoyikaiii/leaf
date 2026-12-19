@@ -54,6 +54,7 @@ export type CommandId =
   | 'sidebar.schema'
   | 'sidebar.workflows'
   | 'sidebar.terminal'
+  | 'terminal.toggle'
   | 'terminal.open'
   | 'terminal.escapeFocus'
   | 'agent.workspace'
@@ -453,6 +454,16 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     icon: 'terminal',
     keywords: ['terminal', 'agent', 'ai', 'shell', 'herdr', 'zhongduan', '终端', '智能体'],
     title: () => tr('切换终端与 AI 面板'),
+  },
+  {
+    id: 'terminal.toggle',
+    category: 'workspace',
+    defaultShortcut: 'Mod+Slash',
+    globalChord: 'Mod+Slash',
+    icon: 'terminal',
+    keywords: ['terminal', 'toggle', 'workspace', 'vault', 'ctrl+/', 'shell', 'zhongduan', '切换工作区终端', '开关终端'],
+    title: () => tr('切换当前工作区终端（Ctrl+/）'),
+    description: () => tr('显示或隐藏与当前知识库和工作组关联的终端，终端内按 Ctrl+/ 也可直接收起'),
   },
   {
     id: 'terminal.open',

@@ -1994,6 +1994,9 @@ export const english = {
   " 聚焦": " focus",
   " 移除": " remove",
   " 收起/展开": " toggle minimize",
+  "切换当前工作区终端（Ctrl+/）": "Toggle workspace terminal (Ctrl+/)",
+  "显示或隐藏与当前知识库和工作组关联的终端，终端内按 Ctrl+/ 也可直接收起": "Show or hide the terminal scoped to the current vault & workspace group (works inside terminal too)",
+  "切换当前工作区终端 / 切换焦点": "Toggle workspace terminal / focus",
 } as const
 
 export type Message = keyof typeof english

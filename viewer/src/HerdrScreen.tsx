@@ -138,6 +138,8 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
   const escapeLabel = formatCombo(escapeSeq, leaderKey)
   const escapeStrokesRef = useRef<string[]>([])
   escapeStrokesRef.current = expandSequence(escapeSeq, leaderKey)
+  const toggleTermStrokesRef = useRef<string[]>([])
+  toggleTermStrokesRef.current = expandSequence(resolveShortcut('terminal.toggle', keybindings), leaderKey)
   const [issue, setIssue] = useState(''), [retry, setRetry] = useState(0)
   const [selection, setSelection] = useState('')
   const [size, setSize] = useState('')
@@ -201,10 +203,19 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
       signal.addEventListener('abort', clearEsc, {once: true})
       term.attachCustomKeyEventHandler((ev) => {
         if (ev.type !== 'keydown') return true
-        const target = escapeStrokesRef.current
-        if (!target.length) return true
         const stroke = eventToStroke(ev)
         if (!stroke) return true
+        const toggleTarget = toggleTermStrokesRef.current
+        if (toggleTarget.length === 1 && toggleTarget[0] === stroke) {
+          ev.preventDefault()
+          ev.stopPropagation()
+          clearEsc()
+          term.blur()
+          window.dispatchEvent(new CustomEvent('wuwei:toggle-workspace-terminal'))
+          return false
+        }
+        const target = escapeStrokesRef.current
+        if (!target.length) return true
         const res = stepSequence(escPending, stroke, [{id: 'escape', strokes: target, label: ''}])
         if (res.status === 'match') {
           ev.preventDefault()

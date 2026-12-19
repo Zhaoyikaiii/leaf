@@ -329,6 +329,40 @@ export default function App() {
     }
   }, [desk, group.id, clearPeekTimer, workflowsOpen, workflowsMinimized, minimizeWorkflows, agents])
 
+  const toggleWorkspaceTerminal = useCallback(async () => {
+    if (!desk.root) return
+    setMenu(null); clearPeekTimer(); setHoverPeek(false)
+    if (agents.panelOpen && (!workflowsOpen || workflowsMinimized)) {
+      agents.hide()
+      focusCanvasFromTerminal()
+      return
+    }
+    if (workflowsOpen && !workflowsMinimized) minimizeWorkflows()
+    const isShell = (p?: string) => !p || /^(shell|pwsh|powershell|cmd|bash|zsh|sh|fish|nu|nushell)$/i.test(p)
+    const workspaceTerms = agents.herdr?.terminals || []
+    const preferred = workspaceTerms.find(t => isShell(t.agent || t.program)) || workspaceTerms[0]
+    if (preferred) {
+      await agents.openTerminalInPanel(preferred)
+      return
+    }
+    if (agents.activeId) {
+      agents.activate(agents.activeId)
+      return
+    }
+    if (agents.cards.length > 0) {
+      agents.activate(agents.cards[0].id)
+      return
+    }
+    await openShellTerminal()
+  }, [desk.root, clearPeekTimer, agents, workflowsOpen, workflowsMinimized, minimizeWorkflows, openShellTerminal])
+
+  const onTerminalToggleEvent = useEffectEvent(() => { void toggleWorkspaceTerminal() })
+  useEffect(() => {
+    const listener = () => onTerminalToggleEvent()
+    window.addEventListener('wuwei:toggle-workspace-terminal', listener)
+    return () => window.removeEventListener('wuwei:toggle-workspace-terminal', listener)
+  }, [])
+
   const toggleCanvasTerminalFocus = useCallback(() => {
     const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (activeEl?.closest('.herdr-screen,.agent-panel,.terminal-canvas-card')) {
@@ -414,6 +448,13 @@ export default function App() {
     if (e.key === 'Escape' && sidebar === 'settings' && document.querySelector<HTMLElement>('.settings-sidebar .agent-model-menu')?.offsetHeight) return
     if (e.target instanceof HTMLElement && e.target.closest('.herdr-screen[data-control=true]')) return
     const inInput = !!(e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]'))
+    const toggleTermSeq = resolveShortcut('terminal.toggle', keybindings)
+    if (!schemaModal && !dialog && desk.root && toggleTermSeq && matchesCombo(e, toggleTermSeq)) {
+      e.preventDefault()
+      clearPendingSeq()
+      void toggleWorkspaceTerminal()
+      return
+    }
     const escSeq = resolveShortcut('terminal.escapeFocus', keybindings)
     if (!schemaModal && !dialog && escSeq && matchesCombo(e, escSeq)) {
       e.preventDefault()
@@ -723,6 +764,7 @@ export default function App() {
       make('sidebar.schema', () => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }, {disabled: !desk.root}),
       make('sidebar.views', () => selectSidebar('views'), {disabled: !desk.root}),
       make('sidebar.terminal', () => selectSidebar('terminal'), {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
+      make('terminal.toggle', () => void toggleWorkspaceTerminal(), {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
       make('terminal.open', () => void openShellTerminal(), {disabled: !desk.root}),
       make('terminal.escapeFocus', toggleCanvasTerminalFocus),
       make('agent.workspace', openWorkspaceAgent, {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
