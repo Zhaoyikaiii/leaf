@@ -28,7 +28,7 @@ import {WorkspaceNotePicker} from './WorkspaceNotePicker'
 import {AgentUsageModal} from './AgentUsageModal'
 import {GitCommitModal} from './GitCommitModal'
 import {GitDiffModal} from './GitDiffModal'
-import {focusActiveTerminal, focusCanvasFromTerminal, focusLeftSidebar} from './HerdrScreen'
+import {focusActiveTerminal, focusCanvasFromTerminal, focusCanvasTerminalById, focusLeftSidebar} from './HerdrScreen'
 import {pickSpatialCard, type SpatialDirection} from './cardSpatial'
 import {tabPeers} from './walkState'
 import type {TextMode} from './queryBuilder'
@@ -363,9 +363,122 @@ export default function App() {
     return () => window.removeEventListener('wuwei:toggle-workspace-terminal', listener)
   }, [])
 
+  const placeTerminalOnCanvas = useCallback(async () => {
+    if (!desk.root) return
+    setMenu(null); clearPeekTimer(); setHoverPeek(false)
+    if (workflowsOpen && !workflowsMinimized) minimizeWorkflows()
+    const workspaceTerms = agents.herdr?.terminals || []
+    const activeTabTermAddr = agents.cards.find(c => c.id === agents.activeId)?.terminal
+    const isShell = (p?: string) => !p || /^(shell|pwsh|powershell|cmd|bash|zsh|sh|fish|nu|nushell)$/i.test(p)
+    let target = (activeTabTermAddr ? workspaceTerms.find(t => t.address === activeTabTermAddr) : undefined)
+      || workspaceTerms.find(t => isShell(t.agent || t.program))
+      || workspaceTerms[0]
+    if (!target) {
+      if (!agents.herdr?.available) {
+        agents.openHub()
+        return
+      }
+      try {
+        target = await agents.spawnTerminal({vault_root: desk.root, group_id: group.id, cwd: desk.root})
+      } catch (e) {
+        desk.setIssue(tr('打开终端失败 · {0}', errorText(e)))
+        return
+      }
+    }
+    await canvasTerminals.place(target)
+    if (agents.panelOpen) agents.hide()
+  }, [desk, group.id, clearPeekTimer, workflowsOpen, workflowsMinimized, minimizeWorkflows, agents, canvasTerminals])
+
+  const spatialFocusCanvas = useCallback((dir: SpatialDirection, from?: {fromTerminalId?: string; fromSidebar?: boolean}) => {
+    const noteItems = walk.visible.map(c => ({path: 'note:' + c.path, x: c.x, y: c.y, w: c.w, h: c.h}))
+    const termItems = canvasTerminals.visible.map(t => ({path: 'term:' + t.id, x: t.x, y: t.y, w: t.w, h: t.h}))
+    const all = [...noteItems, ...termItems]
+    const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const fromSidebar = from?.fromSidebar ?? !!activeEl?.closest('.agent-panel')
+    const fromTermId = from?.fromTerminalId || activeEl?.closest<HTMLElement>('.terminal-card')?.dataset.terminalId || ''
+
+    if (fromSidebar) {
+      if (dir === 'right' && all.length > 0) {
+        const leftmost = [...all].sort((a, b) => a.x - b.x || a.y - b.y)[0]
+        if (leftmost.path.startsWith('note:')) {
+          walk.locate(leftmost.path.slice(5))
+          window.requestAnimationFrame(() => focusCanvasFromTerminal())
+        } else {
+          const tid = leftmost.path.slice(5)
+          canvasTerminals.activate(tid)
+          window.requestAnimationFrame(() => focusCanvasTerminalById(tid))
+        }
+      }
+      return
+    }
+
+    if (!all.length) return
+    const activeNotePath = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path || ''
+    const currentKey = fromTermId ? 'term:' + fromTermId : 'note:' + activeNotePath
+
+    // Allow Shift+Left from the leftmost canvas card to step into an open left-side terminal panel.
+    if (dir === 'left' && agents.panelOpen) {
+      const leftmost = [...all].sort((a, b) => a.x - b.x || a.y - b.y)[0]
+      if (leftmost?.path === currentKey && focusActiveTerminal()) return
+    }
+
+    if (all.length === 1) {
+      if (all[0].path.startsWith('term:')) {
+        const tid = all[0].path.slice(5)
+        canvasTerminals.activate(tid)
+        window.requestAnimationFrame(() => focusCanvasTerminalById(tid))
+      } else {
+        walk.locate(all[0].path.slice(5))
+        window.requestAnimationFrame(() => focusCanvasFromTerminal())
+      }
+      return
+    }
+
+    const picked = pickSpatialCard(all, currentKey, dir)
+    if (!picked) return
+    if (picked.startsWith('term:')) {
+      const tid = picked.slice(5)
+      canvasTerminals.activate(tid)
+      window.requestAnimationFrame(() => focusCanvasTerminalById(tid))
+    } else {
+      walk.locate(picked.slice(5))
+      window.requestAnimationFrame(() => focusCanvasFromTerminal())
+    }
+  }, [walk, canvasTerminals, agents.panelOpen])
+
+  const cycleOpenNotes = useCallback((delta: 1 | -1 = 1) => {
+    const openNotes = walk.items.filter(c => !c.minimized).sort((a, b) => a.x - b.x || a.y - b.y || a.path.localeCompare(b.path))
+    if (openNotes.length < 2) return
+    const activePath = walk.active || openNotes[0].path
+    const idx = Math.max(0, openNotes.findIndex(c => c.path === activePath))
+    const next = openNotes[(idx + delta + openNotes.length) % openNotes.length]
+    if (!next) return
+    walk.locate(next.path)
+    window.requestAnimationFrame(() => focusCanvasFromTerminal())
+  }, [walk])
+
+  const onSpatialSwitchEvent = useEffectEvent((ev: Event) => {
+    const detail = (ev as CustomEvent<{dir: SpatialDirection; fromTerminalId?: string; fromSidebar?: boolean}>).detail
+    if (detail?.dir) spatialFocusCanvas(detail.dir, detail)
+  })
+  const onSwitchOpenNoteEvent = useEffectEvent((ev: Event) => {
+    const delta = (ev as CustomEvent<{delta?: 1 | -1}>).detail?.delta ?? 1
+    cycleOpenNotes(delta)
+  })
+  useEffect(() => {
+    const s = (ev: Event) => onSpatialSwitchEvent(ev)
+    const o = (ev: Event) => onSwitchOpenNoteEvent(ev)
+    window.addEventListener('wuwei:spatial-switch', s)
+    window.addEventListener('wuwei:switch-open-note', o)
+    return () => {
+      window.removeEventListener('wuwei:spatial-switch', s)
+      window.removeEventListener('wuwei:switch-open-note', o)
+    }
+  }, [])
+
   const toggleCanvasTerminalFocus = useCallback(() => {
     const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    if (activeEl?.closest('.herdr-screen,.agent-panel,.terminal-canvas-card')) {
+    if (activeEl?.closest('.herdr-screen,.agent-panel,.terminal-card')) {
       focusCanvasFromTerminal()
       return
     }
@@ -583,6 +696,25 @@ export default function App() {
     if (desk.root && matchesCombo(e, 'Mod+ArrowUp')) {
       if (walk.docked.length > 0 || canvasTerminals.docked.length > 0) {
         e.preventDefault(); clearPendingSeq(); restoreFromDock()
+        return
+      }
+    }
+    if (desk.root && e.code === 'Tab' && ((e.altKey && !e.ctrlKey && !e.metaKey) || (e.ctrlKey && !e.altKey && !e.metaKey))) {
+      if (walk.items.filter(c => !c.minimized).length >= 2) {
+        e.preventDefault(); clearPendingSeq(); cycleOpenNotes(e.shiftKey ? -1 : 1)
+        return
+      }
+    }
+    if (desk.root && !inInput && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const dirMap: Record<string, SpatialDirection> = {
+        ArrowLeft: 'left',
+        ArrowRight: 'right',
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+      }
+      const dir = dirMap[e.code]
+      if (dir && (walk.visible.length + canvasTerminals.visible.length > 0)) {
+        e.preventDefault(); clearPendingSeq(); spatialFocusCanvas(dir)
         return
       }
     }
@@ -821,6 +953,11 @@ export default function App() {
       make('card.down', () => focusDirection('down'), {disabled: walk.visible.length < 2}),
       make('card.prev', () => focusDirection('left'), {disabled: walk.visible.length < 2}),
       make('card.next', () => focusDirection('right'), {disabled: walk.visible.length < 2}),
+      make('card.switchOpen', () => cycleOpenNotes(1), {disabled: walk.items.filter(c => !c.minimized).length < 2}),
+      make('focus.left', () => spatialFocusCanvas('left'), {disabled: walk.visible.length + canvasTerminals.visible.length < 1}),
+      make('focus.right', () => spatialFocusCanvas('right'), {disabled: walk.visible.length + canvasTerminals.visible.length < 1}),
+      make('focus.up', () => spatialFocusCanvas('up'), {disabled: walk.visible.length + canvasTerminals.visible.length < 2}),
+      make('focus.down', () => spatialFocusCanvas('down'), {disabled: walk.visible.length + canvasTerminals.visible.length < 2}),
       make('card.grow', () => runResizeFocused(1), {disabled: !activeOpenNote}),
       make('card.shrink', () => runResizeFocused(-1), {disabled: !activeOpenNote}),
       make('card.fullscreen', runToggleFullscreen, {disabled: !activeOpenNote}),
@@ -842,6 +979,7 @@ export default function App() {
       make('sidebar.terminal', () => selectSidebar('terminal'), {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
       make('terminal.toggle', () => void toggleWorkspaceTerminal(), {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
       make('terminal.open', () => void openShellTerminal(), {disabled: !desk.root}),
+      make('terminal.toCanvas', () => void placeTerminalOnCanvas(), {disabled: !desk.root}),
       make('terminal.escapeFocus', toggleCanvasTerminalFocus),
       make('agent.workspace', openWorkspaceAgent, {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
       make('agent.usage', () => { setMenu(null); setDialog('usage') }),

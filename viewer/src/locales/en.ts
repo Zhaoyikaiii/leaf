@@ -2006,6 +2006,16 @@ export const english = {
   "居中当前卡片 / 最小化当前笔记": "Center card / minimize active note",
   "切换到最小化区 / 恢复笔记": "Focus minimized Dock / restore note",
   "终端字号（Ctrl++ / Ctrl+- 调整，点击或 Ctrl+0 还原）": "Terminal font size (Ctrl++ / Ctrl+- to zoom, click or Ctrl+0 to reset)",
+  "在已打开的笔记间切换": "Cycle open notes",
+  "支持 Alt+Tab 或 Ctrl+Tab（Windows 推荐）在已打开的笔记间顺序切换": "Cycle through open notes with Alt+Tab or Ctrl+Tab (recommended on Windows)",
+  "向左切换画布卡片 / 终端": "Focus card / terminal to the left",
+  "向右切换画布卡片 / 终端": "Focus card / terminal to the right",
+  "向上切换画布卡片 / 终端": "Focus card / terminal above",
+  "向下切换画布卡片 / 终端": "Focus card / terminal below",
+  "将终端放到画布上（SPC t c）": "Place terminal on canvas (SPC t c)",
+  "把当前工作区终端固定为画布卡片（无终端时自动新建 Shell 并放到画布）": "Pin the workspace terminal onto the canvas (spawns a Shell if none exists)",
+  "四方向切换画布卡片与终端": "2D directional focus (notes & terminals)",
+  "打开终端 / 放到画布上": "Open terminal / place on canvas",
 } as const
 
 export type Message = keyof typeof english

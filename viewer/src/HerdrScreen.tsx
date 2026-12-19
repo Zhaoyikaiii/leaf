@@ -22,7 +22,8 @@ export function focusCanvasFromTerminal() {
 export function focusActiveTerminal(): boolean {
   const xtermInput =
     document.querySelector<HTMLElement>('.agent-panel:not([hidden]) .herdr-screen .xterm-helper-textarea') ||
-    document.querySelector<HTMLElement>('.terminal-canvas-card .herdr-screen .xterm-helper-textarea') ||
+    document.querySelector<HTMLElement>('.terminal-card[data-active=true] .herdr-screen .xterm-helper-textarea') ||
+    document.querySelector<HTMLElement>('.terminal-card .herdr-screen .xterm-helper-textarea') ||
     document.querySelector<HTMLElement>('.herdr-screen .xterm-helper-textarea')
   if (xtermInput) {
     xtermInput.focus()
@@ -31,6 +32,21 @@ export function focusActiveTerminal(): boolean {
   const composer = document.querySelector<HTMLElement>('.agent-panel:not([hidden]) textarea, .agent-panel:not([hidden]) input')
   if (composer) {
     composer.focus()
+    return true
+  }
+  return false
+}
+
+export function focusCanvasTerminalById(id: string): boolean {
+  const xtermInput = document.querySelector<HTMLElement>(`.terminal-card[data-terminal-id="${CSS.escape(id)}"] .herdr-screen .xterm-helper-textarea`)
+  if (xtermInput) {
+    xtermInput.focus()
+    return true
+  }
+  const card = document.querySelector<HTMLElement>(`.terminal-card[data-terminal-id="${CSS.escape(id)}"]`)
+  if (card) {
+    if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1')
+    card.focus({preventScroll: true})
     return true
   }
   return false
@@ -273,6 +289,33 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
             writeTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE)
             return false
           }
+        }
+        if (ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+          const dirMap: Record<string, 'left' | 'right' | 'up' | 'down'> = {
+            ArrowLeft: 'left',
+            ArrowRight: 'right',
+            ArrowUp: 'up',
+            ArrowDown: 'down',
+          }
+          const dir = dirMap[ev.code]
+          if (dir) {
+            ev.preventDefault()
+            ev.stopPropagation()
+            clearEsc()
+            const termCard = grid.closest<HTMLElement>('.terminal-card')
+            window.dispatchEvent(new CustomEvent('wuwei:spatial-switch', {
+              detail: {dir, fromTerminalId: termCard?.dataset.terminalId || '', fromSidebar: sidebar},
+            }))
+            return false
+          }
+        }
+        if ((ev.altKey || ev.ctrlKey) && !ev.metaKey && ev.code === 'Tab') {
+          ev.preventDefault()
+          ev.stopPropagation()
+          clearEsc()
+          term.blur()
+          window.dispatchEvent(new CustomEvent('wuwei:switch-open-note', {detail: {delta: ev.shiftKey ? -1 : 1}}))
+          return false
         }
         const stroke = eventToStroke(ev)
         if (!stroke) return true

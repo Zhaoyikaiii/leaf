@@ -1046,7 +1046,8 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
       title: tr('卡片与画布'),
       rows: [
         [tr('切换左右卡片 / 标签'), `${keyOf('card.focusLeft')} · ${keyOf('card.focusRight')} / ${keyOf('card.left')} · ${keyOf('card.right')}`],
-        [tr('四方向切换卡片（左/下/上/右）'), `${keyOf('card.prev')} / ${keyOf('card.down')} / ${keyOf('card.up')} / ${keyOf('card.next')}`],
+        [tr('四方向切换画布卡片与终端'), `Shift+←/↓/↑/→ / ${keyOf('card.prev')} / ${keyOf('card.down')} / ${keyOf('card.up')} / ${keyOf('card.next')}`],
+        [tr('在已打开的笔记间切换'), `${keyOf('card.switchOpen')} / Ctrl+Tab`],
         [tr('放大 / 缩小当前笔记（直至铺满）'), `${keyOf('card.grow')} · ${keyOf('card.shrink')}`],
         [tr('全屏 / 还原当前笔记'), keyOf('card.fullscreen')],
         [tr('工作区笔记列表（聚焦 / 移除）'), keyOf('workspace.notes')],
@@ -1069,7 +1070,7 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
         [tr('查看 Agent 用量与剩余额度'), keyOf('agent.usage')],
         [tr('打开当前工作区 Agent'), keyOf('agent.workspace')],
         [tr('切换当前工作区终端 / 切换焦点'), `${keyOf('terminal.toggle')} · ${keyOf('terminal.escapeFocus')}`],
-        [tr('打开终端（Shell）'), keyOf('terminal.open')],
+        [tr('打开终端 / 放到画布上'), `${keyOf('terminal.open')} · ${keyOf('terminal.toCanvas')}`],
         [tr('Git 拉取 / 差异 / 提交 / 推送'), `${keyOf('git.pull')} · ${keyOf('git.diff')} · ${keyOf('git.commit')} · ${keyOf('git.push')}`],
         [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
         [tr('切换工作组'), `${leaderLabel} 1–9 / ${keyOf('group.prev')} · ${keyOf('group.next')}`],

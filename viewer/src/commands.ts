@@ -44,6 +44,11 @@ export type CommandId =
   | 'card.down'
   | 'card.prev'
   | 'card.next'
+  | 'card.switchOpen'
+  | 'focus.left'
+  | 'focus.right'
+  | 'focus.up'
+  | 'focus.down'
   | 'card.grow'
   | 'card.shrink'
   | 'card.fullscreen'
@@ -58,6 +63,7 @@ export type CommandId =
   | 'sidebar.terminal'
   | 'terminal.toggle'
   | 'terminal.open'
+  | 'terminal.toCanvas'
   | 'terminal.escapeFocus'
   | 'agent.workspace'
   | 'agent.usage'
@@ -354,6 +360,48 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     title: () => tr('聚焦下一张笔记卡片'),
   },
   {
+    id: 'card.switchOpen',
+    category: 'canvas',
+    defaultShortcut: 'Alt+Tab',
+    globalChord: 'Alt+Tab',
+    icon: 'layers',
+    keywords: ['switch', 'tab', 'alt+tab', 'ctrl+tab', 'open', 'buffer', '切换已打开笔记'],
+    title: () => tr('在已打开的笔记间切换'),
+    description: () => tr('支持 Alt+Tab 或 Ctrl+Tab（Windows 推荐）在已打开的笔记间顺序切换'),
+  },
+  {
+    id: 'focus.left',
+    category: 'canvas',
+    defaultShortcut: 'Shift+ArrowLeft',
+    icon: 'left',
+    keywords: ['focus', 'left', 'shift+left', 'spatial', 'terminal', 'card', '向左切换'],
+    title: () => tr('向左切换画布卡片 / 终端'),
+  },
+  {
+    id: 'focus.right',
+    category: 'canvas',
+    defaultShortcut: 'Shift+ArrowRight',
+    icon: 'right',
+    keywords: ['focus', 'right', 'shift+right', 'spatial', 'terminal', 'card', '向右切换'],
+    title: () => tr('向右切换画布卡片 / 终端'),
+  },
+  {
+    id: 'focus.up',
+    category: 'canvas',
+    defaultShortcut: 'Shift+ArrowUp',
+    icon: 'arrowUp',
+    keywords: ['focus', 'up', 'shift+up', 'spatial', 'terminal', 'card', '向上切换'],
+    title: () => tr('向上切换画布卡片 / 终端'),
+  },
+  {
+    id: 'focus.down',
+    category: 'canvas',
+    defaultShortcut: 'Shift+ArrowDown',
+    icon: 'down',
+    keywords: ['focus', 'down', 'shift+down', 'spatial', 'terminal', 'card', '向下切换'],
+    title: () => tr('向下切换画布卡片 / 终端'),
+  },
+  {
     id: 'card.grow',
     category: 'canvas',
     defaultShortcut: 'Mod+Equal',
@@ -496,6 +544,15 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     keywords: ['terminal', 'shell', 'open', 'gt', 'zhongduan', '打开终端', '命令行'],
     title: () => tr('打开终端（Shell）'),
     description: () => tr('在当前知识库工作区直接打开或聚焦交互式 Shell 终端'),
+  },
+  {
+    id: 'terminal.toCanvas',
+    category: 'workspace',
+    defaultShortcut: '<Leader> KeyT KeyC',
+    icon: 'terminal',
+    keywords: ['terminal', 'canvas', 'pin', 'tc', 'zhongduan', '终端放到画布', '画布终端'],
+    title: () => tr('将终端放到画布上（SPC t c）'),
+    description: () => tr('把当前工作区终端固定为画布卡片（无终端时自动新建 Shell 并放到画布）'),
   },
   {
     id: 'terminal.escapeFocus',

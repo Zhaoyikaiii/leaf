@@ -42,7 +42,7 @@ export function TerminalCanvasCard({card, liveTerm, active, overview, onMove, on
   }
 
   return (
-    <article ref={cardRef} className="walk-card terminal-card" aria-label={tr('终端 {0}', card.terminal)}
+    <article ref={cardRef} className="walk-card terminal-card" data-terminal-id={card.id} aria-label={tr('终端 {0}', card.terminal)}
       data-active={active} data-overview={overview} hidden={!!card.minimized} style={frame.style}
       onContextMenu={openContextMenu}
       onPointerDownCapture={() => { if (!active) onActivate() }}
