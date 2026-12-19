@@ -102,14 +102,19 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 :root[data-palette=silver35] .reading :is(h2,h3){font-family:Georgia,"Songti SC","Noto Serif CJK SC",SimSun,serif}
 
 /* The vault and its shortcuts float over the graph without resizing it. */
+.sidebar-edge-trigger{position:absolute;inset:0 auto var(--controls-clearance) 0;width:14px;z-index:4}
 .library{
   position:absolute;inset:4px auto var(--controls-clearance) 8px;z-index:4;
   contain:layout style paint;
   display:flex;flex-direction:column;width:min(var(--sidebar-width),calc(100% - 16px));min-height:0;
   border-radius:var(--r-md);background:transparent;
-  text-shadow:0 0 3px var(--graph),0 0 6px var(--graph);transition:background-color .12s ease-out;
+  text-shadow:0 0 3px var(--graph),0 0 6px var(--graph);
+  transform:translateX(0);opacity:1;visibility:visible;
+  transition:transform 160ms cubic-bezier(.2,.8,.2,1),opacity 140ms ease-out,visibility 160ms ease-out,background-color .12s ease-out;
 }
-.library[data-resizing=true]{text-shadow:none}
+.library[data-open=false]{transform:translateX(calc(-100% - 16px));opacity:0;visibility:hidden;pointer-events:none}
+.library[data-open=true][data-peek=true]{background:color-mix(in srgb,var(--sidebar) 94%,transparent);border:1px solid var(--line);box-shadow:var(--float);text-shadow:none}
+.library[data-resizing=true]{text-shadow:none;transition:none}
 .library button:not(.primary-button),.workspace-heading .group-select{text-shadow:inherit}
 .map-area:has(.global-plot[data-reading=true]) .library{
   background:color-mix(in srgb,var(--graph) 86%,transparent);
@@ -228,9 +233,9 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .scope-pill{min-width:0;pointer-events:auto;white-space:nowrap;gap:6px;font-size:12px;font-weight:500;border-radius:var(--r-sm);background:var(--raised);box-shadow:var(--float);height:28px;padding:0 10px;color:var(--ink)}
 .global-plot{--mini-right:16px;--mini-width:148px;position:absolute;inset:calc(-1 * var(--bar-height)) 0 0;overflow:clip;background-color:var(--graph)}
 @container (min-width:800px){
-  .library:not([hidden])~.scope-tools,.library:not([hidden])~.workflow-space .wf-minimized{left:calc(var(--sidebar-width) + 16px)}
+  .library[data-open=true]:not([data-peek=true])~.scope-tools,.library[data-open=true]:not([data-peek=true])~.workflow-space .wf-minimized{left:calc(var(--sidebar-width) + 16px)}
   /* 侧栏下方已有 64px 留白。侧栏拉宽时，仍给工具栏留出一行，避开左下角导航。 */
-  .library:not([hidden])~.global-plot .canvas-toolbar{left:min(calc(var(--sidebar-width) + 16px),100% - var(--toolbar-right) - 432px)}
+  .library[data-open=true]:not([data-peek=true])~.global-plot .canvas-toolbar{left:min(calc(var(--sidebar-width) + 16px),100% - var(--toolbar-right) - 432px)}
 }
 .global-gl,.global-stage{position:absolute;z-index:0}
 .global-gl{inset:0 auto auto 0;pointer-events:none}
@@ -238,7 +243,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 /* Leave one tile of overscan for composited pans. */
 .global-grid{position:absolute;inset:-48px;pointer-events:none;will-change:transform;background:radial-gradient(circle,var(--grid-dot) .64px,transparent 1.04px) center / 24px 24px}
 /* Fade only the strips behind the window chrome, below the card plane. */
-.global-plot::before,.library:not([hidden])~.global-plot::after{
+.global-plot::before,.library[data-open=true]:not([data-peek=true])~.global-plot::after{
   content:"";position:absolute;top:0;left:0;z-index:1;pointer-events:none;
   --fade:color-mix(in srgb,var(--graph) 88%,transparent);
 }
@@ -246,7 +251,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
   width:100%;height:calc(var(--bar-height) + 32px);
   background:linear-gradient(to bottom,var(--fade) var(--bar-height),transparent);
 }
-.library:not([hidden])~.global-plot::after{
+.library[data-open=true]:not([data-peek=true])~.global-plot::after{
   width:calc(var(--sidebar-width) + 56px);height:100%;
   background:linear-gradient(to right,var(--fade) var(--sidebar-width),transparent);
 }
@@ -656,7 +661,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .vault-welcome>section>p:not(.inline-error){color:var(--muted)}
 .vault-welcome .vault-controls{margin-top:20px}
 @container (min-width:800px){
-  .library:not([hidden])~.vault-welcome{margin-left:calc(var(--sidebar-width) + 8px)}
+  .library[data-open=true]:not([data-peek=true])~.vault-welcome{margin-left:calc(var(--sidebar-width) + 8px)}
 }
 @container (width < 800px){
   .vault-welcome{padding:16px 12px 112px}
@@ -1103,7 +1108,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .canvas-toolbar:has(.popover){z-index:16}
 @container (max-width:800px){
   .workflow-space{bottom:92px}
-  .library:not([hidden])~.workflow-space .wf-minimized{display:none}
+  .library[data-open=true]~.workflow-space .wf-minimized{display:none}
 }
 .wf-window{position:absolute;z-index:15;border-radius:var(--r-lg);background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow);overflow:hidden;user-select:none;container-name:wf;container-type:inline-size;transition:box-shadow .14s ease-out,border-color .14s ease-out,opacity .14s ease-out}
 .wf-window[data-focused=true]{border-color:color-mix(in srgb,var(--ink) 10%,var(--line))}

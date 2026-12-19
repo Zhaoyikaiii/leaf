@@ -185,6 +185,10 @@ export default function App() {
 
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('vault')
   const [schemaModal, setSchemaModal] = useState<{explainPath?: string} | null>(null)
+  const [hoverPeek, setHoverPeek] = useState(false)
+  const peekTimer = useRef<number | undefined>(undefined)
+  const clearPeekTimer = useCallback(() => { window.clearTimeout(peekTimer.current); peekTimer.current = undefined }, [])
+  useEffect(() => clearPeekTimer, [clearPeekTimer])
   const agents = useAgentCards(walk.root, group.id, checkStatus)
   const terminals = terminalActivity(agents.herdr, agents.cards)
   const visibleRef = useRef(walk.visible); visibleRef.current = walk.visible
@@ -231,10 +235,10 @@ export default function App() {
 
   useEffect(() => {
     const views = desk.info.views
-    if (sidebar !== 'views' || sidebarView === null) return
+    if ((sidebar !== 'views' && !hoverPeek) || sidebarView === null) return
     if (!views.length) setSidebarView(undefined)
     else if (!views.some(v => v.name === sidebarView?.name)) selectView(views[0].name)
-  }, [sidebar, desk.info.views, sidebarView, selectView])
+  }, [sidebar, hoverPeek, desk.info.views, sidebarView, selectView])
 
   const {open, minimizeAll} = walk
   const chooseFolder = useCallback((f: string) => setScope({...resetFilters, folder: f, trail: []}), [setScope])
@@ -244,10 +248,10 @@ export default function App() {
     closeDrawer()
   }, [setCanvasOption, setScope, minimizeAll, center, trail, folder, query, kind, relation, connected, closeDrawer])
   const addCard = useCallback((path: string) => {
-    setMenu(null); setWorkflowsFocused(false); open(path); closeDrawer()
-  }, [open, closeDrawer])
+    setMenu(null); setWorkflowsFocused(false); clearPeekTimer(); setHoverPeek(false); open(path); closeDrawer()
+  }, [open, closeDrawer, clearPeekTimer])
   const selectSidebar = (mode: Sidebar) => {
-    setMenu(null)
+    setMenu(null); clearPeekTimer(); setHoverPeek(false)
     if (workflowsOpen && !workflowsMinimized) {
       minimizeWorkflows()
       if (sidebar === mode) return
@@ -274,7 +278,7 @@ export default function App() {
       if (desk.root && !dialog && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); setMenu(null); agents.togglePanel(e.shiftKey); return }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && (!dialog || dialog === 'search')) { e.preventDefault(); dialog ? setDialog(null) : search(); return }
       if (dialog) return
-      if (e.key === 'Escape') { if (menu) setMenu(null); else if (sidebar) setSidebar(null); else if (center) back(); return }
+      if (e.key === 'Escape') { if (menu) setMenu(null); else if (sidebar) setSidebar(null); else if (hoverPeek) { clearPeekTimer(); setHoverPeek(false) } else if (center) back(); return }
       if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]')) return
       if (desk.root && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code)) {
         if (e.code === 'Digit0') { e.preventDefault(); setMenu(null); setGroupAction({type: 'new'}); return }
@@ -287,7 +291,7 @@ export default function App() {
       if ((!native || mac) && (e.ctrlKey || e.metaKey) && e.key === '\\') { e.preventDefault(); setSidebar(sidebar ? null : 'views') }
     }
     window.addEventListener('keydown', keys); return () => window.removeEventListener('keydown', keys)
-  }, [dialog, groupAction, schemaModal, menu, sidebar, setSidebar, center, trail, groups, selectGroup, setScope, desk, folder, agents.togglePanel])
+  }, [dialog, groupAction, schemaModal, menu, sidebar, hoverPeek, clearPeekTimer, setSidebar, center, trail, groups, selectGroup, setScope, desk, folder, agents.togglePanel])
 
   async function submitIndex(action: 'reindex' | 'vectors') {
     if (actionReq.current || switching.current) return
@@ -353,7 +357,22 @@ export default function App() {
   const indexIssue = statusError || status?.error || status?.watchError || vectors?.error
   const indexProps = {status, data, submitting, indexBusy, issue: actionError || indexIssue, submit: (act: 'reindex' | 'vectors') => void submitIndex(act)}
   const welcome = !!status && !status.root
-  const showSidebar = !!sidebar && (!!desk.root || sidebar === 'settings')
+  const peekAllowed = !!desk.root && !schemaModal && !dialog
+  const effectiveSidebar: Sidebar | null = sidebar ?? (hoverPeek && peekAllowed ? 'views' : null)
+  const showSidebar = !!effectiveSidebar && (!!desk.root || effectiveSidebar === 'settings')
+  const isPeeking = !sidebar && showSidebar
+  const enterLeftEdge = () => {
+    if (sidebar || !peekAllowed) return
+    clearPeekTimer()
+    peekTimer.current = window.setTimeout(() => setHoverPeek(true), 50)
+  }
+  const keepPeek = () => { if (hoverPeek) clearPeekTimer() }
+  const leavePeek = (e: React.PointerEvent<HTMLElement>) => {
+    if (!hoverPeek || sidebar) return
+    if (e.currentTarget.dataset.resizing === 'true') return
+    clearPeekTimer()
+    peekTimer.current = window.setTimeout(() => setHoverPeek(false), 260)
+  }
   const {data: recent = [], error: recentError, refetch: refreshRecent} = useQuery({
     queryKey: ['recent-vaults', desk.root],
     enabled: native && (welcome || (sidebar === 'settings' && settingsTab === 'vault')),
@@ -398,7 +417,7 @@ export default function App() {
               {!!walk.root && <GroupBar walk={walk} cards={cards} show={showGroup} expanded={menu === 'notes'} setExpanded={(o) => setMenu(o ? 'notes' : null)} />}
             </header>
             <div className="workspace-body">
-              <nav className="canvas-actions" aria-label={tr('画布导航')}>
+              <nav className="canvas-actions" aria-label={tr('画布导航')} onPointerEnter={keepPeek}>
                 <button className="icon-button quick-routes" disabled={!desk.root} aria-label={tr('快捷视图')} aria-pressed={sidebar === 'views'}
                   title={tr('快捷视图') + '  ' + (mac ? '⌃⌘S' : command + '\\')} onClick={() => selectSidebar('views')}><Icon name="groups" /></button>
                 <button className="icon-button schema-launch" disabled={!desk.root} aria-label={tr('知识库结构')} aria-pressed={!!schemaModal}
@@ -425,17 +444,22 @@ export default function App() {
                 onPointerDownCapture={(e) => {
                   if (workflowsOpen && !(e.target as HTMLElement).closest('.wf-window,.wf-minimized,.canvas-toolbar')) setWorkflowsFocused(false)
                 }}>
-                {showSidebar && <button aria-label={tr('收起侧栏')} className="side-scrim" onClick={() => setSidebar(null)} />}
-                <div className="library" hidden={!showSidebar}>
-                  {desk.root && sidebar === 'views' && <>
+                {showSidebar && !isPeeking && <button aria-label={tr('收起侧栏')} className="side-scrim" onClick={() => setSidebar(null)} />}
+                {!showSidebar && peekAllowed && (
+                  <div className="sidebar-edge-trigger" aria-hidden="true"
+                    onPointerEnter={enterLeftEdge} onPointerLeave={clearPeekTimer} />
+                )}
+                <div className="library" data-open={showSidebar} data-peek={isPeeking} aria-hidden={!showSidebar}
+                  onPointerEnter={keepPeek} onPointerLeave={leavePeek}>
+                  {desk.root && effectiveSidebar === 'views' && <>
                     <button className="open-search" onClick={() => search()}><Icon name="search" /><span>{tr('搜索笔记')}</span><kbd>{command}K</kbd></button>
                     <Library key={JSON.stringify([walk.root, group.id])} data={data} active={walk.active}
                       openNote={addCard} focus={local} view={sidebarView ?? undefined} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView} />
                   </>}
-                  {sidebar === 'workflows' && (
+                  {effectiveSidebar === 'workflows' && (
                     <aside id="workflow-panel" className="wf-sidebar" aria-label={tr('工作流状态与记录')} ref={setWorkflowPanel} />
                   )}
-                  {sidebar === 'settings' && (
+                  {effectiveSidebar === 'settings' && (
                     <SettingsPanel key={'settings-' + desk.root} tab={settingsTab} setTab={setSettingsTab}
                       groups={groups} agents={agents} provider={defaultAgent.isPending ? defaultAgent.variables : agents.config.default_provider ?? ''}
                       setProvider={defaultAgent.mutate}

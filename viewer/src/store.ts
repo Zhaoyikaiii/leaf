@@ -35,7 +35,7 @@ export const useView = create<ViewState>(set => ({
     try { localStorage.setItem('wuwei.canvas.' + key, String(enabled)) } catch {}
     set({[key]: enabled})
   },
-  sidebar: wideLayout.matches ? 'views' : null,
+  sidebar: null,
   setSidebar: sidebar => set({sidebar}),
   toggleSidebar: mode => set(state => ({sidebar: state.sidebar === mode ? null : mode})),
   closeDrawer: () => { if (!wideLayout.matches) set({sidebar: null}) },

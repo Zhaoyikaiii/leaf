@@ -185,6 +185,8 @@ test('sidebar toggles independently of the restored color settings', async t => 
     const {theme, palette, sidebar} = useView.getState()
     return [theme, palette, sidebar]
   }
+  assert.deepEqual(state(), ['dark', 'nord', null])
+  toggleSidebar('views')
   assert.deepEqual(state(), ['dark', 'nord', 'views'])
   toggleSidebar('views')
   assert.deepEqual(state(), ['dark', 'nord', null])
