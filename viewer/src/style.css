@@ -685,19 +685,6 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .vault-recent-remove{opacity:.45}
 .vault-recent-row:is(:hover,:focus-within) .vault-recent-remove:enabled{opacity:1}
 .vault-recent-remove:enabled:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
-.vault-presets{display:grid;grid-template-columns:auto max-content minmax(0,1fr);gap:4px 12px}
-.vault-presets label{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;gap:12px;min-height:32px;padding:0 8px;border-radius:var(--r-xs);font-size:13px;color:var(--text);cursor:pointer}
-.vault-presets input{margin:0;cursor:inherit}
-.vault-presets label:hover{background:var(--hover)}
-.vault-presets label:has(:checked){background:var(--selected)}
-.vault-presets input:checked+span{color:var(--ink);font-weight:600}
-.vault-presets span:last-child,.vault-preset-description{color:var(--muted)}
-.vault-preset-description{display:none}
-@container vault (width < 544px){
-  .vault-presets{grid-template-columns:auto minmax(0,1fr)}
-  .vault-presets span:last-child{display:none}
-  .vault-preset-description{display:block}
-}
 .vault-links{border-top:1px solid var(--line);padding-top:8px}
 .vault-links button{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:36px;padding:4px 8px;text-align:left;border-radius:var(--r-xs)}
 .vault-links .icon{color:var(--muted);width:14px;height:14px}
@@ -779,10 +766,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .appearance-mode>div{background:var(--selected);padding:2px;border-radius:var(--r-sm);gap:0}
 .appearance-mode button{height:28px;padding:0 12px;font-size:13px;color:var(--muted);border-radius:var(--r-xs)}
 .appearance-mode button[aria-pressed=true]{background:var(--raised);box-shadow:var(--float);color:var(--ink);font-weight:600}
-.workbench-option,.canvas-options,.palette-list{border-top:1px solid var(--line);padding-top:16px}
-.settings-sidebar .workbench-option label{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
-.workbench-option input{margin:0;width:14px;height:14px;accent-color:var(--accent);cursor:pointer}
-.workbench-option p{line-height:1.5;text-wrap:pretty}
+.canvas-options,.palette-list{border-top:1px solid var(--line);padding-top:16px}
 .canvas-options{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px}
 .canvas-options h3{margin-right:auto}
 @media(max-width:480px){.canvas-options h3{flex-basis:100%}}

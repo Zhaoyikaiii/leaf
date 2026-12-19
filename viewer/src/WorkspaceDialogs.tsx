@@ -56,7 +56,6 @@ const settingsTabs = (): {id: SettingsTab; label: string; icon?: string}[] => [
 
 type SettingsProps = {
   groups: {id: string; name: string}[]
-  workbench: boolean
   tab: SettingsTab
   setTab: (tab: SettingsTab) => void
   agents: Pick<AgentController, 'providers' | 'configError' | 'configLoaded' | 'reloadConfig' | 'refreshHerdr'>
@@ -384,9 +383,9 @@ function McpSetup({defaultCli, model, herdrInfo, setMessage}: {
   </>
 }
 
-export function SettingsPanel({groups, workbench, tab, setTab, agents, provider, setProvider, appearance, vault}: SettingsProps) {
+export function SettingsPanel({groups, tab, setTab, agents, provider, setProvider, appearance, vault}: SettingsProps) {
   const desk = useDesk()
-  const tabs = settingsTabs().filter(({id}) => workbench || id === tab || (id !== 'machines' && id !== 'skill'))
+  const tabs = settingsTabs()
   const modelHint = tr('模型按知识库和智能体保存。留空使用智能体默认模型，已连接的终端保持原配置。')
   const bgeHint = tr('下载 tokenizer.json 和 onnx/model.onnx，选择模型目录后，在「索引管理」中建立向量。')
   const machineHint = tr('安装并启动 Herdr（hc）后，可管理本机和远端 SSH 终端。')
@@ -581,13 +580,6 @@ export function SettingsPanel({groups, workbench, tab, setTab, agents, provider,
   )
 }
 
-const vaultPresets = () => [
-  {id: 'personal', name: tr('个人知识库'), desc: tr('记录想法，整理主题笔记和待办任务。')},
-  {id: 'workspace', name: tr('项目与任务工作区'), desc: tr('跟踪项目、任务和决策，试用自动化工作流。')},
-  {id: 'research', name: tr('科研与实验'), desc: tr('关联研究主题、项目和实验记录。')},
-  {id: 'cs329z', name: tr('CS329Z 课程学习'), desc: tr('阅读斯坦福课程笔记，跟踪进度和复习计划。')},
-] as const
-
 type VaultControlProps = {
   choose: (open: (signal: AbortSignal) => Promise<string>, removing?: string) => void
   busy: boolean
@@ -603,8 +595,7 @@ type VaultProps = IndexProps & VaultControlProps & {
 
 export function VaultControls({root, recent, removeRecent, busy, choose}: VaultControlProps & {root: string}) {
   const [path, setPath] = useState(root)
-  const presets = vaultPresets()
-  const [name, setName] = useState(''), [template, setTemplate] = useState<typeof presets[number]['id']>(presets[0].id)
+  const [name, setName] = useState('')
   const folderName = (r: string) => r.split(/[\\/]/).at(-1) || r
   return (
     <fieldset className="vault-controls" disabled={busy} aria-busy={busy}>
@@ -615,19 +606,9 @@ export function VaultControls({root, recent, removeRecent, busy, choose}: VaultC
         </div>
         <form className="vault-create" onSubmit={e => {
           e.preventDefault()
-          if (name.trim()) choose(() => Desktop.createVault(name.trim(), template))
+          if (name.trim()) choose(() => Desktop.createVault(name.trim(), 'blank'))
         }}>
           <h3>{tr('新建知识库')}</h3>
-          <div className="vault-presets" role="radiogroup" aria-label={tr('选择知识库模板')}>
-            {presets.map(p => (
-              <label key={p.id} title={p.desc}>
-                <input type="radio" name="template" value={p.id} checked={template === p.id} onChange={() => setTemplate(p.id)} />
-                <span>{p.name}</span>
-                <span>{p.desc}</span>
-              </label>
-            ))}
-          </div>
-          <p className="vault-preset-description">{presets.find(p => p.id === template)?.desc}</p>
           <div className="flex-row">
             <input required aria-label={tr('知识库名称')} placeholder={tr('知识库名称')} value={name} onChange={e => setName(e.target.value)} />
             <button className="primary-button" disabled={!name.trim()}>{tr('选择位置并创建…')}</button>

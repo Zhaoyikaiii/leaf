@@ -32,7 +32,7 @@ You can also download archives manually from [GitHub Releases](https://github.co
 
 Once Wuwei opens:
 
-1. **Choose a vault** on the welcome screen. Select **Open a Markdown or Obsidian folder…**, create a **New vault** from one of four templates, or choose **Try the CS329Z demo**.
+1. **Choose a vault** on the welcome screen. Select **Open a Markdown or Obsidian folder…**, create a blank **New vault** at any path, or choose **Try the CS329Z demo**.
 2. **Connect your AI client (optional).** Open **Settings → MCP**, select your client and click **One-click setup**. If the button is missing, [copy the setup command or configuration](docs/reference.md#mcp).
 
 In the demo, choose **Quick views → 待开始讲次** (lectures to start). Open **Agent Architecture** and **History of Agents**, then press `⌥T` on macOS or `Alt+T` on Windows or Linux to tile them side by side—or click **Set as tab reading area** on a card to open notes as switchable tabs.
@@ -42,9 +42,9 @@ In the demo, choose **Quick views → 待开始讲次** (lectures to start). Ope
 ## Working with your notes
 
 - **Infinite canvas and tabs.** Follow links and backlinks to tile notes side by side. Choose **Set as tab reading area** on any note card, such as the one to the right of your outline. New notes open as tabs in that card. Switch tabs at the top or [detach one](docs/reference.md#tabbed-reading-container) to read it separately.
-- **Four starter vaults.** Choose [Personal notes](examples/Personal/README.md), [Projects and tasks](examples/Workspace/README.md), [Research and experiments](examples/research) or [CS329Z course](examples/CS329Z/README.md). Existing folders need no setup.
+- **Zero-setup vaults.** Open any existing Markdown or Obsidian folder directly, or create a clean empty vault. Sample vaults ([CS329Z course](examples/CS329Z/README.md), [Projects and tasks](examples/Workspace/README.md), [Research and experiments](examples/research)) are also included.
 - **Shared views and schema rules.** In search, choose **[Save as shared view](docs/reference.md#save-and-share-a-view)** to save filters in `.wuwei/views.yaml` without editing YAML. AI clients can run the same query and validate edits against `schema.yaml` through MCP.
-- **Advanced workbench mode.** The default view focuses on reading, writing, search and MCP. Enable this mode in **Settings → Appearance** to show the Workflow Designer, Herdr terminals and remote machine controls.
+- **Workflows and terminals.** Open the Workflow Designer and Herdr terminal panel directly from the sidebar, and manage remote SSH machines and skills in Settings.
 - **One-click AI setup (MCP).** Register the current vault with Claude Code, Codex, Cursor or Claude Desktop from **Settings → MCP**. Wuwei automatically backs up existing client configurations. [Command-line setup](docs/reference.md#mcp) is also available.
 
 ![Quick views and the schema properties for lecture progress, mastery and review in light mode](docs/images/wuwei-schema-light.jpg)

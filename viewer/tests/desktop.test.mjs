@@ -86,12 +86,12 @@ async function vaultRenderer(desktop) {
         import {Desk} from '../src/desk'
         import {setLanguage} from '../src/i18n'
         import {SettingsPanel, VaultControls} from '../src/WorkspaceDialogs'
-        export function render(locale, recent, tab = 'vault', workbench = false) {
+        export function render(locale, recent, tab = 'vault') {
           setLanguage(locale)
           if (recent) return renderToStaticMarkup(<VaultControls recent={recent} root={recent[0] || ''} busy={false} />)
           return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
             <Desk value={{root: '/notes'}}>
-              <SettingsPanel tab={tab} workbench={workbench} agents={{}} groups={[]} vault={{recent: []}} />
+              <SettingsPanel tab={tab} agents={{}} groups={[]} vault={{recent: []}} />
             </Desk>
           </QueryClientProvider>)
         }
@@ -120,19 +120,17 @@ test('web vault controls offer an inline folder path without desktop actions', a
   }
 })
 
-test('desktop vault controls default to Personal and offer all templates, the demo and recent vaults in both languages', async () => {
+test('desktop vault controls create blank vaults without presets and offer the demo and recent vaults in both languages', async () => {
   const render = await vaultRenderer(true)
-  for (const [locale, demo, names, title, labels] of [
-    ['zh-CN', '体验 CS329Z 示例库', ['个人知识库', '项目与任务工作区', '科研与实验', 'CS329Z 课程学习'], '从列表移除（不删除本地文件）', ['从最近打开移除 Notes', '从最近打开移除 课程']],
-    ['en', 'Try the CS329Z demo', ['Personal notes', 'Projects and tasks', 'Research and experiments', 'CS329Z course'], 'Remove from list (keeps local files)', ['Remove Notes from Recent', 'Remove 课程 from Recent']],
+  for (const [locale, demo, submit, title, labels] of [
+    ['zh-CN', '体验 CS329Z 示例库', '选择位置并创建…', '从列表移除（不删除本地文件）', ['从最近打开移除 Notes', '从最近打开移除 课程']],
+    ['en', 'Try the CS329Z demo', 'Choose location and create…', 'Remove from list (keeps local files)', ['Remove Notes from Recent', 'Remove 课程 from Recent']],
   ]) {
     const html = render(locale)
     assert.ok(render(locale, []).includes('>' + demo + '</button>'), locale)
     assert.ok(html.includes('>' + demo + '</button>'), locale)
-    const presets = Array.from(html.matchAll(/<input type="radio"[^>]*><span>([^<]+)<\/span>/g))
-    assert.deepEqual(presets.map(m => m[1]), names, locale)
-    assert.deepEqual(presets.map(m => m[0].match(/value="([^"]+)"/)[1]), ['personal', 'workspace', 'research', 'cs329z'], locale)
-    assert.deepEqual(presets.filter(m => m[0].includes('checked=')).map(m => m[1]), [names[0]], locale)
+    assert.doesNotMatch(html, /type="radio"|vault-presets/, locale)
+    assert.ok(html.includes('>' + submit + '</button>'), locale)
     assert.ok(!html.includes('vault-recent-row'), locale)
 
     // 当前库和其他库都应提供独立的移除按钮，只有当前库的打开按钮显示对勾。
@@ -159,15 +157,11 @@ test('desktop vault controls default to Personal and offer all templates, the de
   }
 })
 
-test('settings keep MCP visible and expose advanced tabs on demand', async () => {
+test('settings expose all workspace tabs including machines, MCP, and skill', async () => {
   const render = await vaultRenderer(true)
-  const tabs = (tab, workbench) => Array.from(render('en', undefined, tab, workbench)
+  const tabs = Array.from(render('en', undefined, 'vault')
     .matchAll(/role="tab"[^>]*aria-label="([^"]+)"/g), m => m[1])
-  const basic = ['Vault', 'Writing &amp; search', 'Appearance']
-  assert.deepEqual(tabs('vault', false), [...basic, 'MCP'])
-  assert.deepEqual(tabs('vault', true), [...basic, 'Machines &amp; terminals', 'MCP', 'Skill'])
-  assert.deepEqual(tabs('machines', false), [...basic, 'Machines &amp; terminals', 'MCP'])
-  assert.deepEqual(tabs('skill', false), [...basic, 'MCP', 'Skill'])
+  assert.deepEqual(tabs, ['Vault', 'Writing &amp; search', 'Appearance', 'Machines &amp; terminals', 'MCP', 'Skill'])
 })
 
 test('MCP setup offers direct registration on desktop and keeps copy actions on web', async () => {
@@ -226,36 +220,6 @@ test('views, workflows, terminal and settings share one sidebar width and close 
   assert.equal(mode(), null)
   setSidebarWidth()
   assert.equal(useView.getState().sidebarWidth, undefined)
-})
-
-test('workbench mode is opt-in, persists across reloads and works without storage', async t => {
-  globalThis.matchMedia = () => ({matches: true})
-  globalThis.document = {documentElement: {dataset: {}}}
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  const values = new Map()
-  Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: {
-    getItem: key => values.get(key),
-    setItem: (key, value) => values.set(key, value),
-  }})
-  t.after(() => {
-    delete globalThis.matchMedia
-    delete globalThis.document
-    if (original) Object.defineProperty(globalThis, 'localStorage', original)
-    else delete globalThis.localStorage
-  })
-  const {useView} = await import('../src/store.ts?workbench')
-  assert.equal(useView.getState().workbench, false)
-  useView.getState().setWorkbench(true)
-  assert.equal(values.get('wuwei.ui.workbench'), 'true')
-  const reloaded = (await import('../src/store.ts?reload')).useView
-  assert.equal(reloaded.getState().workbench, true)
-  reloaded.getState().setWorkbench(false)
-  assert.equal(values.get('wuwei.ui.workbench'), 'false')
-  Object.defineProperty(globalThis, 'localStorage', {get() { throw new Error('storage denied') }})
-  const denied = (await import('../src/store.ts?denied')).useView
-  assert.equal(denied.getState().workbench, false)
-  denied.getState().setWorkbench(true)
-  assert.equal(denied.getState().workbench, true)
 })
 
 test('canvas preferences restore independently and still work without storage', async t => {

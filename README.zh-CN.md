@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/inst
 
 启动后：
 
-1. **在欢迎页选择知识库**。点击「打开 Markdown 或 Obsidian 文件夹…」使用已有笔记，在「新建知识库」中从 4 套模板任选一套，或点击「体验 CS329Z 示例库」。
+1. **在欢迎页选择知识库**。点击「打开 Markdown 或 Obsidian 文件夹…」使用已有笔记，输入名称并选择位置直接创建空白知识库，或点击「体验 CS329Z 示例库」。
 2. **按需接入 AI**。在「设置 → MCP」选择客户端，点击「一键写入配置」。若没有这个按钮，也可以[复制接入命令或配置](docs/reference.zh-CN.md#mcp)。
 
 在示例库中选择「快捷视图 → 待开始讲次」，依次打开「Agent Architecture」和「History of Agents」。按 `⌥T`（Windows/Linux 为 `Alt+T`）即可平铺对照阅读，或在右侧卡片标题栏开启「设为标签阅读区」用顶部标签切换多篇笔记。
@@ -42,9 +42,9 @@ curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/inst
 ## 核心功能
 
 - **无限画布与标签阅读区**　沿链接和反向链接展开笔记，平铺对照阅读。可将任意笔记卡片[设为标签阅读区](docs/reference.zh-CN.md#标签阅读区)。例如，把大纲留在左侧，让新打开的笔记都进入右侧同一张卡片，点击顶部标签切换，或拆成独立卡片。
-- **开箱即用的模板**　从[个人知识库](examples/Personal/README.md)、[项目与任务工作区](examples/Workspace/README.md)、[科研与实验](examples/research)或 [CS329Z 课程学习](examples/CS329Z/README.md)起步。已有文件夹无需配置即可打开。
+- **即开即用**　直接打开现有 Markdown / Obsidian 文件夹或新建纯空白知识库；仓库也提供 [CS329Z 课程学习](examples/CS329Z/README.md)、[项目与任务工作区](examples/Workspace/README.md)与[科研与实验](examples/research)示例库。
 - **共享视图与 Schema 约束**　在搜索中点击「[保存为共享视图](docs/reference.zh-CN.md#保存和共享)」，直接将筛选条件写入 `.wuwei/views.yaml`，无需手写 YAML。AI 可通过 MCP 运行同一查询，按 `schema.yaml` 中的规则校验修改。
-- **高级工作台模式**　默认界面专注阅读、写作、搜索与 MCP。在「设置 → 外观」开启「高级工作台模式」，即可使用工作流设计器、Herdr 终端与远端机器管理。
+- **工作流与终端协同**　左下角直接打开实体工作流设计器与 Herdr 终端面板，支持在设置中管理远端 SSH 机器与 Skill。
 - **一键接入 AI（MCP）**　在「设置 → MCP」为 Claude Code、Codex、Cursor 或 Claude Desktop 一键写入配置，Wuwei 会自动备份原配置。也可通过[命令行接入](docs/reference.zh-CN.md#mcp)。
 
 ![浅色界面中的快捷视图与学习进度、掌握度和复习标记等 Schema 属性](docs/images/wuwei-schema-light.jpg)

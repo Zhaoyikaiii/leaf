@@ -7,8 +7,6 @@ type CanvasOption = 'graph' | 'labels' | 'grid' | 'minimap'
 
 interface ViewState extends Record<CanvasOption, boolean> {
   setCanvasOption: (key: CanvasOption, enabled: boolean) => void
-  workbench: boolean
-  setWorkbench: (enabled: boolean) => void
   sidebar: Sidebar | null
   setSidebar: (sidebar: Sidebar | null) => void
   toggleSidebar: (mode: Sidebar) => void
@@ -21,7 +19,6 @@ interface ViewState extends Record<CanvasOption, boolean> {
   setPalette: (palette: Palette) => void
 }
 
-const workbenchKey = 'wuwei.ui.workbench'
 const wideLayout = matchMedia('(min-width:800px)')
 const {theme, palette} = document.documentElement.dataset
 
@@ -29,16 +26,7 @@ function canvasOption(key: CanvasOption) {
   try { return localStorage.getItem('wuwei.canvas.' + key) !== 'false' } catch { return true }
 }
 
-function savedWorkbench() {
-  try { return localStorage.getItem(workbenchKey) === 'true' } catch { return false }
-}
-
 export const useView = create<ViewState>(set => ({
-  workbench: savedWorkbench(),
-  setWorkbench: workbench => {
-    try { localStorage.setItem(workbenchKey, String(workbench)) } catch {}
-    set({workbench})
-  },
   graph: canvasOption('graph'),
   labels: canvasOption('labels'),
   grid: canvasOption('grid'),

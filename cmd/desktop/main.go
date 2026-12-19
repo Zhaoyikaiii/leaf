@@ -490,10 +490,17 @@ func (d *Desktop) CreateVault(ctx context.Context, name, template string) (strin
 
 func initVault(parent, name, template string) (string, error) {
 	root := filepath.Join(parent, name)
+	switch template {
+	case "", "blank":
+		if err := os.Mkdir(root, 0700); err != nil {
+			return "", err
+		}
+		return root, nil
+	}
 	var embedded fs.FS
 	var subdir string
 	switch template {
-	case "", "personal":
+	case "personal":
 		embedded, subdir = examples.Personal, "Personal"
 	case "workspace":
 		embedded, subdir = examples.Workspace, "Workspace"

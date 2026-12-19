@@ -207,6 +207,25 @@ func TestDesktopRemoveRecent(t *testing.T) {
 	}
 }
 
+func TestInitVaultBlank(t *testing.T) {
+	for _, template := range []string{"", "blank"} {
+		t.Run("template="+template, func(t *testing.T) {
+			parent := t.TempDir()
+			root, err := initVault(parent, "空白库", template)
+			if err != nil || root != filepath.Join(parent, "空白库") {
+				t.Fatalf("initVault = %q, %v", root, err)
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("expected empty vault directory, got %d entries", len(entries))
+			}
+		})
+	}
+}
+
 func TestInitVaultTemplates(t *testing.T) {
 	for _, tc := range []struct {
 		template string
@@ -279,8 +298,12 @@ func TestInitVaultDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "tasks/First-Steps.md")); err != nil {
+	entries, err := os.ReadDir(root)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected empty vault directory, got %d entries", len(entries))
 	}
 }
 
@@ -316,7 +339,7 @@ func TestDesktopRecentAndDemo(t *testing.T) {
 		}
 	}
 	// 未知模板应在创建目录前报错，避免留下空库。
-	for _, template := range []string{"atlas", "blank"} {
+	for _, template := range []string{"atlas", "unknown"} {
 		if _, err := initVault(base, template, template); err == nil || err.Error() != uiText("未知模板", "Unknown vault template") {
 			t.Fatalf("initVault(%q): expected unknown template, got %v", template, err)
 		}
