@@ -1152,6 +1152,7 @@ type SchemaEntityInfo struct {
 	Entity           string                 `json:"entity"`
 	Description      string                 `json:"description,omitempty"`
 	ScopeDir         string                 `json:"scope_dir,omitempty"`
+	MatchPath        string                 `json:"match_path,omitempty"`
 	SourceFile       string                 `json:"source_file"`
 	Conditions       []string               `json:"conditions"`
 	RequiredKeys     []string               `json:"required_keys,omitempty"`
@@ -1194,6 +1195,7 @@ type SchemaOverview struct {
 	TotalNotes           int                    `json:"total_notes"`
 	FallbackNoteCount    int                    `json:"fallback_note_count"`
 	EntityCounts         map[string]int         `json:"entity_counts"`
+	FolderCounts         map[string]int         `json:"folder_counts,omitempty"`
 	RelationCounts       map[string]int         `json:"relation_counts,omitempty"`
 	ObservedEdges        []SchemaObservedEdge   `json:"observed_edges,omitempty"`
 	Files                []SchemaFileInfo       `json:"files"`
@@ -1297,7 +1299,7 @@ func toSchemaConstraints(list []ConditionalConstraint, src string) []SchemaConst
 	return out
 }
 func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview, error) {
-	out := SchemaOverview{EntityCounts: map[string]int{}, RelationCounts: map[string]int{}, Files: []SchemaFileInfo{}, Entities: []SchemaEntityInfo{},
+	out := SchemaOverview{EntityCounts: map[string]int{}, FolderCounts: map[string]int{}, RelationCounts: map[string]int{}, Files: []SchemaFileInfo{}, Entities: []SchemaEntityInfo{},
 		Properties: []SchemaPropertyInfo{}, Relations: []SchemaRelationInfo{}, Hierarchies: []SchemaHierarchyInfo{},
 		Guidelines: []SchemaGuidelineInfo{}, IgnorePaths: []string{}}
 	dir, err := os.OpenRoot(root)
@@ -1332,6 +1334,11 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 		ent := cmp.Or(d.Entity, "note")
 		docEntity[d.Path] = ent
 		out.EntityCounts[ent]++
+		topDir := "."
+		if slash := strings.IndexByte(d.Path, '/'); slash > 0 {
+			topDir = d.Path[:slash]
+		}
+		out.FolderCounts[topDir]++
 		out.TotalNotes++
 		if grp := byEntity[ent]; len(grp) == 0 && ent == "note" {
 			out.FallbackNoteCount++
@@ -1397,6 +1404,7 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 			Entity:           e.Entity,
 			Description:      e.Description,
 			ScopeDir:         e.ScopeDir,
+			MatchPath:        e.Match.Path,
 			SourceFile:       src,
 			Conditions:       formatRuleConditions(e),
 			RequiredKeys:     slices.Clone(e.RequiredKeys),

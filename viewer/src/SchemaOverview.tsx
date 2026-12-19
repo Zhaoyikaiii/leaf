@@ -261,6 +261,8 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
   }, [overview])
 
   const localCount = overview ? Math.max(0, overview.files.length - (overview.has_root_schema ? 1 : 0)) : 0
+  const hasSchemaStructure = !!overview && (overview.entities.length > 0 || overview.relations.length > 0)
+  const showGraphInspector = hasSchemaStructure || !!explain
   const selectedEntity = selection?.kind === 'entity' ? selection.id : null
   const selectedEntityRules = useMemo(
     () => (selectedEntity && overview ? (groups.get(selectedEntity) ?? []).map(i => ({rule: overview.entities[i], index: i})) : []),
@@ -314,9 +316,10 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
       ) : overview && (
         <div className="schema-workspace-body" data-tab={tab}>
           {tab === 'graph' && (
-            <div className="schema-graph-split">
+            <div className="schema-graph-split" data-single={!showGraphInspector || undefined}>
               <SchemaGraph overview={overview} selection={selection} onSelect={setSelection} />
-              <aside className="schema-inspector" aria-label={tr('规则检查器')}>
+              {showGraphInspector && (
+                <aside className="schema-inspector" aria-label={tr('规则检查器')}>
                 {explain && (!selectedEntity || selectedEntity === explain.entity) && (
                   <section className="schema-explain-card">
                     <div className="schema-explain-head">
@@ -455,7 +458,8 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
                     <ConstraintList constraints={overview.constraints} title={tr('全局与目录约束')} />
                   </div>
                 )}
-              </aside>
+                </aside>
+              )}
             </div>
           )}
 

@@ -470,6 +470,7 @@ export interface SchemaEntityInfo {
   entity: string;
   description?: string;
   scope_dir?: string;
+  match_path?: string;
   source_file: string;
   conditions: string[];
   required_keys?: string[];
@@ -534,6 +535,7 @@ export interface SchemaOverview {
   total_notes: number;
   fallback_note_count: number;
   entity_counts: Record<string, number>;
+  folder_counts?: Record<string, number>;
   relation_counts?: Record<string, number>;
   observed_edges?: SchemaObservedEdge[];
   files: SchemaFileInfo[];

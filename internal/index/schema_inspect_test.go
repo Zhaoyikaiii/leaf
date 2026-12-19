@@ -440,6 +440,9 @@ relations:
 	if taskRule.Naming == nil || taskRule.Naming.Filename != "README.md" || taskRule.Naming.ParentDirRegex == "" || taskRule.Naming.UniqueParentPrefixRegex == "" {
 		t.Fatalf("unexpected naming info: %+v", taskRule.Naming)
 	}
+	if taskRule.MatchPath != "sprints/**" || ov.FolderCounts["sprints"] != 3 {
+		t.Fatalf("unexpected match_path=%q folder_counts=%+v", taskRule.MatchPath, ov.FolderCounts)
+	}
 	if taskRule.Layout == nil || taskRule.Layout.Directories != "sprints/*/*" || len(taskRule.Layout.OptionalFiles) != 2 || len(taskRule.Layout.AllowedDirectories) != 1 || taskRule.Layout.AllowExtraFiles {
 		t.Fatalf("unexpected layout info: %+v", taskRule.Layout)
 	}
