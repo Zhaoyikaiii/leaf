@@ -1073,7 +1073,7 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
         [tr('打开终端 / 放到画布上'), `${keyOf('terminal.open')} · ${keyOf('terminal.toCanvas')}`],
         [tr('Git 拉取 / 差异 / 提交 / 推送'), `${keyOf('git.pull')} · ${keyOf('git.diff')} · ${keyOf('git.commit')} · ${keyOf('git.push')}`],
         [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
-        [tr('切换工作组'), `${leaderLabel} 1–9 / ${keyOf('group.prev')} · ${keyOf('group.next')}`],
+        [tr('切换工作组'), `${formatCombo('Alt+Digit1', leaderKey).replace('1', '1–9')} / ${keyOf('group.prev')} · ${keyOf('group.next')}`],
         [tr('新建工作组 / 切换知识库'), `${keyOf('group.new')} · ${keyOf('vault.switch')}`],
         [tr('显示脑图 / 切换明暗外观'), `${keyOf('canvas.graph')} · ${keyOf('theme.toggle')}`],
         [tr('打开应用设置 / 退出或取消'), `${keyOf('sidebar.settings')} · Esc`],

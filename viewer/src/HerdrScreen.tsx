@@ -328,6 +328,17 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
             return false
           }
         }
+        if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
+          const m = /^Digit([1-9])$/.exec(ev.code) || /^Numpad([1-9])$/.exec(ev.code)
+          const digit = m ? Number(m[1]) : (/^[1-9]$/.test(ev.key) ? Number(ev.key) : 0)
+          if (digit >= 1) {
+            ev.preventDefault()
+            ev.stopPropagation()
+            clearEsc()
+            window.dispatchEvent(new CustomEvent('wuwei:switch-group', {detail: {index: digit - 1}}))
+            return false
+          }
+        }
         if ((ev.altKey || ev.ctrlKey) && !ev.metaKey && ev.code === 'Tab') {
           ev.preventDefault()
           ev.stopPropagation()
@@ -451,6 +462,16 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
             window.dispatchEvent(new CustomEvent('wuwei:terminal-fullscreen', {
               detail: {terminalId: termCard.dataset.terminalId},
             }))
+            return
+          }
+        }
+        if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          const m = /^Digit([1-9])$/.exec(e.code) || /^Numpad([1-9])$/.exec(e.code)
+          const digit = m ? Number(m[1]) : (/^[1-9]$/.test(e.key) ? Number(e.key) : 0)
+          if (digit >= 1) {
+            e.preventDefault()
+            e.stopPropagation()
+            window.dispatchEvent(new CustomEvent('wuwei:switch-group', {detail: {index: digit - 1}}))
             return
           }
         }

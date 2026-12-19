@@ -506,17 +506,26 @@ export default function App() {
     const plot = document.querySelector<HTMLElement>('.global-plot')
     if (plot) toggleFullscreenTerminal(plot, walk, canvasTerminals, tid)
   })
+  const onSwitchGroupEvent = useEffectEvent((ev: Event) => {
+    const idx = (ev as CustomEvent<{index?: number}>).detail?.index
+    if (typeof idx === 'number' && idx >= 0 && idx < groups.length) {
+      selectGroup(groups[idx].id)
+    }
+  })
   useEffect(() => {
     const s = (ev: Event) => onSpatialSwitchEvent(ev)
     const o = (ev: Event) => onSwitchOpenNoteEvent(ev)
     const tf = (ev: Event) => onTerminalFullscreenEvent(ev)
+    const sg = (ev: Event) => onSwitchGroupEvent(ev)
     window.addEventListener('wuwei:spatial-switch', s)
     window.addEventListener('wuwei:switch-open-note', o)
     window.addEventListener('wuwei:terminal-fullscreen', tf)
+    window.addEventListener('wuwei:switch-group', sg)
     return () => {
       window.removeEventListener('wuwei:spatial-switch', s)
       window.removeEventListener('wuwei:switch-open-note', o)
       window.removeEventListener('wuwei:terminal-fullscreen', tf)
+      window.removeEventListener('wuwei:switch-group', sg)
     }
   }, [])
 
@@ -678,6 +687,16 @@ export default function App() {
         clearPendingSeq()
         const plot = document.querySelector<HTMLElement>('.global-plot')
         if (plot) toggleFullscreenTerminal(plot, walk, canvasTerminals, tid)
+        return
+      }
+    }
+    if (desk.root && !schemaModal && !dialog && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const m = /^Digit([1-9])$/.exec(e.code) || /^Numpad([1-9])$/.exec(e.code)
+      const digit = m ? Number(m[1]) : (/^[1-9]$/.test(e.key) ? Number(e.key) : 0)
+      if (digit >= 1 && digit <= groups.length) {
+        e.preventDefault()
+        clearPendingSeq()
+        selectGroup(groups[digit - 1].id)
         return
       }
     }
@@ -1143,7 +1162,7 @@ export default function App() {
           description: tr('{0} 张卡片', g.walk.items.length),
           keywords: ['group', 'workspace', 'switch', '工作组', '工作区', '切换', label],
           icon: 'groups',
-          shortcut: idx < 9 ? `<Leader> Digit${idx + 1}` : undefined,
+          shortcut: idx < 9 ? `Alt+Digit${idx + 1}` : undefined,
           badge: current ? tr('当前') : undefined,
           badgeTone: current ? 'accent' : 'neutral',
           run: () => selectGroup(g.id),

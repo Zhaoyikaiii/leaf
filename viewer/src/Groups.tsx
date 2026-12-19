@@ -106,7 +106,7 @@ export function GroupBar({walk, cards, show, expanded, setExpanded}: GroupProps 
               <button className="group-select" ref={current ? trigger : undefined}
                 aria-label={current ? tr('查看「{0}」组内笔记', groupLabel(item)) : tr('切换到工作组「{0}」', groupLabel(item))}
                 aria-current={current} aria-expanded={current ? expanded : undefined} aria-controls={current && expanded ? 'group-notes' : undefined}
-                title={tr('{0} · {1} 张卡片{2}', groupLabel(item), total, (current ? tr(' · 查看组内笔记') : i < 9 ? ' · ' + formatCombo(`<Leader> Digit${i + 1}`, leaderKey) : '')) + '\n' + settingsHint}
+                title={tr('{0} · {1} 张卡片{2}', groupLabel(item), total, (current ? tr(' · 查看组内笔记') : i < 9 ? ' · ' + formatCombo(`Alt+Digit${i + 1}`, leaderKey) : '')) + '\n' + settingsHint}
                 aria-description={settingsHint} aria-keyshortcuts="Shift+F10"
                 onContextMenu={e => { e.preventDefault(); edit() }}
                 onKeyDown={e => {

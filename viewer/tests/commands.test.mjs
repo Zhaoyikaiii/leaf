@@ -43,6 +43,8 @@ test('Neovim Leader and Motion sequences normalize, expand, and format cleanly',
   assert.equal(formatCombo('BracketRight BracketRight', 'Space'), '] ]')
   assert.equal(formatCombo('KeyZ KeyZ', 'Space'), 'z z')
   assert.equal(formatCombo('KeyZ KeyM', 'Space'), 'z m')
+  assert.equal(formatCombo('Alt+Digit1', 'Space', 'windows'), 'Alt+1')
+  assert.equal(formatCombo('Alt+Digit3', 'Space', 'darwin'), '⌥3')
   assert.equal(formatCombo('<Leader> KeyB KeyD', 'Space'), 'SPC b d')
   assert.equal(formatCombo('Mod+KeyK', 'Space', 'windows', 'Win32'), 'Ctrl+K')
   assert.equal(formatCombo('Mod+KeyK', 'Space', 'darwin', 'MacIntel'), '⌘K')
