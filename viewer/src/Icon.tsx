@@ -15,6 +15,8 @@ const shapes: Record<string, ReactNode> = {
   clockStart: <path d="M12 21a9 9 0 1 1 9-9M12 7v5l2 1m3 2v7l5-3.5z" />,
   edit: <path d="m4 16-1 5 5-1L21 7l-4-4zM14 6l4 4" />,
   groups: <><rect x="3" y="3" width="7" height="7" rx="1.8" /><rect x="14" y="3" width="7" height="7" rx="1.8" /><rect x="3" y="14" width="7" height="7" rx="1.8" /><path d="M14 17.5h7M17.5 14v7" /></>,
+  tabs: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M11 4v6m5-6v6" /></>,
+  detach: <path d="M14 4h6v6m0-6-9 9M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4" />,
   more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />,
   pin: <g transform="rotate(36 12 12)"><path d="M7 3h10v2l-1.5 1v5l3 3v1h-13v-1l3-3V6L7 5Z" /><path d="M12 15v7" /></g>,
   lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" /></>,

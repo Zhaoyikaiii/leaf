@@ -309,8 +309,26 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 .card-handle:active{cursor:grabbing}.card-handle h2{flex:1;min-width:0;padding:0 5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13.5px;font-weight:600}
 .card-handle .icon-button{width:28px;height:28px}.card-handle .icon{width:14px;height:14px}
 .card-size-lock{color:var(--accent);z-index:3}
+.card-handle:has(.tab-host) h2{min-width:28px}
+.card-handle:has(.tab-host) .icon-button{flex-shrink:1;min-width:20px}
+.card-handle .tab-host[aria-pressed=true]{background:var(--selected);color:var(--accent)}
 .card-pin:is(:hover,[aria-pressed=true]){color:var(--accent)}.card-pin[aria-pressed=true] .icon{fill:currentColor}
 .card-handle .close-card:hover,.group-note-close:enabled:hover{color:var(--danger)}
+.card-tab-strip{display:flex;align-items:center;flex:none;height:32px;padding-right:4px;border-bottom:1px solid var(--line);background:var(--paper)}
+.card-tab-strip .card-tabs{position:relative;display:flex;flex:1;min-width:0;height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+.card-tab{display:flex;align-items:center;flex:none;max-width:184px;padding-right:4px;border-right:1px solid var(--line);color:var(--muted)}
+.card-tab:hover{background:var(--soft);color:var(--text)}
+.card-tab[data-selected=true]{background:var(--selected);color:var(--ink);font-weight:500}
+.card-tab [role=tab]{display:flex;align-items:center;gap:8px;height:100%;min-width:0;padding:0 8px;white-space:nowrap}
+.card-tab [role=tab]:enabled:hover{background:none}
+.card-tab [role=tab] span{overflow:hidden;text-overflow:ellipsis}
+.card-tab .note-dot{width:6px;height:6px}
+.card-tab-strip button:focus-visible{outline-offset:-2px}
+.card-tab-strip .icon{width:14px;height:14px}
+.card-tab .icon-button{width:20px;height:20px;border-radius:4px}
+.card-tab:not(:hover,:focus-within,[data-selected=true]) .icon-button{visibility:hidden}
+.card-tab .close-tab:enabled:hover{color:var(--danger)}
+.card-tab-body{display:flex;flex:1;flex-direction:column;min-height:0}
 .card-resize{position:absolute;right:0;bottom:0;display:grid;place-items:center;width:18px;height:18px;color:var(--faint);cursor:nwse-resize;touch-action:none}
 .card-resize .icon{height:12px;width:12px;stroke-width:2}.card-resize:hover{color:var(--accent)}
 .card-resize-guide{
@@ -335,7 +353,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 /* Card Content & 32px Tab/Meta Bar */
 .card-content,.card-links,.card-source,.source-editor,.card-rel-query{display:flex;flex:1;flex-direction:column;min-height:0;min-width:0}
 .card-content{position:relative;container:note-card / inline-size;color:var(--text);cursor:auto;background:var(--paper)}
-.card-tabs{display:flex;flex:none;justify-content:space-between;align-items:center;gap:4px;min-height:32px;padding:0 6px 0 12px;border-bottom:1px solid var(--line);font-size:12px}
+.card-content .card-tabs{display:flex;flex:none;justify-content:space-between;align-items:center;gap:4px;min-height:32px;padding:0 6px 0 12px;border-bottom:1px solid var(--line);font-size:12px}
 .note-tabs{gap:12px;height:32px}
 .note-tabs button{position:relative;height:100%;padding:0 2px;font-size:12px;color:var(--muted);white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 .note-tabs button[aria-selected=true]{font-weight:600;color:var(--ink)}
@@ -881,7 +899,7 @@ input::placeholder,textarea::placeholder{color:var(--faint)}hr{height:1px;border
 @container note-card (max-width:360px){.card-chars{display:none}.note-tabs{gap:8px}}
 @container note-card (max-width:468px){:lang(en).card-chars,.card-meta:has(.status-chip) .card-chars{display:none}}
 @container note-card (max-width:360px){.card-entity-badge span{display:none}}
-@container note-card (max-width:328px){.card-tabs{flex-wrap:wrap;height:auto;gap:0}.note-tabs{height:32px}.card-meta{min-height:28px}}
+@container note-card (max-width:328px){.card-content .card-tabs{flex-wrap:wrap;height:auto;gap:0}.note-tabs{height:32px}.card-meta{min-height:28px}}
 @container toolbar (max-width:448px){
   .group-tab{max-width:124px}
 }

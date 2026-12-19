@@ -1,6 +1,6 @@
 import {tr} from './i18n.ts'
 import {bounds, place} from './boardGeometry.ts'
-import {closeCards, closeUnpinned, openCard, restoreLayout, restoreWalk, show, walkFields, type Card, type WalkState} from './walkState.ts'
+import {closeCards, closeUnpinned, dissolveSoloTabs, newTabGroup, openCard, restoreLayout, restoreWalk, show, togglePin, walkFields, type Card, type WalkState} from './walkState.ts'
 
 interface Filters { folder: string; query: string; kind: string; relation: string; connected: boolean }
 export interface Scope extends Filters { trail: (Filters & {path: string})[] }
@@ -86,14 +86,25 @@ export function removeGroup(state: GroupState, id: string) {
 
 function mergeCards(source: WalkState, target: WalkState, cards: Card[], paths: Set<string>): WalkState {
   if (cards.length === 1) {
-    const c = cards[0]
-    const next = openCard(target, c.path, undefined, (items) => ({...show(c), ...place(items, undefined, c.w, c.h)}))
+    const {tabGroup, tabHost, ...c} = show(cards[0])
+    let next = openCard(target, c.path, undefined, items => ({...c, ...place(items, undefined, c.w, c.h)}))
+    if (c.pinned && next.items.length > target.items.length && !next.items.at(-1)!.pinned) next = togglePin(next, c.path)
     return {...next, jump: {to: c.path}}
   }
   const existing = new Set(target.items.map((c) => c.path)), additions = cards.filter((c) => !existing.has(c.path))
   const box = bounds(additions), slot = place(target.items, undefined, box.w, box.h)
-  const items = target.items.map((c) => (paths.has(c.path) ? show(c) : c))
-  for (const c of additions) items.push({...show(c), x: c.x + (slot.x - box.x), y: c.y + (slot.y - box.y)})
+  const reveal = new Set(target.items.filter(c => paths.has(c.path) && c.tabGroup).map(c => c.tabGroup))
+  const items = target.items.map(c => paths.has(c.path) || reveal.has(c.tabGroup) ? show(c) : c)
+  const groups = new Map<string, string>(), hasHost = target.items.some(c => c.tabHost)
+  for (const c of additions) {
+    const added = {...show(c), x: c.x + (slot.x - box.x), y: c.y + (slot.y - box.y)}
+    if (c.tabGroup) {
+      if (!groups.has(c.tabGroup)) groups.set(c.tabGroup, newTabGroup(items, c.path))
+      added.tabGroup = groups.get(c.tabGroup)
+      if (hasHost) delete added.tabHost
+    }
+    items.push(added)
+  }
   const hops = target.hops.slice(), key = (e: WalkState['hops'][number]) => JSON.stringify([e.from, e.to]), seen = new Set(hops.map(key))
   for (const e of source.hops) if (paths.has(e.from) && paths.has(e.to) && !seen.has(key(e))) { hops.push(e); seen.add(key(e)) }
   const active = source.history[source.index], to = paths.has(active) ? active : cards.at(-1)!.path
@@ -101,7 +112,7 @@ function mergeCards(source: WalkState, target: WalkState, cards: Card[], paths: 
   for (const c of additions) if (c.path !== to) history.push(c.path)
   if (history.at(-1) !== to) history.push(to)
   const recent = history.slice(-200)
-  return {...target, items, hops, history: recent, index: recent.length - 1, jump: {to, fit: true}}
+  return {...target, items: dissolveSoloTabs(items), hops, history: recent, index: recent.length - 1, jump: {to, fit: true}}
 }
 
 export function transfer(state: GroupState, paths: string[], targetId: string, copy: boolean, sourceId = state.selected): GroupState {
@@ -310,7 +321,8 @@ export function relocate(state: GroupState, from: string, to: string): GroupStat
         if (h.from === h.to || !seen.has(h.from) || !seen.has(h.to) || hopSeen.has(k)) return false
         hopSeen.add(k); return true
       })
-      return {...group, scope, walk: {...w, items, history, index, hops, jump: null}}
+      // Stack IDs stay stable across renames, even when their original path changes.
+      return {...group, scope, walk: {...w, items: dissolveSoloTabs(items), history, index, hops, jump: null}}
     }),
   }
 }

@@ -5,22 +5,32 @@ import {renderToStaticMarkup} from 'react-dom/server'
 import {canvasViewport, connector, place} from '../src/boardGeometry.ts'
 import {cardCamera, tilingArea, walkCamera} from '../src/boardViewport.ts'
 import {useWalk} from '../src/useWalk.ts'
+import {createGroup, current, relocate, restoreGroups, saveGroups, transfer, updateWalk} from '../src/groupState.ts'
 import {
   activate,
+  activeTabFor,
+  canvasLayout,
   change,
   closeCard,
   closeUnpinned,
+  detachTab,
+  locateCard,
+  mergeIntoTabs,
   minimize,
   openCard,
   restoreAll,
+  restoreLayout,
   restoreWalk,
   saveWalk,
   splitCards,
   step,
+  switchTab,
+  tabPeers,
   tileCards,
   togglePin,
   toggleSize,
   toggleSizeLock,
+  toggleTabHost,
 } from '../src/walkState.ts'
 
 function open(state, path, from) {
@@ -32,6 +42,179 @@ function board() {
   const second = open(first, 'B.md', 'A.md')
   return open(second, 'C.md', 'B.md')
 }
+
+function readingArea() {
+  const index = togglePin(open(restoreWalk('vault'), 'Index'), 'Index')
+  return toggleTabHost(open(index, 'A', 'Index'), 'A')
+}
+
+const popOut = (state, path) => detachTab(state, path, (items, source) => place(items, source, source.w, source.h))
+const frame = ({x, y, w, h, lockedSize, originalSize}) => ({x, y, w, h, lockedSize, originalSize})
+
+test('only one stack receives new tabs, and disabling a solo host leaves a plain card', () => {
+  const start = readingArea(), group = start.items[1].tabGroup
+  assert.ok(group)
+  assert.equal(start.items[1].tabHost, true)
+  assert.deepEqual(tabPeers(start.items, start.items[0]), [start.items[0]])
+  const solo = toggleTabHost(start, 'A')
+  assert.ok(!('tabHost' in solo.items[1]) && !('tabGroup' in solo.items[1]))
+  assert.equal(toggleTabHost(solo, 'missing'), solo)
+  const stacked = open(start, 'B'), disabled = toggleTabHost(stacked, 'B')
+  assert.ok(disabled.items.slice(1).every(c => c.tabGroup === group && !c.tabHost))
+  const moved = toggleTabHost(stacked, 'Index')
+  assert.deepEqual(moved.items.filter(c => c.tabHost).map(c => c.path), ['Index'])
+  assert.deepEqual(toggleTabHost(moved, 'B').items, stacked.items)
+  const reused = toggleTabHost(popOut(stacked, 'A'), 'A')
+  assert.notEqual(reused.items[1].tabGroup, group)
+  assert.equal(reused.items[2].tabGroup, undefined)
+})
+
+test('links, reverse links and sidebar opens inherit the host frame without inheriting its pin', () => {
+  const start = toggleSizeLock(toggleSize(togglePin(readingArea(), 'A'), 'A', 700, 510), 'A')
+  const fail = () => assert.fail('allocated a new canvas rectangle')
+  const linked = openCard(start, 'B', 'Index', fail)
+  const sidebar = openCard(linked, 'C', undefined, fail)
+  const state = openCard(sidebar, 'D', 'C', fail, true)
+  assert.deepEqual(state.hops, [{from: 'Index', to: 'A'}, {from: 'Index', to: 'B'}, {from: 'D', to: 'C'}])
+  const host = state.items[1]
+  for (const c of state.items.slice(2)) {
+    assert.equal(c.pinned, undefined)
+    assert.equal(c.tabHost, true)
+    assert.equal(c.tabGroup, host.tabGroup)
+    assert.deepEqual(frame(c), frame(host))
+  }
+  assert.deepEqual(tabPeers(state.items, host).map(c => c.path), ['A', 'B', 'C', 'D'])
+  const reopened = openCard(state, 'B', 'Index', fail)
+  assert.equal(reopened.items, state.items)
+  assert.equal(reopened.hops, state.hops)
+  assert.equal(activeTabFor(reopened, host.tabGroup).path, 'B')
+  assert.equal(reopened.jump, null)
+  assert.deepEqual(canvasLayout(reopened).visible.map(c => c.path), ['Index', 'B'])
+  assert.deepEqual(canvasLayout(reopened).canvasHops, [{from: 'Index', to: 'B'}])
+  assert.equal(open(reopened, 'Index').items[0].tabGroup, undefined)
+})
+
+test('switching follows the history cursor without a jump, with backward, forward and last-tab fallback', () => {
+  const start = open(open(readingArea(), 'B'), 'C')
+  const group = start.items[1].tabGroup
+  const switched = switchTab(locateCard(start, 'Index'), 'A')
+  assert.equal(switched.jump, null)
+  assert.equal(switched.history[switched.index], 'A')
+  assert.equal(activeTabFor(switched, group).path, 'A')
+  assert.equal(activeTabFor(step(switched, -1), group).path, 'C')
+  assert.equal(activeTabFor({...start, index: 0}, group).path, 'A')
+  assert.equal(activeTabFor({...start, index: 0, history: ['Index']}, group).path, 'C')
+  assert.equal(activeTabFor(start, 'missing'), undefined)
+  assert.equal(switchTab(start, 'missing'), start)
+})
+
+test('closing the selected tab focuses its right then left neighbor and keeps a solo host accepting notes', () => {
+  const stacked = open(open(readingArea(), 'B'), 'C')
+  const focused = switchTab(activate(stacked, 'Index'), 'B')
+  const right = closeCard(focused, 'B')
+  assert.equal(right.history[right.index], 'C')
+  assert.ok(!right.history.includes('B'))
+  assert.equal(right.jump, null)
+  const left = closeCard(right, 'C')
+  assert.equal(left.history[left.index], 'A')
+  assert.equal(left.items[1].tabHost, true)
+  assert.equal(open(left, 'D').items[2].tabGroup, stacked.items[1].tabGroup)
+  const inactive = closeCard(stacked, 'A')
+  assert.equal(inactive.history[inactive.index], 'C')
+  const background = activate(switchTab(stacked, 'A'), 'Index')
+  const neighbor = closeCard(background, 'A')
+  assert.equal(neighbor.history[neighbor.index], 'B')
+  assert.equal(neighbor.jump, null)
+  const single = closeCard(toggleTabHost(right, 'A'), 'C')
+  assert.equal(single.items[1].tabGroup, undefined)
+})
+
+test('detach places a tab beside its stack and dissolves only a non-host singleton', () => {
+  const start = open(readingArea(), 'B', 'A')
+  for (const state of [start, toggleTabHost(start, 'A')]) {
+    const detached = popOut(state, 'B'), [, a, b] = detached.items
+    assert.ok(b.x > a.x + a.w)
+    assert.equal(b.y, a.y)
+    assert.ok(!('tabHost' in b) && !('tabGroup' in b))
+    assert.equal(a.tabGroup, state === start ? start.items[1].tabGroup : undefined)
+    assert.equal(a.tabHost, state.items[1].tabHost)
+    assert.equal(detached.hops, state.hops)
+    assert.equal(detached.jump, null)
+    assert.equal(popOut(detached, 'B'), detached)
+  }
+})
+
+test('gathering skips the pinned index and docked notes, aligns sizes, and supports explicit subsets', () => {
+  const start = minimize(togglePin(open(board(), 'D'), 'A.md'), 'D')
+  const locked = toggleSizeLock(toggleSize(start, 'B.md', 610, 500), 'B.md')
+  const host = toggleTabHost(locked, 'B.md'), merged = mergeIntoTabs(host, 'B.md')
+  assert.equal(merged.items[0], start.items[0])
+  assert.equal(merged.items[3], start.items[3])
+  assert.deepEqual(merged.items[2], {...merged.items[1], path: 'C.md'})
+  assert.equal(mergeIntoTabs(merged, 'B.md'), merged)
+  const selected = mergeIntoTabs(board(), 'C.md', ['A.md'])
+  assert.deepEqual(tabPeers(selected.items, selected.items[2]).map(c => c.path), ['A.md', 'C.md'])
+  assert.equal(selected.items[1].tabGroup, undefined)
+  const regrouped = mergeIntoTabs(selected, 'B.md', ['C.md'])
+  assert.equal(regrouped.items[0].tabGroup, undefined)
+  assert.equal(regrouped.items[1].tabGroup, regrouped.items[2].tabGroup)
+})
+
+test('minimizing hides the stack, disables routing and restores all peers through any member', () => {
+  const start = open(readingArea(), 'B'), group = start.items[1].tabGroup
+  const hidden = minimize(start, 'A')
+  assert.equal(hidden.history[hidden.index], 'Index')
+  assert.deepEqual(tabPeers(hidden.items, hidden.items[1]), [])
+  assert.equal(activeTabFor(hidden, group), undefined)
+  assert.equal(open(hidden, 'outside').items.at(-1).tabGroup, undefined)
+  for (const shown of [open(hidden, 'B'), switchTab(hidden, 'A'), locateCard(hidden, 'B'), step(hidden, 1), restoreAll(hidden)]) {
+    assert.deepEqual(shown.items, start.items)
+    assert.equal(canvasLayout(shown).visible.length, 2)
+  }
+})
+
+test('moving, resizing, expanding, unlocking and tiling a stack update every tab in a single slot', () => {
+  const start = open(readingArea(), 'B')
+  const moved = change(start, 'B', {...start.items[2], x: 12, y: 28})
+  const resized = change(moved, 'A', {...moved.items[1], h: 360})
+  const expanded = toggleSize(resized, 'B', 880, 710)
+  const restored = toggleSize(expanded, 'A', 900, 740)
+  const unlocked = toggleSizeLock(resized, 'B')
+  const tiled = tileCards(start, 1200, 700)
+  const allLocked = tileCards(toggleSizeLock(resized, 'Index'), 1200, 700)
+  for (const s of [moved, resized, expanded, restored, unlocked, tiled, allLocked]) {
+    assert.deepEqual(frame(s.items[1]), frame(s.items[2]))
+  }
+  assert.equal(resized.items[2].lockedSize, true)
+  assert.equal(unlocked.items[1].lockedSize, undefined)
+  assert.deepEqual(expanded.items[1].originalSize, {w: 320, h: 360})
+  assert.deepEqual(restored.items, unlocked.items)
+  assert.equal(allLocked.items[1].lockedSize, true)
+  assert.equal(allLocked.items[0].lockedSize, undefined)
+  assert.deepEqual(tiled.items.slice(0, 2), tileCards(readingArea(), 1200, 700).items)
+  assert.ok(tiled.items[0].x < tiled.items[1].x)
+  assert.equal(tiled.hops, start.hops)
+})
+
+test('tabbed layouts survive reload, rename and transfer without introducing a second host', () => {
+  const state = minimize(toggleSize(open(readingArea(), 'B'), 'A', 650, 420), 'B')
+  assert.deepEqual(restoreLayout('vault', JSON.parse(saveWalk(state))).items, state.items)
+  const groups = restoreGroups('vault', null, saveWalk(state))
+  const renamed = relocate(groups, 'A', 'dir/A')
+  const saved = restoreGroups('vault', saveGroups(renamed))
+  assert.deepEqual(current(saved).walk.items[1], {...state.items[1], path: 'dir/A'})
+  const second = updateWalk(createGroup(saved, 'two', 'Other', 1), w => toggleTabHost(open(w, 'X'), 'X'))
+  const copy = transfer(second, ['dir/A', 'B'], 'two', true, 'default')
+  const [x, a, b] = current(copy).walk.items
+  assert.equal(x.tabHost, true)
+  assert.ok(!a.tabHost && !b.tabHost && a.tabGroup && a.tabGroup === b.tabGroup)
+  assert.equal(saveGroups(restoreGroups('vault', saveGroups(copy))), saveGroups(copy))
+  const legacy = board()
+  assert.deepEqual(restoreLayout('vault', legacy).items, legacy.items)
+  for (const bad of [{tabGroup: 1}, {tabGroup: ' '}, {tabHost: true}, {tabHost: 'yes'}, {tabGroup: 'other', tabHost: true}]) {
+    assert.equal(restoreLayout('vault', {...state, items: [{...state.items[0], ...bad}, ...state.items.slice(1)]}), null)
+  }
+})
 
 // 用真实的打开、创建和定位命令驱动状态，不启动桌面窗口或持久化工作组。
 function runWalk(camera, commands) {
@@ -56,6 +239,7 @@ test('opening notes places new cards in the current view and clears camera reque
   const camera = Object.freeze({x: -600, y: 300, zoom: 0.5})
   const cases = [
     ['sidebar or search', w => w.open('A'), 1002, -835],
+    ['explicit placement with a reading area', w => { w.open('B'); w.toggleTabHost('B'); w.created('A', {point: {x: 800, y: -300}}) }, 602, -535],
     ['create', w => w.created('A', {}), 1002, -835],
     ['double click', w => w.created('A', {point: {x: 800, y: -300}}), 602, -535],
     ['all other cards docked', w => { w.open('B'); w.minimizeAll(); w.open('A') }, 1002, -835],
