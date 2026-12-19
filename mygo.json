@@ -1,7 +1,7 @@
 {
   "name": "Wuwei",
   "identifier": "io.github.zhaoyikaiii.wuwei",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "main": "./cmd/desktop",
   "icon": "cmd/desktop/icon.png",
   "bindings": "viewer/src/mygo.ts",

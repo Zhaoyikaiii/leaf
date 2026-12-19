@@ -8,20 +8,28 @@
 
 ## 快速开始
 
-从 GitHub Releases [**下载桌面版**](https://github.com/Zhaoyikaiii/wuwei/releases)，无需编译，约 60 秒就能打开第一个知识库。
+一条命令即可自动下载最新桌面版、校验 SHA-256、安装到本地并直接启动（无需安装 Go、Node.js 或 Rust）：
 
-1. **打开 Wuwei**。下载对应系统的压缩包，完整解压后启动应用。
+**macOS（Apple 芯片） / Linux（x64）**
 
-   | 系统 | 下载文件 | 解压后打开 |
-   | --- | --- | --- |
-   | Windows x64 | `wuwei-desktop-windows-x86_64.zip` | `windows-amd64/Wuwei.exe` |
-   | macOS（Apple 芯片） | `wuwei-desktop-darwin-arm64.tar.gz` | `Wuwei.app` |
-   | Linux x64 | `wuwei-desktop-linux-x86_64.tar.gz` | `linux-amd64/wuwei` |
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.sh | sh
+```
 
-2. **在欢迎页选择知识库**。点击「打开 Markdown 或 Obsidian 文件夹…」使用已有笔记，在「新建知识库」中从 4 套模板任选一套，或点击「体验 CS329Z 示例库」。
-3. **按需接入 AI**。在「设置 → MCP」选择客户端，点击「一键写入配置」。若没有这个按钮，也可以[复制接入命令或配置](docs/reference.zh-CN.md#mcp)。
+**Windows（PowerShell，x64）**
 
-在示例库中选择「快捷视图 → 待开始讲次」，依次打开「Agent Architecture」和「History of Agents」。按 `⌥T`（Windows/Linux 为 `Alt+T`）即可平铺对照阅读。
+```powershell
+irm https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.ps1 | iex
+```
+
+也可以前往 [GitHub Releases](https://github.com/Zhaoyikaiii/wuwei/releases) 手动下载压缩包解压运行。
+
+启动后：
+
+1. **在欢迎页选择知识库**。点击「打开 Markdown 或 Obsidian 文件夹…」使用已有笔记，在「新建知识库」中从 4 套模板任选一套，或点击「体验 CS329Z 示例库」。
+2. **按需接入 AI**。在「设置 → MCP」选择客户端，点击「一键写入配置」。若没有这个按钮，也可以[复制接入命令或配置](docs/reference.zh-CN.md#mcp)。
+
+在示例库中选择「快捷视图 → 待开始讲次」，依次打开「Agent Architecture」和「History of Agents」。按 `⌥T`（Windows/Linux 为 `Alt+T`）即可平铺对照阅读，或在右侧卡片标题栏开启「设为标签阅读区」用顶部标签切换多篇笔记。
 
 ![Wuwei 深色画布上平铺的 CS329Z 课程大纲与图文讲义](docs/images/wuwei-canvas-dark.jpg)
 

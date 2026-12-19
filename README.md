@@ -8,20 +8,28 @@ Wuwei opens any Markdown folder or Obsidian vault on an infinite canvas. Read li
 
 ## Quick Start
 
-[**Download the desktop app**](https://github.com/Zhaoyikaiii/wuwei/releases) from GitHub Releases. Open your first vault in about 60 seconds, with no build tools required.
+Install and launch the latest desktop app in a single command (verifies SHA-256 automatically, no Go, Node.js or Rust required):
 
-1. **Open Wuwei.** Download the archive for your system, extract it in full and launch the app.
+**macOS (Apple silicon) / Linux (x64)**
 
-   | System | Download | Open |
-   | --- | --- | --- |
-   | Windows x64 | `wuwei-desktop-windows-x86_64.zip` | `windows-amd64/Wuwei.exe` |
-   | macOS on Apple silicon | `wuwei-desktop-darwin-arm64.tar.gz` | `Wuwei.app` |
-   | Linux x64 | `wuwei-desktop-linux-x86_64.tar.gz` | `linux-amd64/wuwei` |
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.sh | sh
+```
 
-2. **Choose a vault** on the welcome screen. Select **Open a Markdown or Obsidian folder…**, create a **New vault** from one of four templates, or choose **Try the CS329Z demo**.
-3. **Connect your AI client (optional).** Open **Settings → MCP**, select your client and click **One-click setup**. If the button is missing, [copy the setup command or configuration](docs/reference.md#mcp).
+**Windows (PowerShell, x64)**
 
-In the demo, choose **Quick views → 待开始讲次** (lectures to start). Open **Agent Architecture** and **History of Agents**, then press `⌥T` on macOS or `Alt+T` on Windows or Linux to tile them side by side.
+```powershell
+irm https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.ps1 | iex
+```
+
+You can also download archives manually from [GitHub Releases](https://github.com/Zhaoyikaiii/wuwei/releases).
+
+Once Wuwei opens:
+
+1. **Choose a vault** on the welcome screen. Select **Open a Markdown or Obsidian folder…**, create a **New vault** from one of four templates, or choose **Try the CS329Z demo**.
+2. **Connect your AI client (optional).** Open **Settings → MCP**, select your client and click **One-click setup**. If the button is missing, [copy the setup command or configuration](docs/reference.md#mcp).
+
+In the demo, choose **Quick views → 待开始讲次** (lectures to start). Open **Agent Architecture** and **History of Agents**, then press `⌥T` on macOS or `Alt+T` on Windows or Linux to tile them side by side—or click **Set as tab reading area** on a card to open notes as switchable tabs.
 
 ![The CS329Z course outline and an illustrated lecture tiled side by side on Wuwei’s dark canvas](docs/images/wuwei-canvas-dark.jpg)
 
