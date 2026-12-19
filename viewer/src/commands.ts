@@ -670,9 +670,9 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'canvas.tile',
     category: 'canvas',
-    defaultShortcut: '<Leader> KeyC KeyT',
+    defaultShortcut: '<Leader> KeyF KeyM',
     icon: 'layoutGrid',
-    keywords: ['tile', 'arrange', 'grid', 'layout', 'canvas', 'pingpu', '平铺', '整理卡片'],
+    keywords: ['tile', 'format', 'fm', 'arrange', 'grid', 'layout', 'canvas', 'pingpu', '平铺', '整理卡片'],
     title: () => tr('平铺画布上的笔记卡片'),
   },
   {
