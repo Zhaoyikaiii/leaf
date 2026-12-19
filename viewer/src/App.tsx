@@ -770,8 +770,15 @@ export default function App() {
                 {whichKeyHints.length > 0 && (
                   <aside className="which-key-hud" aria-label={tr('按键序列提示')}>
                     <header className="which-key-head">
-                      <kbd>{formatCombo(pendingStrokes.map(s => (s === leaderKey ? '<Leader>' : s)).join(' '), leaderKey)}</kbd>
-                      <span>{tr('继续按键或按 Esc 取消')}</span>
+                      <div className="which-key-prefix">
+                        {pendingStrokes.map((s, idx) => (
+                          <span className="which-key-crumb" key={`${s}-${idx}`}>
+                            {idx > 0 && <i aria-hidden="true">›</i>}
+                            <kbd>{formatCombo(s === leaderKey ? '<Leader>' : s, leaderKey)}</kbd>
+                          </span>
+                        ))}
+                      </div>
+                      <span className="which-key-esc">Esc</span>
                     </header>
                     <div className="which-key-grid">
                       {whichKeyHints.map(item => (
@@ -793,6 +800,7 @@ export default function App() {
                           }}
                         >
                           <kbd>{item.keyLabel}</kbd>
+                          <i className="which-key-sep" aria-hidden="true">›</i>
                           <span>{item.label}</span>
                         </button>
                       ))}

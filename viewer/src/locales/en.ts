@@ -1634,7 +1634,6 @@ export const english = {
   "切换到上一个工作组": "Previous workspace group",
   "切换到下一个工作组": "Next workspace group",
   "按键序列提示": "Which-Key hints",
-  "继续按键或按 Esc 取消": "Press next key or Esc to cancel",
   "+查找与命令": "+find & commands",
   "+工作流": "+workflows",
   "+画布": "+canvas",
