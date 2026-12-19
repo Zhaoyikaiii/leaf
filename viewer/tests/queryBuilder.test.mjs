@@ -328,6 +328,20 @@ views:
   )
 })
 
+test('shared view JSON preserves typed filters when reopened in Search', () => {
+  const request = buildQueryRequest({
+    ...emptyQueryState('perf', 'entity'),
+    q: ' cache ', nodeType: 'task', folder: 'tasks/', includeSuperseded: true, enrichAncestors: true,
+    where: [{key: 'priority', op: 'gte', value: '4'}, {key: 'verified', op: 'eq', value: 'false'}],
+  }, projectSchema)
+  const view = JSON.parse(JSON.stringify(sharedView('  Priority  ', request)))
+  assert.deepEqual(view, {
+    name: 'Priority', q: 'cache', entity: 'task', folder: 'tasks', tags: ['perf'],
+    where: {priority: {gte: 4}, verified: false}, include_superseded: true, ancestors: true,
+  })
+  assert.deepEqual(buildQueryRequest(stateFromSchemaView(view), projectSchema), request)
+})
+
 test('共享视图保留方向、关系过滤及目录深度', () => {
   for (const direction of ['self', 'incoming', 'outgoing', 'neighbors', 'descendants', 'ancestors', 'siblings']) {
     const view = {name: '查询', anchor: 'A.md', direction, relation: 'parent', max_depth: 2}

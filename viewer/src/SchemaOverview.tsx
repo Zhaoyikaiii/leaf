@@ -1,6 +1,7 @@
 import {tr} from './i18n.ts'
 import {useEffect, useState} from 'react'
-import {errorText, explainNoteSchema, inspectSchema} from './api'
+import {useMutation} from '@tanstack/react-query'
+import {deleteSharedView, errorText, explainNoteSchema, inspectSchema} from './api'
 import {useDesk} from './desk'
 import {format, nodeTypeLabel, typeColor} from './globalTypes'
 import {Icon} from './Icon'
@@ -29,12 +30,22 @@ const PropertySpec = ({prop}: {prop: SchemaPropertyInfo}) => (
 export function SchemaOverview({explainPath = '', close, filterEntity, runView}: {
   explainPath?: string; close: () => void; filterEntity: (entity: string) => void; runView: (view: SchemaView) => void
 }) {
-  const {root, revision} = useDesk()
+  const {root, revision, refresh} = useDesk()
   const [tab, setTab] = useState<'entities' | 'fields' | 'views' | 'raw'>('entities')
   const [overview, setOverview] = useState<OverviewData | null>(null)
   const [explain, setExplain] = useState<NoteSchemaExplanation | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [confirmDelete, setConfirmDelete] = useState('')
+  const remove = useMutation({
+    networkMode: 'always',
+    mutationFn: (name: string) => deleteSharedView(root, name),
+    onSuccess: (views) => {
+      setOverview(current => current && {...current, views})
+      setConfirmDelete('')
+      refresh()
+    },
+  })
 
   useEffect(() => {
     if (!root) return
@@ -175,14 +186,33 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
                 {tab === 'views' && (
                   <div className="schema-section">
                     {overview.views_error ? <p className="inline-error" role="alert">{overview.views_error}</p>
-                      : !overview.views.length ? <p className="schema-empty">{tr('在搜索中设置条件，点「复制共享视图」，将内容保存到 ')}<code>.wuwei/views.yaml</code>{tr(' 即可共享。')}</p>
+                      : !overview.views.length ? <p className="schema-empty">{tr('在搜索中设置条件，输入视图名称，然后点击「保存为共享视图」。')}</p>
                       : (
                         <div className="schema-card-list">
                           {overview.views.map((v) => (
-                            <div className="schema-entity-card" key={v.name}>
-                              <div className="schema-entity-head"><strong>{v.name}</strong><button type="button" className="plain-button" onClick={() => { close(); runView(v) }}>{tr('立即查询')}</button></div>
+                            <div className="schema-view-row" key={v.name}>
+                              <div className="schema-entity-head">
+                                <strong>{v.name}</strong>
+                                <div className="flex-row">
+                                  {confirmDelete === v.name ? (
+                                    <>
+                                      <button type="button" className="plain-button" disabled={remove.isPending} onClick={() => { remove.reset(); setConfirmDelete('') }}>{tr('取消')}</button>
+                                      <button type="button" className="plain-button" disabled={remove.isPending} onClick={() => remove.mutate(v.name)}>{remove.isPending ? tr('处理中…') : tr('确认删除')}</button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <button type="button" className="plain-button" onClick={() => { close(); runView(v) }}>{tr('立即查询')}</button>
+                                      <button type="button" className="icon-button" disabled={remove.isPending} aria-label={tr('删除共享视图「{0}」', v.name)} title={tr('删除共享视图「{0}」', v.name)}
+                                        onClick={() => { remove.reset(); setConfirmDelete(v.name) }}><Icon name="trash" /></button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              {remove.isError && remove.variables === v.name && <p className="inline-error" role="alert">{errorText(remove.error)}</p>}
                               {v.description && <p className="schema-entity-desc">{v.description}</p>}
                               <div className="schema-cond-list">
+                                {v.q && <span className="schema-chip">{tr('关键词「{0}」', v.q)}</span>}
+                                {!!v.tags?.length && <span className="schema-chip">#{v.tags.join(' #')}</span>}
                                 {v.anchor && <span className="schema-chip">{tr('起点：{0}', v.anchor)}</span>}
                                 {v.direction && <span className="schema-chip">{tr('方向：{0}', v.direction)}</span>}
                                 {v.relation && <span className="schema-chip">{tr('关系：{0}', v.relation)}</span>}

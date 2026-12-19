@@ -1,7 +1,8 @@
 import {useLanguage} from './Language'
 import {tr} from './i18n.ts'
 import {useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react'
-import {copyText, errorText, native, post, readStorage, type SearchItem, type Status} from './api'
+import {useMutation} from '@tanstack/react-query'
+import {errorText, native, post, readStorage, saveSharedView, type SearchItem, type Status} from './api'
 import {quickOpen} from './quickOpen'
 import {format, nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {Icon} from './Icon'
@@ -14,7 +15,6 @@ import {
 } from './queryBuilder'
 import type {QueryRequest} from './mygo'
 import type {Schema, SchemaView} from './vault'
-import {stringify} from 'yaml'
 
 export function Modal({title, close, children, className = ''}: {title: string; close: () => void; children: ReactNode; className?: string}) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -98,8 +98,8 @@ function WhereBuilder({schema, entity, where, propertyOptions, showTypes = false
   )
 }
 
-const ScopeMoreFields = ({state, patch, folders, tags, hasSupersession, showTree = true, children}: {
-  state: QueryBuilderState; patch: (next: Partial<QueryBuilderState>) => void; folders: string[]; tags?: string[]; hasSupersession: boolean; showTree?: boolean; children?: ReactNode
+const ScopeMoreFields = ({state, patch, folders, tags, hasSupersession, showTree = true}: {
+  state: QueryBuilderState; patch: (next: Partial<QueryBuilderState>) => void; folders: string[]; tags?: string[]; hasSupersession: boolean; showTree?: boolean
 }) => (
   <div className="query-more-body">
     {showTree && (
@@ -119,7 +119,6 @@ const ScopeMoreFields = ({state, patch, folders, tags, hasSupersession, showTree
       <label><input type="checkbox" checked={state.enrichAncestors} onChange={(e) => patch({enrichAncestors: e.target.checked})} />{tr('显示层级路径')}</label>
       {hasSupersession && <label><input type="checkbox" checked={state.includeSuperseded} onChange={(e) => patch({includeSuperseded: e.target.checked})} />{tr('包含已替代旧笔记')}</label>}
     </div>
-    {children}
   </div>
 )
 
@@ -230,8 +229,14 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
   const [activeSchemaView, setActiveSchemaView] = useState(initialView?.name || '')
   const [state, setState] = useState<QueryBuilderState>(() => initialView ? stateFromSchemaView(initialView, activeNote) : emptyQueryState(initialTag, 'entity', activeNote))
   const [expanded, setExpanded] = useState(() => !!initialTag || (!!initialView && stateFromSchemaView(initialView, activeNote).kind === 'entity'))
-  const [name, setName] = useState(''), [shareMessage, setShareMessage] = useState(''), [composing, setComposing] = useState(false), [active, setActive] = useState(0)
+  const [name, setName] = useState(initialView?.name || ''), [composing, setComposing] = useState(false), [active, setActive] = useState(0)
   const [saved, setSaved] = useState<SavedView[]>(() => { const d = readStorage<SavedView[]>(storageKey, []); return Array.isArray(d) ? d : [] })
+  const existing = desk.info.views.find(v => v.name === name.trim())
+  const share = useMutation({
+    networkMode: 'always',
+    mutationFn: (view: SchemaView) => saveSharedView(desk.root, view),
+    onSuccess: desk.refresh,
+  })
 
   const persist = (next: SavedView[]) => { try { localStorage.setItem(storageKey, JSON.stringify(next)); setSaved(next) } catch { desk.setIssue(tr('无法保存筛选视图')) } }
   const patch = (next: Partial<QueryBuilderState>) => { setActiveSchemaView(''); setState((prev) => ({...prev, ...next})) }
@@ -251,6 +256,7 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
   const hasAdvanced = kind === 'entity' && hasEntityFilters({...effectiveState, nodeType: ''})
   const shortcuts = useMemo(() => (kind === 'entity' && ready && !hasAdvanced && !!term && (textMode === 'keyword' || textMode === 'hybrid') ? quickOpen(nodes, term, filter) : []), [kind, ready, hasAdvanced, term, textMode, nodes, filter])
   const requestBody = useMemo(() => buildQueryRequest(effectiveState, desk.schema, rootAnchor), [effectiveState, desk.schema, rootAnchor])
+  const viewToSave = useMemo(() => ({...sharedView(name, requestBody), description: existing?.description}), [name, requestBody, existing?.description])
   const {response} = useQueryResults(requestBody, ready, revision, 130, fallback)
   useEffect(() => setActive(0), [requestBody, ready])
 
@@ -280,15 +286,17 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
 
   const savedViewsUI = (
     <>
-      <div className="flex-row">
-        <input aria-label={tr('视图名称')} placeholder={tr('保存为常用查询视图')} value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="flex-row view-save">
+        <input aria-label={tr('视图名称')} placeholder={tr('视图名称')} value={name} onChange={(e) => setName(e.target.value)} />
         <button className="plain-button" disabled={!name.trim() || !ready} onClick={() => persist([...saved.filter((v) => v.name !== name.trim()), {name: name.trim(), state: effectiveState}])}>{tr('保存到本机')}</button>
         {(!term || textMode === 'keyword') && (
-          <button type="button" className="plain-button" disabled={!name.trim() || !ready} title={tr('复制 YAML，保存到知识库的 .wuwei/views.yaml 即可共享')}
-            onClick={async () => { try { await copyText(stringify({views: [sharedView(name, requestBody)]})); setShareMessage(tr('已复制。请保存到 .wuwei/views.yaml。已有文件时，仅追加 views 下的列表项。')) } catch (err) { setShareMessage(errorText(err)) } }}>{tr('复制共享视图')}</button>
+          <button type="button" className="primary-button" disabled={!viewToSave.name || !ready || share.isPending} onClick={() => share.mutate(viewToSave)}>
+            {share.isPending ? tr('保存中…') : existing ? tr('更新共享视图') : tr('保存为共享视图')}
+          </button>
         )}
       </div>
-      {shareMessage && <p role="status" className="query-muted">{shareMessage}</p>}
+      {share.variables === viewToSave && share.isSuccess && <p role="status" className="query-muted">{tr('已保存共享视图「{0}」', viewToSave.name)}</p>}
+      {share.variables === viewToSave && share.isError && <p role="alert" className="inline-error">{errorText(share.error)}</p>}
       <div className="saved-filters">
         {saved.map((v) => (
           <span key={v.name}>
@@ -349,9 +357,10 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
           </div>
           <WhereBuilder schema={desk.schema} entity={filter} where={where} propertyOptions={propertyOptions} showTypes onChange={(w) => patch({where: w})} />
           <details className="query-more">
-            <summary>{tr('更多范围选项与保存视图')}</summary>
-            <ScopeMoreFields state={state} patch={patch} folders={desk.info.folders} tags={desk.info.tags} hasSupersession={!!desk.schema.supersession_relation}>{savedViewsUI}</ScopeMoreFields>
+            <summary>{tr('更多范围（深度 / 目录 / 标签 / 树作用域）')}</summary>
+            <ScopeMoreFields state={state} patch={patch} folders={desk.info.folders} tags={desk.info.tags} hasSupersession={!!desk.schema.supersession_relation} />
           </details>
+          {savedViewsUI}
         </div>
       )}
 
@@ -371,7 +380,8 @@ export function Search({initialTag, initialView = null, activeNote = '', vectors
             <button type="button" className="text-button" onClick={() => patch(emptyQueryState('', 'entity'))}>{tr('重置')}</button>
           </div>
           <WhereBuilder schema={desk.schema} entity={filter} where={where} propertyOptions={propertyOptions} showTypes onChange={(w) => patch({where: w})} />
-          <ScopeMoreFields state={state} patch={patch} folders={desk.info.folders} hasSupersession={!!desk.schema.supersession_relation} showTree={false}>{savedViewsUI}</ScopeMoreFields>
+          <ScopeMoreFields state={state} patch={patch} folders={desk.info.folders} hasSupersession={!!desk.schema.supersession_relation} showTree={false} />
+          {savedViewsUI}
         </div>
       )}
 

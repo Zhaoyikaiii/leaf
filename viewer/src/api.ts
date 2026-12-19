@@ -7,7 +7,7 @@ import {
   type Event, type HerdrFrame, type HerdrMachine, type HerdrStatus, type HerdrTemplate, type HerdrTerminal, type HerdrWatchRequest,
   type IndexEvent, type KillIdleHerdrRequest, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
   type ModelChoice, type PromptRequest, type ProviderInfo, type QueryRequest, type SaveResult,
-  type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type ViewRequest, type Workspace,
+  type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type ViewRequest, type ViewRule, type Workspace,
   type WorkspaceTerminalSnapshot, type WorkflowView, type WorkflowPlan, type WorkflowRunRequest, type WorkflowSave, type WorkflowSimulation,
   type WorkflowFollowUpRequest, type WorkflowFollowUpState,
 } from './mygo.ts'
@@ -115,6 +115,10 @@ export const createDocument = (root: string, note: CreateRequest) => canvasRpc<E
 export const createCanvasNote = (root: string, note: CanvasNoteRequest) => canvasRpc<EditResult>('new', root, note, () => Library.createCanvasNote(root, note))
 export const workspaceInfo = (root: string, s: AbortSignal) => canvasRpc<Workspace>('workspace', root, {}, () => Library.workspace.with({signal: s})(root), s)
 export const viewPaths = (root: string, view: ViewRequest, s: AbortSignal) => canvasRpc<string[]>('view-paths', root, view, () => Library.viewPaths.with({signal: s})(root, view), s)
+export const saveSharedView = (root: string, view: ViewRule) =>
+  native ? Library.saveSharedView(root, view) : webPost<ViewRule[]>('views', {root, view})
+export const deleteSharedView = (root: string, name: string) =>
+  native ? Library.deleteSharedView(root, name) : webPost<ViewRule[]>('views/delete', {root, name})
 export const workflowApi = {
   followUp: (req: WorkflowFollowUpRequest) => native ? Library.workflowFollowUp(req)
     : webPost<WorkflowFollowUpState>('workflows/follow-up', req, undefined, !!req.content),

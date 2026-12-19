@@ -739,6 +739,8 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 	mux.HandleFunc("POST /api/workflows/review", h.using(post(setWorkflowAcknowledged, noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/workflows/follow-up", h.using(post(workflowFollowUp, noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/workflows/pause", workflowPost(h, setWorkflowPaused))
+	mux.HandleFunc("POST /api/views", h.using(post(saveSharedView, noteBody, http.StatusOK)))
+	mux.HandleFunc("POST /api/views/delete", h.using(post(deleteSharedView, noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/edit", h.using(post(canvasOperation(canvasEdit), noteBody, http.StatusOK)))
 	mux.HandleFunc("POST /api/canvas/create", h.using(post(canvasOperation(canvasCreate), noteBody, http.StatusCreated)))
 	mux.HandleFunc("POST /api/canvas/new", h.using(post(canvasOperation(createCanvasNote), noteBody, http.StatusCreated)))
@@ -1225,6 +1227,38 @@ func noteProblem(err error) (int, any) {
 	return 0, nil
 }
 
+type sharedViewSave struct {
+	Root string         `json:"root"`
+	View index.ViewRule `json:"view"`
+}
+
+type sharedViewDelete struct {
+	Root string `json:"root"`
+	Name string `json:"name"`
+}
+
+func saveSharedView(a *application, _ context.Context, req sharedViewSave) ([]index.ViewRule, error) {
+	if req.Root != a.root {
+		return nil, index.ErrInvalidEdit
+	}
+	views, err := a.store.SaveSharedView(a.root, req.View)
+	if err == nil {
+		a.scheduleIndex([]string{index.ViewsFilename})
+	}
+	return views, err
+}
+
+func deleteSharedView(a *application, _ context.Context, req sharedViewDelete) ([]index.ViewRule, error) {
+	if req.Root != a.root {
+		return nil, index.ErrInvalidEdit
+	}
+	views, err := a.store.DeleteSharedView(a.root, req.Name)
+	if err == nil {
+		a.scheduleIndex([]string{index.ViewsFilename})
+	}
+	return views, err
+}
+
 func saveWorkflows(a *application, _ context.Context, req index.WorkflowSave) (index.WorkflowView, error) {
 	view, err := a.store.SaveWorkflows(a.root, req)
 	if err == nil {
@@ -1550,6 +1584,16 @@ func (l *Library) Workspace(ctx context.Context, root string) (index.Workspace, 
 func (l *Library) ViewPaths(ctx context.Context, root string, view index.ViewRequest) ([]string, error) {
 	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) ([]string, error) {
 		return a.store.ViewPaths(ctx, a.root, view)
+	})
+}
+func (l *Library) SaveSharedView(ctx context.Context, root string, view index.ViewRule) ([]index.ViewRule, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) ([]index.ViewRule, error) {
+		return saveSharedView(a, ctx, sharedViewSave{Root: root, View: view})
+	})
+}
+func (l *Library) DeleteSharedView(ctx context.Context, root, name string) ([]index.ViewRule, error) {
+	return workspaceCall(l, ctx, root, func(a *application, ctx context.Context) ([]index.ViewRule, error) {
+		return deleteSharedView(a, ctx, sharedViewDelete{Root: root, Name: name})
 	})
 }
 func (l *Library) Workflows(ctx context.Context, root string) (index.WorkflowView, error) {

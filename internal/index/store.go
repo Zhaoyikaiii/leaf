@@ -164,6 +164,7 @@ type Store struct {
 	db, readDB       *sql.DB
 	shm              *dbsql.SHM
 	syncMu, reloadMu sync.Mutex
+	viewsMu          sync.Mutex
 	checkedMu        sync.Mutex
 	checkedVersion   uint64
 	checked          map[string]checkedWrite

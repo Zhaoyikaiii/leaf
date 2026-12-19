@@ -36,7 +36,7 @@ func TestLibraryBindingsAndEmptyState(t *testing.T) {
 	for i := range typ.NumMethod() {
 		methods = append(methods, typ.Method(i).Name)
 	}
-	if !slices.Equal(methods, []string{"ArchiveNote", "CreateCanvasNote", "CreateFolder", "CreateNote", "EditNote", "ExplainNote", "Graph", "InspectSchema", "LintVault", "MoveNote", "Note", "Query", "ReadAsset", "Reindex", "RenameFolder", "RenameNote", "Replace", "RunWorkflow", "SaveAsset", "SaveWorkflows", "SetWorkflowAcknowledged", "SetWorkflowPaused", "SimulateWorkflow", "Status", "TrashNote", "Vectors", "ViewPaths", "WorkflowFollowUp", "Workflows", "Workspace"}) {
+	if !slices.Equal(methods, []string{"ArchiveNote", "CreateCanvasNote", "CreateFolder", "CreateNote", "DeleteSharedView", "EditNote", "ExplainNote", "Graph", "InspectSchema", "LintVault", "MoveNote", "Note", "Query", "ReadAsset", "Reindex", "RenameFolder", "RenameNote", "Replace", "RunWorkflow", "SaveAsset", "SaveSharedView", "SaveWorkflows", "SetWorkflowAcknowledged", "SetWorkflowPaused", "SimulateWorkflow", "Status", "TrashNote", "Vectors", "ViewPaths", "WorkflowFollowUp", "Workflows", "Workspace"}) {
 		t.Fatal(methods)
 	}
 
@@ -50,14 +50,49 @@ func TestLibraryBindingsAndEmptyState(t *testing.T) {
 	_, noteErr := l.Note(ctx, "a.md")
 	_, queryErr := l.Query(ctx, index.QueryRequest{Mode: "graph_only"})
 	_, viewErr := l.ViewPaths(ctx, "", index.ViewRequest{Name: "重点"})
+	_, saveViewErr := l.SaveSharedView(ctx, "", index.ViewRule{Name: "重点"})
+	_, deleteViewErr := l.DeleteSharedView(ctx, "", "重点")
 	_, runErr := l.RunWorkflow(ctx, WorkflowRunRequest{})
 	_, reviewErr := l.SetWorkflowAcknowledged(ctx, WorkflowReviewRequest{})
 	_, pauseErr := l.SetWorkflowPaused(ctx, WorkflowPauseRequest{})
 	_, followUpErr := l.WorkflowFollowUp(ctx, index.WorkflowFollowUpRequest{})
-	for _, err := range []error{noteErr, queryErr, viewErr, runErr, reviewErr, pauseErr, followUpErr, l.Reindex(ctx), l.Vectors(ctx)} {
+	for _, err := range []error{noteErr, queryErr, viewErr, saveViewErr, deleteViewErr, runErr, reviewErr, pauseErr, followUpErr, l.Reindex(ctx), l.Vectors(ctx)} {
 		if !errors.Is(err, errNoLibrary) {
 			t.Fatalf("empty library: %v", err)
 		}
+	}
+}
+
+func TestLibrarySharedViews(t *testing.T) {
+	l := desktopLibrary(t)
+	ctx := t.Context()
+	root, err := OpenFolder(l, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForIndex(t, l.host.current)
+	view := index.ViewRule{Name: "Recent", Query: "launch"}
+	if _, err := l.SaveSharedView(ctx, root+"-old", view); !errors.Is(err, errLibraryChanged) {
+		t.Fatal(err)
+	}
+	saved, err := l.SaveSharedView(ctx, root, view)
+	if err != nil || !reflect.DeepEqual(saved, []index.ViewRule{view}) {
+		t.Fatal(saved, err)
+	}
+	if _, err := l.DeleteSharedView(ctx, root+"-old", view.Name); !errors.Is(err, errLibraryChanged) {
+		t.Fatal(err)
+	}
+	ws, err := l.Workspace(ctx, root)
+	if err != nil || !reflect.DeepEqual(ws.Views, saved) {
+		t.Fatal(ws.Views, err)
+	}
+	remaining, err := l.DeleteSharedView(ctx, root, view.Name)
+	if err != nil || remaining == nil || len(remaining) != 0 {
+		t.Fatal(remaining, err)
+	}
+	overview, err := l.InspectSchema(ctx, root)
+	if err != nil || overview.ViewsError != "" || len(overview.Views) != 0 {
+		t.Fatal(overview.Views, overview.ViewsError, err)
 	}
 }
 

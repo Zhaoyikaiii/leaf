@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {agentApi, api, onAgentEvent, onIndexEvent, openFolder, workflowApi} from '../src/api.ts'
+import {agentApi, api, deleteSharedView, onAgentEvent, onIndexEvent, openFolder, saveSharedView, workflowApi} from '../src/api.ts'
 import {encodeFollowUps} from '../src/followUpHistory.ts'
 import {saveFollowUps} from '../src/useFollowUpHistory.ts'
 
@@ -9,6 +9,30 @@ function mockWeb(t, handler) {
   t.after(() => { delete globalThis.WUWEI_API_ORIGIN })
   t.mock.method(globalThis, 'fetch', async (path, init) => handler(path, init.body && JSON.parse(init.body), init))
 }
+
+test('shared view writes pin the vault and return the updated list in both runtimes', async t => {
+  const root = 'vault', view = {name: '重点', where: {priority: {gte: 4}}, q: 'cache'}
+  const web = [], desktop = []
+  mockWeb(t, (path, body, init) => {
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers['X-Wuwei-Request'], '1')
+    web.push([path, body])
+    return Response.json(body.view ? [body.view] : [])
+  })
+  assert.deepEqual(await saveSharedView(root, view), [view])
+  assert.deepEqual(await deleteSharedView(root, view.name), [])
+  assert.deepEqual(web, [['/api/views', {root, view}], ['/api/views/delete', {root, name: view.name}]])
+
+  globalThis.mygo = {async callWith(method, args) {
+    desktop.push([method, args])
+    return method === 'Library.SaveSharedView' ? [args[1]] : []
+  }}
+  t.after(() => { delete globalThis.mygo })
+  const native = await import('../src/api.ts?shared-views-desktop')
+  assert.deepEqual(await native.saveSharedView(root, view), [view])
+  assert.deepEqual(await native.deleteSharedView(root, view.name), [])
+  assert.deepEqual(desktop, [['Library.SaveSharedView', [root, view]], ['Library.DeleteSharedView', [root, view.name]]])
+})
 
 test('web events recover after a closed subscription and stay connected when reopening the same vault', async t => {
   const sources = [], received = []

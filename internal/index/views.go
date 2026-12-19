@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 const ViewsFilename = ".wuwei/views.yaml"
@@ -40,6 +42,9 @@ type ViewRequest struct {
 	Name       string `json:"name"`
 	ActiveNote string `json:"active_note,omitempty"`
 	RecentDays int    `json:"recent_days,omitempty"`
+}
+type viewsFile struct {
+	Views []ViewRule `yaml:"views"`
 }
 type Workspace struct {
 	Views      []ViewRule          `json:"views"`
@@ -136,6 +141,15 @@ func (s *Schema) workspaceViews(dir *os.Root) ([]ViewRule, string) {
 	return iff(err != nil, []ViewRule{}, views), iff(err != nil, fmt.Sprintf("%s: %v", ViewsFilename, err), "")
 }
 func (s *Schema) readViews(dir *os.Root) ([]ViewRule, error) {
+	views, err := readViewsFile(dir)
+	if err != nil {
+		return nil, err
+	}
+	return views, s.compileViews(views)
+}
+
+// Shared views live only in ViewsFilename. Never rewrite schema.yaml on first save.
+func readViewsFile(dir *os.Root) ([]ViewRule, error) {
 	stat, err := dir.Lstat(ViewsFilename)
 	if errors.Is(err, fs.ErrNotExist) {
 		return []ViewRule{}, nil
@@ -147,14 +161,68 @@ func (s *Schema) readViews(dir *os.Root) ([]ViewRule, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc struct {
-		Views []ViewRule `yaml:"views"`
-	}
+	var doc viewsFile
 	if err := decodeSingleYAML("", raw, &doc); err != nil || doc.Views == nil {
 		return []ViewRule{}, err
 	}
-	return doc.Views, s.compileViews(doc.Views)
+	return doc.Views, nil
 }
+
+func (s *Store) SaveSharedView(root string, view ViewRule) ([]ViewRule, error) {
+	return s.editSharedView(root, view.Name, &view)
+}
+
+func (s *Store) DeleteSharedView(root, name string) ([]ViewRule, error) {
+	return s.editSharedView(root, name, nil)
+}
+
+func (s *Store) editSharedView(root, name string, replacement *ViewRule) ([]ViewRule, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: shared view name is required", ErrInvalidEdit)
+	}
+	// Serialize the entire read-modify-write so concurrent requests keep each other's views.
+	s.viewsMu.Lock()
+	defer s.viewsMu.Unlock()
+	return withVault(root, func(dir *os.Root, rules *Schema) ([]ViewRule, error) {
+		views, err := readViewsFile(dir)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %v", ErrInvalidEdit, ViewsFilename, err)
+		}
+		i := slices.IndexFunc(views, func(v ViewRule) bool { return strings.TrimSpace(v.Name) == name })
+		switch {
+		case replacement == nil:
+			if i < 0 {
+				return nil, fmt.Errorf("%w: shared view %q not found in %s", ErrInvalidEdit, name, ViewsFilename)
+			}
+			views = slices.Delete(views, i, i+1)
+		case i < 0:
+			views = append(views, *replacement)
+		default:
+			views[i] = *replacement
+		}
+		if err := rules.compileViews(views); err != nil {
+			return nil, fmt.Errorf("%w: %s: %v", ErrInvalidEdit, ViewsFilename, err)
+		}
+		raw, err := yaml.Marshal(viewsFile{Views: views})
+		if err != nil {
+			return nil, err
+		}
+		if err := dir.MkdirAll(".wuwei", 0o755); err != nil {
+			return nil, err
+		}
+		tmp, err := stageNote(dir, ViewsFilename, string(raw), 0o644)
+		if err != nil {
+			return nil, err
+		}
+		defer dir.Remove(tmp)
+		if err := dir.Rename(tmp, ViewsFilename); err != nil {
+			return nil, err
+		}
+		return views, nil
+	})
+}
+
 func viewValue(rule PropertyRule, v any) any {
 	if t, ok := v.(time.Time); ok {
 		return t.Format(iff(rule.Type == "date", time.DateOnly, time.RFC3339Nano))
@@ -184,7 +252,9 @@ func (s *Schema) compileViews(views []ViewRule) error {
 		if v.Entity != "" && !slices.Contains(s.entityNames, v.Entity) {
 			return fmt.Errorf("view %q: unknown entity %q", v.Name, v.Entity)
 		}
-		v.Tags = mapSlice(v.Tags, func(t string) string { return strings.TrimPrefix(strings.TrimSpace(t), "#") })
+		if len(v.Tags) > 0 {
+			v.Tags = mapSlice(v.Tags, func(t string) string { return strings.TrimPrefix(strings.TrimSpace(t), "#") })
+		}
 		if len(v.Where) > 0 {
 			norm := make(map[string]any, len(v.Where))
 			for rawKey, cond := range v.Where {
