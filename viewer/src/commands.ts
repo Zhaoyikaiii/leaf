@@ -48,6 +48,8 @@ export type CommandId =
   | 'sidebar.schema'
   | 'sidebar.workflows'
   | 'sidebar.terminal'
+  | 'agent.workspace'
+  | 'agent.usage'
   | 'sidebar.settings'
   | 'canvas.graph'
   | 'canvas.filter'
@@ -383,6 +385,24 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     icon: 'terminal',
     keywords: ['terminal', 'agent', 'ai', 'shell', 'herdr', 'zhongduan', '终端', '智能体'],
     title: () => tr('切换终端与 AI 面板'),
+  },
+  {
+    id: 'agent.workspace',
+    category: 'workspace',
+    defaultShortcut: 'KeyG KeyA',
+    icon: 'terminal',
+    keywords: ['agent', 'workspace', 'ga', 'ai', 'codex', 'claude', 'agy', 'terminal', '工作区agent', '打开agent'],
+    title: () => tr('打开当前工作区 Agent'),
+    description: () => tr('直接聚焦或启动当前工作组的 AI Agent 会话与终端'),
+  },
+  {
+    id: 'agent.usage',
+    category: 'workspace',
+    defaultShortcut: '<Leader> KeyG KeyU',
+    icon: 'clock',
+    keywords: ['usage', 'quota', 'limit', 'remaining', 'credits', 'agent', 'agy', 'codex', 'claude', 'gemini', 'edu', 'yongliang', '额度', '用量', '剩余'],
+    title: () => tr('查看 Agent 用量与剩余额度'),
+    description: () => tr('汇总各 Agent（Antigravity / Codex / Claude / Gemini）的剩余额度、重置时间与近期用量'),
   },
   {
     id: 'sidebar.settings',
@@ -896,6 +916,7 @@ function prefixGroupLabel(prefix: readonly string[], nextStroke: string, leaderK
   if (prefix.length === 1 && prefix[0] === leaderKey) {
     switch (nextStroke) {
       case 'KeyF': return tr('+查找与命令')
+      case 'KeyG': return tr('+Agent 与额度')
       case 'KeyA': return tr('+工作流')
       case 'KeyB': return tr('+卡片 (Buffer)')
       case 'KeyC': return tr('+画布')

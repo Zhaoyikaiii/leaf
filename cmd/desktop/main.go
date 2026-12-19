@@ -89,6 +89,9 @@ func newAgent(d *Desktop, mcpInfo *acp.MCPInfo) *Agent {
 }
 
 func (a *Agent) Providers() []acp.ProviderInfo { return a.manager.Providers() }
+func (a *Agent) Usage(ctx context.Context) acp.AgentUsageSnapshot {
+	return a.manager.Usage(ctx)
+}
 func (a *Agent) HerdrModels(ctx context.Context, provider string) ([]acp.ModelChoice, error) {
 	return a.manager.HerdrModels(ctx, provider)
 }

@@ -3,11 +3,11 @@ import {selectedModel} from './agentModels.ts'
 import {isMyGo} from 'mygo-runtime'
 import {
   Agent, Desktop, Library, events,
-  type AddMachineRequest, type BindHerdrRequest, type CanvasNoteRequest, type CapabilityCatalog, type Config, type CreateRequest, type EditRequest, type EditResult, type WorkflowPauseRequest, type WorkflowReviewRequest,
+  type AddMachineRequest, type AgentUsageSnapshot, type BindHerdrRequest, type CanvasNoteRequest, type CapabilityCatalog, type Config, type CreateRequest, type EditRequest, type EditResult, type WorkflowPauseRequest, type WorkflowReviewRequest,
   type Event, type HerdrFrame, type HerdrMachine, type HerdrStatus, type HerdrTemplate, type HerdrTerminal, type HerdrWatchRequest,
   type IndexEvent, type KillIdleHerdrRequest, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
-  type ModelChoice, type PromptRequest, type ProviderInfo, type QueryRequest, type SaveResult,
-  type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type ViewRequest, type ViewRule, type Workspace,
+  type ModelChoice, type PromptRequest, type ProviderInfo, type ProviderUsage, type QueryRequest, type SaveResult,
+  type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type UsageBucket, type ViewRequest, type ViewRule, type Workspace,
   type WorkspaceTerminalSnapshot, type WorkflowView, type WorkflowPlan, type WorkflowRunRequest, type WorkflowSave, type WorkflowSimulation,
   type WorkflowFollowUpRequest, type WorkflowFollowUpState,
 } from './mygo.ts'
@@ -16,7 +16,7 @@ declare const WUWEI_API_ORIGIN: string
 export const native = isMyGo()
 
 export type AgentRuntime = 'herdr' | (string & {})
-export type {AddMachineRequest, BindHerdrRequest, HerdrMachine, HerdrTemplate, HerdrTerminal, MCPInfo, SpawnHerdrRequest, WorkspaceTerminalSnapshot}
+export type {AddMachineRequest, AgentUsageSnapshot, BindHerdrRequest, HerdrMachine, HerdrTemplate, HerdrTerminal, MCPInfo, ProviderUsage, SpawnHerdrRequest, UsageBucket, WorkspaceTerminalSnapshot}
 export type HerdrInfo = HerdrStatus
 export type AgentProvider = Omit<ProviderInfo, 'runtime'> & {runtime?: AgentRuntime}
 export type AgentStartRequest = Omit<StartRequest, 'terminal'> & {terminal?: string}
@@ -169,6 +169,7 @@ export const agentApi = {
     await (native ? Agent.close(card_id) : webPost('agent/close', {card_id}))
   },
   herdr: (root: string, group = '') => (native ? Agent.herdr(root, group) : request<HerdrInfo>('/api/agent/herdr?' + new URLSearchParams({root, group}))),
+  usage: (signal?: AbortSignal) => (native ? Agent.usage.with({signal})() : request<AgentUsageSnapshot>('/api/agent/usage', {signal})),
   externalHerdr: (root: string, group = '') => (native ? Agent.externalHerdr(root, group) : request<HerdrTerminal[]>('/api/agent/herdr/external?' + new URLSearchParams({root, group}))),
   bindHerdr: (req: BindHerdrRequest) => (native ? Agent.bindHerdr(req) : webPost<HerdrTerminal>('agent/herdr/bind', req)),
   unbindHerdr: async (terminal: string) => {

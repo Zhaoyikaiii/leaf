@@ -961,7 +961,7 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
       if (stroke === 'Mod+KeyK' || matchesAny(seq, ['vault.findByName', 'vault.grep', 'palette.open', 'palette.commands'])) {
         markDone('global-grep')
       }
-      if (matchesAny(seq, ['canvas.tile', 'sidebar.workflows'])) {
+      if (matchesAny(seq, ['canvas.tile', 'sidebar.workflows', 'agent.usage', 'agent.workspace'])) {
         markDone('workflow-tile')
       }
     }
@@ -1008,9 +1008,9 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
     },
     {
       id: 'workflow-tile',
-      keys: `${keyOf('canvas.tile')} · ${keyOf('sidebar.workflows')}`,
-      title: tr('一键平铺画布或查看工作流状态'),
-      desc: tr('随时整理画布卡片布局，或查看定时巡检与工作流实时状态。'),
+      keys: `${keyOf('agent.usage')} · ${keyOf('agent.workspace')} · ${keyOf('canvas.tile')}`,
+      title: tr('查看 Agent 剩余额度、直达工作区 Agent 或平铺画布'),
+      desc: tr('按 {0} 查看各 Agent 剩余额度，按 {1} 直达当前工作区 Agent，或按 {2} 平铺卡片。', keyOf('agent.usage'), keyOf('agent.workspace'), keyOf('canvas.tile')),
     },
   ]
 
@@ -1061,6 +1061,8 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
         [tr('知识库结构（Schema）'), keyOf('sidebar.schema')],
         [tr('查看工作流实时状态'), keyOf('sidebar.workflows')],
         [tr('打开工作流设计器 / 执行历史'), `${keyOf('workflow.designer')} · ${keyOf('workflow.runs')}`],
+        [tr('查看 Agent 用量与剩余额度'), keyOf('agent.usage')],
+        [tr('打开当前工作区 Agent'), keyOf('agent.workspace')],
         [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
         [tr('切换工作组'), `${leaderLabel} 1–9 / ${keyOf('group.prev')} · ${keyOf('group.next')}`],
         [tr('新建工作组 / 切换知识库'), `${keyOf('group.new')} · ${keyOf('vault.switch')}`],

@@ -23,6 +23,7 @@ import {Library, SidebarResize} from './Library'
 import {Icon} from './Icon'
 import {Search, type PaletteMode, type WorkflowBanner} from './Search'
 import {RelationPicker} from './RelationPicker'
+import {AgentUsageModal} from './AgentUsageModal'
 import {pickSpatialCard, type SpatialDirection} from './cardSpatial'
 import {tabPeers} from './walkState'
 import type {TextMode} from './queryBuilder'
@@ -74,7 +75,7 @@ export default function App() {
   const hasFilter = !!(query || kind || relation || connected)
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
-  const [dialog, setDialog] = useState<'search' | 'index' | 'help' | 'relations' | null>(null)
+  const [dialog, setDialog] = useState<'search' | 'index' | 'help' | 'relations' | 'usage' | null>(null)
   const [workflowPanel, setWorkflowPanel] = useState<HTMLElement | null>(null)
   const [workflowSnap, setWorkflowSnap] = useState<WorkflowLiveSnapshot | null>(null)
   const [workflowsOpen, setWorkflowsOpen] = useState(false)
@@ -280,6 +281,25 @@ export default function App() {
     if (mode === 'terminal') agents.togglePanel()
     else toggleSidebar(mode)
   }
+  const openWorkspaceAgent = useCallback(() => {
+    if (!desk.root) return
+    setMenu(null); clearPeekTimer(); setHoverPeek(false)
+    if (workflowsOpen && !workflowsMinimized) minimizeWorkflows()
+    if (agents.activeId) {
+      agents.activate(agents.activeId)
+      return
+    }
+    const liveTerm = agents.herdr?.terminals?.[0]
+    if (liveTerm) {
+      void agents.openTerminalInPanel(liveTerm)
+      return
+    }
+    if (agents.cards.length > 0) {
+      agents.activate(agents.cards[0].id)
+      return
+    }
+    agents.togglePanel(true)
+  }, [desk.root, clearPeekTimer, workflowsOpen, workflowsMinimized, minimizeWorkflows, agents])
   const openWorkflowDesigner = useCallback((target?: OpenDesignerTarget) => {
     setMenu(null); closeDrawer()
     setWorkflowsOpen(true); setWorkflowsMinimized(false); setWorkflowsFocused(true)
@@ -578,6 +598,8 @@ export default function App() {
       make('sidebar.schema', () => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }, {disabled: !desk.root}),
       make('sidebar.views', () => selectSidebar('views'), {disabled: !desk.root}),
       make('sidebar.terminal', () => selectSidebar('terminal'), {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
+      make('agent.workspace', openWorkspaceAgent, {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
+      make('agent.usage', () => { setMenu(null); setDialog('usage') }),
       make('canvas.tile', runTileCommand, {disabled: !desk.root || !walk.visible.length}),
       make('canvas.dockAll', () => { walk.minimizeAll(); canvasTerminals.minimizeAll() }, {disabled: !desk.root || (!walk.visible.length && !canvasTerminals.visible.length)}),
       make('canvas.restoreAll', () => { walk.restoreAll(); canvasTerminals.restoreAll() }, {disabled: !desk.root || (!walk.docked.length && !canvasTerminals.docked.length)}),
@@ -900,6 +922,12 @@ export default function App() {
             openPaths={new Set(walk.items.filter(c => !c.minimized).map(c => c.path))}
             onOpen={(target, from) => { setMenu(null); setWorkflowsFocused(false); walk.open(target, from); closeDrawer() }}
             close={() => setDialog(null)}
+          />
+        )}
+        {dialog === 'usage' && (
+          <AgentUsageModal
+            close={() => setDialog(null)}
+            onOpenWorkspaceAgent={desk.root ? openWorkspaceAgent : undefined}
           />
         )}
         {dialog === 'search' && (

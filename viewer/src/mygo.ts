@@ -12,6 +12,12 @@ export interface AddMachineRequest {
   temporary?: boolean;
 }
 
+/** AgentUsageSnapshot aggregates usage across all known Wuwei agent providers. */
+export interface AgentUsageSnapshot {
+  checked_at: string;
+  providers: ProviderUsage[];
+}
+
 export interface Ancestor {
   path: string;
   title: string;
@@ -374,6 +380,24 @@ export interface ProviderInfo {
   resolved_via_npx?: boolean;
 }
 
+/** ProviderUsage summarizes remaining quota and recent local usage for one agent CLI. */
+export interface ProviderUsage {
+  provider: string;
+  name: string;
+  installed: boolean;
+  /** "ok" | "local_only" | "unavailable" | "error" */
+  status: string;
+  plan?: string;
+  credits?: string;
+  source?: string;
+  updated_at?: string;
+  tokens_total?: number;
+  tokens_today?: number;
+  context_window?: number;
+  buckets?: UsageBucket[];
+  error?: string;
+}
+
 export interface ProxyInfo {
   active: boolean;
   source: string;
@@ -648,6 +672,19 @@ export interface ToolEvent {
   input?: string;
   output?: string;
   locations?: string[];
+}
+
+/** UsageBucket represents a single rate-limit or quota window reported by an agent provider. */
+export interface UsageBucket {
+  id: string;
+  group?: string;
+  group_description?: string;
+  name: string;
+  window?: string;
+  remaining_percent?: number;
+  used_percent?: number;
+  reset_time?: string;
+  detail?: string;
 }
 
 export interface ViewRequest {
@@ -995,6 +1032,7 @@ export const Agent = {
   spawnHerdr: bind<[SpawnHerdrRequest], HerdrTerminal>("Agent.SpawnHerdr", (req: SpawnHerdrRequest) => [req]),
   start: bind<[StartRequest], SessionInfo>("Agent.Start", (req: StartRequest) => [req]),
   unbindHerdr: bind<[string], void>("Agent.UnbindHerdr", (terminal: string) => [terminal]),
+  usage: bind<[], AgentUsageSnapshot>("Agent.Usage", () => []),
   watchHerdr: bind<[HerdrWatchRequest], HerdrFrame>("Agent.WatchHerdr", (req: HerdrWatchRequest) => [req]),
 } as const;
 

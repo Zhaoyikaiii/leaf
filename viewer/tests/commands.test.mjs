@@ -113,6 +113,8 @@ test('all default Neovim COMMAND_DEFS have zero exact or prefix collisions acros
       }
     }
     assert.deepEqual(stepSequence([leader], leader, bindings), {status: 'match', id: 'vault.findByName'})
+    assert.deepEqual(stepSequence([leader, 'KeyG'], 'KeyU', bindings), {status: 'match', id: 'agent.usage'})
+    assert.deepEqual(stepSequence(['KeyG'], 'KeyA', bindings), {status: 'match', id: 'agent.workspace'})
     assert.deepEqual(stepSequence(['KeyG'], 'KeyR', bindings), {status: 'match', id: 'note.relations'})
     assert.deepEqual(stepSequence(['KeyG'], 'Space', bindings), {status: 'match', id: 'note.openTarget'})
     assert.deepEqual(stepSequence(['KeyG'], 'KeyG', bindings), {status: 'match', id: 'note.scrollTop'})
