@@ -8,18 +8,24 @@ Wuwei opens any Markdown folder or Obsidian vault on an infinite canvas. Read li
 
 ## Quick Start
 
-Install and launch the latest desktop app in a single command (verifies SHA-256 automatically, no Go, Node.js or Rust required):
+Install and launch the latest desktop app in a single command (no Go, Node.js or Rust required):
 
-**macOS (Apple silicon) / Linux (x64)**
+**macOS (Homebrew, Apple silicon)**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.sh | sh
+brew install --cask Zhaoyikaiii/wuwei/wuwei && open -a Wuwei
 ```
 
 **Windows (PowerShell, x64)**
 
 ```powershell
 irm https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.ps1 | iex
+```
+
+**Linux (x64) / macOS without Homebrew (Shell)**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.sh | sh
 ```
 
 You can also download archives manually from [GitHub Releases](https://github.com/Zhaoyikaiii/wuwei/releases).

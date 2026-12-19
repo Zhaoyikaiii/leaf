@@ -8,18 +8,24 @@
 
 ## 快速开始
 
-一条命令即可自动下载最新桌面版、校验 SHA-256、安装到本地并直接启动（无需安装 Go、Node.js 或 Rust）：
+一条命令即可安装并启动最新桌面版（无需安装 Go、Node.js 或 Rust）：
 
-**macOS（Apple 芯片） / Linux（x64）**
+**macOS（Homebrew，Apple 芯片）**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.sh | sh
+brew install --cask Zhaoyikaiii/wuwei/wuwei && open -a Wuwei
 ```
 
 **Windows（PowerShell，x64）**
 
 ```powershell
 irm https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.ps1 | iex
+```
+
+**Linux（x64） / macOS 无 Homebrew（Shell）**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/wuwei/main/scripts/install.sh | sh
 ```
 
 也可以前往 [GitHub Releases](https://github.com/Zhaoyikaiii/wuwei/releases) 手动下载压缩包解压运行。
