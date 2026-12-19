@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,74 @@ func parseGitPorcelainStatus(raw string) (branch, upstream string, ahead, behind
 	return branch, upstream, ahead, behind, files
 }
 
+func filterGitIgnored(ctx context.Context, repoRoot string, files []GitFileStatus) []GitFileStatus {
+	if len(files) == 0 {
+		return files
+	}
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		return files
+	}
+	tctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+
+	var stdin bytes.Buffer
+	for _, f := range files {
+		stdin.WriteString(f.Path)
+		stdin.WriteByte('\n')
+	}
+	cmd := exec.CommandContext(tctx, gitBin, "check-ignore", "--no-index", "--stdin")
+	cmd.Dir = repoRoot
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd.Stdin = &stdin
+	hideGitWindow(cmd)
+
+	out, _ := cmd.Output()
+	if len(out) == 0 {
+		return files
+	}
+	ignored := make(map[string]struct{})
+	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n") {
+		p := strings.Trim(strings.TrimSpace(line), `"`)
+		if p != "" {
+			ignored[filepath.ToSlash(p)] = struct{}{}
+		}
+	}
+	if len(ignored) == 0 {
+		return files
+	}
+	filtered := make([]GitFileStatus, 0, len(files))
+	for _, f := range files {
+		if _, skip := ignored[f.Path]; skip {
+			continue
+		}
+		filtered = append(filtered, f)
+	}
+	return filtered
+}
+
+func sortGitFiles(files []GitFileStatus) {
+	rank := func(p string) int {
+		isDot := strings.HasPrefix(p, ".") || strings.Contains(p, "/.")
+		isMD := strings.HasSuffix(strings.ToLower(p), ".md")
+		switch {
+		case !isDot && isMD:
+			return 0
+		case !isDot:
+			return 1
+		default:
+			return 2
+		}
+	}
+	slices.SortStableFunc(files, func(a, b GitFileStatus) int {
+		ra, rb := rank(a.Path), rank(b.Path)
+		if ra != rb {
+			return ra - rb
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+}
+
 // InspectGitStatus returns branch, upstream tracking, and changed files for a vault root.
 func InspectGitStatus(ctx context.Context, root string) GitStatus {
 	root = strings.TrimSpace(root)
@@ -164,6 +233,8 @@ func InspectGitStatus(ctx context.Context, root string) GitStatus {
 		return GitStatus{Available: true, IsRepo: true, RepoRoot: top, Error: err.Error()}
 	}
 	branch, upstream, ahead, behind, files := parseGitPorcelainStatus(raw)
+	files = filterGitIgnored(ctx, top, files)
+	sortGitFiles(files)
 	return GitStatus{
 		Available: true,
 		IsRepo:    true,
@@ -306,7 +377,7 @@ func InspectGitDiff(ctx context.Context, root string) GitDiffResult {
 	_, headErr := runGitCommand(ctx, st.RepoRoot, 4*time.Second, "rev-parse", "--verify", "HEAD")
 	hasHead := headErr == nil
 
-	const maxFiles = 60
+	const maxFiles = 150
 	limit := min(len(st.Files), maxFiles)
 	out := make([]GitDiffFile, 0, limit)
 	for i := 0; i < limit; i++ {

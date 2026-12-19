@@ -52,17 +52,40 @@ function OutlinePanel({article, headings, title, showDocument, jumpTo}: Props & 
   const host = useContext(OutlineContext), list = useRef<HTMLOListElement>(null), toggle = useRef<HTMLButtonElement>(null)
   const [current, setCurrent] = useState(0), [reading, setReading] = useState(false)
   const expanded = host?.expanded, navSignal = host?.navSignal ?? 0, overview = !!host?.overview
+  const hideTimer = useRef<number | undefined>(undefined), hovered = useRef(false)
+
+  const clearHide = () => {
+    window.clearTimeout(hideTimer.current)
+    hideTimer.current = undefined
+  }
+  const scheduleHide = () => {
+    clearHide()
+    if (hovered.current) return
+    hideTimer.current = window.setTimeout(() => setReading(false), 2000)
+  }
 
   // Exit reading mode when switching notes, zooming out to overview, or dragging/zooming canvas.
-  useEffect(() => { setReading(false) }, [article, title, navSignal, overview])
+  useEffect(() => {
+    clearHide()
+    hovered.current = false
+    setReading(false)
+    return clearHide
+  }, [article, title, navSignal, overview])
 
-  // Enter reading mode once the user scrolls inside the focused note's scroll container.
+  // Enter reading mode once the user scrolls inside the focused note's scroll container,
+  // and auto-hide after 2s without scrolling unless hovered/focused.
   useEffect(() => {
     const body = article.current, viewport = body?.closest<HTMLElement>('.card-body-scroll')
     if (!viewport || overview) return
-    const onScroll = () => setReading(true)
+    const onScroll = () => {
+      setReading(true)
+      scheduleHide()
+    }
     viewport.addEventListener('scroll', onScroll, {passive: true})
-    return () => viewport.removeEventListener('scroll', onScroll)
+    return () => {
+      viewport.removeEventListener('scroll', onScroll)
+      clearHide()
+    }
   }, [article, headings, title, overview])
 
   useEffect(() => {
@@ -106,6 +129,10 @@ function OutlinePanel({article, headings, title, showDocument, jumpTo}: Props & 
   const base = headings.reduce((min, h) => Math.min(min, h.level), 6), action = expanded ? tr('收起本文目录') : tr('展开本文目录')
   return createPortal(
     <nav className="note-outline" aria-label={tr('本文目录 · {0}', title)}
+      onMouseEnter={() => { hovered.current = true; clearHide() }}
+      onMouseLeave={() => { hovered.current = false; scheduleHide() }}
+      onFocusCapture={() => { hovered.current = true; clearHide() }}
+      onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { hovered.current = false; scheduleHide() } }}
       onKeyDown={(e) => { if (e.key === 'Escape' && expanded) { e.preventDefault(); setExpanded(false); toggle.current?.focus() } }}>
       <button className="outline-toggle" ref={toggle} title={action + ' · ' + title} aria-label={action} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         <Icon name="list" />{expanded && <><span>{tr('本文目录')}</span><small>{headings.length}</small><Icon name="down" /></>}

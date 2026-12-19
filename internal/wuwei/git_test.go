@@ -64,10 +64,23 @@ func TestGitStatusCommitPushPullRoundTrip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Vault\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run(repo, "add", "README.md")
+	if err := os.MkdirAll(filepath.Join(repo, ".obsidian"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".obsidian", "workspace.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(repo, "add", "README.md", ".obsidian/workspace.json")
 	run(repo, "commit", "-m", "initial")
 	run(repo, "push", "-u", "origin", "main")
 
+	// Add .obsidian/ to .gitignore AFTER it was tracked: Wuwei should filter it from status/diff.
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".obsidian/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".obsidian", "workspace.json"), []byte("{\"changed\":true}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(repo, "note.md"), []byte("hello\nworld\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -75,12 +88,20 @@ func TestGitStatusCommitPushPullRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := InspectGitStatus(ctx, repo)
-	if !st.Available || !st.IsRepo || st.Branch != "main" || len(st.Files) != 2 {
+	if !st.Available || !st.IsRepo || st.Branch != "main" {
 		t.Fatalf("unexpected git status: %+v", st)
+	}
+	for _, f := range st.Files {
+		if f.Path == ".obsidian/workspace.json" {
+			t.Fatalf("expected gitignored tracked file to be filtered out, got: %+v", st.Files)
+		}
+	}
+	if len(st.Files) < 2 || st.Files[0].Path != "README.md" {
+		t.Fatalf("expected markdown notes sorted first, got: %+v", st.Files)
 	}
 
 	diffRes := InspectGitDiff(ctx, repo)
-	if !diffRes.IsRepo || len(diffRes.Files) != 2 {
+	if !diffRes.IsRepo || len(diffRes.Files) < 2 {
 		t.Fatalf("unexpected git diff: %+v", diffRes)
 	}
 	var sawReadme, sawNote bool

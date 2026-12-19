@@ -93,10 +93,18 @@ export default function App() {
     useView(useShallow(({sidebarWidth, ...view}) => view))
   const [pendingStrokes, setPendingStrokes] = useState<string[]>([])
   const seqTimer = useRef<number | undefined>(undefined)
+  const whichKeyHovered = useRef(false)
   const clearPendingSeq = useCallback(() => {
     window.clearTimeout(seqTimer.current)
     seqTimer.current = undefined
+    whichKeyHovered.current = false
     setPendingStrokes([])
+  }, [])
+  const scheduleSeqTimeout = useCallback(() => {
+    window.clearTimeout(seqTimer.current)
+    seqTimer.current = undefined
+    if (whichKeyHovered.current) return
+    seqTimer.current = window.setTimeout(() => setPendingStrokes([]), 2400)
   }, [])
   useEffect(() => clearPendingSeq, [clearPendingSeq])
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -746,8 +754,7 @@ export default function App() {
     if (res.status === 'pending') {
       e.preventDefault()
       setPendingStrokes(res.strokes)
-      window.clearTimeout(seqTimer.current)
-      seqTimer.current = window.setTimeout(() => setPendingStrokes([]), 2400)
+      scheduleSeqTimeout()
       return
     }
     if (pendingStrokes.length) {
@@ -1255,7 +1262,19 @@ export default function App() {
                     runView={view => { if (sidebar === 'settings') setSidebar(null); openView(view) }} />
                 )}
                 {whichKeyHints.length > 0 && (
-                  <aside className="which-key-hud" aria-label={tr('按键序列提示')}>
+                  <aside
+                    className="which-key-hud"
+                    aria-label={tr('按键序列提示')}
+                    onMouseEnter={() => {
+                      whichKeyHovered.current = true
+                      window.clearTimeout(seqTimer.current)
+                      seqTimer.current = undefined
+                    }}
+                    onMouseLeave={() => {
+                      whichKeyHovered.current = false
+                      if (pendingStrokes.length) scheduleSeqTimeout()
+                    }}
+                  >
                     <header className="which-key-head">
                       <div className="which-key-prefix">
                         {pendingStrokes.map((s, idx) => (
@@ -1286,8 +1305,7 @@ export default function App() {
                               runByIdRef.current.get(res.id)?.()
                             } else if (res.status === 'pending') {
                               setPendingStrokes(res.strokes)
-                              window.clearTimeout(seqTimer.current)
-                              seqTimer.current = window.setTimeout(() => setPendingStrokes([]), 2400)
+                              scheduleSeqTimeout()
                             }
                           }}
                         >
