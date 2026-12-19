@@ -22,13 +22,14 @@
 
 在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Wuwei/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](../viewer/README.md#在画布中写作)。
 
-从源码构建时，安装 [go.mod](../go.mod) 指定的 Go 版本、Node.js 24、Rust 和 [just](https://github.com/casey/just)，再从仓库根目录运行以下命令。每次克隆后只需运行一次 `just setup`。
+从源码构建时，安装 [go.mod](../go.mod) 指定的 Go 版本、Node.js 24、Rust 和 [just](https://github.com/casey/just)，再从仓库根目录运行以下命令。`just setup` 会安装与 `go.mod` 版本一致的 MyGo 命令行工具。请确保 Go 的可执行文件安装目录（`GOBIN`，默认为 `GOPATH` 下的 `bin`）在 `PATH` 中。
 
 ```sh
-go install github.com/egoist/mygo/cmd/mygo@v0.11.1
 just setup
 just desktop
 ```
+
+开发时只需运行一次 `just setup`，之后用 `just dev` 构建桌面前端并启动开发版。
 
 Apple 芯片 Mac 的产物位于 `build/darwin-arm64/Wuwei.app`。MyGo 会从 [Go 入口](../cmd/desktop/main.go) 生成前端绑定并嵌入 `viewer/dist-desktop`。桌面版在用户缓存目录的 `Wuwei/desktop` 单独保存每个库的索引，在用户配置目录的 `Wuwei/desktop.json` 记录最近打开的 10 个文件夹和指定的模型目录。画布位置和阅读路径按库保存在本机。首次启动可向应用的可执行文件传入 `-root` 和 `-model`，也可以之后再选择文件夹。
 

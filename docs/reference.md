@@ -22,13 +22,14 @@ Press `⌘ N` or double-click blank canvas space to start writing Markdown. In t
 
 Choose **Related notes → ＋ Link new note** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Wuwei/desktop` cache) so MCP clients can launch it directly.
 
-To build from source, install the Go version specified in [go.mod](../go.mod), Node.js 24, Rust and [just](https://github.com/casey/just). Run these commands from the repository root. You only need `just setup` once per clone.
+To build from source, install the Go version specified in [go.mod](../go.mod), Node.js 24, Rust and [just](https://github.com/casey/just). Run these commands from the repository root. `just setup` installs the MyGo CLI version specified in `go.mod`. Make sure Go's executable installation directory (`GOBIN`, which defaults to `GOPATH/bin`) is on your `PATH`.
 
 ```sh
-go install github.com/egoist/mygo/cmd/mygo@v0.11.1
 just setup
 just desktop
 ```
+
+For development, run `just setup` once, then use `just dev` to build the desktop frontend and launch the development app.
 
 On Apple silicon the output is `build/darwin-arm64/Wuwei.app`. MyGo generates TypeScript bindings from the [desktop entry point](../cmd/desktop/main.go) and embeds `viewer/dist-desktop`. The app keeps per-vault indexes in `Wuwei/desktop` under the user cache directory. It stores up to ten recent folders and the optional model path in `Wuwei/desktop.json` under the user configuration directory. Canvas layouts and reading paths stay local to each vault. The executable accepts `-root` and `-model` on launch.
 

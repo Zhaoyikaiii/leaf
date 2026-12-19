@@ -7,9 +7,10 @@ default: build
 _ensure-hooks:
     @node scripts/ensure-hooks.cjs
 
-# Install dependencies, Rust lint components, and enable this clone's Git hooks.
+# Install dependencies, the MyGo CLI and Rust lint components, and enable Git hooks.
 setup: _ensure-hooks
     go mod download
+    go install github.com/egoist/mygo/cmd/mygo@{{`go list -m -f "{{.Version}}" github.com/egoist/mygo`}}
     npm --prefix viewer ci
     cargo fetch --manifest-path hostd/Cargo.toml
     @node -e "const {execFileSync}=require('node:child_process'); try { execFileSync('rustup',['component','add','rustfmt','clippy'],{stdio:'inherit'}) } catch { console.warn('setup: rustup not found; ensure rustfmt and clippy are installed') }"
@@ -120,5 +121,7 @@ run *args: desktop
 run *args: desktop
     ./build/linux-{{goarch}}/wuwei {{args}}
 
+# MyGo dev serves viewer/dist-desktop from disk without running buildCommand.
 dev:
+    npm --prefix viewer run build:desktop
     mygo dev
