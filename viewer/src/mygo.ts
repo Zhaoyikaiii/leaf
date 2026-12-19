@@ -167,6 +167,24 @@ export interface GitActionResult {
   error?: string;
 }
 
+/** GitDiffFile holds the unified diff patch and line stats for a single changed path. */
+export interface GitDiffFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch: string;
+}
+
+/** GitDiffResult aggregates unified diffs for all working-tree and staged changes. */
+export interface GitDiffResult {
+  available: boolean;
+  is_repo: boolean;
+  branch?: string;
+  files?: GitDiffFile[];
+  error?: string;
+}
+
 /** GitFileStatus describes one modified, staged, or untracked path in the vault repository. */
 export interface GitFileStatus {
   path: string;
@@ -1021,6 +1039,7 @@ export const Desktop = {
    */
   fileMenu: bind<[boolean], string>("Desktop.FileMenu", (folder: boolean) => [folder]),
   gitCommit: bind<[string, string[]], GitActionResult>("Desktop.GitCommit", (message: string, files: string[]) => [message, files]),
+  gitDiff: bind<[], GitDiffResult>("Desktop.GitDiff", () => []),
   gitPull: bind<[], GitActionResult>("Desktop.GitPull", () => []),
   gitPush: bind<[], GitActionResult>("Desktop.GitPush", () => []),
   gitStatus: bind<[], GitStatus>("Desktop.GitStatus", () => []),

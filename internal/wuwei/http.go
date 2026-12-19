@@ -843,6 +843,9 @@ func (h *libraryHost) handler(port, viewer string) http.Handler {
 	mux.HandleFunc("GET /api/git/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, InspectGitStatus(r.Context(), h.activeRoot()))
 	})
+	mux.HandleFunc("GET /api/git/diff", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, InspectGitDiff(r.Context(), h.activeRoot()))
+	})
 	mux.HandleFunc("POST /api/git/pull", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, RunGitPull(r.Context(), h.activeRoot()))
 	})

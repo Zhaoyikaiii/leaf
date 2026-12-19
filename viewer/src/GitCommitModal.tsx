@@ -9,10 +9,12 @@ export function GitCommitModal({
   close,
   onPulled,
   onMessage,
+  onOpenDiff,
 }: {
   close: () => void
   onPulled?: () => void
   onMessage?: (msg: string) => void
+  onOpenDiff?: () => void
 }) {
   const {data: status, error, isFetching, refetch} = useQuery({
     queryKey: ['git-status'],
@@ -138,6 +140,11 @@ export function GitCommitModal({
         <div className="git-head-actions">
           {status?.is_repo && (
             <>
+              {onOpenDiff && (
+                <button type="button" className="plain-button" disabled={!!busy} onClick={onOpenDiff} title={tr('查看 Git Diff（SPC g d）')}>
+                  Diff
+                </button>
+              )}
               <button type="button" className="plain-button" disabled={!!busy} onClick={() => void runPull()} title={tr('Git Pull（SPC g p）')}>
                 {busy === 'pull' ? tr('拉取中…') : 'Pull'}
               </button>

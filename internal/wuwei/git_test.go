@@ -68,12 +68,32 @@ func TestGitStatusCommitPushPullRoundTrip(t *testing.T) {
 	run(repo, "commit", "-m", "initial")
 	run(repo, "push", "-u", "origin", "main")
 
-	if err := os.WriteFile(filepath.Join(repo, "note.md"), []byte("hello\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "note.md"), []byte("hello\nworld\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Vault Updated\nnew line\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	st := InspectGitStatus(ctx, repo)
-	if !st.Available || !st.IsRepo || st.Branch != "main" || len(st.Files) != 1 || st.Files[0].Path != "note.md" {
+	if !st.Available || !st.IsRepo || st.Branch != "main" || len(st.Files) != 2 {
 		t.Fatalf("unexpected git status: %+v", st)
+	}
+
+	diffRes := InspectGitDiff(ctx, repo)
+	if !diffRes.IsRepo || len(diffRes.Files) != 2 {
+		t.Fatalf("unexpected git diff: %+v", diffRes)
+	}
+	var sawReadme, sawNote bool
+	for _, df := range diffRes.Files {
+		if df.Path == "README.md" && df.Additions >= 2 && df.Deletions >= 1 && df.Patch != "" {
+			sawReadme = true
+		}
+		if df.Path == "note.md" && df.Status == "??" && df.Additions == 2 {
+			sawNote = true
+		}
+	}
+	if !sawReadme || !sawNote {
+		t.Fatalf("expected tracked and untracked diffs, got: %+v", diffRes.Files)
 	}
 
 	commitRes := RunGitCommit(ctx, repo, "add note", nil)

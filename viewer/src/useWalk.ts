@@ -4,7 +4,7 @@ import {place, placeInView, type Rect} from './boardGeometry.ts'
 import type {Point} from './graphDrawing'
 import * as groups from './groupState.ts'
 import type {GroupState, Scope, WorkspaceActionRequest} from './groupState'
-import {activate, canvasLayout, change, closeCard, closeUnpinned, detachTab, locateCard, mergeIntoTabs, minimize, openCard, restoreAll, step, switchTab, tileCards, togglePin, toggleSize, toggleSizeLock, toggleTabHost, type Placement, type WalkState} from './walkState.ts'
+import {activate, canvasLayout, change, closeCard, closeUnpinned, detachTab, locateCard, mergeIntoTabs, minimize, openCard, resizeFocused, restoreAll, step, switchTab, tileCards, togglePin, toggleSize, toggleSizeLock, toggleTabHost, type Placement, type WalkState} from './walkState.ts'
 
 export type {Card} from './walkState'
 export type {Group, Scope} from './groupState'
@@ -86,6 +86,7 @@ export function useWalk(root: string) {
       toggleSizeLock: (path: string) => walk((p) => toggleSizeLock(p, path)),
       change: (path: string, rect: Rect) => walk((p) => change(p, path, rect)),
       tile: (width: number, height: number) => walk((p) => tileCards(p, width, height)),
+      resizeFocused: (path: string, width: number, height: number, delta: 1 | -1) => walk((p) => resizeFocused(p, path, width, height, delta)),
       toggleSize: (path: string, width: number, height: number) => walk((p) => toggleSize(p, path, width, height)),
       step: (delta: number) => walk((p) => step(p, delta)),
       activate: (path: string) => walk((p) => activate(p, path)),

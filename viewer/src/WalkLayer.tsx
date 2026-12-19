@@ -297,6 +297,16 @@ export function tileVisibleNotes(plot: Element, walk: Walk) {
   walk.tile(area.width, area.height)
 }
 
+export function resizeFocusedNote(plot: Element, walk: Walk, path: string, delta: 1 | -1) {
+  const area = tilingArea(plot)
+  walk.resizeFocused(path, area.width, area.height, delta)
+}
+
+export function toggleFullscreenNote(plot: Element, walk: Walk, path: string) {
+  const area = tilingArea(plot)
+  walk.toggleSize(path, area.width, area.height)
+}
+
 export const WalkBar = memo(function WalkBar({board}: {board: Board}) {
   const leaderKey = useView(s => s.leaderKey)
   const keybindings = useView(s => s.keybindings)

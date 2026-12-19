@@ -4,7 +4,7 @@ import {isMyGo} from 'mygo-runtime'
 import {
   Agent, Desktop, Library, events,
   type AddMachineRequest, type AgentUsageSnapshot, type BindHerdrRequest, type CanvasNoteRequest, type CapabilityCatalog, type Config, type CreateRequest, type EditRequest, type EditResult, type WorkflowPauseRequest, type WorkflowReviewRequest,
-  type Event, type GitActionResult, type GitFileStatus, type GitStatus, type HerdrFrame, type HerdrMachine, type HerdrStatus, type HerdrTemplate, type HerdrTerminal, type HerdrWatchRequest,
+  type Event, type GitActionResult, type GitDiffFile, type GitDiffResult, type GitFileStatus, type GitStatus, type HerdrFrame, type HerdrMachine, type HerdrStatus, type HerdrTemplate, type HerdrTerminal, type HerdrWatchRequest,
   type IndexEvent, type KillIdleHerdrRequest, type LintIssue, type LintRequest, type MCPInfo, type NoteSchemaExplanation,
   type ModelChoice, type PromptRequest, type ProviderInfo, type ProviderUsage, type QueryRequest, type SaveResult,
   type SchemaOverview, type SessionInfo, type SpawnHerdrRequest, type StartRequest, type UsageBucket, type ViewRequest, type ViewRule, type Workspace,
@@ -16,7 +16,7 @@ declare const WUWEI_API_ORIGIN: string
 export const native = isMyGo()
 
 export type AgentRuntime = 'herdr' | (string & {})
-export type {AddMachineRequest, AgentUsageSnapshot, BindHerdrRequest, GitActionResult, GitFileStatus, GitStatus, HerdrMachine, HerdrTemplate, HerdrTerminal, MCPInfo, ProviderUsage, SpawnHerdrRequest, UsageBucket, WorkspaceTerminalSnapshot}
+export type {AddMachineRequest, AgentUsageSnapshot, BindHerdrRequest, GitActionResult, GitDiffFile, GitDiffResult, GitFileStatus, GitStatus, HerdrMachine, HerdrTemplate, HerdrTerminal, MCPInfo, ProviderUsage, SpawnHerdrRequest, UsageBucket, WorkspaceTerminalSnapshot}
 export type HerdrInfo = HerdrStatus
 export type AgentProvider = Omit<ProviderInfo, 'runtime'> & {runtime?: AgentRuntime}
 export type AgentStartRequest = Omit<StartRequest, 'terminal'> & {terminal?: string}
@@ -199,6 +199,7 @@ export const agentApi = {
 
 export const gitApi = {
   status: (signal?: AbortSignal) => (native ? Desktop.gitStatus.with({signal})() : request<GitStatus>('/api/git/status', {signal})),
+  diff: (signal?: AbortSignal) => (native ? Desktop.gitDiff.with({signal})() : request<GitDiffResult>('/api/git/diff', {signal})),
   pull: () => (native ? Desktop.gitPull() : webPost<GitActionResult>('git/pull', {})),
   commit: (message: string, files: string[] = []) => (native ? Desktop.gitCommit(message, files) : webPost<GitActionResult>('git/commit', {message, files})),
   push: () => (native ? Desktop.gitPush() : webPost<GitActionResult>('git/push', {})),

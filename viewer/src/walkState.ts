@@ -338,3 +338,101 @@ export function tileCards(state: WalkState, width: number, height: number): Walk
   })
   return {...state, items, jump: {to, fit: true, tiled: true}}
 }
+
+export function resizeFocused(state: WalkState, path: string, width: number, height: number, delta: 1 | -1): WalkState {
+  const {sheets} = canvasLayout(state)
+  const visible = sheets.filter(s => !s.card.minimized)
+  if (!visible.length) return state
+  const activeSheet = visible.find(s => s.tabs.some(t => t.path === path)) || visible[0]
+  const activePath = activeSheet.tabs.some(t => t.path === path) ? path : activeSheet.card.path
+
+  const W = Math.max(320, Math.round(width))
+  const H = Math.max(240, Math.round(height))
+  const GAP = 14
+  const rectBySheet = new Map<string, Rect>()
+
+  if (visible.length === 1) {
+    const cur = Math.max(0.35, Math.min(1, activeSheet.card.w / W))
+    const next = delta > 0
+      ? (cur >= 0.85 ? 1 : Math.min(1, cur + 0.16))
+      : Math.max(0.38, cur - 0.16)
+    const w = next >= 0.99 ? W : Math.round(W * next)
+    const h = next >= 0.99 ? H : Math.round(Math.max(280, Math.min(H, H * Math.min(1, next + 0.08))))
+    rectBySheet.set(activeSheet.card.path, {
+      x: Math.round((W - w) / 2),
+      y: Math.round((H - h) / 2),
+      w,
+      h,
+    })
+  } else {
+    const others = visible
+      .filter(s => s !== activeSheet)
+      .sort((a, b) => a.card.y - b.card.y || a.card.x - b.card.x)
+    const minX = Math.min(...visible.map(s => s.card.x))
+    const maxX = Math.max(...visible.map(s => s.card.x + s.card.w))
+    const activeCenter = activeSheet.card.x + activeSheet.card.w / 2
+    const onRight = activeCenter > (minX + maxX) / 2 + 24
+
+    const cur = Math.max(0.28, Math.min(1, activeSheet.card.w / W))
+    const next = delta > 0
+      ? (cur >= 0.82 ? 1 : Math.min(1, cur + 0.16))
+      : (cur <= 0.36 ? 0.28 : Math.max(0.28, cur - 0.16))
+
+    const MIN_SIBLING_W = 140
+    const rawActiveW = Math.round((W - GAP) * next)
+    const rawRemW = W - rawActiveW - GAP
+    const fillCanvas = next >= 0.99 || (delta > 0 && rawRemW < MIN_SIBLING_W)
+
+    if (fillCanvas) {
+      rectBySheet.set(activeSheet.card.path, {x: 0, y: 0, w: W, h: H})
+      const tuckW = Math.min(180, Math.max(120, Math.round(W * 0.18)))
+      const tuckX = onRight ? 0 : W - tuckW
+      const rowH = Math.max(80, Math.floor((H - GAP * Math.max(0, others.length - 1)) / others.length))
+      others.forEach((s, i) => {
+        rectBySheet.set(s.card.path, {x: tuckX, y: i * (rowH + GAP), w: tuckW, h: rowH})
+      })
+    } else {
+      const remW = Math.max(MIN_SIBLING_W, rawRemW)
+      const activeW = Math.max(220, W - remW - GAP)
+      const activeX = onRight ? remW + GAP : 0
+      const sibX = onRight ? 0 : activeW + GAP
+      rectBySheet.set(activeSheet.card.path, {x: activeX, y: 0, w: activeW, h: H})
+
+      const cols = others.length >= 4 && remW >= 420 ? 2 : 1
+      const rows = Math.ceil(others.length / cols)
+      const colW = Math.floor((remW - GAP * (cols - 1)) / cols)
+      const rowH = Math.max(100, Math.floor((H - GAP * Math.max(0, rows - 1)) / rows))
+      others.forEach((s, i) => {
+        const col = i % cols
+        const row = Math.floor(i / cols)
+        const isLastCol = col === cols - 1 || i === others.length - 1
+        const isLastRow = row === rows - 1
+        const w = isLastCol ? remW - col * (colW + GAP) : colW
+        const h = isLastRow ? H - row * (rowH + GAP) : rowH
+        rectBySheet.set(s.card.path, {x: sibX + col * (colW + GAP), y: row * (rowH + GAP), w, h})
+      })
+    }
+  }
+
+  const rectByPath = new Map<string, Rect>()
+  for (const s of visible) {
+    const r = rectBySheet.get(s.card.path)
+    if (!r) continue
+    for (const tab of s.tabs) rectByPath.set(tab.path, r)
+  }
+  const activeSet = new Set(activeSheet.tabs.map(t => t.path))
+  const updated = state.items.map(card => {
+    const r = rectByPath.get(card.path)
+    if (!r) return card
+    const {originalSize, lockedSize, ...rest} = card
+    void originalSize
+    void lockedSize
+    return {...rest, ...r}
+  })
+  // Keep active sheet cards at the end so full-canvas expansion always renders cleanly on top.
+  const ordered = [
+    ...updated.filter(c => !activeSet.has(c.path)),
+    ...updated.filter(c => activeSet.has(c.path)),
+  ]
+  return {...state, items: ordered, jump: {to: activePath, fit: true, tiled: true}}
+}

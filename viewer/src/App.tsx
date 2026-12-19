@@ -13,7 +13,7 @@ import {
 } from './commands'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
-import {tileVisibleNotes} from './WalkLayer'
+import {resizeFocusedNote, tileVisibleNotes, toggleFullscreenNote} from './WalkLayer'
 import {useWalk} from './useWalk'
 import type {Placement} from './walkState'
 import {GroupBar, GroupDialog, type GroupAction} from './Groups'
@@ -24,9 +24,11 @@ import {Icon} from './Icon'
 import {Search, type PaletteMode, type WorkflowBanner} from './Search'
 import {RelationPicker} from './RelationPicker'
 import {QuickViewPicker} from './QuickViewPicker'
+import {WorkspaceNotePicker} from './WorkspaceNotePicker'
 import {AgentUsageModal} from './AgentUsageModal'
 import {GitCommitModal} from './GitCommitModal'
-import {focusCanvasFromTerminal} from './HerdrScreen'
+import {GitDiffModal} from './GitDiffModal'
+import {focusActiveTerminal, focusCanvasFromTerminal, focusLeftSidebar} from './HerdrScreen'
 import {pickSpatialCard, type SpatialDirection} from './cardSpatial'
 import {tabPeers} from './walkState'
 import type {TextMode} from './queryBuilder'
@@ -78,7 +80,7 @@ export default function App() {
   const hasFilter = !!(query || kind || relation || connected)
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
-  const [dialog, setDialog] = useState<'search' | 'index' | 'help' | 'relations' | 'views' | 'usage' | 'git' | null>(null)
+  const [dialog, setDialog] = useState<'search' | 'index' | 'help' | 'relations' | 'views' | 'workspaceNotes' | 'usage' | 'git' | 'gitDiff' | null>(null)
   const [relationAnchorOverride, setRelationAnchorOverride] = useState('')
   const [workflowPanel, setWorkflowPanel] = useState<HTMLElement | null>(null)
   const [workflowSnap, setWorkflowSnap] = useState<WorkflowLiveSnapshot | null>(null)
@@ -327,6 +329,22 @@ export default function App() {
     }
   }, [desk, group.id, clearPeekTimer, workflowsOpen, workflowsMinimized, minimizeWorkflows, agents])
 
+  const toggleCanvasTerminalFocus = useCallback(() => {
+    const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (activeEl?.closest('.herdr-screen,.agent-panel,.terminal-canvas-card')) {
+      focusCanvasFromTerminal()
+      return
+    }
+    if (activeEl?.closest('.library')) {
+      if (!focusActiveTerminal()) focusCanvasFromTerminal()
+      return
+    }
+    if (focusActiveTerminal()) return
+    if (focusLeftSidebar()) return
+    if (desk.root) {
+      void openShellTerminal()
+    }
+  }, [desk.root, openShellTerminal])
   const runGitQuickAction = useCallback(async (action: 'pull' | 'push') => {
     if (!desk.root) return
     setMenu(null)
@@ -359,6 +377,20 @@ export default function App() {
     if (plot) tileVisibleNotes(plot, walk)
   }, [walk])
 
+  const runResizeFocused = useCallback((delta: 1 | -1) => {
+    const target = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path
+    if (!target) return
+    const plot = document.querySelector<HTMLElement>('.global-plot')
+    if (plot) resizeFocusedNote(plot, walk, target, delta)
+  }, [walk])
+
+  const runToggleFullscreen = useCallback(() => {
+    const target = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path
+    if (!target) return
+    const plot = document.querySelector<HTMLElement>('.global-plot')
+    if (plot) toggleFullscreenNote(plot, walk, target)
+  }, [walk])
+
   const cycleGroup = useCallback((delta: number) => {
     if (groups.length < 2) return
     const idx = groups.findIndex(g => g.id === group.id)
@@ -382,14 +414,25 @@ export default function App() {
     if (e.key === 'Escape' && sidebar === 'settings' && document.querySelector<HTMLElement>('.settings-sidebar .agent-model-menu')?.offsetHeight) return
     if (e.target instanceof HTMLElement && e.target.closest('.herdr-screen[data-control=true]')) return
     const inInput = !!(e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]'))
-    const inTerminalArea = !!(e.target instanceof HTMLElement && e.target.closest('.agent-panel,.terminal-canvas-card'))
-    if (inTerminalArea) {
-      const escSeq = resolveShortcut('terminal.escapeFocus', keybindings)
-      if (escSeq && matchesCombo(e, escSeq)) {
-        e.preventDefault()
-        clearPendingSeq()
-        focusCanvasFromTerminal()
-        return
+    const escSeq = resolveShortcut('terminal.escapeFocus', keybindings)
+    if (!schemaModal && !dialog && escSeq && matchesCombo(e, escSeq)) {
+      e.preventDefault()
+      clearPendingSeq()
+      toggleCanvasTerminalFocus()
+      return
+    }
+    if (!schemaModal && !dialog && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.target instanceof HTMLElement && e.target.closest('.library[data-open=true]')) {
+      if (e.key === 'j' || e.key === 'k') {
+        const buttons = [...document.querySelectorAll<HTMLButtonElement>('.library[data-open=true] button:not([disabled])')]
+          .filter(btn => btn.offsetParent !== null)
+        const idx = buttons.indexOf(e.target.closest('button') as HTMLButtonElement)
+        if (buttons.length > 0 && idx >= 0) {
+          e.preventDefault()
+          const next = buttons[(idx + (e.key === 'j' ? 1 : -1) + buttons.length) % buttons.length]
+          next?.focus()
+          next?.scrollIntoView({block: 'nearest'})
+          return
+        }
       }
     }
 
@@ -415,6 +458,29 @@ export default function App() {
     if (desk.root && matchesCombo(e, 'Mod+KeyJ')) { e.preventDefault(); clearPendingSeq(); setMenu(null); agents.togglePanel(false); return }
     if (desk.root && matchesCombo(e, 'Mod+Shift+KeyJ')) { e.preventDefault(); clearPendingSeq(); setMenu(null); agents.togglePanel(true); return }
     if (desk.root && matchesCombo(e, 'Mod+KeyN')) { e.preventDefault(); clearPendingSeq(); setMenu(null); desk.file('create', folder); return }
+    if (desk.root && matchesCombo(e, 'Mod+KeyW')) {
+      const activePath = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path
+      if (activePath) {
+        e.preventDefault(); clearPendingSeq(); walk.close(activePath)
+        return
+      }
+    }
+    if (desk.root && matchesCombo(e, 'Mod+Enter')) {
+      if (walk.visible.length > 0) {
+        e.preventDefault(); clearPendingSeq(); runToggleFullscreen()
+        return
+      }
+    }
+    if (desk.root && walk.visible.length > 0 && ((e.ctrlKey || e.metaKey) && !e.altKey)) {
+      if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+' || e.key === '=') {
+        e.preventDefault(); clearPendingSeq(); runResizeFocused(1)
+        return
+      }
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') {
+        e.preventDefault(); clearPendingSeq(); runResizeFocused(-1)
+        return
+      }
+    }
 
     const stroke = eventToStroke(e)
     if (!stroke) return
@@ -634,10 +700,15 @@ export default function App() {
       make('note.toggleSource', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'toggleSource'), {disabled: !activeOpenNote}),
       make('card.left', () => focusDirection('left'), {disabled: walk.visible.length < 1}),
       make('card.right', () => focusDirection('right'), {disabled: walk.visible.length < 1}),
+      make('card.focusLeft', () => focusDirection('left'), {disabled: walk.visible.length < 1}),
+      make('card.focusRight', () => focusDirection('right'), {disabled: walk.visible.length < 1}),
       make('card.up', () => focusDirection('up'), {disabled: walk.visible.length < 2}),
       make('card.down', () => focusDirection('down'), {disabled: walk.visible.length < 2}),
       make('card.prev', () => focusDirection('left'), {disabled: walk.visible.length < 2}),
       make('card.next', () => focusDirection('right'), {disabled: walk.visible.length < 2}),
+      make('card.grow', () => runResizeFocused(1), {disabled: !activeOpenNote}),
+      make('card.shrink', () => runResizeFocused(-1), {disabled: !activeOpenNote}),
+      make('card.fullscreen', runToggleFullscreen, {disabled: !activeOpenNote}),
       make('card.center', () => activeOpenNote && walk.locate(activeOpenNote), {disabled: !activeOpenNote}),
       make('card.minimize', () => activeOpenNote && walk.minimize(activeOpenNote), {disabled: !activeOpenNote}),
       make('card.close', () => activeOpenNote && walk.close(activeOpenNote), {disabled: !activeOpenNote}),
@@ -653,11 +724,12 @@ export default function App() {
       make('sidebar.views', () => selectSidebar('views'), {disabled: !desk.root}),
       make('sidebar.terminal', () => selectSidebar('terminal'), {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
       make('terminal.open', () => void openShellTerminal(), {disabled: !desk.root}),
-      make('terminal.escapeFocus', focusCanvasFromTerminal),
+      make('terminal.escapeFocus', toggleCanvasTerminalFocus),
       make('agent.workspace', openWorkspaceAgent, {disabled: !desk.root, badge: terminals.summary || undefined, badgeTone: terminals.running ? 'running' : terminals.pending ? 'warn' : 'neutral'}),
       make('agent.usage', () => { setMenu(null); setDialog('usage') }),
       make('git.pull', () => void runGitQuickAction('pull'), {disabled: !desk.root}),
       make('git.commit', () => { setMenu(null); setDialog('git') }, {disabled: !desk.root}),
+      make('git.diff', () => { setMenu(null); setDialog('gitDiff') }, {disabled: !desk.root}),
       make('git.push', () => void runGitQuickAction('push'), {disabled: !desk.root}),
       make('canvas.tile', runTileCommand, {disabled: !desk.root || !walk.visible.length}),
       make('canvas.dockAll', () => { walk.minimizeAll(); canvasTerminals.minimizeAll() }, {disabled: !desk.root || (!walk.visible.length && !canvasTerminals.visible.length)}),
@@ -670,6 +742,7 @@ export default function App() {
       make('canvas.forward', () => walk.step(1), {disabled: !desk.root || walk.index >= walk.history.length - 1}),
       make('canvas.searchReplace', () => desk.file('replace', ''), {disabled: !desk.root || !native}),
       make('group.new', () => setGroupAction({type: 'new'}), {disabled: !desk.root}),
+      make('workspace.notes', () => { setMenu(null); setDialog('workspaceNotes') }, {disabled: !desk.root}),
       make('group.prev', () => cycleGroup(-1), {disabled: !desk.root || groups.length < 2}),
       make('group.next', () => cycleGroup(1), {disabled: !desk.root || groups.length < 2}),
       make('vault.switch', showLibrary),
@@ -1000,6 +1073,19 @@ export default function App() {
             close={() => setDialog(null)}
           />
         )}
+        {dialog === 'workspaceNotes' && desk.root && (
+          <WorkspaceNotePicker
+            groupName={group.name}
+            items={walk.items}
+            activePath={walk.active || ''}
+            nodes={cards}
+            onFocus={path => { setMenu(null); setWorkflowsFocused(false); walk.locate(path); closeDrawer() }}
+            onDelete={path => walk.close(path)}
+            onToggleMinimize={card => (card.minimized ? walk.locate(card.path) : walk.minimize(card.path))}
+            onInspectRelations={target => { setRelationAnchorOverride(target); setDialog('relations') }}
+            close={() => setDialog(null)}
+          />
+        )}
         {dialog === 'usage' && (
           <AgentUsageModal
             close={() => setDialog(null)}
@@ -1011,6 +1097,14 @@ export default function App() {
             close={() => setDialog(null)}
             onPulled={refresh}
             onMessage={msg => desk.setIssue(msg)}
+            onOpenDiff={() => setDialog('gitDiff')}
+          />
+        )}
+        {dialog === 'gitDiff' && desk.root && (
+          <GitDiffModal
+            close={() => setDialog(null)}
+            onOpenNote={path => addCard(path)}
+            onOpenCommit={() => setDialog('git')}
           />
         )}
         {dialog === 'search' && (

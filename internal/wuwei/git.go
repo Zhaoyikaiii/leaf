@@ -44,6 +44,24 @@ type GitActionResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// GitDiffFile holds the unified diff patch and line stats for a single changed path.
+type GitDiffFile struct {
+	Path      string `json:"path"`
+	Status    string `json:"status"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Patch     string `json:"patch"`
+}
+
+// GitDiffResult aggregates unified diffs for all working-tree and staged changes.
+type GitDiffResult struct {
+	Available bool          `json:"available"`
+	IsRepo    bool          `json:"is_repo"`
+	Branch    string        `json:"branch,omitempty"`
+	Files     []GitDiffFile `json:"files,omitempty"`
+	Error     string        `json:"error,omitempty"`
+}
+
 func runGitCommand(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
@@ -226,4 +244,106 @@ func RunGitPush(ctx context.Context, root string) GitActionResult {
 		summary = fmt.Sprintf("已推送 %s 到远端", st.Branch)
 	}
 	return GitActionResult{OK: true, Action: "push", Branch: st.Branch, Summary: summary, Output: out}
+}
+
+func countPatchLines(patch string) (additions, deletions int) {
+	for _, line := range strings.Split(strings.ReplaceAll(patch, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") {
+			continue
+		}
+		if strings.HasPrefix(line, "+") {
+			additions++
+		} else if strings.HasPrefix(line, "-") {
+			deletions++
+		}
+	}
+	return additions, deletions
+}
+
+func buildUntrackedPatch(repoRoot, relPath string) (string, int) {
+	full := filepath.Join(repoRoot, filepath.FromSlash(relPath))
+	raw, err := os.ReadFile(full)
+	if err != nil {
+		return "", 0
+	}
+	if bytes.IndexByte(raw, 0) >= 0 {
+		return fmt.Sprintf("--- /dev/null\n+++ b/%s\nBinary file (%d bytes)", relPath, len(raw)), 0
+	}
+	const maxBytes = 64 * 1024
+	truncated := false
+	if len(raw) > maxBytes {
+		raw = raw[:maxBytes]
+		truncated = true
+	}
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	const maxLines = 400
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		truncated = true
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "--- /dev/null\n+++ b/%s\n@@ -0,0 +1,%d @@\n", relPath, len(lines))
+	for _, l := range lines {
+		b.WriteByte('+')
+		b.WriteString(l)
+		b.WriteByte('\n')
+	}
+	if truncated {
+		b.WriteString("... (truncated)\n")
+	}
+	return strings.TrimRight(b.String(), "\n"), len(lines)
+}
+
+// InspectGitDiff collects unified diffs for tracked and untracked changes in the active vault repo.
+func InspectGitDiff(ctx context.Context, root string) GitDiffResult {
+	st := InspectGitStatus(ctx, root)
+	if !st.IsRepo {
+		return GitDiffResult{Available: st.Available, IsRepo: false, Error: st.Error}
+	}
+	_, headErr := runGitCommand(ctx, st.RepoRoot, 4*time.Second, "rev-parse", "--verify", "HEAD")
+	hasHead := headErr == nil
+
+	const maxFiles = 60
+	limit := min(len(st.Files), maxFiles)
+	out := make([]GitDiffFile, 0, limit)
+	for i := 0; i < limit; i++ {
+		f := st.Files[i]
+		if f.Status == "??" {
+			patch, adds := buildUntrackedPatch(st.RepoRoot, f.Path)
+			out = append(out, GitDiffFile{
+				Path:      f.Path,
+				Status:    f.Status,
+				Additions: adds,
+				Deletions: 0,
+				Patch:     patch,
+			})
+			continue
+		}
+		var patch string
+		if hasHead {
+			patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "HEAD", "--no-color", "--", f.Path)
+		} else {
+			patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "--cached", "--no-color", "--", f.Path)
+			if patch == "" {
+				patch, _ = runGitCommand(ctx, st.RepoRoot, 10*time.Second, "diff", "--no-color", "--", f.Path)
+			}
+		}
+		adds, dels := countPatchLines(patch)
+		out = append(out, GitDiffFile{
+			Path:      f.Path,
+			Status:    f.Status,
+			Additions: adds,
+			Deletions: dels,
+			Patch:     patch,
+		})
+	}
+	return GitDiffResult{
+		Available: true,
+		IsRepo:    true,
+		Branch:    st.Branch,
+		Files:     out,
+	}
 }

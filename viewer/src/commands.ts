@@ -38,10 +38,15 @@ export type CommandId =
   | 'note.toggleSource'
   | 'card.left'
   | 'card.right'
+  | 'card.focusLeft'
+  | 'card.focusRight'
   | 'card.up'
   | 'card.down'
   | 'card.prev'
   | 'card.next'
+  | 'card.grow'
+  | 'card.shrink'
+  | 'card.fullscreen'
   | 'card.center'
   | 'card.minimize'
   | 'card.close'
@@ -55,6 +60,7 @@ export type CommandId =
   | 'agent.usage'
   | 'git.pull'
   | 'git.commit'
+  | 'git.diff'
   | 'git.push'
   | 'sidebar.settings'
   | 'canvas.graph'
@@ -68,6 +74,7 @@ export type CommandId =
   | 'canvas.forward'
   | 'canvas.searchReplace'
   | 'group.new'
+  | 'workspace.notes'
   | 'group.prev'
   | 'group.next'
   | 'vault.switch'
@@ -296,6 +303,22 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     title: () => tr('聚焦右侧卡片 / 下一标签'),
   },
   {
+    id: 'card.focusLeft',
+    category: 'canvas',
+    defaultShortcut: '<Leader> KeyH',
+    icon: 'left',
+    keywords: ['card', 'left', 'focus', 'switch', 'space h', '切换左侧笔记'],
+    title: () => tr('切换到左侧笔记（SPC h）'),
+  },
+  {
+    id: 'card.focusRight',
+    category: 'canvas',
+    defaultShortcut: '<Leader> KeyL',
+    icon: 'right',
+    keywords: ['card', 'right', 'focus', 'switch', 'space l', '切换右侧笔记'],
+    title: () => tr('切换到右侧笔记（SPC l）'),
+  },
+  {
     id: 'card.up',
     category: 'canvas',
     defaultShortcut: 'Shift+KeyK',
@@ -328,6 +351,34 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     title: () => tr('聚焦下一张笔记卡片'),
   },
   {
+    id: 'card.grow',
+    category: 'canvas',
+    defaultShortcut: 'Mod+Equal',
+    icon: 'plus',
+    keywords: ['grow', 'expand', 'resize', 'bigger', 'maximize', 'ctrl+', '放大当前笔记', '铺满'],
+    title: () => tr('放大当前笔记（其余缩小直至铺满）'),
+    description: () => tr('按 Ctrl++ / Ctrl+= 逐步放大当前焦点笔记并缩小其余笔记，直至铺满画布'),
+  },
+  {
+    id: 'card.shrink',
+    category: 'canvas',
+    defaultShortcut: 'Mod+Minus',
+    icon: 'dock',
+    keywords: ['shrink', 'smaller', 'resize', 'restore', 'ctrl-', '缩小当前笔记'],
+    title: () => tr('缩小当前笔记（其余卡片展开）'),
+    description: () => tr('按 Ctrl+- 逐步缩小当前焦点笔记并恢复其余笔记显示空间'),
+  },
+  {
+    id: 'card.fullscreen',
+    category: 'canvas',
+    defaultShortcut: 'Mod+Enter',
+    globalChord: 'Mod+Enter',
+    icon: 'expand',
+    keywords: ['fullscreen', 'maximize', 'restore', 'expand', 'ctrl+enter', '全屏', '还原'],
+    title: () => tr('全屏 / 还原当前笔记'),
+    description: () => tr('按 Ctrl+Enter 将当前焦点笔记全屏展示，再次按下即还原原尺寸'),
+  },
+  {
     id: 'card.center',
     category: 'canvas',
     defaultShortcut: 'KeyZ KeyZ',
@@ -347,9 +398,11 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     id: 'card.close',
     category: 'canvas',
     defaultShortcut: '<Leader> KeyB KeyD',
+    globalChord: 'Mod+KeyW',
     icon: 'close',
-    keywords: ['buffer', 'delete', 'close', 'bd', '关闭当前卡片'],
+    keywords: ['buffer', 'delete', 'close', 'bd', 'ctrl+w', '关闭当前卡片', '关闭笔记'],
     title: () => tr('关闭当前笔记卡片'),
+    description: () => tr('支持 Ctrl+W 或 SPC b d 直接关闭当前焦点笔记'),
   },
   {
     id: 'sidebar.views',
@@ -415,9 +468,9 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     category: 'ui',
     defaultShortcut: 'Mod+Backslash',
     icon: 'left',
-    keywords: ['terminal', 'escape', 'blur', 'focus', 'leave', 'normal', 'zhongduan', '离开终端焦点', '切换焦点'],
-    title: () => tr('离开终端焦点（回到画布）'),
-    description: () => tr('从终端输入焦点立即切回画布 Normal 模式，可在快捷键设置中自定义'),
+    keywords: ['terminal', 'escape', 'blur', 'focus', 'leave', 'toggle', 'sidebar', 'normal', 'zhongduan', '切换焦点', '离开终端焦点', '画布与终端'],
+    title: () => tr('切换画布 / 终端（侧栏）焦点'),
+    description: () => tr('在画布与终端/左侧栏之间一键切换焦点，可在快捷键设置中自定义'),
   },
   {
     id: 'agent.workspace',
@@ -454,6 +507,15 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     keywords: ['git', 'commit', 'status', 'stage', 'gc', '提交', '变更'],
     title: () => tr('Git Commit（查看变更并提交）'),
     description: () => tr('查看当前仓库修改文件、填写提交说明并一键提交或推送'),
+  },
+  {
+    id: 'git.diff',
+    category: 'workspace',
+    defaultShortcut: '<Leader> KeyG KeyD',
+    icon: 'code',
+    keywords: ['git', 'diff', 'patch', 'changes', 'gd', '差异', '对比'],
+    title: () => tr('Git Diff（查看变更差异）'),
+    description: () => tr('以双栏视图查看当前仓库所有修改与新增文件的逐行 Diff'),
   },
   {
     id: 'git.push',
@@ -569,6 +631,15 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     icon: 'plus',
     keywords: ['group', 'workspace', 'tab', 'new', 'gongzuozu', '新建工作组', '工作区'],
     title: () => tr('新建工作组'),
+  },
+  {
+    id: 'workspace.notes',
+    category: 'workspace',
+    defaultShortcut: '<Leader> KeyW KeyL',
+    icon: 'groups',
+    keywords: ['workspace', 'buffers', 'list', 'notes', 'wl', 'treesitter', '工作区笔记', '列表'],
+    title: () => tr('列出当前工作区笔记（SPC w l）'),
+    description: () => tr('以树形浮窗查看当前工作区全部笔记，支持 j/k 切换、回车聚焦、d 移除'),
   },
   {
     id: 'group.prev',

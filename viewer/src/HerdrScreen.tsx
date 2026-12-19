@@ -19,6 +19,36 @@ export function focusCanvasFromTerminal() {
   }
 }
 
+export function focusActiveTerminal(): boolean {
+  const xtermInput =
+    document.querySelector<HTMLElement>('.agent-panel:not([hidden]) .herdr-screen .xterm-helper-textarea') ||
+    document.querySelector<HTMLElement>('.terminal-canvas-card .herdr-screen .xterm-helper-textarea') ||
+    document.querySelector<HTMLElement>('.herdr-screen .xterm-helper-textarea')
+  if (xtermInput) {
+    xtermInput.focus()
+    return true
+  }
+  const composer = document.querySelector<HTMLElement>('.agent-panel:not([hidden]) textarea, .agent-panel:not([hidden]) input')
+  if (composer) {
+    composer.focus()
+    return true
+  }
+  return false
+}
+
+export function focusLeftSidebar(): boolean {
+  const target =
+    document.querySelector<HTMLElement>('.library[data-open=true] .library-results button[aria-current=true]') ||
+    document.querySelector<HTMLElement>('.library[data-open=true] .library-results button') ||
+    document.querySelector<HTMLElement>('.library[data-open=true] .folder-tree button') ||
+    document.querySelector<HTMLElement>('.library[data-open=true] button')
+  if (target) {
+    target.focus()
+    return true
+  }
+  return false
+}
+
 const TERMINAL_FONT_FAMILY = [
   '"JetBrainsMono NFM"',
   '"JetBrainsMono Nerd Font Mono"',
