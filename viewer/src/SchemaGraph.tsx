@@ -7,7 +7,7 @@ import type {SchemaOverview} from './mygo'
 import {buildSchemaGraph, WILDCARD_ID, type SchemaGraphEdge, type SchemaGraphNode} from './schemaGraphLayout'
 
 export type SchemaSelection =
-  | {kind: 'entity'; id: string}
+  | {kind: 'entity'; id: string; isFolder?: boolean}
   | {kind: 'edge'; edge: SchemaGraphEdge}
   | null
 
@@ -32,93 +32,14 @@ function buildSchemaPrompt(overview: SchemaOverview) {
   ].filter(Boolean).join('\n\n')
 }
 
-function EmptySchemaStage({overview}: {overview: SchemaOverview}) {
-  const [copied, setCopied] = useState(false)
-  const folders = useMemo(
-    () => Object.entries(overview.folder_counts || {}).sort((a, b) => b[1] - a[1]),
-    [overview.folder_counts],
-  )
-  const relations = useMemo(
-    () => Object.entries(overview.relation_counts || {}).sort((a, b) => b[1] - a[1]),
-    [overview.relation_counts],
-  )
-
-  async function copyPrompt() {
-    try {
-      await copyText(buildSchemaPrompt(overview))
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1800)
-    } catch {
-      setCopied(false)
-    }
-  }
-
-  return (
-    <div className="schema-bootstrap-stage">
-      <div className="schema-bootstrap-head">
-        <div>
-          <h3>{tr('当前知识库尚未配置 schema.yaml')}</h3>
-          <p>{tr('配置 schema.yaml 后，这里会按目录清晰展示各个实体、它们的命名与目录规则，以及实体之间的关联关系图。')}</p>
-        </div>
-        <button type="button" className="primary-button" onClick={() => void copyPrompt()}>
-          <Icon name={copied ? 'check' : 'copy'} />
-          <span>{copied ? tr('已复制 AI 提示词') : tr('复制 AI 生成 Schema 提示词')}</span>
-        </button>
-      </div>
-
-      <div className="schema-bootstrap-grid">
-        <section className="schema-bootstrap-panel">
-          <h4>{tr('当前库目录分布（{0}）', format(folders.length))}</h4>
-          {!folders.length ? (
-            <p className="schema-muted">{tr('暂无已索引笔记。')}</p>
-          ) : (
-            <ul className="schema-folder-bars">
-              {folders.map(([dir, count]) => {
-                const pct = Math.max(4, Math.round((count / Math.max(1, overview.total_notes)) * 100))
-                return (
-                  <li key={dir}>
-                    <div className="schema-folder-row">
-                      <Icon name="folder" />
-                      <code>{dir === '.' ? tr('根目录') : dir + '/'}</code>
-                      <small>{tr('{0} 篇', format(count))}</small>
-                    </div>
-                    <div className="schema-bar-track" aria-hidden="true"><i style={{width: `${pct}%`}} /></div>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </section>
-
-        <section className="schema-bootstrap-panel">
-          <h4>{tr('已探测到的笔记关系（{0}）', format(relations.length))}</h4>
-          {!relations.length ? (
-            <p className="schema-muted">{tr('当前库尚未检测到笔记链接。')}</p>
-          ) : (
-            <ul className="schema-detected-rels">
-              {relations.map(([name, count]) => (
-                <li key={name}>
-                  <code>{name}</code>
-                  <span className="schema-muted">{name === 'links_to' ? tr('正文双链') : tr('属性关系')}</span>
-                  <small>{tr('{0} 条', format(count))}</small>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
-    </div>
-  )
-}
-
 export function SchemaGraph({overview, selection, onSelect}: {
   overview: SchemaOverview
   selection: SchemaSelection
   onSelect: (sel: SchemaSelection) => void
 }) {
-  const hasSchemaStructure = overview.entities.length > 0 || overview.relations.length > 0
   const layout = useMemo(() => buildSchemaGraph(overview), [overview])
   const [hovered, setHovered] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
   const [pan, setPan] = useState({x: 0, y: 0, zoom: 1})
   const stageRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean} | null>(null)
@@ -134,18 +55,20 @@ export function SchemaGraph({overview, selection, onSelect}: {
       setPan({x: 0, y: 0, zoom: 1})
       return
     }
+    const topReserve = layout.mode === 'inferred' ? 52 : 24
     const pad = 28
-    const zoom = clamp(Math.min(1, (rect.width - pad * 2) / layout.width, (rect.height - pad * 2) / layout.height), 0.45, 1)
+    const availW = Math.max(120, rect.width - pad * 2)
+    const availH = Math.max(120, rect.height - topReserve - pad)
+    const zoom = clamp(Math.min(1, availW / layout.width, availH / layout.height), 0.45, 1)
     const x = Math.round((rect.width - layout.width * zoom) / 2)
-    const y = Math.round(Math.max(16, (rect.height - layout.height * zoom) / 2))
+    const y = Math.round(topReserve + Math.max(0, (availH - layout.height * zoom) / 2))
     setPan({x, y, zoom})
-  }, [layout.width, layout.height])
+  }, [layout.width, layout.height, layout.mode])
 
   useEffect(() => {
-    if (!hasSchemaStructure) return
     const id = window.requestAnimationFrame(fitView)
     return () => window.cancelAnimationFrame(id)
-  }, [hasSchemaStructure, fitView])
+  }, [fitView])
 
   const activeEntity = hovered ?? (selection?.kind === 'entity' ? selection.id : null)
   const activeEdgeId = selection?.kind === 'edge' ? selection.edge.id : null
@@ -179,8 +102,14 @@ export function SchemaGraph({overview, selection, onSelect}: {
     return set
   }, [activeEntity, activeEdgeId, layout.edges])
 
-  if (!hasSchemaStructure) {
-    return <EmptySchemaStage overview={overview} />
+  async function copyPrompt() {
+    try {
+      await copyText(buildSchemaPrompt(overview))
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    } catch {
+      setCopied(false)
+    }
   }
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -207,7 +136,11 @@ export function SchemaGraph({overview, selection, onSelect}: {
     setPan(p => ({...p, zoom: clamp(p.zoom * factor, 0.45, 1.8)}))
   }
 
-  const nodeLabel = (n: SchemaGraphNode) => (n.wildcard ? tr('任意实体 (*)') : nodeTypeLabel(n.id))
+  const nodeLabel = (n: SchemaGraphNode) => {
+    if (n.wildcard) return tr('任意实体 (*)')
+    if (n.isFolder) return n.id === '.' ? tr('根目录') : n.id + '/'
+    return nodeTypeLabel(n.id)
+  }
   const edgeTags = (e: SchemaGraphEdge) => [
     e.isHierarchy && tr('层级'),
     e.acyclic && tr('无环'),
@@ -224,6 +157,16 @@ export function SchemaGraph({overview, selection, onSelect}: {
       onPointerCancel={onPointerUp}
       onWheel={onWheel}
     >
+      {layout.mode === 'inferred' && (
+        <div className="schema-inferred-banner" data-interactive="true">
+          <span>{tr('尚未配置 schema.yaml · 以下按顶层目录与实际引用生成结构图')}</span>
+          <button type="button" className="plain-button" onClick={() => void copyPrompt()}>
+            <Icon name={copied ? 'check' : 'copy'} />
+            <span>{copied ? tr('已复制 AI 提示词') : tr('复制 AI 生成 Schema 提示词')}</span>
+          </button>
+        </div>
+      )}
+
       <div
         className="schema-er-plane"
         style={{
@@ -312,11 +255,11 @@ export function SchemaGraph({overview, selection, onSelect}: {
               aria-label={`${nodeLabel(node)} · ${tr('{0} 篇', format(node.noteCount))}`}
               onMouseEnter={() => setHovered(node.id)}
               onMouseLeave={() => setHovered(cur => (cur === node.id ? null : cur))}
-              onClick={() => onSelect({kind: 'entity', id: node.id})}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect({kind: 'entity', id: node.id}) } }}
+              onClick={() => onSelect({kind: 'entity', id: node.id, isFolder: node.isFolder})}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect({kind: 'entity', id: node.id, isFolder: node.isFolder}) } }}
             >
               <header className="schema-er-head">
-                <i className="note-dot" style={{background: color}} />
+                {node.isFolder ? <Icon name="folder" /> : <i className="note-dot" style={{background: color}} />}
                 <strong>{nodeLabel(node)}</strong>
                 {!node.wildcard && <small>{tr('{0} 篇', format(node.noteCount))}</small>}
               </header>
@@ -341,7 +284,7 @@ export function SchemaGraph({overview, selection, onSelect}: {
                     )}
                     {!!node.layoutSummary.length && (
                       <div className="schema-er-row">
-                        <span>{tr('目录')}</span>
+                        <span>{node.isFolder ? tr('子目录') : tr('目录')}</span>
                         <code>{node.layoutSummary.slice(0, 3).join(', ')}</code>
                       </div>
                     )}
@@ -371,7 +314,7 @@ export function SchemaGraph({overview, selection, onSelect}: {
                     {!node.namingSummary.length && !node.layoutSummary.length && !node.requiredKeys.length && !node.requiredHeadings.length && !node.properties.length && !node.constraintCount && (
                       <div className="schema-er-row muted">
                         <span>{tr('规则')}</span>
-                        <code>{node.id === WILDCARD_ID ? '*' : tr('基础分类实体')}</code>
+                        <code>{node.isFolder ? tr('按目录推断') : node.id === WILDCARD_ID ? '*' : tr('基础分类实体')}</code>
                       </div>
                     )}
                   </div>
@@ -395,7 +338,7 @@ export function SchemaGraph({overview, selection, onSelect}: {
       </div>
 
       <div className="schema-graph-legend" aria-hidden="true">
-        <span><i className="legend-solid" />{tr('实体关联')}</span>
+        <span><i className="legend-solid" />{layout.mode === 'inferred' ? tr('目录间引用') : tr('实体关联')}</span>
         <span>{tr('拖动画布平移 · 滚轮缩放 · 点击卡片查看完整规则')}</span>
       </div>
 

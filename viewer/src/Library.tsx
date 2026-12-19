@@ -2,7 +2,7 @@ import {useLanguage} from './Language'
 import {tr, type Message} from './i18n.ts'
 import {useEffect, useLayoutEffect, memo, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent} from 'react'
 import {beginSidebarResize} from './sidebarResize.ts'
-import {type GlobalData, nodeColor, nodeTypeLabel, format} from './globalTypes'
+import {type GlobalData, type GlobalNode, nodeColor, nodeTypeLabel, typeColor, format} from './globalTypes'
 import {Icon} from './Icon'
 import {viewGroups, type ViewGroup} from './viewGroups'
 import {Desktop} from './mygo'
@@ -65,6 +65,29 @@ const orders = [
   {key: 'type', label: '类型', direction: 1}, {key: 'type', label: '类型', direction: -1},
 ] as const
 
+interface FolderNode {
+  name: string
+  path: string
+  count: number
+  children: Map<string, FolderNode>
+}
+
+function buildDirectories(nodes: GlobalNode[], folders: string[]): FolderNode {
+  const root: FolderNode = {name: '', path: '', count: nodes.length, children: new Map()}
+  for (const node of [...nodes, ...folders.map((path) => ({path}))]) {
+    let group = root
+    for (const name of node.path.split('/').slice(0, -1)) {
+      if (!name) continue
+      const path = group.path + name + '/'
+      let child = group.children.get(name)
+      if (!child) group.children.set(name, (child = {name, path, count: 0, children: new Map()}))
+      if (!node.path.endsWith('/')) child.count++
+      group = child
+    }
+  }
+  return root
+}
+
 function navigateNotes(e: KeyboardEvent<HTMLLIElement>) {
   if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
   const r = e.currentTarget
@@ -74,8 +97,8 @@ function navigateNotes(e: KeyboardEvent<HTMLLIElement>) {
   if (next !== undefined) { e.preventDefault(); next?.querySelector<HTMLButtonElement>(e.key === 'ArrowRight' ? '.sidebar-note-focus' : '.sidebar-note-open')?.focus() }
 }
 
-function NoteList({nodes, edges, groups, active, openNote, focus, context, view, loading, error}: GlobalData & {
-  groups?: ViewGroup[]; view?: {name: string; days: number; setDays: (days: number) => void}
+function NoteList({nodes, edges, groups, active, openNote, focus, context, view, filtered, loading, error}: GlobalData & {
+  groups?: ViewGroup[]; view?: {name: string; days: number; setDays: (days: number) => void}; filtered: boolean
   loading: boolean; error?: string; active: string | null; openNote: (path: string) => void; focus: (path: string) => void; context: (e: React.MouseEvent, p: string) => void
 }) {
   const names = useNames()
@@ -105,7 +128,7 @@ function NoteList({nodes, edges, groups, active, openNote, focus, context, view,
       <header className="sidebar-note-heading">
         <h2 aria-live="polite">
           <span>{tr('查询结果')}</span>
-          {!loading && !error && <small data-filtered={!!view}>{format(items.length)}</small>}
+          {!loading && !error && <small data-filtered={filtered}>{format(items.length)}</small>}
         </h2>
         <label className="sidebar-sort" title={tr('笔记排序')}>
           {tr(sort.label)} {sort.direction < 0 ? '↓' : '↑'}<Icon name="chevrons" />
@@ -127,7 +150,7 @@ function NoteList({nodes, edges, groups, active, openNote, focus, context, view,
       <div className="sidebar-note-scroll" ref={scroll} aria-busy={loading}>
         {loading && <p role="status">{tr('正在读取视图…')}</p>}
         {error && <p className="inline-error" role="alert">{error}</p>}
-        {!loading && !error && !items.length && <p>{view?.days ? tr('近 {0} 天没有更新', view.days) : view ? tr('没有匹配的笔记') : tr('暂无笔记')}</p>}
+        {!loading && !error && !items.length && <p>{view?.days ? tr('近 {0} 天没有更新', view.days) : filtered ? tr('没有匹配的笔记') : tr('暂无笔记')}</p>}
         <ul>
           {items.slice(start, start + pageSize).map(({node, title, type, links, group}, i) => {
             const current = node.path === active, linkCount = format(links), tabIndex = current || (i === 0 && (index < start || index >= start + pageSize)) ? 0 : -1
@@ -157,20 +180,32 @@ function NoteList({nodes, edges, groups, active, openNote, focus, context, view,
 
 function navigateViews(e: KeyboardEvent<HTMLElement>) {
   if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !(e.target instanceof HTMLButtonElement)) return
+  const row = e.target.closest('.folder-row')
+  if (row && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    const arrow = row.querySelector<HTMLButtonElement>('button.folder-arrow'), right = e.key === 'ArrowRight'
+    if (arrow && right !== (arrow.getAttribute('aria-expanded') === 'true')) arrow.click()
+    e.preventDefault()
+    return
+  }
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-  const buttons = Array.from(e.currentTarget.querySelectorAll('button'))
-  buttons[buttons.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+  const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(.folder-arrow)'))
+  buttons[buttons.indexOf(row?.querySelector('.folder-choice') ?? e.target) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
   e.preventDefault()
 }
 
 export const Library = memo(function Library({
-  data: {nodes, edges}, active, openNote, focus, view, viewDays: days, setViewDays: setDays, selectView,
+  data: {nodes, edges}, active, openNote, focus, view, viewDays: days, setViewDays: setDays, selectView, folder, selectFolder, kind, setKind, onNewView,
 }: {
   data: GlobalData; active: string | null; openNote: (path: string) => void; focus: (path: string) => void
   view?: {name: string; activeNote: string}; viewDays: number; setViewDays: (days: number) => void; selectView: (name: string | null) => void
+  folder: string; selectFolder: (folder: string) => void; kind: string; setKind: (kind: string) => void; onNewView: () => void
 }) {
   const {locale} = useLanguage()
+  const names = useNames()
   const desk = useDesk(), [result, setResult] = useState<{view?: {name: string; activeNote: string}; days: number; paths: Set<string>; error?: string}>()
+  const [showFolders, setShowFolders] = useState(() => !desk.info.views.length || !!folder)
+  const [showTypes, setShowTypes] = useState(false)
+  const [openFolders, setOpenFolders] = useState(() => new Set([...folder.matchAll(/\//g)].map((m) => folder.slice(0, m.index + 1))))
 
   useEffect(() => {
     if (!view) return
@@ -189,6 +224,22 @@ export const Library = memo(function Library({
   const current = view && result?.view === view && result.days === days ? result : undefined
   const groups = useMemo(() => viewGroups({nodes, edges}, current?.paths, desk.info.views.find((v) => v.name === view?.name)), [nodes, edges, current, desk.info.views, view, locale])
   const matches = useMemo(() => (current ? nodes.filter((n) => current.paths.has(n.path)) : []), [nodes, current])
+  const rootDir = useMemo(() => buildDirectories(nodes, desk.info.folders), [nodes, desk.info.folders])
+  const types = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const n of nodes) {
+      const id = n.node_type || 'note'
+      counts.set(id, (counts.get(id) || 0) + 1)
+    }
+    return [...counts].sort((a, b) => b[1] - a[1] || names.compare(a[0], b[0]))
+  }, [nodes, names])
+
+  const visibleNodes = useMemo(() => {
+    if (view) return matches
+    if (!folder && !kind) return nodes
+    return nodes.filter(n => (!folder || n.path.startsWith(folder)) && (!kind || (n.node_type || 'note') === kind))
+  }, [view, matches, nodes, folder, kind])
+
   const mounted = useRef(false)
   useLayoutEffect(() => {
     mounted.current = true
@@ -209,23 +260,113 @@ export const Library = memo(function Library({
     }
   }
 
+  function renderFolders(parent: FolderNode) {
+    return (
+      <ul className="sidebar-folder-tree">
+        {[...parent.children.values()].sort((a, b) => names.compare(a.name, b.name)).map(g => {
+          const nested = g.children.size > 0
+          const expanded = nested && openFolders.has(g.path)
+          const isCurrent = !view && folder === g.path
+          return (
+            <li key={g.path}>
+              <div className="folder-row" data-current={isCurrent || undefined}>
+                {nested ? (
+                  <button
+                    type="button"
+                    className="folder-arrow"
+                    aria-expanded={expanded}
+                    aria-label={expanded ? tr('收起文件夹 {0}', g.name) : tr('展开文件夹 {0}', g.name)}
+                    onClick={() => {
+                      const next = new Set(openFolders)
+                      if (expanded) next.delete(g.path)
+                      else next.add(g.path)
+                      setOpenFolders(next)
+                    }}
+                  >
+                    <Icon name={expanded ? 'down' : 'right'} />
+                  </button>
+                ) : <span className="folder-arrow" />}
+                <button
+                  type="button"
+                  className="folder-choice"
+                  aria-current={isCurrent ? 'true' : undefined}
+                  title={g.path}
+                  onClick={() => { selectView(null); selectFolder(isCurrent ? '' : g.path) }}
+                >
+                  <Icon name={expanded ? 'folderOpen' : 'folder'} />
+                  <span>{g.name}</span>
+                  <small>{format(g.count)}</small>
+                </button>
+              </div>
+              {expanded && renderFolders(g)}
+            </li>
+          )
+        })}
+      </ul>
+    )
+  }
+
   return (
     <div className="sidebar-browser">
       <nav className="quick-views" aria-label={tr('快捷视图')} onKeyDown={navigateViews}>
-        <h2>{tr('快捷视图')}</h2>
+        <div className="quick-views-head">
+          <h2>{tr('快捷视图')}</h2>
+          <button type="button" className="icon-button quick-view-add" title={tr('新建快捷视图')} aria-label={tr('新建快捷视图')} onClick={onNewView}>
+            <Icon name="plus" />
+          </button>
+        </div>
         {desk.info.views_error && <p className="inline-error" role="alert">{desk.info.views_error}</p>}
         {desk.info.views.map(v => (
-          <button className="type-choice" key={v.name} aria-pressed={view?.name === v.name} onClick={() => selectView(v.name)} title={v.description || v.name}>
+          <button type="button" className="type-choice" key={v.name} aria-pressed={view?.name === v.name} onClick={() => { selectFolder(''); setKind(''); selectView(v.name) }} title={v.description || v.name}>
             <span>{v.name}</span>{view?.name === v.name && <Icon name="check" />}
           </button>
         ))}
-        <button className="type-choice all-notes" aria-pressed={!view} onClick={() => selectView(null)}>
-          <span>{tr('全部笔记')}</span>{!view && <Icon name="check" />}
+        <button type="button" className="type-choice all-notes" aria-pressed={!view && !folder && !kind} onClick={() => { selectView(null); selectFolder(''); setKind('') }}>
+          <span>{tr('全部笔记')}</span>
+          <small>{format(nodes.length)}</small>
+          {!view && !folder && !kind && <Icon name="check" />}
         </button>
+
+        {rootDir.children.size > 0 && (
+          <section className="sidebar-nav-section">
+            <button type="button" className="sidebar-disclosure" aria-expanded={showFolders} onClick={() => setShowFolders(!showFolders)}>
+              <Icon name={showFolders ? 'down' : 'right'} />
+              <span>{tr('文件夹')}</span>
+            </button>
+            {showFolders && renderFolders(rootDir)}
+          </section>
+        )}
+
+        {types.length > 1 && (
+          <section className="sidebar-nav-section">
+            <button type="button" className="sidebar-disclosure" aria-expanded={showTypes} onClick={() => setShowTypes(!showTypes)}>
+              <Icon name={showTypes ? 'down' : 'right'} />
+              <span>{tr('笔记类型')}</span>
+            </button>
+            {showTypes && (
+              <ul className="sidebar-type-list">
+                {types.map(([name, count]) => (
+                  <li key={name}>
+                    <button
+                      type="button"
+                      className="type-choice"
+                      aria-pressed={!view && kind === name}
+                      onClick={() => { selectView(null); setKind(kind === name ? '' : name) }}
+                    >
+                      <i className="note-dot" style={{background: typeColor(name)}} />
+                      <span>{nodeTypeLabel(name)}</span>
+                      <small>{format(count)}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </nav>
-      <NoteList nodes={view ? matches : nodes} edges={edges} groups={groups}
-        view={view && {name: view.name, days, setDays}} loading={!!view && !current}
-        error={current?.error} context={context} active={active} openNote={openNote} focus={focus} />
+      <NoteList nodes={visibleNodes} edges={edges} groups={groups}
+        view={view && {name: view.name, days, setDays}} filtered={!!view || !!folder || !!kind}
+        loading={!!view && !current} error={current?.error} context={context} active={active} openNote={openNote} focus={focus} />
     </div>
   )
 })

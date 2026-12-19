@@ -177,7 +177,7 @@ export default function App() {
     return {nodes, edges}
   }, [data, cards, links, center, folder, text, kind, connected, relation])
 
-  const [searchTag, setSearchTag] = useState(''), [searchView, setSearchView] = useState<SchemaView | null>(null)
+  const [searchTag, setSearchTag] = useState(''), [searchView, setSearchView] = useState<SchemaView | null>(null), [searchExpand, setSearchExpand] = useState(false)
   const [sidebarView, setSidebarView] = useState<{name: string; activeNote: string} | null>(), [viewDays, setViewDays] = useState(0)
   useEffect(() => setViewDays(0), [walk.root])
   const selectView = useCallback((name: string | null) => setSidebarView(name === null ? null : {name, activeNote: walk.active || center || ''}), [walk.active, center])
@@ -207,8 +207,8 @@ export default function App() {
     if (sidebar === 'settings') setSidebar(null)
     setSchemaModal({explainPath})
   }, [sidebar, setSidebar])
-  const search = useCallback((tag = '') => { setSearchTag(tag); setSearchView(null); setMenu(null); setDialog('search') }, [])
-  const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setMenu(null); setDialog('search'); closeDrawer() }
+  const search = useCallback((tag = '', expand = false) => { setSearchTag(tag); setSearchView(null); setSearchExpand(expand); setMenu(null); setDialog('search') }, [])
+  const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setSearchExpand(false); setMenu(null); setDialog('search'); closeDrawer() }
 
   const minimizeWorkflows = useCallback(() => { setWorkflowsMinimized(true); setWorkflowsFocused(false) }, [])
   const openSettings = useCallback((tab?: SettingsTab) => {
@@ -454,7 +454,8 @@ export default function App() {
                   {desk.root && effectiveSidebar === 'views' && <>
                     <button className="open-search" onClick={() => search()}><Icon name="search" /><span>{tr('搜索笔记')}</span><kbd>{command}K</kbd></button>
                     <Library key={JSON.stringify([walk.root, group.id])} data={data} active={walk.active}
-                      openNote={addCard} focus={local} view={sidebarView ?? undefined} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView} />
+                      openNote={addCard} focus={local} view={sidebarView ?? undefined} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView}
+                      folder={folder} selectFolder={chooseFolder} kind={kind} setKind={setKind} onNewView={() => search('', true)} />
                   </>}
                   {effectiveSidebar === 'workflows' && (
                     <aside id="workflow-panel" className="wf-sidebar" aria-label={tr('工作流状态与记录')} ref={setWorkflowPanel} />
@@ -522,6 +523,7 @@ export default function App() {
                 {schemaModal && !!status?.root && (
                   <SchemaOverview explainPath={schemaModal.explainPath} close={() => setSchemaModal(null)}
                     filterEntity={kind => { if (sidebar === 'settings') setSidebar(null); setKind(kind) }}
+                    filterFolder={f => { if (sidebar === 'settings') setSidebar(null); chooseFolder(f) }}
                     runView={view => { if (sidebar === 'settings') setSidebar(null); openView(view) }} />
                 )}
               </MapArea>
@@ -531,8 +533,8 @@ export default function App() {
         {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
         {dialog === 'help' && <HelpModal close={() => setDialog(null)} />}
         {dialog === 'search' && (
-          <Search key={searchView ? 'view:' + searchView.name : 'tag:' + searchTag} initialTag={searchTag} initialView={searchView} activeNote={walk.active || center || ''}
-            close={() => { setDialog(null); setSearchView(null) }} choose={(p) => { setDialog(null); setSearchView(null); addCard(p) }}
+          <Search key={searchView ? 'view:' + searchView.name : `tag:${searchTag}:${searchExpand}`} initialTag={searchTag} initialView={searchView} initialExpanded={searchExpand} activeNote={walk.active || center || ''}
+            close={() => { setDialog(null); setSearchView(null); setSearchExpand(false) }} choose={(p) => { setDialog(null); setSearchView(null); setSearchExpand(false); addCard(p) }}
             vectors={vectors} nodes={data.nodes} nodeTypes={nodeTypes} revision={revision} openIndex={() => setDialog('index')} />
         )}
         {dialog === 'index' && <IndexModal {...indexProps} close={() => setDialog(null)} />}

@@ -20,7 +20,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const ViewsFilename = ".wuwei/views.yaml"
+const (
+	ViewsFilename       = ".wuwei/views.yaml"
+	LegacyViewsFilename = ".leaf/views.yaml"
+)
 
 type ViewRule struct {
 	Name              string         `yaml:"name" json:"name"`
@@ -148,16 +151,21 @@ func (s *Schema) readViews(dir *os.Root) ([]ViewRule, error) {
 	return views, s.compileViews(views)
 }
 
-// Shared views live only in ViewsFilename. Never rewrite schema.yaml on first save.
+// Shared views live in ViewsFilename, with read fallback to LegacyViewsFilename. Never rewrite schema.yaml on first save.
 func readViewsFile(dir *os.Root) ([]ViewRule, error) {
-	stat, err := dir.Lstat(ViewsFilename)
+	name := ViewsFilename
+	stat, err := dir.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return []ViewRule{}, nil
+		name = LegacyViewsFilename
+		stat, err = dir.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return []ViewRule{}, nil
+		}
 	}
 	if err != nil || !stat.Mode().IsRegular() {
 		return nil, cmp.Or(err, errors.New("expected a regular file"))
 	}
-	raw, err := dir.ReadFile(ViewsFilename)
+	raw, err := dir.ReadFile(name)
 	if err != nil {
 		return nil, err
 	}

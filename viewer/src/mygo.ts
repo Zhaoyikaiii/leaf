@@ -536,6 +536,8 @@ export interface SchemaOverview {
   fallback_note_count: number;
   entity_counts: Record<string, number>;
   folder_counts?: Record<string, number>;
+  folder_subdirs?: Record<string, string[]>;
+  folder_edges?: SchemaObservedEdge[];
   relation_counts?: Record<string, number>;
   observed_edges?: SchemaObservedEdge[];
   files: SchemaFileInfo[];

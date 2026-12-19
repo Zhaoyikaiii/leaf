@@ -186,6 +186,9 @@ belongs_to: "[[/projects/App.md]]"
 	if len(overview.Files) != 1 || overview.Files[0].Path != "schema.yaml" {
 		t.Fatalf("unexpected files: %+v", overview.Files)
 	}
+	if len(overview.FolderEdges) == 0 {
+		t.Fatalf("expected folder_edges to be populated: %+v", overview.FolderEdges)
+	}
 
 	// Verify ExplainNote for task (entity override of status).
 	exp, err := store.ExplainNote(context.Background(), vault, "projects/Task1.md")

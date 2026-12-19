@@ -221,16 +221,22 @@ function hydrateView(v: SavedView): QueryBuilderState {
   return {...emptyQueryState(v.tags || '', 'entity'), q: v.q || '', textMode: v.mode && v.mode !== 'graph_only' ? v.mode : 'keyword', regex: !!v.regex, nodeType: v.nodeType || '', where: v.property && v.value ? [{key: v.property, op: 'eq', value: v.value}] : []}
 }
 
-export function Search({initialTag, initialView = null, activeNote = '', vectors, nodes, close, choose, openIndex, nodeTypes, revision}: {
-  initialTag: string; initialView?: SchemaView | null; activeNote?: string; vectors?: Status['vectors']; nodes: GlobalNode[]
+export function Search({initialTag, initialView = null, initialExpanded = false, activeNote = '', vectors, nodes, close, choose, openIndex, nodeTypes, revision}: {
+  initialTag: string; initialView?: SchemaView | null; initialExpanded?: boolean; activeNote?: string; vectors?: Status['vectors']; nodes: GlobalNode[]
   close: () => void; choose: (p: string) => void; openIndex: () => void; nodeTypes: string[]; revision: number
 }) {
-  const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), listId = useId(), desk = useDesk(), storageKey = 'wuwei.filters.' + desk.root
+  const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), listId = useId(), desk = useDesk()
+  const storageKey = 'wuwei.filters.' + desk.root, legacyStorageKey = 'leaf.filters.' + desk.root
   const [activeSchemaView, setActiveSchemaView] = useState(initialView?.name || '')
   const [state, setState] = useState<QueryBuilderState>(() => initialView ? stateFromSchemaView(initialView, activeNote) : emptyQueryState(initialTag, 'entity', activeNote))
-  const [expanded, setExpanded] = useState(() => !!initialTag || (!!initialView && stateFromSchemaView(initialView, activeNote).kind === 'entity'))
+  const [expanded, setExpanded] = useState(() => initialExpanded || !!initialTag || (!!initialView && stateFromSchemaView(initialView, activeNote).kind === 'entity'))
   const [name, setName] = useState(initialView?.name || ''), [composing, setComposing] = useState(false), [active, setActive] = useState(0)
-  const [saved, setSaved] = useState<SavedView[]>(() => { const d = readStorage<SavedView[]>(storageKey, []); return Array.isArray(d) ? d : [] })
+  const [saved, setSaved] = useState<SavedView[]>(() => {
+    const d = readStorage<SavedView[]>(storageKey, [])
+    if (Array.isArray(d) && d.length) return d
+    const legacy = readStorage<SavedView[]>(legacyStorageKey, [])
+    return Array.isArray(legacy) ? legacy : []
+  })
   const existing = desk.info.views.find(v => v.name === name.trim())
   const share = useMutation({
     networkMode: 'always',

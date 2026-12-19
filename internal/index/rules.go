@@ -1196,6 +1196,8 @@ type SchemaOverview struct {
 	FallbackNoteCount    int                    `json:"fallback_note_count"`
 	EntityCounts         map[string]int         `json:"entity_counts"`
 	FolderCounts         map[string]int         `json:"folder_counts,omitempty"`
+	FolderSubdirs        map[string][]string    `json:"folder_subdirs,omitempty"`
+	FolderEdges          []SchemaObservedEdge   `json:"folder_edges,omitempty"`
 	RelationCounts       map[string]int         `json:"relation_counts,omitempty"`
 	ObservedEdges        []SchemaObservedEdge   `json:"observed_edges,omitempty"`
 	Files                []SchemaFileInfo       `json:"files"`
@@ -1329,6 +1331,8 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 	}
 	hits := map[*EntityRule]int{}
 	docEntity := make(map[string]string, len(g.docs))
+	docFolder := make(map[string]string, len(g.docs))
+	folderSubdirSets := map[string]map[string]struct{}{}
 	for i := range g.docs {
 		d := &g.docs[i]
 		ent := cmp.Or(d.Entity, "note")
@@ -1337,7 +1341,15 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 		topDir := "."
 		if slash := strings.IndexByte(d.Path, '/'); slash > 0 {
 			topDir = d.Path[:slash]
+			rest := d.Path[slash+1:]
+			if next := strings.IndexByte(rest, '/'); next > 0 {
+				if folderSubdirSets[topDir] == nil {
+					folderSubdirSets[topDir] = map[string]struct{}{}
+				}
+				folderSubdirSets[topDir][rest[:next]+"/"] = struct{}{}
+			}
 		}
+		docFolder[d.Path] = topDir
 		out.FolderCounts[topDir]++
 		out.TotalNotes++
 		if grp := byEntity[ent]; len(grp) == 0 && ent == "note" {
@@ -1352,13 +1364,25 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 			}
 		}
 	}
+	if len(folderSubdirSets) > 0 {
+		out.FolderSubdirs = make(map[string][]string, len(folderSubdirSets))
+		for dirName, subs := range folderSubdirSets {
+			list := slices.Sorted(maps.Keys(subs))
+			if len(list) > 8 {
+				list = list[:8]
+			}
+			out.FolderSubdirs[dirName] = list
+		}
+	}
 	type edgeTriple struct{ from, to, rel string }
 	observedCounts := map[edgeTriple]int{}
+	folderEdgeCounts := map[edgeTriple]int{}
 	for src, edges := range g.out {
 		fromEnt, okFrom := docEntity[src]
 		if !okFrom {
 			continue
 		}
+		fromFolder := docFolder[src]
 		for _, edge := range edges {
 			toEnt, okTo := docEntity[edge.target]
 			if !okTo || edge.target == src {
@@ -1370,20 +1394,27 @@ func (s *Store) InspectSchema(ctx context.Context, root string) (SchemaOverview,
 			}
 			out.RelationCounts[rel]++
 			observedCounts[edgeTriple{fromEnt, toEnt, rel}]++
+			folderEdgeCounts[edgeTriple{fromFolder, docFolder[edge.target], rel}]++
 		}
 	}
-	if len(observedCounts) > 0 {
-		out.ObservedEdges = make([]SchemaObservedEdge, 0, len(observedCounts))
-		for k, count := range observedCounts {
-			out.ObservedEdges = append(out.ObservedEdges, SchemaObservedEdge{From: k.from, To: k.to, Relation: k.rel, Count: count})
+	sortObserved := func(counts map[edgeTriple]int) []SchemaObservedEdge {
+		if len(counts) == 0 {
+			return nil
 		}
-		slices.SortFunc(out.ObservedEdges, func(a, b SchemaObservedEdge) int {
+		list := make([]SchemaObservedEdge, 0, len(counts))
+		for k, count := range counts {
+			list = append(list, SchemaObservedEdge{From: k.from, To: k.to, Relation: k.rel, Count: count})
+		}
+		slices.SortFunc(list, func(a, b SchemaObservedEdge) int {
 			if a.Count != b.Count {
 				return cmp.Compare(b.Count, a.Count)
 			}
 			return cmp.Or(cmp.Compare(a.Relation, b.Relation), cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
 		})
+		return list
 	}
+	out.ObservedEdges = sortObserved(observedCounts)
+	out.FolderEdges = sortObserved(folderEdgeCounts)
 	addFile := func(fp, scope string, raw []byte) {
 		var sub Schema
 		_ = yaml.Unmarshal(raw, &sub)

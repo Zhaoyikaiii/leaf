@@ -18,6 +18,7 @@ export interface SchemaGraphNode {
   ruleCount: number
   declared: boolean
   wildcard?: boolean
+  isFolder?: boolean
   directories: string[]
   namingSummary: string[]
   layoutSummary: string[]
@@ -55,6 +56,7 @@ export interface SchemaGraphEdge {
 }
 
 export interface SchemaGraphLayout {
+  mode: 'declared' | 'inferred'
   nodes: SchemaGraphNode[]
   edges: SchemaGraphEdge[]
   width: number
@@ -135,59 +137,78 @@ function addNodeMeta(map: Map<string, SchemaGraphNode>, id: string, declared: bo
 }
 
 export function buildSchemaGraph(overview: SchemaOverview): SchemaGraphLayout {
+  const hasDeclared = overview.entities.length > 0 || overview.relations.length > 0
+  const folderEntries = Object.entries(overview.folder_counts || {}).filter(([, c]) => c > 0)
+  const inferredMode = !hasDeclared && folderEntries.length > 0
+
   const nodeMap = new Map<string, SchemaGraphNode>()
   const propSeen = new Map<string, Set<string>>()
 
-  for (const rule of overview.entities) {
-    const node = addNodeMeta(nodeMap, rule.entity, true)
-    node.ruleCount += 1
-    if (rule.layout?.directories) addUnique(node.directories, rule.layout.directories)
-    else if (rule.match_path) addUnique(node.directories, rule.match_path)
-    else if (rule.scope_dir) addUnique(node.directories, rule.scope_dir + '/**')
-
-    if (rule.naming) {
-      node.hasNaming = true
-      if (rule.naming.filename) addUnique(node.namingSummary, rule.naming.filename)
-      if (rule.naming.filename_regex) addUnique(node.namingSummary, rule.naming.filename_regex)
-      if (rule.naming.parent_dir_regex) addUnique(node.namingSummary, rule.naming.parent_dir_regex)
-      if (rule.naming.unique_parent_prefix_regex) addUnique(node.namingSummary, rule.naming.unique_parent_prefix_regex)
-    }
-    if (rule.layout) {
-      node.hasLayout = true
-      for (const f of rule.layout.optional_files ?? []) addUnique(node.layoutSummary, f)
-      for (const d of rule.layout.allowed_directories ?? []) addUnique(node.layoutSummary, d + '/')
-    }
-    if (rule.constraints?.length) {
-      node.hasConstraints = true
-      node.constraintCount += rule.constraints.length
-    }
-    if (rule.required_headings?.length) {
-      node.hasRequiredHeadings = true
-      for (const h of rule.required_headings) addUnique(node.requiredHeadings, h)
-    }
-    for (const k of rule.required_keys ?? []) addUnique(node.requiredKeys, k)
-
-    const seen = propSeen.get(rule.entity) ?? new Set<string>()
-    for (const p of rule.properties ?? []) {
-      if (!seen.has(p.name)) {
-        seen.add(p.name)
-        node.properties.push(p)
+  if (inferredMode) {
+    const topFolders = folderEntries
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 12)
+    for (const [dir, count] of topFolders) {
+      const node = addNodeMeta(nodeMap, dir, false)
+      node.isFolder = true
+      node.noteCount = count
+      node.directories.push(dir === '.' ? '.' : dir + '/**')
+      for (const sub of (overview.folder_subdirs?.[dir] ?? []).slice(0, 4)) {
+        addUnique(node.layoutSummary, sub)
       }
     }
-    propSeen.set(rule.entity, seen)
-  }
+  } else {
+    for (const rule of overview.entities) {
+      const node = addNodeMeta(nodeMap, rule.entity, true)
+      node.ruleCount += 1
+      if (rule.layout?.directories) addUnique(node.directories, rule.layout.directories)
+      else if (rule.match_path) addUnique(node.directories, rule.match_path)
+      else if (rule.scope_dir) addUnique(node.directories, rule.scope_dir + '/**')
 
-  for (const [entity, count] of Object.entries(overview.entity_counts || {})) {
-    // Only surface fallback "note" in the ER blueprint if it's declared, has no other declared entities, or is referenced.
-    if (entity === 'note' && !nodeMap.has('note') && nodeMap.size > 0) continue
-    const node = addNodeMeta(nodeMap, entity, false)
-    node.noteCount = count
-  }
+      if (rule.naming) {
+        node.hasNaming = true
+        if (rule.naming.filename) addUnique(node.namingSummary, rule.naming.filename)
+        if (rule.naming.filename_regex) addUnique(node.namingSummary, rule.naming.filename_regex)
+        if (rule.naming.parent_dir_regex) addUnique(node.namingSummary, rule.naming.parent_dir_regex)
+        if (rule.naming.unique_parent_prefix_regex) addUnique(node.namingSummary, rule.naming.unique_parent_prefix_regex)
+      }
+      if (rule.layout) {
+        node.hasLayout = true
+        for (const f of rule.layout.optional_files ?? []) addUnique(node.layoutSummary, f)
+        for (const d of rule.layout.allowed_directories ?? []) addUnique(node.layoutSummary, d + '/')
+      }
+      if (rule.constraints?.length) {
+        node.hasConstraints = true
+        node.constraintCount += rule.constraints.length
+      }
+      if (rule.required_headings?.length) {
+        node.hasRequiredHeadings = true
+        for (const h of rule.required_headings) addUnique(node.requiredHeadings, h)
+      }
+      for (const k of rule.required_keys ?? []) addUnique(node.requiredKeys, k)
 
-  // Attach note counts for declared entities.
-  for (const node of nodeMap.values()) {
-    if (node.id in (overview.entity_counts || {})) {
-      node.noteCount = overview.entity_counts[node.id]
+      const seen = propSeen.get(rule.entity) ?? new Set<string>()
+      for (const p of rule.properties ?? []) {
+        if (!seen.has(p.name)) {
+          seen.add(p.name)
+          node.properties.push(p)
+        }
+      }
+      propSeen.set(rule.entity, seen)
+    }
+
+    for (const [entity, count] of Object.entries(overview.entity_counts || {})) {
+      // Only surface fallback "note" in the ER blueprint if it's declared, has no other declared entities, or is referenced.
+      if (entity === 'note' && !nodeMap.has('note') && nodeMap.size > 0) continue
+      const node = addNodeMeta(nodeMap, entity, false)
+      node.noteCount = count
+    }
+
+    // Attach note counts for declared entities.
+    for (const node of nodeMap.values()) {
+      if (node.id in (overview.entity_counts || {})) {
+        node.noteCount = overview.entity_counts[node.id]
+      }
     }
   }
 
@@ -241,68 +262,91 @@ export function buildSchemaGraph(overview: SchemaOverview): SchemaGraphLayout {
     }
   }
 
-  const declaredRelNames = new Set<string>()
-  for (const rel of overview.relations) {
-    declaredRelNames.add(rel.name)
-    const froms = rel.from?.length ? rel.from : null
-    const tos = rel.to?.length ? rel.to : null
-    if (froms && tos) {
-      for (const f of froms) {
-        addNodeMeta(nodeMap, f, true)
-        for (const t of tos) {
-          addNodeMeta(nodeMap, t, true)
-          addRelation({
-            from: f,
-            to: t,
-            relation: rel.name,
-            declared: true,
-            count: observedByTriple.get(`${f}\0${t}\0${rel.name}`) ?? 0,
-            isHierarchy: !!rel.is_hierarchy,
-            acyclic: !!rel.acyclic,
-            isSupersession: !!rel.is_supersession,
-            exclusiveGroup: rel.exclusive_group,
-            treeScope: rel.tree_scope,
-            description: rel.description,
-          })
-        }
-      }
-      continue
-    }
-
-    const matches = (observedByRel.get(rel.name) ?? []).filter(
-      e => (!froms || froms.includes(e.from)) && (!tos || tos.includes(e.to)),
-    )
-    if (matches.length) {
-      for (const m of matches) {
-        addNodeMeta(nodeMap, m.from, false)
-        addNodeMeta(nodeMap, m.to, false)
+  if (inferredMode) {
+    const folderEdges = overview.folder_edges ?? []
+    const typedPairs = new Set<string>()
+    for (const fe of folderEdges) {
+      if (!nodeMap.has(fe.from) || !nodeMap.has(fe.to)) continue
+      if (fe.from === fe.to) {
         addRelation({
-          from: m.from,
-          to: m.to,
-          relation: rel.name,
-          declared: true,
-          count: m.count,
-          isHierarchy: !!rel.is_hierarchy,
-          acyclic: !!rel.acyclic,
-          isSupersession: !!rel.is_supersession,
-          exclusiveGroup: rel.exclusive_group,
-          treeScope: rel.tree_scope,
-          description: rel.description,
+          from: fe.from,
+          to: fe.to,
+          relation: fe.relation,
+          declared: false,
+          count: fe.count,
+          isHierarchy: false,
+          acyclic: false,
+          isSupersession: false,
         })
+        continue
       }
-    } else {
-      const fList = froms ?? [WILDCARD_ID]
-      const tList = tos ?? [WILDCARD_ID]
-      for (const f of fList) {
-        addNodeMeta(nodeMap, f, f !== WILDCARD_ID, f === WILDCARD_ID)
-        for (const t of tList) {
-          addNodeMeta(nodeMap, t, t !== WILDCARD_ID, t === WILDCARD_ID)
+      if (fe.relation !== 'links_to') {
+        typedPairs.add(`${fe.from}\0${fe.to}`)
+      }
+    }
+    const crossCandidates = folderEdges
+      .filter(fe => fe.from !== fe.to && nodeMap.has(fe.from) && nodeMap.has(fe.to))
+      .filter(fe => fe.relation !== 'links_to' || !typedPairs.has(`${fe.from}\0${fe.to}`))
+      .sort((a, b) => Number(a.relation === 'links_to') - Number(b.relation === 'links_to') || b.count - a.count)
+      .slice(0, 18)
+    for (const fe of crossCandidates) {
+      addRelation({
+        from: fe.from,
+        to: fe.to,
+        relation: fe.relation,
+        declared: false,
+        count: fe.count,
+        isHierarchy: false,
+        acyclic: false,
+        isSupersession: false,
+      })
+    }
+    for (const node of nodeMap.values()) {
+      node.selfRelations.sort((a, b) => Number(a.relation === 'links_to') - Number(b.relation === 'links_to') || b.count - a.count)
+      if (node.selfRelations.length > 3) node.selfRelations = node.selfRelations.slice(0, 3)
+    }
+  } else {
+    const declaredRelNames = new Set<string>()
+    for (const rel of overview.relations) {
+      declaredRelNames.add(rel.name)
+      const froms = rel.from?.length ? rel.from : null
+      const tos = rel.to?.length ? rel.to : null
+      if (froms && tos) {
+        for (const f of froms) {
+          addNodeMeta(nodeMap, f, true)
+          for (const t of tos) {
+            addNodeMeta(nodeMap, t, true)
+            addRelation({
+              from: f,
+              to: t,
+              relation: rel.name,
+              declared: true,
+              count: observedByTriple.get(`${f}\0${t}\0${rel.name}`) ?? 0,
+              isHierarchy: !!rel.is_hierarchy,
+              acyclic: !!rel.acyclic,
+              isSupersession: !!rel.is_supersession,
+              exclusiveGroup: rel.exclusive_group,
+              treeScope: rel.tree_scope,
+              description: rel.description,
+            })
+          }
+        }
+        continue
+      }
+
+      const matches = (observedByRel.get(rel.name) ?? []).filter(
+        e => (!froms || froms.includes(e.from)) && (!tos || tos.includes(e.to)),
+      )
+      if (matches.length) {
+        for (const m of matches) {
+          addNodeMeta(nodeMap, m.from, false)
+          addNodeMeta(nodeMap, m.to, false)
           addRelation({
-            from: f,
-            to: t,
+            from: m.from,
+            to: m.to,
             relation: rel.name,
             declared: true,
-            count: overview.relation_counts?.[rel.name] ?? 0,
+            count: m.count,
             isHierarchy: !!rel.is_hierarchy,
             acyclic: !!rel.acyclic,
             isSupersession: !!rel.is_supersession,
@@ -311,29 +355,51 @@ export function buildSchemaGraph(overview: SchemaOverview): SchemaGraphLayout {
             description: rel.description,
           })
         }
+      } else {
+        const fList = froms ?? [WILDCARD_ID]
+        const tList = tos ?? [WILDCARD_ID]
+        for (const f of fList) {
+          addNodeMeta(nodeMap, f, f !== WILDCARD_ID, f === WILDCARD_ID)
+          for (const t of tList) {
+            addNodeMeta(nodeMap, t, t !== WILDCARD_ID, t === WILDCARD_ID)
+            addRelation({
+              from: f,
+              to: t,
+              relation: rel.name,
+              declared: true,
+              count: overview.relation_counts?.[rel.name] ?? 0,
+              isHierarchy: !!rel.is_hierarchy,
+              acyclic: !!rel.acyclic,
+              isSupersession: !!rel.is_supersession,
+              exclusiveGroup: rel.exclusive_group,
+              treeScope: rel.tree_scope,
+              description: rel.description,
+            })
+          }
+        }
       }
     }
-  }
 
-  // Only include observed undeclared inter-entity relations (excluding plain body links_to) when entities exist.
-  for (const obs of observed) {
-    if (declaredRelNames.has(obs.relation) || obs.relation === 'links_to' || obs.from === obs.to) continue
-    if (!nodeMap.has(obs.from) || !nodeMap.has(obs.to)) continue
-    addRelation({
-      from: obs.from,
-      to: obs.to,
-      relation: obs.relation,
-      declared: false,
-      count: obs.count,
-      isHierarchy: false,
-      acyclic: false,
-      isSupersession: false,
-    })
+    // Only include observed undeclared inter-entity relations (excluding plain body links_to) when entities exist.
+    for (const obs of observed) {
+      if (declaredRelNames.has(obs.relation) || obs.relation === 'links_to' || obs.from === obs.to) continue
+      if (!nodeMap.has(obs.from) || !nodeMap.has(obs.to)) continue
+      addRelation({
+        from: obs.from,
+        to: obs.to,
+        relation: obs.relation,
+        declared: false,
+        count: obs.count,
+        isHierarchy: false,
+        acyclic: false,
+        isSupersession: false,
+      })
+    }
   }
 
   const nodes = [...nodeMap.values()]
   for (const n of nodes) {
-    if (n.id in (overview.entity_counts || {})) n.noteCount = overview.entity_counts[n.id]
+    if (!inferredMode && n.id in (overview.entity_counts || {})) n.noteCount = overview.entity_counts[n.id]
     n.h = estimateCardHeight(n)
   }
 
@@ -492,5 +558,5 @@ export function buildSchemaGraph(overview: SchemaOverview): SchemaGraphLayout {
 
   const width = Math.max(560, PAD * 2 + sortedCols.length * NODE_W + Math.max(0, sortedCols.length - 1) * GAP_X)
   const height = Math.max(320, PAD * 2 + maxColHeight)
-  return {nodes, edges, width: Math.ceil(width), height: Math.ceil(height)}
+  return {mode: inferredMode ? 'inferred' : 'declared', nodes, edges, width: Math.ceil(width), height: Math.ceil(height)}
 }

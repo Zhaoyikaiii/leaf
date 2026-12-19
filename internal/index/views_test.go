@@ -115,3 +115,16 @@ func TestConcurrentSharedViewSaves(t *testing.T) {
 		t.Fatal(views, err)
 	}
 }
+
+func TestLegacyLeafViewsFallback(t *testing.T) {
+	s, root := fixture(t)
+	write(t, root, LegacyViewsFilename, "views:\n  - name: 旧视图\n    folder: projects/\n")
+	views, err := loadViews(root)
+	if err != nil || len(views) != 1 || views[0].Name != "旧视图" {
+		t.Fatalf("expected legacy views fallback, got %+v err=%v", views, err)
+	}
+	saved, err := s.SaveSharedView(root, ViewRule{Name: "新视图", Query: "alpha"})
+	if err != nil || len(saved) != 2 || saved[0].Name != "旧视图" || saved[1].Name != "新视图" {
+		t.Fatalf("expected save to preserve legacy views into %s, got %+v err=%v", ViewsFilename, saved, err)
+	}
+}

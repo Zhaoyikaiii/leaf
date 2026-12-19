@@ -197,8 +197,8 @@ function EntityRuleDetails({rule, index}: {rule: SchemaEntityInfo; index: number
   )
 }
 
-export function SchemaOverview({explainPath = '', close, filterEntity, runView}: {
-  explainPath?: string; close: () => void; filterEntity: (entity: string) => void; runView: (view: SchemaView) => void
+export function SchemaOverview({explainPath = '', close, filterEntity, filterFolder, runView}: {
+  explainPath?: string; close: () => void; filterEntity: (entity: string) => void; filterFolder?: (folder: string) => void; runView: (view: SchemaView) => void
 }) {
   const {root, revision, refresh} = useDesk()
   const [tab, setTab] = useState<'graph' | 'entities' | 'fields' | 'views' | 'raw'>('graph')
@@ -229,7 +229,13 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
         setExplain(ex)
         if (ex) setSelection({kind: 'entity', id: ex.entity})
         else setSelection(prev => {
-          if (prev?.kind === 'entity' && (ov.entities.some(e => e.entity === prev.id) || prev.id in ov.entity_counts)) return prev
+          const declared = ov.entities.length > 0 || ov.relations.length > 0
+          if (!declared) {
+            const folders = Object.entries(ov.folder_counts || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            if (prev?.kind === 'entity' && prev.isFolder && prev.id in (ov.folder_counts || {})) return prev
+            return folders[0] ? {kind: 'entity', id: folders[0][0], isFolder: true} : null
+          }
+          if (prev?.kind === 'entity' && !prev.isFolder && (ov.entities.some(e => e.entity === prev.id) || prev.id in ov.entity_counts)) return prev
           const first = ov.entities[0]?.entity ?? Object.keys(ov.entity_counts)[0]
           return first ? {kind: 'entity', id: first} : null
         })
@@ -262,18 +268,31 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
 
   const localCount = overview ? Math.max(0, overview.files.length - (overview.has_root_schema ? 1 : 0)) : 0
   const hasSchemaStructure = !!overview && (overview.entities.length > 0 || overview.relations.length > 0)
-  const showGraphInspector = hasSchemaStructure || !!explain
   const selectedEntity = selection?.kind === 'entity' ? selection.id : null
+  const selectedIsFolder = selection?.kind === 'entity' && !!selection.isFolder
   const selectedEntityRules = useMemo(
-    () => (selectedEntity && overview ? (groups.get(selectedEntity) ?? []).map(i => ({rule: overview.entities[i], index: i})) : []),
-    [selectedEntity, overview, groups],
+    () => (selectedEntity && !selectedIsFolder && overview ? (groups.get(selectedEntity) ?? []).map(i => ({rule: overview.entities[i], index: i})) : []),
+    [selectedEntity, selectedIsFolder, overview, groups],
   )
   const selectedEntityRelations = useMemo(() => {
-    if (!selectedEntity || !overview || selectedEntity === WILDCARD_ID) return {out: [], in: []}
+    if (!selectedEntity || selectedIsFolder || !overview || selectedEntity === WILDCARD_ID) return {out: [], in: []}
     const out = overview.relations.filter(r => !r.from?.length || r.from.includes(selectedEntity))
     const incoming = overview.relations.filter(r => !r.to?.length || r.to.includes(selectedEntity))
     return {out, in: incoming}
-  }, [selectedEntity, overview])
+  }, [selectedEntity, selectedIsFolder, overview])
+  const selectedFolderRelations = useMemo(() => {
+    if (!selectedEntity || !selectedIsFolder || !overview) return {out: [], in: []}
+    const edges = overview.folder_edges ?? []
+    return {
+      out: edges.filter(e => e.from === selectedEntity && e.to !== selectedEntity),
+      in: edges.filter(e => e.to === selectedEntity && e.from !== selectedEntity),
+    }
+  }, [selectedEntity, selectedIsFolder, overview])
+  const formatEndpoint = (id: string, isFolder = !hasSchemaStructure) => {
+    if (id === WILDCARD_ID) return tr('任意实体 (*)')
+    if (isFolder) return id === '.' ? tr('根目录') : id + '/'
+    return nodeTypeLabel(id)
+  }
 
   return (
     <section className="schema-workspace" aria-label={tr('知识库结构')}>
@@ -316,10 +335,9 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
       ) : overview && (
         <div className="schema-workspace-body" data-tab={tab}>
           {tab === 'graph' && (
-            <div className="schema-graph-split" data-single={!showGraphInspector || undefined}>
+            <div className="schema-graph-split">
               <SchemaGraph overview={overview} selection={selection} onSelect={setSelection} />
-              {showGraphInspector && (
-                <aside className="schema-inspector" aria-label={tr('规则检查器')}>
+              <aside className="schema-inspector" aria-label={tr('规则检查器')}>
                 {explain && (!selectedEntity || selectedEntity === explain.entity) && (
                   <section className="schema-explain-card">
                     <div className="schema-explain-head">
@@ -366,18 +384,65 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
                   <div className="schema-inspector-content">
                     <div className="schema-inspector-head">
                       <div className="schema-inspector-title">
-                        <i className="note-dot" style={{background: selection.id === WILDCARD_ID ? 'var(--muted)' : typeColor(selection.id)}} />
-                        <h3>{selection.id === WILDCARD_ID ? tr('任意实体 (*)') : nodeTypeLabel(selection.id)}</h3>
-                        {selection.id !== WILDCARD_ID && <small>{tr('{0} 篇', format(overview.entity_counts[selection.id] || 0))}</small>}
+                        {selection.isFolder ? <Icon name="folder" /> : <i className="note-dot" style={{background: selection.id === WILDCARD_ID ? 'var(--muted)' : typeColor(selection.id)}} />}
+                        <h3>{formatEndpoint(selection.id, !!selection.isFolder)}</h3>
+                        {selection.id !== WILDCARD_ID && (
+                          <small>{tr('{0} 篇', format(selection.isFolder ? (overview.folder_counts?.[selection.id] || 0) : (overview.entity_counts[selection.id] || 0)))}</small>
+                        )}
                       </div>
                       {selection.id !== WILDCARD_ID && (
-                        <button type="button" className="plain-button" onClick={() => { filterEntity(selection.id); close() }}>
-                          {tr('在画布筛选')}
-                        </button>
+                        selection.isFolder ? (
+                          filterFolder && (
+                            <button type="button" className="plain-button" onClick={() => { filterFolder(selection.id === '.' ? '' : selection.id + '/'); close() }}>
+                              {tr('在画布筛选')}
+                            </button>
+                          )
+                        ) : (
+                          <button type="button" className="plain-button" onClick={() => { filterEntity(selection.id); close() }}>
+                            {tr('在画布筛选')}
+                          </button>
+                        )
                       )}
                     </div>
 
-                    {selection.id === WILDCARD_ID ? (
+                    {selection.isFolder ? (
+                      <>
+                        <p className="schema-hint">
+                          {tr('当前库尚未创建 schema.yaml，全部 {0} 篇笔记使用内置默认规则。', format(overview.total_notes))}
+                        </p>
+                        {!!overview.folder_subdirs?.[selection.id]?.length && (
+                          <div className="schema-rule-block">
+                            <div className="schema-block-title">{tr('子目录')}</div>
+                            <div className="schema-cond-list">
+                              {overview.folder_subdirs[selection.id].map(sub => <code key={sub}>{sub}</code>)}
+                            </div>
+                          </div>
+                        )}
+                        {(!!selectedFolderRelations.out.length || !!selectedFolderRelations.in.length) && (
+                          <div className="schema-rule-block">
+                            <div className="schema-block-title">{tr('关联关系')}</div>
+                            <div className="schema-rel-chips">
+                              {selectedFolderRelations.out.map(e => (
+                                <button type="button" className="schema-rel-item schema-rel-btn" key={`out:${e.to}:${e.relation}`} onClick={() => setSelection({kind: 'entity', id: e.to, isFolder: true})}>
+                                  <span className="schema-tag">{tr('出向')}</span>
+                                  <code>{e.relation}</code>
+                                  <span className="schema-muted">→ {formatEndpoint(e.to, true)}</span>
+                                  <small>{format(e.count)}</small>
+                                </button>
+                              ))}
+                              {selectedFolderRelations.in.map(e => (
+                                <button type="button" className="schema-rel-item schema-rel-btn" key={`in:${e.from}:${e.relation}`} onClick={() => setSelection({kind: 'entity', id: e.from, isFolder: true})}>
+                                  <span className="schema-tag">{tr('入向')}</span>
+                                  <code>{e.relation}</code>
+                                  <span className="schema-muted">← {formatEndpoint(e.from, true)}</span>
+                                  <small>{format(e.count)}</small>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : selection.id === WILDCARD_ID ? (
                       <p className="schema-hint">{tr('表示未限定来源或目标类型的通用关系端点，可连接库内任意实体笔记。')}</p>
                     ) : !selectedEntityRules.length ? (
                       <p className="schema-hint">
@@ -425,12 +490,12 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
                     </div>
                     <p className="schema-meta-line">
                       <strong>{tr('方向：')}</strong>
-                      <button type="button" className="text-button" onClick={() => setSelection({kind: 'entity', id: selection.edge.from})}>
-                        {selection.edge.from === WILDCARD_ID ? tr('任意实体 (*)') : nodeTypeLabel(selection.edge.from)}
+                      <button type="button" className="text-button" onClick={() => setSelection({kind: 'entity', id: selection.edge.from, isFolder: !hasSchemaStructure})}>
+                        {formatEndpoint(selection.edge.from)}
                       </button>
                       <span>→</span>
-                      <button type="button" className="text-button" onClick={() => setSelection({kind: 'entity', id: selection.edge.to})}>
-                        {selection.edge.to === WILDCARD_ID ? tr('任意实体 (*)') : nodeTypeLabel(selection.edge.to)}
+                      <button type="button" className="text-button" onClick={() => setSelection({kind: 'entity', id: selection.edge.to, isFolder: !hasSchemaStructure})}>
+                        {formatEndpoint(selection.edge.to)}
                       </button>
                     </p>
                     <p className="schema-meta-line">
@@ -458,8 +523,7 @@ export function SchemaOverview({explainPath = '', close, filterEntity, runView}:
                     <ConstraintList constraints={overview.constraints} title={tr('全局与目录约束')} />
                   </div>
                 )}
-                </aside>
-              )}
+              </aside>
             </div>
           )}
 

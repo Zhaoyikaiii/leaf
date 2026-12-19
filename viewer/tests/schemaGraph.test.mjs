@@ -92,3 +92,43 @@ test('buildSchemaGraph handles wildcard open relations cleanly without duplicati
   assert.ok(openRel.nodes.some(n => n.id === WILDCARD_ID && n.wildcard))
   assert.ok(openRel.edges.some(e => e.relation === 'supersedes' && e.isSupersession && e.from === 'decision' && e.to === WILDCARD_ID))
 })
+
+test('buildSchemaGraph infers a folder-relation graph when no schema.yaml exists', () => {
+  const inferred = buildSchemaGraph({
+    has_root_schema: false,
+    enforce_lint: false,
+    total_notes: 120,
+    fallback_note_count: 120,
+    entity_counts: {note: 120},
+    folder_counts: {projects: 70, resources: 40, clippings: 10},
+    folder_subdirs: {projects: ['tencent/', 'opensource/'], resources: ['knowledge/', 'course/']},
+    folder_edges: [
+      {from: 'projects', to: 'resources', relation: 'related_to', count: 14},
+      {from: 'projects', to: 'resources', relation: 'links_to', count: 50},
+      {from: 'clippings', to: 'projects', relation: 'links_to', count: 6},
+      {from: 'projects', to: 'projects', relation: 'related_to', count: 25},
+    ],
+    relation_counts: {links_to: 56, related_to: 39},
+    files: [],
+    entities: [],
+    properties: [],
+    relations: [],
+    hierarchies: [],
+    views: [],
+    guidelines: [],
+    ignore_paths: [],
+    raw_root_yaml: '',
+  })
+  assert.equal(inferred.mode, 'inferred')
+  assert.equal(inferred.nodes.length, 3)
+  const projects = inferred.nodes.find(n => n.id === 'projects')
+  assert.ok(projects && projects.isFolder)
+  assert.deepEqual(projects.directories, ['projects/**'])
+  assert.deepEqual(projects.layoutSummary, ['tencent/', 'opensource/'])
+  assert.equal(projects.selfRelations.length, 1)
+  assert.equal(projects.selfRelations[0].relation, 'related_to')
+  // Cross-folder typed edge takes priority over links_to on the same pair, while clippings->projects keeps links_to.
+  assert.equal(inferred.edges.length, 2)
+  assert.ok(inferred.edges.some(e => e.from === 'projects' && e.to === 'resources' && e.relation === 'related_to'))
+  assert.ok(inferred.edges.some(e => e.from === 'clippings' && e.to === 'projects' && e.relation === 'links_to'))
+})
