@@ -256,7 +256,7 @@ export function tile(count: number, width: number, height: number, hops: readonl
   const sizes = Array.from({length: count}, (_, i) => lockedSizes[i])
   const allLocked = sizes.every(Boolean)
   const locks = sizes.map((size, i) => {
-    if (!size || (allLocked && i !== active)) return undefined
+    if (!size || (allLocked && (count === 1 || i !== active))) return undefined
     return {w: Math.max(minW, size.w), h: Math.max(minH, size.h)}
   })
   width = Math.floor(width)

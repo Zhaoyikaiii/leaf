@@ -332,8 +332,8 @@ export function tileCards(state: WalkState, width: number, height: number): Walk
     const i = index.get(card.path)
     if (i === undefined) return card
     const {originalSize, ...rest} = card
-    // A peer stretched by the all-locked layout no longer has a manually chosen size.
-    if (allLocked && i !== active) delete rest.lockedSize
+    // A solo locked card or a peer stretched by an all-locked layout no longer keeps a manual size lock.
+    if (allLocked && (lockedSizes.length === 1 || i !== active)) delete rest.lockedSize
     return {...rest, ...rects[i]}
   })
   return {...state, items, jump: {to, fit: true, tiled: true}}

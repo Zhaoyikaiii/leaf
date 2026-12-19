@@ -607,6 +607,14 @@ test('tileCards arranges visible notes, preserves docked notes and metadata, and
       ],
     },
     {
+      // 收起其余卡片后只留下一张带尺寸锁的可见笔记，平铺应保留 Dock 卡片并将该可见笔记铺满画布区域。
+      name: 'a single visible locked note fills the workspace while others stay docked',
+      state: minimize(narrowed, 'A.md'),
+      expected: [
+        {path: 'C.md', x: -600, y: -350, w: 1200, h: 700},
+      ],
+    },
+    {
       // 取消 C 的锁，下次平铺重新均分，C → A 的左右顺序不变。
       name: 'unlocking restores equal widths on the next tile',
       state: toggleSizeLock(open(narrowed, 'A.md', 'C.md'), 'C.md'),

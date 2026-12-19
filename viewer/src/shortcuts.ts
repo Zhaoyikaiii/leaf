@@ -7,5 +7,5 @@ export function shortcutKeys(platform = document.documentElement.dataset.platfor
 
 export function isTileShortcut(e: KeyboardEvent, visibleNotes: number) {
   // Option+T produces “†” on macOS, so match the physical key.
-  return visibleNotes > 1 && e.code === 'KeyT' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
+  return visibleNotes > 0 && e.code === 'KeyT' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
 }

@@ -293,6 +293,7 @@ export function tileVisibleNotes(plot: Element, walk: Walk) {
 
 export const WalkBar = memo(function WalkBar({board}: {board: Board}) {
   const {walk, terminals} = board, {visible, history, index} = walk
+  const tileCount = canvasLayout(walk).sheets.length
   const visibleCount = visible.length + (terminals?.visible.length || 0)
   if (!visibleCount && history.length < 2) return null
   const {tile, back, forward} = shortcutKeys()
@@ -304,9 +305,10 @@ export const WalkBar = memo(function WalkBar({board}: {board: Board}) {
           <button className="icon-button" aria-label={tr('下一个访问的笔记')} title={tr('前进  {0}', forward)} disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
         </div>
       )}
-      {visible.length > 1 && (
+      {tileCount > 0 && (
         <button className="icon-button tile-all" aria-label={tr('平铺笔记卡片')} aria-keyshortcuts="Alt+T"
-          aria-description={tr('平铺 {0} 张笔记卡片 ({1})', visible.length, tile)}
+          title={tr('平铺 {0} 张笔记卡片 ({1})', tileCount, tile)}
+          aria-description={tr('平铺 {0} 张笔记卡片 ({1})', tileCount, tile)}
           onClick={(e) => tileVisibleNotes(e.currentTarget.closest('.global-plot')!, walk)}>
           <Icon name="layoutGrid" />
         </button>

@@ -23,7 +23,7 @@ test('walk and group shortcuts follow the desktop runtime or web platform', () =
   }
 })
 
-test('tiling needs exactly Option or Alt with physical T and at least two visible notes', () => {
+test('tiling needs exactly Option or Alt with physical T and at least one visible note', () => {
   const base = {code: 'KeyT', key: 't', altKey: true}
   const cases = [
     // macOS 的 Option 改变输入字符，实体键仍是 KeyT。
@@ -37,8 +37,8 @@ test('tiling needs exactly Option or Alt with physical T and at least two visibl
     ['Ctrl+Alt+T', {ctrlKey: true}, 2, false],
     ['Command+Option+T', {metaKey: true}, 2, false],
     ['Shift+Alt+T', {shiftKey: true}, 2, false],
-    // 与工具栏按钮的显示条件一致，收起的笔记和终端不计入可见笔记数。
-    ['one visible note', {}, 1, false],
+    // 与工具栏按钮的显示条件一致：即使其他卡片已收起到 Dock，留下的单张可见笔记也能平铺。
+    ['one visible note', {}, 1, true],
     ['empty canvas', {}, 0, false],
   ]
   for (const [name, event, count, expected] of cases) {
