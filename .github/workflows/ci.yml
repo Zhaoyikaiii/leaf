@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
   NODE_VERSION: "24"
   RUST_VERSION: "1.100.1"
   ZIG_VERSION: "0.16.0"
@@ -156,7 +156,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-2022]
     steps:
       - uses: actions/checkout@v7
         with:
