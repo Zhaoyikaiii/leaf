@@ -478,6 +478,12 @@ func initVault(parent, name, template string) (string, error) {
 	var embedded fs.FS
 	var subdir string
 	switch template {
+	case "", "personal":
+		embedded, subdir = examples.Personal, "Personal"
+	case "workspace":
+		embedded, subdir = examples.Workspace, "Workspace"
+	case "research":
+		embedded, subdir = examples.Research, "research"
 	case "cs329z":
 		embedded, subdir = examples.CS329Z, "CS329Z"
 	default:

@@ -1,0 +1,13 @@
+lint:
+  enforce: false
+
+entities:
+  - entity: topic
+    description: 主题笔记
+    match: {path: "notes/**"}
+  - entity: task
+    description: 任务
+    match: {path: "tasks/**"}
+    required_keys: [status]
+    properties:
+      status: {type: enum, values: [todo, in_progress, done], default: todo}

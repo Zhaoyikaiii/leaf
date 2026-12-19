@@ -1,0 +1,9 @@
+views:
+  - name: 待办任务
+    entity: task
+    where: {status: todo}
+  - name: 进行中的任务
+    entity: task
+    where: {status: in_progress}
+  - name: 主题索引
+    entity: topic

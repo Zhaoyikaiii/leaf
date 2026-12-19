@@ -77,8 +77,7 @@ test('desktop material respects native accessibility changes and web needs no br
   }
 })
 
-test('desktop vault settings offer the CS329Z demo and accessible recent vault actions in both languages', async () => {
-  // 服务端渲染不会触发读取偏好设置的 effect，直接向同一组控件传入最近打开的目录。
+async function vaultRenderer(desktop) {
   const {outputFiles} = await build({
     stdin: {
       contents: `
@@ -88,25 +87,47 @@ test('desktop vault settings offer the CS329Z demo and accessible recent vault a
         import {SettingsPanel, VaultControls} from '../src/WorkspaceDialogs'
         export function render(locale, recent) {
           setLanguage(locale)
-          if (recent) return renderToStaticMarkup(<VaultControls recent={recent} root={recent[0]} busy={false} />)
-          return renderToStaticMarkup(<Desk value={{}}><SettingsPanel tab="vault" agents={{}} vault={{}} /></Desk>)
+          if (recent) return renderToStaticMarkup(<VaultControls recent={recent} root={recent[0] || ''} busy={false} />)
+          return renderToStaticMarkup(<Desk value={{}}><SettingsPanel tab="vault" agents={{}} vault={{recent: []}} /></Desk>)
         }
       `,
       resolveDir: import.meta.dirname, loader: 'tsx',
     },
     jsx: 'automatic',
-    define: {'globalThis.mygo': '{}', 'process.env.NODE_ENV': '"production"'},
+    define: {'globalThis.mygo': desktop ? '{}' : 'undefined', 'process.env.NODE_ENV': '"production"'},
     format: 'esm', bundle: true, write: false,
   })
   const {render} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
-  for (const [locale, demo, course, title, labels] of [
-    ['zh-CN', '体验 CS329Z 示例库', 'CS329Z 课程学习', '从列表移除（不删除本地文件）', ['从最近打开移除 Notes', '从最近打开移除 课程']],
-    ['en', 'Try the CS329Z demo', 'CS329Z course', 'Remove from list (keeps local files)', ['Remove Notes from Recent', 'Remove 课程 from Recent']],
+  return render
+}
+
+test('web vault controls offer an inline folder path without desktop actions', async () => {
+  const render = await vaultRenderer(false)
+  for (const [locale, label, submit] of [
+    ['zh-CN', 'Markdown 或 Obsidian 文件夹路径', '打开并索引'],
+    ['en', 'Markdown or Obsidian folder path', 'Open and index'],
+  ]) {
+    const html = render(locale, [])
+    assert.ok(html.includes('<label>' + label + '<input'), locale)
+    assert.match(html, /<input [^>]*required=""[^>]*value=""/)
+    assert.ok(html.includes('disabled="">' + submit + '</button>'), locale)
+    assert.doesNotMatch(html, /vault-create|vault-recent|CS329Z/)
+  }
+})
+
+test('desktop vault controls default to Personal and offer all templates, the demo and recent vaults in both languages', async () => {
+  const render = await vaultRenderer(true)
+  for (const [locale, demo, names, title, labels] of [
+    ['zh-CN', '体验 CS329Z 示例库', ['个人知识库', '项目与任务工作区', '科研与实验', 'CS329Z 课程学习'], '从列表移除（不删除本地文件）', ['从最近打开移除 Notes', '从最近打开移除 课程']],
+    ['en', 'Try the CS329Z demo', ['Personal notes', 'Projects and tasks', 'Research and experiments', 'CS329Z course'], 'Remove from list (keeps local files)', ['Remove Notes from Recent', 'Remove 课程 from Recent']],
   ]) {
     const html = render(locale)
+    assert.ok(render(locale, []).includes('>' + demo + '</button>'), locale)
     assert.ok(html.includes('>' + demo + '</button>'), locale)
-    const presets = Array.from(html.matchAll(/aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g), m => m.slice(1))
-    assert.deepEqual(presets, [['true', course]], locale)
+    const presets = Array.from(html.matchAll(/<input type="radio"[^>]*><span>([^<]+)<\/span>/g))
+    assert.deepEqual(presets.map(m => m[1]), names, locale)
+    assert.deepEqual(presets.map(m => m[0].match(/value="([^"]+)"/)[1]), ['personal', 'workspace', 'research', 'cs329z'], locale)
+    assert.deepEqual(presets.filter(m => m[0].includes('checked=')).map(m => m[1]), [names[0]], locale)
     assert.ok(!html.includes('vault-recent-row'), locale)
 
     // 当前库和其他库都应提供独立的移除按钮，只有当前库的打开按钮显示对勾。

@@ -1,4 +1,4 @@
-import {useMutation} from '@tanstack/react-query'
+import {useMutation, useQuery} from '@tanstack/react-query'
 import {useShallow} from 'zustand/react/shallow'
 import {useView, type SettingsTab, type Sidebar} from './store'
 import {herdrSummary, terminalActivity} from './agentLabels'
@@ -23,7 +23,7 @@ import type {OpenDesignerTarget, WorkflowFocusRequest} from './workflows'
 import {WorkflowStatusMenu} from './WorkflowStatusMenu'
 import {SchemaOverview} from './SchemaOverview'
 import {Desk, useWorkspace} from './desk'
-import {HelpModal, IndexModal, SettingsPanel, WorkspaceDialogs} from './WorkspaceDialogs'
+import {HelpModal, IndexModal, SettingsPanel, VaultControls, WorkspaceDialogs} from './WorkspaceDialogs'
 import {AgentPanel} from './AgentPanel'
 import {useAgentCards} from './useAgentCards'
 import {useCanvasTerminals} from './useCanvasTerminals'
@@ -311,7 +311,8 @@ export default function App() {
     } catch (e) {
       if (ctl.signal.aborted) return
       if (removing === desk.root) await checkStatus(true, approvedRevision)
-      setLibraryError(errorText(e)); showLibrary()
+      setLibraryError(errorText(e))
+      if (desk.root) showLibrary()
     } finally { switching.current = null; setSwitchBusy(false) }
   }
 
@@ -346,6 +347,23 @@ export default function App() {
   const vectors = status?.vectors, indexBusy = !!(status?.indexing || vectors?.busy)
   const indexIssue = statusError || status?.error || status?.watchError || vectors?.error
   const indexProps = {status, data, submitting, indexBusy, issue: actionError || indexIssue, submit: (act: 'reindex' | 'vectors') => void submitIndex(act)}
+  const welcome = !!status && !status.root
+  const showSidebar = !!sidebar && (!!desk.root || sidebar === 'settings')
+  const {data: recent = [], error: recentError, refetch: refreshRecent} = useQuery({
+    queryKey: ['recent-vaults', desk.root],
+    enabled: native && (welcome || (sidebar === 'settings' && settingsTab === 'vault')),
+    queryFn: async () => (await Desktop.preferences()).recent || [],
+    gcTime: 0,
+  })
+  function removeRecent(path: string) {
+    changeLibrary(async () => {
+      const next = await Desktop.removeRecent(path)
+      if (next === desk.root) await refreshRecent({throwOnError: true})
+      return next
+    }, path)
+  }
+  const vaultControls = {choose: changeLibrary, busy: switchBusy, recent, removeRecent}
+  const vaultError = libraryError || (recentError ? errorText(recentError) : '')
   const filterControls = (
     <>
       <button className="icon-button filter-button" aria-label={tr('筛选')} aria-expanded={menu === 'filter'} data-active={hasFilter}
@@ -400,9 +418,9 @@ export default function App() {
                 onPointerDownCapture={(e) => {
                   if (workflowsOpen && !(e.target as HTMLElement).closest('.wf-window,.wf-minimized,.canvas-toolbar')) setWorkflowsFocused(false)
                 }}>
-                {sidebar && <button aria-label={tr('收起侧栏')} className="side-scrim" onClick={() => setSidebar(null)} />}
-                <div className="library" hidden={!sidebar}>
-                  {sidebar === 'views' && <>
+                {showSidebar && <button aria-label={tr('收起侧栏')} className="side-scrim" onClick={() => setSidebar(null)} />}
+                <div className="library" hidden={!showSidebar}>
+                  {desk.root && sidebar === 'views' && <>
                     <button className="open-search" onClick={() => search()}><Icon name="search" /><span>{tr('搜索笔记')}</span><kbd>{command}K</kbd></button>
                     <Library key={JSON.stringify([walk.root, group.id])} data={data} active={walk.active}
                       openNote={addCard} focus={local} view={sidebarView ?? undefined} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView} />
@@ -414,7 +432,7 @@ export default function App() {
                     <SettingsPanel key={'settings-' + desk.root} tab={settingsTab} setTab={setSettingsTab}
                       groups={groups} agents={agents} provider={defaultAgent.isPending ? defaultAgent.variables : agents.config.default_provider ?? ''}
                       setProvider={defaultAgent.mutate}
-                      vault={{...indexProps, choose: changeLibrary, busy: switchBusy, error: libraryError,
+                      vault={{...indexProps, ...vaultControls, error: vaultError,
                         openSchema: () => openSchema(), openHelp: () => setDialog('help')}}
                       appearance={<Appearance />} />
                   )}
@@ -432,16 +450,22 @@ export default function App() {
                     {hasFilter && <button className="scope-pill" title={tr('清除筛选')} aria-label={tr('清除筛选')} onClick={clear}><span>{!visible.nodes.length && tr('无匹配 · ')}{[query, kind && nodeTypeLabel(kind), relation, connected && !relation && tr('隐藏孤立节点')].filter(Boolean).join(' · ')}</span><Icon name="close" /></button>}
                   </div>
                 )}
-                {loadError ? (
+                {welcome ? (
+                  <div className="vault-welcome">
+                    <section aria-labelledby="welcome-title">
+                      <header>
+                        <h2 id="welcome-title">{tr('欢迎使用 Wuwei')}</h2>
+                        <LanguageSelect />
+                      </header>
+                      <p>{tr('笔记 100% 保存在本地，采用标准 Markdown 格式，可直接用 Obsidian 打开。')}</p>
+                      {(vaultError || indexIssue) && <p className="inline-error" role="alert">{vaultError || indexIssue}</p>}
+                      <VaultControls root="" {...vaultControls} />
+                    </section>
+                  </div>
+                ) : loadError ? (
                   <div className="plot-message" role="alert"><Icon name="network" /><p>{loadError}</p><button className="plain-button" onClick={() => setRevision((v) => v + 1)}>{tr('重新读取')}</button></div>
                 ) : (loading || status?.indexing) && !data.nodes.length ? (
                   <div className="plot-message" role="status">{status?.indexing ? tr('正在索引当前文件夹…') : tr('正在读取图谱…')}</div>
-                ) : status && !status.root ? (
-                  <div className="plot-message">
-                    <Icon name="folderOpen" /><h2>{tr('打开 Markdown 文件夹')}</h2>
-                    <LanguageSelect />
-                    <button className="primary-button" disabled={switchBusy} onClick={showLibrary}>{native ? tr('打开或新建知识库') : tr('选择文件夹')}</button>
-                  </div>
                 ) : (
                   <>
                     <GlobalCanvas key={walk.root} {...visible} center={center} board={board} filterControls={filterControls} motion={motion} showGraph={graph} labels={labels} minimap={minimap} grid={grid} />

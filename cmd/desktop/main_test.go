@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"wuwei.local/app/internal/index"
@@ -158,6 +159,83 @@ func TestDesktopRemoveRecent(t *testing.T) {
 	}
 }
 
+func TestInitVaultTemplates(t *testing.T) {
+	for _, tc := range []struct {
+		template string
+		files    []string
+		views    map[string]string
+	}{
+		{
+			"personal",
+			[]string{"README.md", "notes/Reading.md", "tasks/First-Steps.md"},
+			map[string]string{"待办任务": "tasks/First-Steps.md", "主题索引": "notes/Reading.md"},
+		},
+		{
+			"workspace",
+			[]string{"README.md", ".wuwei/workflows.yaml", "projects/wuwei-onboarding/README.md"},
+			map[string]string{"进行中的任务": "projects/wuwei-onboarding/tasks/design-quick-views.md"},
+		},
+		{
+			"research",
+			[]string{"experiments/Cache.md", "experiments/Eviction.md", "projects/Wuwei.md", "topics/Caching.md"},
+			map[string]string{"进行中的实验": "experiments/Cache.md"},
+		},
+		{
+			"cs329z",
+			[]string{"README.md", "Course.md", "learning/Progress.md", "lectures/01.Agent-Architecture.md"},
+			map[string]string{"待开始讲次": "lectures/01.Agent-Architecture.md"},
+		},
+	} {
+		t.Run(tc.template, func(t *testing.T) {
+			parent := t.TempDir()
+			root, err := initVault(parent, "我的笔记", tc.template)
+			if err != nil || root != filepath.Join(parent, "我的笔记") {
+				t.Fatalf("initVault = %q, %v", root, err)
+			}
+			// go:embed skips hidden directories unless explicitly included.
+			for _, path := range append([]string{"schema.yaml", index.ViewsFilename}, tc.files...) {
+				info, err := os.Stat(filepath.Join(root, path))
+				if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+					t.Fatalf("expected non-empty %s: %v", path, err)
+				}
+			}
+			if issues, err := index.Lint(t.Context(), root); err != nil || len(issues) != 0 {
+				t.Fatalf("strict lint: %v, %v", issues, err)
+			}
+			if err := index.ValidateViews(root); err != nil {
+				t.Fatal(err)
+			}
+			store, err := index.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			if err := store.Sync(t.Context(), root); err != nil {
+				t.Fatal(err)
+			}
+			if graph, err := store.Graph(t.Context()); err != nil || len(graph.Edges) == 0 {
+				t.Fatalf("expected linked starter notes: %v, %v", graph, err)
+			}
+			for name, want := range tc.views {
+				paths, err := store.ViewPaths(t.Context(), root, index.ViewRequest{Name: name})
+				if err != nil || !slices.Contains(paths, want) {
+					t.Errorf("view %q = %v, %v, want %q", name, paths, err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestInitVaultDefault(t *testing.T) {
+	root, err := initVault(t.TempDir(), "Notes", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "tasks/First-Steps.md")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDesktopRecentAndDemo(t *testing.T) {
 	base := t.TempDir()
 	lib := wuwei.NewLibrary(t.Context(), filepath.Join(base, "cache"), "")
@@ -189,8 +267,8 @@ func TestDesktopRecentAndDemo(t *testing.T) {
 			t.Fatalf("missing course figures in %s: %v", dir, err)
 		}
 	}
-	// 已移除的模板应在创建目录前报错，避免留下空库。
-	for _, template := range []string{"workspace", "atlas", "research", "blank"} {
+	// 未知模板应在创建目录前报错，避免留下空库。
+	for _, template := range []string{"atlas", "blank"} {
 		if _, err := initVault(base, template, template); err == nil || err.Error() != uiText("未知模板", "Unknown vault template") {
 			t.Fatalf("initVault(%q): expected unknown template, got %v", template, err)
 		}

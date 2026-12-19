@@ -370,7 +370,6 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
   const machineHint = tr('安装并启动 Herdr（hc）后，可管理本机和远端 SSH 终端。')
   const {providers, configLoaded, configError, reloadConfig} = agents
   const [model, setModel] = useState(''), [message, setMessage] = useState('')
-  const [recent, setRecent] = useState<string[]>([])
   const [defaultCli, setDefaultCli] = useState('wuwei')
   const [herdrInfo, setHerdrInfo] = useState<HerdrInfo | null>(null)
   const [herdrError, setHerdrError] = useState('')
@@ -387,8 +386,12 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
   useEffect(() => {
     if (!native) return
     Desktop.mcpCommand().then((v) => setDefaultCli(v || 'wuwei')).catch((e) => setMessage(errorText(e)))
-    Desktop.preferences().then(p => { setModel(p.model || ''); setRecent(p.recent || []) }).catch((e) => setMessage(errorText(e)))
   }, [])
+
+  useEffect(() => {
+    if (!native || (tab !== 'writing' && tab !== 'mcp')) return
+    Desktop.preferences().then(p => setModel(p.model || '')).catch(e => setMessage(errorText(e)))
+  }, [tab])
 
   useEffect(() => {
     if (tab !== 'machines' && tab !== 'mcp') return
@@ -399,20 +402,11 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
     return () => { alive = false }
   }, [desk.root, reloadConfig, tab])
 
-  function removeRecent(path: string) {
-    vault.choose(async () => {
-      const root = await Desktop.removeRecent(path)
-      // A root change remounts Settings. Otherwise refresh the list in place.
-      if (root === desk.root) setRecent((await Desktop.preferences()).recent || [])
-      return root
-    }, path)
-  }
-
   return (
     <aside id="settings-panel" className="settings-sidebar" aria-label={tr('设置')}>
       <div className="settings-form">
         <div key={tab} className="settings-body">
-          {tab === 'vault' && <VaultSettings {...vault} recent={recent} removeRecent={removeRecent} />}
+          {tab === 'vault' && <VaultSettings {...vault} />}
           {tab === 'appearance' && appearance}
           {tab === 'writing' && (
             <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('写作与搜索')}>
@@ -566,30 +560,57 @@ export function SettingsPanel({groups, tab, setTab, agents, provider, setProvide
 }
 
 const vaultPresets = () => [
-  {id: 'cs329z', name: tr('CS329Z 课程学习'), desc: tr('Stanford CS329Z 课程笔记与学习进度 Schema，含前置依赖图谱、掌握度与复习视图')},
+  {id: 'personal', name: tr('个人知识库'), desc: tr('记录想法，整理主题笔记和待办任务。')},
+  {id: 'workspace', name: tr('项目与任务工作区'), desc: tr('跟踪项目、任务和决策，试用自动化工作流。')},
+  {id: 'research', name: tr('科研与实验'), desc: tr('关联研究主题、项目和实验记录。')},
+  {id: 'cs329z', name: tr('CS329Z 课程学习'), desc: tr('阅读斯坦福课程笔记，跟踪进度和复习计划。')},
 ] as const
 
-type VaultProps = IndexProps & {
+type VaultControlProps = {
   choose: (open: (signal: AbortSignal) => Promise<string>, removing?: string) => void
   busy: boolean
+  recent: string[]
+  removeRecent: (path: string) => void
+}
+
+type VaultProps = IndexProps & VaultControlProps & {
   error: string
   openSchema: () => void
   openHelp: () => void
 }
 
-type RecentVaults = {recent: string[]; removeRecent: (path: string) => void}
-
-export function VaultControls({root, recent, removeRecent, busy, choose}: Pick<VaultProps, 'busy' | 'choose'> & RecentVaults & {root: string}) {
+export function VaultControls({root, recent, removeRecent, busy, choose}: VaultControlProps & {root: string}) {
   const [path, setPath] = useState(root)
-  const [name, setName] = useState(''), [template, setTemplate] = useState('cs329z')
+  const presets = vaultPresets()
+  const [name, setName] = useState(''), [template, setTemplate] = useState<typeof presets[number]['id']>(presets[0].id)
   const folderName = (r: string) => r.split(/[\\/]/).at(-1) || r
   return (
     <fieldset className="vault-controls" disabled={busy} aria-busy={busy}>
       {native ? <>
         <div className="flex-row">
-          <button type="button" className="plain-button" onClick={() => choose(() => Desktop.chooseFolder())}>{tr('打开文件夹…')}</button>
+          <button type="button" className="plain-button" onClick={() => choose(() => Desktop.chooseFolder())}>{tr('打开 Markdown 或 Obsidian 文件夹…')}</button>
           <button type="button" className="text-button" onClick={() => choose(() => Desktop.tryDemo())}>{tr('体验 CS329Z 示例库')}</button>
         </div>
+        <form className="vault-create" onSubmit={e => {
+          e.preventDefault()
+          if (name.trim()) choose(() => Desktop.createVault(name.trim(), template))
+        }}>
+          <h3>{tr('新建知识库')}</h3>
+          <div className="vault-presets" role="radiogroup" aria-label={tr('选择知识库模板')}>
+            {presets.map(p => (
+              <label key={p.id} title={p.desc}>
+                <input type="radio" name="template" value={p.id} checked={template === p.id} onChange={() => setTemplate(p.id)} />
+                <span>{p.name}</span>
+                <span>{p.desc}</span>
+              </label>
+            ))}
+          </div>
+          <p className="vault-preset-description">{presets.find(p => p.id === template)?.desc}</p>
+          <div className="flex-row">
+            <input required aria-label={tr('知识库名称')} placeholder={tr('知识库名称')} value={name} onChange={e => setName(e.target.value)} />
+            <button className="primary-button" disabled={!name.trim()}>{tr('选择位置并创建…')}</button>
+          </div>
+        </form>
         {recent.length > 0 && <section>
           <h3>{tr('最近打开')}</h3>
           <div className="vault-recent">
@@ -608,32 +629,16 @@ export function VaultControls({root, recent, removeRecent, busy, choose}: Pick<V
             ))}
           </div>
         </section>}
-        <form className="vault-create" onSubmit={e => {
-          e.preventDefault()
-          if (name.trim()) choose(() => Desktop.createVault(name.trim(), template))
-        }}>
-          <h3>{tr('新建知识库')}</h3>
-          <div className="vault-presets" role="group" aria-label={tr('选择知识库套件')}>
-            {vaultPresets().map(p => (
-              <button type="button" key={p.id} title={p.desc} aria-description={p.desc} aria-pressed={template === p.id}
-                onClick={() => setTemplate(p.id)}>{p.name}</button>
-            ))}
-          </div>
-          <div className="flex-row">
-            <input required aria-label={tr('知识库名称')} placeholder={tr('知识库名称')} value={name} onChange={e => setName(e.target.value)} />
-            <button className="plain-button" disabled={!name.trim()}>{tr('选择位置并创建…')}</button>
-          </div>
-        </form>
       </> : (
         <form className="vault-open" onSubmit={e => {
           e.preventDefault()
           if (path.trim()) choose(signal => openFolder(path.trim(), signal))
         }}>
-          <label>{tr('Markdown 文件夹路径')}
+          <label>{tr('Markdown 或 Obsidian 文件夹路径')}
             <input required spellCheck={false} title={path || tr('输入本机文件夹的绝对路径')} placeholder={tr('输入本机文件夹的绝对路径')}
               value={path} onChange={e => setPath(e.target.value)} />
           </label>
-          <button className="plain-button" disabled={!path.trim()}>{busy ? tr('正在打开…') : tr('打开并索引')}</button>
+          <button className="primary-button" disabled={!path.trim()}>{busy ? tr('正在打开…') : tr('打开并索引')}</button>
         </form>
       )}
     </fieldset>
@@ -661,7 +666,7 @@ function IndexControls({status, data, submitting, indexBusy, issue, submit}: Ind
   )
 }
 
-function VaultSettings({openSchema, openHelp, choose, busy, recent, removeRecent, ...index}: VaultProps & RecentVaults) {
+function VaultSettings({openSchema, openHelp, choose, busy, recent, removeRecent, ...index}: VaultProps) {
   const root = index.status?.root || ''
   return (
     <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('知识库')}>
