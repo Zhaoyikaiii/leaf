@@ -4,13 +4,13 @@ import {memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, ty
 import {CardContent, type Connections} from './CardContent'
 import {Icon} from './Icon'
 import {nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
-import {connector, noteLimits, type Rect} from './boardGeometry'
+import {bounds, connector, noteLimits, type Rect} from './boardGeometry'
 import {beginCardDrag, type CardLimits} from './cardDrag.ts'
 import {tilingArea} from './boardViewport'
 import {formatCombo, resolveShortcut, toAriaKeyShortcuts, withShortcutHint} from './commands'
 import {useView} from './store'
 import type {Card, Group, Walk} from './useWalk'
-import {canvasLayout} from './walkState'
+import {canvasLayout, tileCards} from './walkState'
 import type {AgentController} from './useAgentCards'
 import type {CanvasTerminalsController} from './useCanvasTerminals'
 import {agentApi} from './api'
@@ -292,6 +292,26 @@ export const WalkLayer = memo(function WalkLayer({board, plane, overview = false
   )
 })
 
+export function computeTerminalTileRects(
+  area: {width: number; height: number},
+  noteBounds: Rect,
+  termCount: number,
+): Rect[] {
+  if (termCount <= 0) return []
+  const GAP = 14
+  const x = Math.round(noteBounds.x + noteBounds.w + GAP)
+  const y = Math.round(noteBounds.y)
+  const w = Math.max(320, Math.round(area.width - noteBounds.w - GAP))
+  const totalH = Math.max(240, Math.round(area.height))
+  const rowH = Math.max(200, Math.floor((totalH - GAP * (termCount - 1)) / termCount))
+  return Array.from({length: termCount}, (_, i) => ({
+    x,
+    y: y + i * (rowH + GAP),
+    w,
+    h: i === termCount - 1 ? totalH - i * (rowH + GAP) : rowH,
+  }))
+}
+
 export function tileVisibleNotes(plot: Element, walk: Walk, terminals?: CanvasTerminalsController) {
   const area = tilingArea(plot)
   const visTerms = terminals?.visible || []
@@ -299,11 +319,15 @@ export function tileVisibleNotes(plot: Element, walk: Walk, terminals?: CanvasTe
     const GAP = 14
     const termW = Math.min(540, Math.max(360, Math.round(area.width * 0.34)))
     const noteW = Math.max(360, area.width - termW - GAP)
+    const preview = tileCards(walk, noteW, area.height)
+    const tiledNotes = preview.items.filter(c => !c.minimized)
+    const noteBounds = tiledNotes.length
+      ? bounds(tiledNotes)
+      : {x: Math.round(-noteW / 2), y: Math.round(-area.height / 2), w: noteW, h: area.height}
     walk.tile(noteW, area.height)
-    const rowH = Math.max(240, Math.floor((area.height - GAP * (visTerms.length - 1)) / visTerms.length))
+    const termRects = computeTerminalTileRects(area, noteBounds, visTerms.length)
     visTerms.forEach((t, i) => {
-      const h = i === visTerms.length - 1 ? area.height - i * (rowH + GAP) : rowH
-      terminals!.move(t.id, {x: noteW + GAP, y: i * (rowH + GAP), w: area.width - noteW - GAP, h})
+      if (termRects[i]) terminals!.move(t.id, termRects[i])
     })
     return
   }

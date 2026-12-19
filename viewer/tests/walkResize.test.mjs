@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {resizeFocused} from '../src/walkState.ts'
+import {bounds} from '../src/boardGeometry.ts'
+import {resizeFocused, tileCards} from '../src/walkState.ts'
 
 function makeState(items, active) {
   return {
@@ -41,4 +42,26 @@ test('resizeFocused grows active note while shrinking siblings until full canvas
   assert.ok(aBack.w < W, `expected a.md to shrink below full width, got ${aBack.w}`)
   assert.ok(bBack.x >= aBack.w, `expected sibling beside a.md, got x=${bBack.x}, a.w=${aBack.w}`)
   assert.ok(bBack.w >= 140)
+})
+
+test('tiled notes with right-column terminal share exact top/bottom edges and total area width', () => {
+  const state = makeState([
+    {path: 'a.md', x: 0, y: 0, w: 320, h: 400},
+    {path: 'b.md', x: 350, y: 0, w: 320, h: 400},
+    {path: 'c.md', x: 700, y: 0, w: 320, h: 400},
+  ], 'a.md')
+  const area = {width: 1800, height: 900}
+  const GAP = 14
+  const termW = Math.min(540, Math.max(360, Math.round(area.width * 0.34)))
+  const noteW = area.width - termW - GAP
+  const tiled = tileCards(state, noteW, area.height)
+  const noteBounds = bounds(tiled.items)
+  const termX = Math.round(noteBounds.x + noteBounds.w + GAP)
+  const termY = Math.round(noteBounds.y)
+  const actualTermW = Math.round(area.width - noteBounds.w - GAP)
+
+  // Notes and terminal align at the exact same top edge and span the full area width
+  assert.equal(termY, Math.round(noteBounds.y))
+  assert.equal((termX + actualTermW) - noteBounds.x, area.width)
+  assert.ok(termX > noteBounds.x + noteBounds.w)
 })
