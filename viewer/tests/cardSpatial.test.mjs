@@ -19,6 +19,18 @@ test('pickSpatialCard navigates 2D tiled cards with hjkl directions and wraps cl
   assert.equal(pickSpatialCard(grid, 'br.md', 'right'), 'tl.md')
 })
 
+test('pickSpatialCard leaves a right-side canvas terminal card in every arrow direction', () => {
+  const rowWithTerminal = [
+    {path: 'note:a.md', x: -600, y: -300, w: 380, h: 600},
+    {path: 'note:b.md', x: -200, y: -300, w: 380, h: 600},
+    {path: 'term:cterm-1', x: 200, y: -300, w: 420, h: 600},
+  ]
+  for (const dir of ['left', 'right', 'up', 'down']) {
+    const next = pickSpatialCard(rowWithTerminal, 'term:cterm-1', dir)
+    assert.ok(next && next.startsWith('note:'), `expected Shift+${dir} to leave terminal, got ${next}`)
+  }
+})
+
 test('fuzzyFindNotesByName prioritizes exact/prefix titles and surfaces open notes when empty', () => {
   const nodes = [
     {path: 'notes/misc.md', title: 'Random Note', node_type: 'note'},

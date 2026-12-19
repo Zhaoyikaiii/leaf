@@ -7,11 +7,17 @@ import {useView} from './store'
 import {Icon} from './Icon'
 import {terminalScroll} from './terminalScroll'
 
-export function focusCanvasFromTerminal() {
+export function focusCanvasFromTerminal(notePath?: string) {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  const byPath = notePath
+    ? document.querySelector<HTMLElement>(`.walk-card:not(.terminal-card)[data-note-path="${CSS.escape(notePath)}"] .card-body-scroll`) ||
+      document.querySelector<HTMLElement>(`.walk-card:not(.terminal-card)[data-note-path="${CSS.escape(notePath)}"]`)
+    : null
   const target =
-    document.querySelector<HTMLElement>('.card[data-active=true] .card-body-scroll') ||
-    document.querySelector<HTMLElement>('.card .card-body-scroll') ||
+    byPath ||
+    document.querySelector<HTMLElement>('.walk-card:not(.terminal-card)[data-active=true] .card-body-scroll') ||
+    document.querySelector<HTMLElement>('.walk-card:not(.terminal-card)[data-active=true]') ||
+    document.querySelector<HTMLElement>('.walk-card:not(.terminal-card) .card-body-scroll') ||
     document.querySelector<HTMLElement>('.global-plot')
   if (target) {
     if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
@@ -270,6 +276,18 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
       signal.addEventListener('abort', clearEsc, {once: true})
       term.attachCustomKeyEventHandler((ev) => {
         if (ev.type !== 'keydown') return true
+        if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && (ev.code === 'Enter' || ev.key === 'Enter')) {
+          const termCard = grid.closest<HTMLElement>('.terminal-card')
+          if (termCard?.dataset.terminalId) {
+            ev.preventDefault()
+            ev.stopPropagation()
+            clearEsc()
+            window.dispatchEvent(new CustomEvent('wuwei:terminal-fullscreen', {
+              detail: {terminalId: termCard.dataset.terminalId},
+            }))
+            return false
+          }
+        }
         if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
           if (ev.code === 'Equal' || ev.code === 'NumpadAdd' || ev.key === '+' || ev.key === '=') {
             ev.preventDefault()
@@ -297,11 +315,12 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
             ArrowUp: 'up',
             ArrowDown: 'down',
           }
-          const dir = dirMap[ev.code]
+          const dir = dirMap[ev.code] || dirMap[ev.key]
           if (dir) {
             ev.preventDefault()
             ev.stopPropagation()
             clearEsc()
+            term.blur()
             const termCard = grid.closest<HTMLElement>('.terminal-card')
             window.dispatchEvent(new CustomEvent('wuwei:spatial-switch', {
               detail: {dir, fromTerminalId: termCard?.dataset.terminalId || '', fromSidebar: sidebar},
@@ -420,7 +439,40 @@ export function HerdrScreen({id, generation, save, autoFocus = true}: {
   }, [id, generation, retry])
 
   return (
-    <div className="herdr-screen" data-control="true">
+    <div
+      className="herdr-screen"
+      data-control="true"
+      onKeyDownCapture={(e) => {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'Enter' || e.key === 'Enter')) {
+          const termCard = e.currentTarget.closest<HTMLElement>('.terminal-card')
+          if (termCard?.dataset.terminalId) {
+            e.preventDefault()
+            e.stopPropagation()
+            window.dispatchEvent(new CustomEvent('wuwei:terminal-fullscreen', {
+              detail: {terminalId: termCard.dataset.terminalId},
+            }))
+            return
+          }
+        }
+        if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
+        const dirMap: Record<string, 'left' | 'right' | 'up' | 'down'> = {
+          ArrowLeft: 'left',
+          ArrowRight: 'right',
+          ArrowUp: 'up',
+          ArrowDown: 'down',
+        }
+        const dir = dirMap[e.code] || dirMap[e.key]
+        if (!dir) return
+        e.preventDefault()
+        e.stopPropagation()
+        terminal.current?.blur()
+        const el = e.currentTarget
+        const termCard = el.closest<HTMLElement>('.terminal-card')
+        window.dispatchEvent(new CustomEvent('wuwei:spatial-switch', {
+          detail: {dir, fromTerminalId: termCard?.dataset.terminalId || '', fromSidebar: !!el.closest('.agent-panel')},
+        }))
+      }}
+    >
       <div className="herdr-viewport" ref={viewport}
         onPointerDown={() => { terminal.current?.focus() }}
         onKeyDown={(e) => { e.stopPropagation() }}>

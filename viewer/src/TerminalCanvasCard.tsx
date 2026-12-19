@@ -10,13 +10,14 @@ import type {Rect} from './boardGeometry'
 import {useCardDrag} from './WalkLayer'
 import type {CanvasTerminalCard} from './useCanvasTerminals'
 
-export function TerminalCanvasCard({card, liveTerm, active, overview, onMove, onActivate, onMinimize, onRemove, onOpenPanel, onMoveToPanel, onOpenHerdr, onReconnect}: {
+export function TerminalCanvasCard({card, liveTerm, active, overview, onMove, onActivate, onToggleFullscreen, onMinimize, onRemove, onOpenPanel, onMoveToPanel, onOpenHerdr, onReconnect}: {
   card: CanvasTerminalCard
   liveTerm?: HerdrTerminal
   active: boolean
   overview: boolean
   onMove: (rect: Rect) => void
   onActivate: () => void
+  onToggleFullscreen: () => void
   onMinimize: () => void
   onRemove: () => void
   onOpenPanel: () => void
@@ -43,11 +44,12 @@ export function TerminalCanvasCard({card, liveTerm, active, overview, onMove, on
 
   return (
     <article ref={cardRef} className="walk-card terminal-card" data-terminal-id={card.id} aria-label={tr('终端 {0}', card.terminal)}
-      data-active={active} data-overview={overview} hidden={!!card.minimized} style={frame.style}
+      data-active={active} data-expanded={!!card.originalRect} data-overview={overview} hidden={!!card.minimized} style={frame.style}
       onContextMenu={openContextMenu}
       onPointerDownCapture={() => { if (!active) onActivate() }}
       onFocusCapture={() => { if (!active) onActivate() }}>
-      <div className="card-handle terminal-handle" onPointerDown={(e) => frame.down(e)} {...frame.bind}>
+      <div className="card-handle terminal-handle" onPointerDown={(e) => frame.down(e)} {...frame.bind}
+        onDoubleClick={(e) => { if (!(e.target as Element).closest('button')) onToggleFullscreen() }}>
         <span className="herdr-machine-tag" style={{'--machine-color': color} as React.CSSProperties}>
           {card.machine || tr('本机')}
         </span>
@@ -56,6 +58,12 @@ export function TerminalCanvasCard({card, liveTerm, active, overview, onMove, on
         <code className="herdr-addr">{card.terminal}</code>
         <button type="button" className="icon-button" title={tr('隐藏终端（收到 Dock，保持后台连接）')} aria-label={tr('隐藏终端')} onClick={onMinimize}>
           <Icon name="minus" />
+        </button>
+        <button type="button" className="icon-button"
+          title={card.originalRect ? tr('还原大小') + ' (Ctrl+Enter)' : tr('全屏展示') + ' (Ctrl+Enter)'}
+          aria-label={card.originalRect ? tr('还原大小') : tr('全屏展示')}
+          onClick={onToggleFullscreen}>
+          <Icon name={card.originalRect ? 'shrink' : 'expand'} />
         </button>
         <button type="button" className="icon-button" title={tr('移到左侧栏打开（关闭画布卡片）')} aria-label={tr('移到左侧栏打开')} onClick={onMoveToPanel}>
           <Icon name="menu" />

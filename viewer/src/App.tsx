@@ -13,7 +13,7 @@ import {
 } from './commands'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
-import {resizeFocusedNote, tileVisibleNotes, toggleFullscreenNote} from './WalkLayer'
+import {resizeFocusedNote, tileVisibleNotes, toggleFullscreenNote, toggleFullscreenTerminal} from './WalkLayer'
 import {useWalk} from './useWalk'
 import type {Placement} from './walkState'
 import {GroupBar, GroupDialog, type GroupAction} from './Groups'
@@ -409,27 +409,48 @@ export default function App() {
     const fromSidebar = from?.fromSidebar ?? !!activeEl?.closest('.agent-panel')
     const fromTermId = from?.fromTerminalId || activeEl?.closest<HTMLElement>('.terminal-card')?.dataset.terminalId || ''
 
-    if (fromSidebar) {
-      if (dir === 'right' && all.length > 0) {
-        const leftmost = [...all].sort((a, b) => a.x - b.x || a.y - b.y)[0]
-        if (leftmost.path.startsWith('note:')) {
-          walk.locate(leftmost.path.slice(5))
-          window.requestAnimationFrame(() => focusCanvasFromTerminal())
-        } else {
-          const tid = leftmost.path.slice(5)
-          canvasTerminals.activate(tid)
-          window.requestAnimationFrame(() => focusCanvasTerminalById(tid))
-        }
+    const focusPicked = (picked: string) => {
+      if (picked.startsWith('term:')) {
+        const tid = picked.slice(5)
+        canvasTerminals.activate(tid)
+        window.requestAnimationFrame(() => focusCanvasTerminalById(tid))
+      } else {
+        const notePath = picked.slice(5)
+        canvasTerminals.deactivate()
+        walk.locate(notePath)
+        focusCanvasFromTerminal(notePath)
+        window.requestAnimationFrame(() => focusCanvasFromTerminal(notePath))
       }
+    }
+
+    if (fromSidebar) {
+      if (!all.length) {
+        canvasTerminals.deactivate()
+        focusCanvasFromTerminal()
+        return
+      }
+      const sortedX = [...all].sort((a, b) => a.x - b.x || a.y - b.y)
+      const target = dir === 'left'
+        ? sortedX[sortedX.length - 1]
+        : dir === 'right'
+          ? sortedX[0]
+          : (noteItems.find(n => n.path === 'note:' + walk.active) || noteItems[0] || sortedX[0])
+      if (target) focusPicked(target.path)
       return
     }
 
-    if (!all.length) return
+    if (!all.length) {
+      if (fromTermId) {
+        canvasTerminals.deactivate()
+        focusCanvasFromTerminal()
+      }
+      return
+    }
     const activeNotePath = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path || ''
     const currentKey = fromTermId ? 'term:' + fromTermId : 'note:' + activeNotePath
 
     // Allow Shift+Left from the leftmost canvas card to step into an open left-side terminal panel.
-    if (dir === 'left' && agents.panelOpen) {
+    if (dir === 'left' && agents.panelOpen && !fromTermId) {
       const leftmost = [...all].sort((a, b) => a.x - b.x || a.y - b.y)[0]
       if (leftmost?.path === currentKey && focusActiveTerminal()) return
     }
@@ -437,24 +458,26 @@ export default function App() {
     if (all.length === 1) {
       if (all[0].path.startsWith('term:')) {
         const tid = all[0].path.slice(5)
-        canvasTerminals.activate(tid)
-        window.requestAnimationFrame(() => focusCanvasTerminalById(tid))
+        if (fromTermId === tid) {
+          // Pressing Shift+Arrow inside the sole terminal card releases focus back to the canvas.
+          canvasTerminals.deactivate()
+          focusCanvasFromTerminal()
+        } else {
+          canvasTerminals.activate(tid)
+          window.requestAnimationFrame(() => focusCanvasTerminalById(tid))
+        }
       } else {
-        walk.locate(all[0].path.slice(5))
-        window.requestAnimationFrame(() => focusCanvasFromTerminal())
+        focusPicked(all[0].path)
       }
       return
     }
 
     const picked = pickSpatialCard(all, currentKey, dir)
-    if (!picked) return
-    if (picked.startsWith('term:')) {
-      const tid = picked.slice(5)
-      canvasTerminals.activate(tid)
-      window.requestAnimationFrame(() => focusCanvasTerminalById(tid))
-    } else {
-      walk.locate(picked.slice(5))
-      window.requestAnimationFrame(() => focusCanvasFromTerminal())
+    if (picked) {
+      focusPicked(picked)
+    } else if (fromTermId) {
+      canvasTerminals.deactivate()
+      focusCanvasFromTerminal()
     }
   }, [walk, canvasTerminals, agents.panelOpen])
 
@@ -477,20 +500,30 @@ export default function App() {
     const delta = (ev as CustomEvent<{delta?: 1 | -1}>).detail?.delta ?? 1
     cycleOpenNotes(delta)
   })
+  const onTerminalFullscreenEvent = useEffectEvent((ev: Event) => {
+    const tid = (ev as CustomEvent<{terminalId?: string}>).detail?.terminalId
+    if (!tid) return
+    const plot = document.querySelector<HTMLElement>('.global-plot')
+    if (plot) toggleFullscreenTerminal(plot, walk, canvasTerminals, tid)
+  })
   useEffect(() => {
     const s = (ev: Event) => onSpatialSwitchEvent(ev)
     const o = (ev: Event) => onSwitchOpenNoteEvent(ev)
+    const tf = (ev: Event) => onTerminalFullscreenEvent(ev)
     window.addEventListener('wuwei:spatial-switch', s)
     window.addEventListener('wuwei:switch-open-note', o)
+    window.addEventListener('wuwei:terminal-fullscreen', tf)
     return () => {
       window.removeEventListener('wuwei:spatial-switch', s)
       window.removeEventListener('wuwei:switch-open-note', o)
+      window.removeEventListener('wuwei:terminal-fullscreen', tf)
     }
   }, [])
 
   const toggleCanvasTerminalFocus = useCallback(() => {
     const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (activeEl?.closest('.herdr-screen,.agent-panel,.terminal-card')) {
+      canvasTerminals.deactivate()
       focusCanvasFromTerminal()
       return
     }
@@ -503,7 +536,7 @@ export default function App() {
     if (desk.root) {
       void openShellTerminal()
     }
-  }, [desk.root, openShellTerminal])
+  }, [desk.root, openShellTerminal, canvasTerminals])
   const runGitQuickAction = useCallback(async (action: 'pull' | 'push') => {
     if (!desk.root) return
     setMenu(null)
@@ -544,11 +577,27 @@ export default function App() {
   }, [walk])
 
   const runToggleFullscreen = useCallback(() => {
-    const target = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path
-    if (!target) return
     const plot = document.querySelector<HTMLElement>('.global-plot')
-    if (plot) toggleFullscreenNote(plot, walk, target)
-  }, [walk])
+    if (!plot) return
+    const focusedTermId = (document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.terminal-card')?.dataset.terminalId : '') || ''
+    const activeTerm = focusedTermId
+      ? canvasTerminals.visible.find(t => t.id === focusedTermId)
+      : canvasTerminals.activeId
+        ? canvasTerminals.visible.find(t => t.id === canvasTerminals.activeId)
+        : undefined
+    if (activeTerm) {
+      toggleFullscreenTerminal(plot, walk, canvasTerminals, activeTerm.id)
+      return
+    }
+    const target = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path
+    if (target) {
+      toggleFullscreenNote(plot, walk, target)
+      return
+    }
+    if (canvasTerminals.visible[0]) {
+      toggleFullscreenTerminal(plot, walk, canvasTerminals, canvasTerminals.visible[0].id)
+    }
+  }, [walk, canvasTerminals])
 
   const focusMinimizedDock = useCallback(() => {
     if (!walk.docked.length && !canvasTerminals.docked.length) return
@@ -602,8 +651,38 @@ export default function App() {
   const handleGlobalKey = useEffectEvent((e: KeyboardEvent) => {
     if (e.isComposing || e.defaultPrevented || groupAction || desk.job) return
     if (e.key === 'Escape' && sidebar === 'settings' && document.querySelector<HTMLElement>('.settings-sidebar .agent-model-menu')?.offsetHeight) return
-    if (e.target instanceof HTMLElement && e.target.closest('.herdr-screen[data-control=true]')) return
-    const inInput = !!(e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]'))
+    const targetEl = e.target instanceof HTMLElement ? e.target : null
+    const inTerminal = !!targetEl?.closest('.herdr-screen[data-control=true],.terminal-card')
+    if (desk.root && !schemaModal && !dialog && inTerminal && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const dirMap: Record<string, SpatialDirection> = {
+        ArrowLeft: 'left',
+        ArrowRight: 'right',
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+      }
+      const dir = dirMap[e.code] || dirMap[e.key]
+      if (dir) {
+        e.preventDefault()
+        clearPendingSeq()
+        spatialFocusCanvas(dir, {
+          fromTerminalId: targetEl?.closest<HTMLElement>('.terminal-card')?.dataset.terminalId || '',
+          fromSidebar: !!targetEl?.closest('.agent-panel'),
+        })
+        return
+      }
+    }
+    if (desk.root && !schemaModal && !dialog && inTerminal && matchesCombo(e, 'Mod+Enter')) {
+      const tid = targetEl?.closest<HTMLElement>('.terminal-card')?.dataset.terminalId || ''
+      if (tid) {
+        e.preventDefault()
+        clearPendingSeq()
+        const plot = document.querySelector<HTMLElement>('.global-plot')
+        if (plot) toggleFullscreenTerminal(plot, walk, canvasTerminals, tid)
+        return
+      }
+    }
+    if (targetEl?.closest('.herdr-screen[data-control=true]')) return
+    const inInput = !!targetEl?.closest('input,textarea,select,[contenteditable]')
     const toggleTermSeq = resolveShortcut('terminal.toggle', keybindings)
     if (!schemaModal && !dialog && desk.root && toggleTermSeq && matchesCombo(e, toggleTermSeq)) {
       e.preventDefault()
@@ -690,7 +769,7 @@ export default function App() {
       }
     }
     if (desk.root && matchesCombo(e, 'Mod+Enter')) {
-      if (walk.visible.length > 0) {
+      if (walk.visible.length > 0 || canvasTerminals.visible.length > 0) {
         e.preventDefault(); clearPendingSeq(); runToggleFullscreen()
         return
       }
@@ -724,7 +803,7 @@ export default function App() {
         ArrowUp: 'up',
         ArrowDown: 'down',
       }
-      const dir = dirMap[e.code]
+      const dir = dirMap[e.code] || dirMap[e.key]
       if (dir && (walk.visible.length + canvasTerminals.visible.length > 0)) {
         e.preventDefault(); clearPendingSeq(); spatialFocusCanvas(dir)
         return
@@ -1001,7 +1080,7 @@ export default function App() {
       make('focus.down', () => spatialFocusCanvas('down'), {disabled: walk.visible.length + canvasTerminals.visible.length < 2}),
       make('card.grow', () => runResizeFocused(1), {disabled: !activeOpenNote}),
       make('card.shrink', () => runResizeFocused(-1), {disabled: !activeOpenNote}),
-      make('card.fullscreen', runToggleFullscreen, {disabled: !activeOpenNote}),
+      make('card.fullscreen', runToggleFullscreen, {disabled: !activeOpenNote && !canvasTerminals.visible.length}),
       make('card.center', () => activeOpenNote && walk.locate(activeOpenNote), {disabled: !activeOpenNote}),
       make('card.minimize', () => activeOpenNote && walk.minimize(activeOpenNote), {disabled: !activeOpenNote}),
       make('dock.focus', focusMinimizedDock, {disabled: !desk.root || (!walk.docked.length && !canvasTerminals.docked.length)}),

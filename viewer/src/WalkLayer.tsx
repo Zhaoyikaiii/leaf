@@ -57,7 +57,7 @@ export function CardPin({walk, card, title}: {walk: Pick<Walk, 'togglePin'>; car
 }
 
 type SheetProps = Pick<Board, 'links' | 'revision' | 'cards' | 'organize' | 'local' | 'search'> & {
-  walk: Walk['commands']; card: Card; tabs: Card[]; canMerge: boolean; active: boolean; onLive: (path: string, rect: Rect | null) => void
+  walk: Walk['commands']; card: Card; tabs: Card[]; canMerge: boolean; active: boolean; onLive: (path: string, rect: Rect | null) => void; onFocusNote?: () => void
 }
 
 type TabStripProps = Pick<SheetProps, 'walk' | 'cards' | 'search' | 'card' | 'tabs' | 'canMerge'> & {id: string}
@@ -136,7 +136,7 @@ const TabBody = memo(function TabBody({walk, links, revision, cards, search, act
   )
 })
 
-const Sheet = memo(function Sheet({walk, links, revision, cards, organize, local, search, card, tabs, canMerge, active, onLive}: SheetProps) {
+const Sheet = memo(function Sheet({walk, links, revision, cards, organize, local, search, card, tabs, canMerge, active, onLive, onFocusNote}: SheetProps) {
   useLanguage()
   const {path} = card, note = cards.get(path)
   const sheetRef = useRef<HTMLElement>(null)
@@ -153,11 +153,12 @@ const Sheet = memo(function Sheet({walk, links, revision, cards, organize, local
   const hostLabel = card.tabHost ? tr('取消标签阅读区') : tr('设为标签阅读区')
   const lockLabel = card.lockedSize && tr('已锁定平铺尺寸（{0}×{1}），点击取消锁定', card.w, card.h)
   const selectCard = (target: EventTarget | null) => {
+    onFocusNote?.()
     if (!active && !(target as Element)?.closest('.card-handle button,.card-tab-strip')) walk.activate(path)
   }
 
   return (
-    <article ref={sheetRef} className="walk-card" aria-label={note?.title || path} data-active={active} data-expanded={!!card.originalSize} hidden={!!card.minimized}
+    <article ref={sheetRef} className="walk-card" data-note-path={path} aria-label={note?.title || path} data-active={active} data-expanded={!!card.originalSize} hidden={!!card.minimized}
       style={frame.style} onPointerDownCapture={(e) => selectCard(e.target)} onFocusCapture={(e) => selectCard(e.target)}>
       <button className="open-sheet" aria-label={tr('放大阅读')} onClick={() => walk.locate(path)} />
       <div className="card-handle" onPointerDown={(e) => frame.down(e)} {...frame.bind} onDoubleClick={(e) => { if (!(e.target as Element).closest('button')) toggleSize(e.currentTarget) }}>
@@ -186,11 +187,12 @@ const GroupSheets = memo(
   function GroupSheets({board, group, onLive}: {board: Board; group: Group; onLive: (id: string, rect: Rect | null) => void}) {
     const current = group.id === board.walk.group.id, [visited, setVisited] = useState(current)
     if (!visited) { if (!current) return null; setVisited(true) }
-    const {walk, cards, links, revision, organize, local, search} = board
+    const {walk, cards, links, revision, organize, local, search, terminals} = board
     const sheets = current ? walk.sheets : canvasLayout(group.walk).sheets
     const unpinned = group.walk.items.filter(c => !c.minimized && !c.pinned).length
     return <div hidden={!current}>{sheets.map(({key, card, tabs}) => (
       <Sheet key={key} card={card} tabs={tabs} active={current && walk.active === card.path} onLive={onLive}
+        onFocusNote={terminals?.deactivate}
         canMerge={unpinned > tabs.filter(c => !c.pinned).length}
         walk={walk.commands} cards={cards} links={links} revision={revision} organize={organize} local={local} search={search} />
     ))}</div>
@@ -263,6 +265,11 @@ export const WalkLayer = memo(function WalkLayer({board, plane, overview = false
                   overview={overview}
                   onMove={(rect) => board.terminals!.move(card.id, rect)}
                   onActivate={() => board.terminals!.activate(card.id)}
+                  onToggleFullscreen={() => {
+                    const plot = plane.current?.closest('.global-plot')
+                    if (!plot) return
+                    board.terminals!.toggleFullscreen(card.id, tilingArea(plot), board.walk.viewportCenter.current)
+                  }}
                   onMinimize={() => board.terminals!.minimize(card.id)}
                   onRemove={() => board.terminals!.remove(card.id)}
                   onOpenPanel={() => {
@@ -342,6 +349,11 @@ export function resizeFocusedNote(plot: Element, walk: Walk, path: string, delta
 export function toggleFullscreenNote(plot: Element, walk: Walk, path: string) {
   const area = tilingArea(plot)
   walk.toggleSize(path, area.width, area.height)
+}
+
+export function toggleFullscreenTerminal(plot: Element, walk: Walk, terminals: CanvasTerminalsController, id: string) {
+  const area = tilingArea(plot)
+  terminals.toggleFullscreen(id, area, walk.viewportCenter.current)
 }
 
 export const WalkBar = memo(function WalkBar({board}: {board: Board}) {

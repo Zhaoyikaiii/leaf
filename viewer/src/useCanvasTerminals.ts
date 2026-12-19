@@ -14,6 +14,7 @@ export interface CanvasTerminalCard {
   y: number
   w: number
   h: number
+  originalRect?: Rect
   minimized?: boolean
   sessionId?: string
   generation?: number
@@ -31,6 +32,7 @@ interface StoredTerminalCard {
   y: number
   w: number
   h: number
+  originalRect?: Rect
   minimized?: boolean
 }
 
@@ -44,6 +46,8 @@ export interface CanvasTerminalsController {
   place: (term: HerdrTerminal, point?: Point) => Promise<string | null>
   move: (id: string, rect: Rect) => void
   activate: (id: string) => void
+  deactivate: () => void
+  toggleFullscreen: (id: string, area: {width: number; height: number}, center?: Point) => void
   minimize: (id: string) => void
   restore: (id: string) => void
   minimizeAll: () => void
@@ -290,11 +294,43 @@ export function useCanvasTerminals(
   }, [root, vault, gKey, noteRects, viewportCenter, updateGroup, connectCard])
 
   const move = useCallback((id: string, rect: Rect) => {
-    updateGroup(gKey, (prev) => prev.map((c) => (c.id === id ? {...c, x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h)} : c)))
+    updateGroup(gKey, (prev) => prev.map((c) => {
+      if (c.id !== id) return c
+      const next: CanvasTerminalCard = {...c, x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h)}
+      if (next.w !== c.w || next.h !== c.h) delete next.originalRect
+      return next
+    }))
   }, [gKey, updateGroup])
+
+  const toggleFullscreen = useCallback((id: string, area: {width: number; height: number}, center?: Point) => {
+    updateGroup(gKey, (prev) => prev.map((c) => {
+      if (c.id !== id) return c
+      if (c.originalRect) {
+        const {originalRect, ...rest} = c
+        return {...rest, minimized: false, x: Math.round(originalRect.x), y: Math.round(originalRect.y), w: Math.round(originalRect.w), h: Math.round(originalRect.h)}
+      }
+      const w = Math.max(360, Math.round(area.width))
+      const h = Math.max(240, Math.round(area.height))
+      const pt = center ?? viewportCenter()
+      return {
+        ...c,
+        minimized: false,
+        originalRect: {x: c.x, y: c.y, w: c.w, h: c.h},
+        x: Math.round(pt.x - w / 2),
+        y: Math.round(pt.y - h / 2),
+        w,
+        h,
+      }
+    }))
+    setActiveByGroup((prev) => ({...prev, [gKey]: id}))
+  }, [gKey, updateGroup, viewportCenter])
 
   const activate = useCallback((id: string) => {
     setActiveByGroup((prev) => ({...prev, [gKey]: id}))
+  }, [gKey])
+
+  const deactivate = useCallback(() => {
+    setActiveByGroup((prev) => (prev[gKey] ? {...prev, [gKey]: null} : prev))
   }, [gKey])
 
   const minimize = useCallback((id: string) => {
@@ -345,5 +381,5 @@ export function useCanvasTerminals(
   const visible = items.filter((c) => !c.minimized)
   const docked = items.filter((c) => c.minimized)
 
-  return {items, groups: switchingVault ? {} : byGroup, currentGroupId: gKey, visible, docked, activeId, place: placeCard, move, activate, minimize, restore, minimizeAll, restoreAll, remove, removeByAddress, hasTerminal, isMinimized, hideByAddress}
+  return {items, groups: switchingVault ? {} : byGroup, currentGroupId: gKey, visible, docked, activeId, place: placeCard, move, activate, deactivate, toggleFullscreen, minimize, restore, minimizeAll, restoreAll, remove, removeByAddress, hasTerminal, isMinimized, hideByAddress}
 }

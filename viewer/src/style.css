@@ -1504,6 +1504,7 @@ mark.note-find-hit[data-current=true]{background:var(--accent);color:var(--paper
 
 .terminal-card{background:#12151a;color:#e4e8f0}
 .terminal-card[data-active=true]{z-index:2}
+.terminal-card[data-expanded=true]{z-index:4}
 .terminal-card .card-handle{background:var(--sidebar);color:var(--ink);gap:6px}
 .terminal-card .card-handle h2{font-size:12.5px}
 .terminal-card .herdr-info{padding-right:26px}

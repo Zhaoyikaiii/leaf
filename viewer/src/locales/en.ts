@@ -2060,6 +2060,7 @@ export const english = {
   "在访达 / 资源管理器中显示（SPC f o）": "Reveal in Finder / Explorer (SPC f o)",
   "在系统文件管理器（Finder / Explorer）中定位当前笔记或目录": "Locate the current note or folder in Finder / File Explorer",
   "+复制路径 (Yank)": "+Yank / Copy path",
+  "全屏展示": "Fullscreen",
 } as const
 
 export type Message = keyof typeof english
