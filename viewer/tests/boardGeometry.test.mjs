@@ -200,6 +200,34 @@ test('tiling and camera fit share all four screen edges at any zoom', () => {
   }
 })
 
+test('tilingArea ignores collapsed or hover-peeking sidebars so tiles fill the full canvas width', () => {
+  const makePlot = (library) => {
+    const parent = {
+      getBoundingClientRect: () => ({top: 0}),
+      querySelector: sel => (sel === '.library:not([hidden])' ? library : null),
+    }
+    return {
+      clientWidth: 1440,
+      clientHeight: 900,
+      parentElement: parent,
+      getBoundingClientRect: () => ({top: 0}),
+      querySelector: () => ({offsetTop: 850}),
+      closest: () => null,
+    }
+  }
+  const closed = tilingArea(makePlot({offsetLeft: 8, offsetWidth: 340, dataset: {open: 'false', peek: 'false'}}))
+  assert.equal(closed.left, 12)
+  assert.equal(closed.width, 1440 - 24)
+
+  const peeking = tilingArea(makePlot({offsetLeft: 8, offsetWidth: 340, dataset: {open: 'true', peek: 'true'}}))
+  assert.equal(peeking.left, 12)
+  assert.equal(peeking.width, 1440 - 24)
+
+  const pinned = tilingArea(makePlot({offsetLeft: 8, offsetWidth: 340, dataset: {open: 'true', peek: 'false'}}))
+  assert.equal(pinned.left, 348 + 12)
+  assert.equal(pinned.width, 1440 - 360 - 12)
+})
+
 test('tile fills each row and column while respecting minimum sizes and gutters', () => {
   const cases = [
     {

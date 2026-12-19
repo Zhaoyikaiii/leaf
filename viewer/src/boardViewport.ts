@@ -5,7 +5,9 @@ import type {Card, Walk} from './useWalk.ts'
 // directory itself must not move the graph or the user's camera.
 function libraryInset(plot: Element) {
   const library = plot.parentElement!.querySelector<HTMLElement>('.library:not([hidden])')
-  return library && plot.clientWidth >= 800 ? library.offsetLeft + library.offsetWidth : 0
+  if (!library || plot.clientWidth < 800) return 0
+  if (library.dataset?.open === 'false' || library.dataset?.peek === 'true') return 0
+  return library.offsetLeft + library.offsetWidth
 }
 
 function headerHeight(plot: Element) {
