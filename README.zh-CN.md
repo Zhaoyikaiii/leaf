@@ -1,41 +1,47 @@
 # Wuwei
 
-Wuwei 是面向大型本地 Markdown 知识库的 AI 协同阅读与无限画布工作台。
+[English](README.md) · [使用参考](docs/reference.zh-CN.md)
 
-![Wuwei 深色画布上平铺的 CS329Z 课程大纲与图文讲义](docs/images/wuwei-canvas-dark.jpg)
+用 Wuwei 直接打开任意 Markdown 文件夹或 Obsidian 知识库，在无限画布上沿双链展开笔记，并排读写。
 
-- **平铺阅读**　沿链接和反向链接展开笔记，按 `⌥ T` 或 `Alt+T` 在 WebGL2 画布上平铺笔记与课件。
-- **Schema 约束**　用 `schema.yaml` 定义笔记类型、必填属性和关系，AI 可通过 MCP 读取规则并校验修改。
-- **混合检索**　结合全文与本地语义检索，按属性、目录或关联跳数缩小范围。
-- **共享视图**　在侧栏查看正在学习或待复习的讲次，AI 也能通过 MCP 运行同一份查询。
-
-![浅色界面中的快捷视图与学习进度、掌握度和复习标记等 Schema 属性](docs/images/wuwei-schema-light.jpg)
+**100% 本地 Markdown，兼容 Obsidian，零锁定。** 笔记留在原文件夹，无需导入，随时可以用 Obsidian 或其他编辑器继续写作。搜索索引保存在库外，可随时从原文件重建。
 
 ## 快速开始
 
-安装 Go、Node.js 24、Rust 和 `just` 后，在仓库根目录运行以下命令。
+从 GitHub Releases [**下载桌面版**](https://github.com/Zhaoyikaiii/wuwei/releases)，无需编译，约 60 秒就能打开第一个知识库。
+
+1. **打开 Wuwei**。下载对应系统的压缩包，完整解压后启动应用。
+
+   | 系统 | 下载文件 | 解压后打开 |
+   | --- | --- | --- |
+   | Windows x64 | `wuwei-desktop-windows-x86_64.zip` | `windows-amd64/Wuwei.exe` |
+   | macOS（Apple 芯片） | `wuwei-desktop-darwin-arm64.tar.gz` | `Wuwei.app` |
+   | Linux x64 | `wuwei-desktop-linux-x86_64.tar.gz` | `linux-amd64/wuwei` |
+
+2. **在欢迎页选择知识库**。点击「打开 Markdown 或 Obsidian 文件夹…」使用已有笔记，在「新建知识库」中从 4 套模板任选一套，或点击「体验 CS329Z 示例库」。
+3. **按需接入 AI**。在「设置 → MCP」选择客户端，点击「一键写入配置」。若没有这个按钮，也可以[复制接入命令或配置](docs/reference.zh-CN.md#mcp)。
+
+在示例库中选择「快捷视图 → 待开始讲次」，依次打开「Agent Architecture」和「History of Agents」。按 `⌥T`（Windows/Linux 为 `Alt+T`）即可平铺对照阅读。
+
+![Wuwei 深色画布上平铺的 CS329Z 课程大纲与图文讲义](docs/images/wuwei-canvas-dark.jpg)
+
+## 核心功能
+
+- **无限画布与标签阅读区**　沿链接和反向链接展开笔记，平铺对照阅读。可将任意笔记卡片[设为标签阅读区](docs/reference.zh-CN.md#标签阅读区)。例如，把大纲留在左侧，让新打开的笔记都进入右侧同一张卡片，点击顶部标签切换，或拆成独立卡片。
+- **开箱即用的模板**　从[个人知识库](examples/Personal/README.md)、[项目与任务工作区](examples/Workspace/README.md)、[科研与实验](examples/research)或 [CS329Z 课程学习](examples/CS329Z/README.md)起步。已有文件夹无需配置即可打开。
+- **共享视图与 Schema 约束**　在搜索中点击「[保存为共享视图](docs/reference.zh-CN.md#保存和共享)」，直接将筛选条件写入 `.wuwei/views.yaml`，无需手写 YAML。AI 可通过 MCP 运行同一查询，按 `schema.yaml` 中的规则校验修改。
+- **高级工作台模式**　默认界面专注阅读、写作、搜索与 MCP。在「设置 → 外观」开启「高级工作台模式」，即可使用工作流设计器、Herdr 终端与远端机器管理。
+- **一键接入 AI（MCP）**　在「设置 → MCP」为 Claude Code、Codex、Cursor 或 Claude Desktop 一键写入配置，Wuwei 会自动备份原配置。也可通过[命令行接入](docs/reference.zh-CN.md#mcp)。
+
+![浅色界面中的快捷视图与学习进度、掌握度和复习标记等 Schema 属性](docs/images/wuwei-schema-light.jpg)
+
+## 从源码运行与开发
+
+安装 [go.mod](go.mod) 指定的 Go 版本、Node.js 24、Rust 和 [just](https://github.com/casey/just)。在仓库根目录运行以下命令，即可在[本地网页版](http://127.0.0.1:5173/)体验示例库。
 
 ```sh
 just setup
 just web examples/CS329Z
 ```
 
-打开 [Wuwei](http://127.0.0.1:5173/)，选择「快捷视图 → 待开始讲次」。[Stanford CS329Z 示例库](examples/CS329Z/README.md) 收录 15 篇课程笔记，11 讲的初始进度均为 0%。[`schema.yaml`](examples/CS329Z/schema.yaml) 定义学习进度属性，[`.wuwei/views.yaml`](examples/CS329Z/.wuwei/views.yaml) 提供 6 个快捷视图。
-
-## 接入 AI（MCP）
-
-桌面版打开「设置 → MCP」，选择客户端，即可一键复制当前知识库的接入命令或配置。
-
-使用命令行时，在仓库根目录运行第一行构建 Wuwei，再运行对应客户端的命令。可将 `$PWD/examples/CS329Z` 换成任意本地目录的绝对路径。
-
-```sh
-CGO_ENABLED=0 go build -o bin/wuwei .
-claude mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
-codex mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
-```
-
-新开会话，让 AI 先调用 `describe_schema` 读取规则，再用 `query_vault` 列出几篇笔记，验证连接。详见 [MCP 配置与工具参考](docs/reference.zh-CN.md#mcp)。
-
-[使用参考](docs/reference.zh-CN.md) · [English](README.md)
-
-用 `just fmt` 格式化代码，`just lint` 做静态检查，`just test` 运行测试。
+用 `just fmt` 格式化 Go 代码，`just lint` 做静态检查，`just test` 运行测试。桌面版开发见[构建桌面版](docs/reference.zh-CN.md#构建桌面版)。

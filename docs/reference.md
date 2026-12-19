@@ -1,26 +1,56 @@
 # Wuwei reference
 
-[Home](../README.md) · [简体中文](reference.zh-CN.md) · [Quick start](#getting-started) · [Shared views](#shared-views) · [Search](#search-and-retrieval) · [HTTP API](#http-api) · [MCP](#mcp)
+[Home](../README.md) · [简体中文](reference.zh-CN.md) · [Desktop app](#desktop-app) · [Quick start](#getting-started) · [Shared views](#shared-views) · [Search](#search-and-retrieval) · [HTTP API](#http-api) · [MCP](#mcp)
 
 **Search local Markdown notes and follow the links between them.** Wuwei builds a SQLite index you can recreate from your files. Read and edit notes on the canvas, browse project tasks in the sidebar, or ask an AI assistant to query the same shared view over MCP.
 
 ![The CS329Z course outline and an illustrated lecture side by side on Wuwei’s dark canvas](images/wuwei-canvas-dark.jpg)
 
-Try [following the prerequisites in the CS329Z demo](#getting-started) in [Wuwei Viewer](../viewer/README.md).
+[Download the desktop app](https://github.com/Zhaoyikaiii/wuwei/releases) or try [following the prerequisites in the CS329Z demo](#getting-started) in [Wuwei Viewer](../viewer/README.md).
 
 ## Desktop app
 
+Extract the [desktop archive for your system](../README.md#quick-start) and launch Wuwei. When no vault is open, the welcome screen offers these choices.
+
+- **Open a Markdown or Obsidian folder…** opens your existing files in place. No import or schema is required.
+- **New vault** lets you choose [Personal notes](../examples/Personal/README.md), [Projects and tasks](../examples/Workspace/README.md), [Research and experiments](../examples/research) or [CS329Z course](../examples/CS329Z/README.md). Enter a **Vault name**, click **Choose location and create…** and select a parent folder.
+- **Try the CS329Z demo** creates a copy of the course in `Wuwei/CS329Z` under your user configuration directory. Reopening the demo keeps your edits. Choose **CS329Z course** under **New vault** for a fresh copy elsewhere.
+- **Recent** lists previously opened vaults. Removing an entry keeps the files on disk.
+
+To switch vaults, open **Settings → Vault** (`⌘O` on macOS or `Ctrl+O` on Windows/Linux). You'll find the same choices there.
+
 Choose **Use system language** (the default), **简体中文** or **English** from the **Language** menu in **Settings → Appearance** or on the welcome screen before opening a vault. The change takes effect immediately. The desktop app and browser each remember your choice locally. Note content and custom names stay unchanged.
 
-Open `Wuwei.app` and use `⌘ O` to choose a Markdown folder. Open **Quick views** at the lower left and choose a quick view to see matching notes in the sidebar. Press `⌘ K` to search by text, property or folder (**Entities**) or follow a hierarchy or relation from a note (**Relations**). Follow a link, backlink, or **Related notes → Relation query** result to open the next note on the canvas. The standalone app embeds Wuwei Viewer and calls the Go index directly.
+### Read and write on the canvas
+
+Open **Quick views** at the lower left and choose a quick view to see matching notes in the sidebar. Press `⌘K` (`Ctrl+K` on Windows/Linux) to search by text, property or folder (**Entities**) or follow a hierarchy or relation from a note (**Relations**). Follow a link, backlink, or **Related notes → Relation query** result to open the next note on the canvas. The standalone app embeds Wuwei Viewer and calls the Go index directly.
 
 Click a paragraph to edit it in place or use **Source** to edit the entire note. The **Properties** tab edits frontmatter. Both editors and the property form share autosave, local draft recovery, and disk conflict handling. Double-click the card header to expand it for longer writing sessions. Reading cards also render KaTeX formulas, syntax-highlighted code blocks, Mermaid diagrams, callouts, interactive task checkboxes, clickable `#tags`, note/heading embeds, and local image or PDF assets.
 
-In **Settings → Vault**, choose **Try the CS329Z demo** to open a personal copy of the [course vault](../examples/CS329Z/README.md). Wuwei creates it in `Wuwei/CS329Z` under your user configuration directory and keeps your edits when you reopen it. Under **New vault**, choose **CS329Z course** to create a separate copy in a folder you choose.
+Press `⌘N` (`Ctrl+N` on Windows/Linux) or double-click blank canvas space to start writing Markdown. In the [Projects and tasks template](../examples/Workspace/README.md), open the example project and choose **Related notes → ＋ New task**. Enter a name and Wuwei fills in the project link and the initial `todo` status.
 
-Press `⌘ N` or double-click blank canvas space to start writing Markdown. In the [Workspace example](../examples/Workspace/README.md), open the example project and choose **Related notes → ＋ New task**. Enter a name and Wuwei fills in the project link and the initial `todo` status.
+Choose **Related notes → ＋ Link new note** to create a linked note with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management and local BGE model selection.
 
-Choose **Related notes → ＋ Link new note** to create a linked note beside the current card, with a choice of relation and direction. Right-click notes to move, archive or trash them. Settings include schema management, local BGE model selection and MCP configuration for the current vault. The desktop executable also accepts `mcp` (sharing the `Wuwei/desktop` cache) so MCP clients can launch it directly.
+### Tabbed Reading Container
+
+Click **Set as tab reading area** in the header of any note card. For example, leave your outline on the left and use the card on the right for reading. Each group can have one reading area. Unless it's minimized, notes you open from links or search appear as tabs in that card. If the note is already open, Wuwei focuses its existing card or tab.
+
+- Click a tab in the top bar to switch notes, or use the left and right arrow keys with a tab focused. Click **+** to search for another note.
+- Click **×** to close a tab. With two or more tabs, use the detach button on a tab to open it as a separate card.
+- **Gather other unpinned cards** brings the group's other visible, unpinned note cards into the tab bar. Pinned and minimized cards stay where they are.
+- **Unset tab reading area** stops routing new notes to that card. Existing tabs stay together.
+
+### Advanced Workbench Mode
+
+The default interface focuses on reading, writing, search and MCP. In **Settings → Appearance**, enable **Advanced workbench mode** to show [Workflows and the Workflow Designer](#entity-workflows), Herdr terminals, **Machines & terminals** for remote machines and [Skill settings](#settings--skill).
+
+Wuwei remembers this setting on your device. Even with it off, **Workflows** appears for vaults with workflows, and the terminal button stays visible while terminals are running.
+
+### Connect an AI client
+
+Open a vault and go to **Settings → MCP**. Select Claude Code, Codex, Cursor or Claude Desktop and click **One-click setup**. Wuwei backs up any existing client configuration with the suffix `.wuwei.bak` before writing the new entry. If your version only offers copy options, [copy the command or configuration](#mcp). The desktop executable accepts the `mcp` subcommand and shares the `Wuwei/desktop` cache.
+
+### Build the desktop app
 
 To build from source, install the Go version specified in [go.mod](../go.mod), Node.js 24, Rust and [just](https://github.com/casey/just). Run these commands from the repository root. `just setup` installs the MyGo CLI version specified in `go.mod`. Make sure Go's executable installation directory (`GOBIN`, which defaults to `GOPATH/bin`) is on your `PATH`.
 
@@ -46,7 +76,15 @@ Open [the local viewer](http://127.0.0.1:5173/). The start command launches the 
 
 ## Getting started
 
-The [Stanford CS329Z · Engineering AI Agents demo](../examples/CS329Z/README.md) includes 15 Markdown notes, 176 figures and [six shared learning views](../examples/CS329Z/.wuwei/views.yaml). To try full-text search without an embedding model, use the Go version in [go.mod](../go.mod) and run these commands from the repository root.
+The [Stanford CS329Z · Engineering AI Agents demo](../examples/CS329Z/README.md) includes 15 Markdown notes, 176 figures and [six shared learning views](../examples/CS329Z/.wuwei/views.yaml). On desktop, choose **Try the CS329Z demo** and wait for indexing to finish.
+
+On desktop or in the web viewer, press `⌘K` (`Ctrl+K` on Windows/Linux) and search for `CS329Z 学习首页`. Open the home page and follow [01 · Agent Architecture](../examples/CS329Z/lectures/01.Agent-Architecture.md). On its card, choose **Related notes → Direct links → Backlinks** and open [04 · 工具调用与 MCP](../examples/CS329Z/lectures/04.Tool-Use-and-MCP.md). Lecture 04 lists lecture 01 as a prerequisite in `depends_on`. Press `0` to see all three cards.
+
+In a fresh copy, open **Quick views → 待开始讲次** (not started) to see all 11 lectures at 0%. In the **Properties** tab of lecture 01, set `study_status` to `in_progress`. The lecture now appears under **正在学习** (in progress). Check `needs_review` to include it in **待复习与薄弱点** (needs review) as well. Use the [progress dashboard](../examples/CS329Z/learning/Progress.md) to record where to resume.
+
+### Try the HTTP API (optional)
+
+To try full-text search through the HTTP API without an embedding model, use the Go version in [go.mod](../go.mod) and run these commands from the repository root.
 
 ```sh
 CGO_ENABLED=0 go build -o bin/wuwei .
@@ -65,9 +103,7 @@ curl -s http://127.0.0.1:4317/api/query \
   -d '{"mode":"keyword","q":"CS329Z 学习首页"}'
 ```
 
-The first result is the course home page, [README.md](../examples/CS329Z/README.md). In the viewer, press `⌘ K` (`Ctrl K` on Windows/Linux) and run the same search. Open the home page and follow [01 · Agent Architecture](../examples/CS329Z/lectures/01.Agent-Architecture.md). On its card, choose **Related notes → Direct links → Backlinks** and open [04 · Tool Use and MCP](../examples/CS329Z/lectures/04.Tool-Use-and-MCP.md). Lecture 04 lists lecture 01 as a prerequisite in `depends_on`. Press `0` to see all three cards.
-
-Open **Quick views → 待开始讲次** (not started) to see all 11 lectures at 0%. In the **Properties** tab of lecture 01, set `study_status` to `in_progress`. The lecture now appears under **正在学习** (in progress). Check `needs_review` to include it in **待复习与薄弱点** (needs review) as well. Use the [progress dashboard](../examples/CS329Z/learning/Progress.md) to record where to resume.
+The first result is the course home page, [README.md](../examples/CS329Z/README.md).
 
 When starting the [web viewer](#web-viewer) and API separately, add `-viewer-origin http://127.0.0.1:5173` to the server command to allow requests from the viewer.
 
@@ -82,14 +118,19 @@ Open the [Workspace example](../examples/Workspace/README.md), select **Quick vi
 | Where you open a view | What you see |
 | --- | --- |
 | Sidebar **Quick views** | The default is **All**. Choose **Last 3 days** or **Last 7 days** to filter by local calendar day. |
-| `⌘ K` search | Select a shared view to load its filters and refine the query. |
+| Search (`⌘K` or `Ctrl+K`) | Select a shared view to load its filters and refine the query. |
 | MCP `query_vault` and HTTP `POST /api/query` | The saved filters and the scope of your request apply. A [project query](#query-a-shared-view-by-project) can still match older tasks when the sidebar shows only three days. |
 
 If the vault root is a Git repository, Wuwei uses local commit history to date changes to tracked notes. Moves and renames that preserve the content keep the previous update date. Wuwei uses filesystem modification times for uncommitted changes, untracked files and vaults without available Git history.
 
 ### Save and share a view
 
-Press `⌘ K`, set filters and name the view. **Save locally** saves it in the current client. To share the filters with another device or an AI assistant, select **Full text** or clear the search text. Choose **Copy shared view** and paste the YAML into [`.wuwei/views.yaml`](../examples/Workspace/.wuwei/views.yaml) at the vault root. If the file already has a `views:` key, append only the list item. To migrate an older preset, move the entire `views:` section from `schema.yaml` to this file.
+1. Press `⌘K` (`Ctrl+K` on Windows/Linux). In **Entities**, open **Filters**, or choose **Relations**. Set your search conditions. If you include search text, select **Full text** to enable sharing.
+2. Enter a **View name** and click **Save as shared view**. Wuwei writes the query directly to [`.wuwei/views.yaml`](../examples/Workspace/.wuwei/views.yaml) in the vault. **Save locally** keeps a query on this client only.
+3. To edit a view, select it in search, change the filters and click **Update shared view**. Use a new name to keep both versions.
+4. To remove a view, go to **Settings → Vault → Vault schema → Quick views**. Click the trash icon beside its name, then **Delete** to confirm. The notes stay in the vault.
+
+The file is plain YAML. You can track it in Git, share it with the vault or edit it by hand. If it already contains `views:`, append only the list item. To migrate older views, move the entire `views:` section from `schema.yaml` to this file.
 
 For example, a vault using the [task rules below](#schemayaml-reference) can add a pending tasks view.
 
@@ -636,14 +677,21 @@ Creation takes `path` and `content`. Archiving takes the source `path`, `destina
 
 ## MCP
 
-On desktop, open a vault and go to **Settings → MCP**. Choose Claude Code, Codex, Cursor or **Generic JSON** to copy the setup command or configuration in one click. Follow the two steps shown for your client. Under **Advanced**, you can change the executable path and, when dynamic HTTP MCP is available, copy the vault-wide configuration and reverse SSH tunnel commands for remote machines.
+In **Settings → MCP** on desktop, select Claude Code, Codex, Cursor or Claude Desktop. **One-click setup** writes the current vault's `wuwei` entry to the client's user configuration. If the file already exists, Wuwei first saves a backup alongside it, for example `config.toml.wuwei.bak`. The panel shows the paths to the configuration and any backup.
 
-From the repository root, run the first line to build Wuwei, then run the command for Claude Code or Codex. Replace `$PWD/examples/CS329Z` with the absolute path to your vault if needed.
+You can also copy the setup instructions for the open vault.
+
+- **Claude Code or Codex** — Click **Copy setup command** and run it in a terminal.
+- **Cursor or Claude Desktop** — Click **Copy config** and merge the JSON into the client configuration. Refresh **Settings → MCP** in Cursor or quit and reopen Claude Desktop.
+- **Generic JSON** — Use this option for other clients that support `mcpServers`, or for Claude Desktop if it isn't listed. Claude Desktop reads `claude_desktop_config.json`.
+
+Under **Advanced**, you can change the executable path and, when dynamic HTTP MCP is available, copy the vault-wide configuration and reverse SSH tunnel commands for remote machines.
+
+The desktop app includes the MCP server. For command-line setup, run the command for your client with absolute paths to the executable and vault. On macOS, the executable is inside the app at `Wuwei.app/Contents/MacOS/Wuwei`.
 
 ```sh
-CGO_ENABLED=0 go build -o bin/wuwei .
-claude mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
-codex mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
+claude mcp add wuwei -- "/path/to/wuwei" mcp -root "/path/to/notes"
+codex mcp add wuwei -- "/path/to/wuwei" mcp -root "/path/to/notes"
 ```
 
 To configure stdio MCP manually, substitute the absolute paths to your executable and vault in the examples below. `wuwei mcp` also accepts `-data`, `-model`, and `-auto-vectors`.
@@ -669,7 +717,7 @@ For **Claude Code**, use `~/.claude.json` or your project’s `.mcp.json`. For *
 }
 ```
 
-Start a new session and send the test prompt from **Settings → MCP**. You can also ask the assistant to read the vault rules with `describe_schema`, then call `query_vault` with `{"mode":"graph_only","limit":5}` to list note titles and paths.
+Click **Copy test prompt** in **Settings → MCP** and send it in a new client session. You can also ask the assistant to read the vault rules with `describe_schema`, then call `query_vault` with `{"mode":"graph_only","limit":5}` to list note titles and paths.
 
 | Tool | Purpose |
 | --- | --- |

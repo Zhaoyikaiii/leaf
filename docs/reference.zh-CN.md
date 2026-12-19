@@ -1,26 +1,56 @@
 # Wuwei 使用参考
 
-[首页](../README.zh-CN.md) · [English](reference.md) · [快速开始](#快速开始) · [共享视图](#共享视图) · [检索方式](#检索方式) · [HTTP API](#http-api) · [MCP](#mcp)
+[首页](../README.zh-CN.md) · [English](reference.md) · [桌面版](#桌面版) · [快速开始](#快速开始) · [共享视图](#共享视图) · [检索方式](#检索方式) · [HTTP API](#http-api) · [MCP](#mcp)
 
 **搜索本地 Markdown 笔记，沿着链接继续读。** Wuwei 为笔记建立可重建的 SQLite 索引。你可以在画布上读写笔记，在侧栏查看项目任务，也可以让 AI 通过 MCP 查询同一个共享视图。
 
 ![Wuwei 深色画布上并排展开的 CS329Z 课程大纲和图文讲义](images/wuwei-canvas-dark.jpg)
 
-在 [Wuwei Viewer](../viewer/README.md) 中[沿前置依赖阅读 CS329Z 课程笔记](#快速开始)。
+[下载桌面版](https://github.com/Zhaoyikaiii/wuwei/releases)，或在 [Wuwei Viewer](../viewer/README.md) 中[沿前置依赖阅读 CS329Z 课程笔记](#快速开始)。
 
 ## 桌面版
 
+完整解压[对应系统的桌面版压缩包](../README.zh-CN.md#快速开始)，打开 Wuwei。尚未打开知识库时，欢迎页提供以下入口。
+
+- 「打开 Markdown 或 Obsidian 文件夹…」直接打开已有文件夹，无需导入或配置 Schema。
+- 「新建知识库」提供[个人知识库](../examples/Personal/README.md)、[项目与任务工作区](../examples/Workspace/README.md)、[科研与实验](../examples/research)和 [CS329Z 课程学习](../examples/CS329Z/README.md) 4 套模板。选好模板，输入「知识库名称」，点击「选择位置并创建…」，再选择上级文件夹。
+- 「体验 CS329Z 示例库」在用户配置目录的 `Wuwei/CS329Z` 下创建课程笔记的独立副本。再次打开时会保留你的修改。想另建一份，可在「新建知识库」中选择「CS329Z 课程学习」。
+- 「最近打开」列出之前打开过的知识库。从列表移除条目会保留本地文件。
+
+切换知识库时，在「设置 → 知识库」也能找到这些入口。按 `⌘O`（Windows/Linux 为 `Ctrl+O`）可直接打开该页。
+
 在「设置 → 外观」或首次打开笔记库前的欢迎页，可以选择「跟随系统语言」（默认）、「简体中文」或「English」。切换后立即生效。桌面版和网页版分别在本机记住选择，笔记内容和自定义名称保持原样。
 
-双击 `Wuwei.app`，按 `⌘ O` 选择 Markdown 文件夹。点左下角「快捷视图」，选择视图后在下方浏览匹配结果。按 `⌘ K` 打开「实体检索」或「关联检索」，按正文、属性、目录或笔记之间的关系查找。点正文链接、反向链接或「关联笔记 → 关联查询」的结果，就能在画布上展开下一篇笔记。桌面版内嵌 Wuwei Viewer，直接调用 Go 读写和索引。
+### 在画布上读写
+
+点左下角「快捷视图」，选择视图后在下方浏览匹配结果。按 `⌘K`（Windows/Linux 为 `Ctrl+K`）打开「实体检索」或「关联检索」，按正文、属性、目录或笔记之间的关系查找。点正文链接、反向链接或「关联笔记 → 关联查询」的结果，就能在画布上展开下一篇笔记。桌面版内嵌 Wuwei Viewer，直接调用 Go 读写和索引。
 
 单击段落可直接编辑，点「源码」可编辑全文，点「属性」可修改 Frontmatter。三种操作共用自动保存、草稿恢复和磁盘冲突处理。双击卡片标题栏可以居中展开，再次双击还原。阅读卡片支持 KaTeX 数学公式、代码高亮、Mermaid 图表、Callout 提示框、任务复选框、可点击的 `#标签`、笔记/章节嵌入以及本地图片与 PDF 附件。
 
-在「设置 → 知识库」中点击「体验 CS329Z 示例库」，Wuwei 会在用户配置目录的 `Wuwei/CS329Z` 下创建[课程笔记](../examples/CS329Z/README.md)的独立副本，再次打开时保留你的修改。在「新建知识库」中选择「CS329Z 课程学习」，可以在自选目录中另建一份。
+按 `⌘N`（Windows/Linux 为 `Ctrl+N`）或双击画布空白处就能写 Markdown。选择[项目与任务工作区](../examples/Workspace/README.md)时，打开示例项目，在「关联笔记」里点「＋ 新建任务」，输入名称即可。Wuwei 会填入所属项目和初始状态 `todo`。
 
-按 `⌘ N` 或双击画布空白处就能写 Markdown。选择[项目与任务工作区](../examples/Workspace/README.md)时，打开示例项目，在「关联笔记」里点「＋ 新建任务」，输入名称即可。Wuwei 会填入所属项目和初始状态 `todo`。
+在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录。详见[画布写作指南](../viewer/README.md#在画布中写作)。
 
-在「关联笔记」中点「＋ 关联新笔记」，可选择关系和方向，在当前卡片右侧创建并编辑新笔记。右键笔记可以移动、归档或移入回收站。设置中可以管理 Schema、选择 BGE 目录和复制 MCP 配置；桌面版可执行文件本身支持 `mcp` 子命令并共享 `Wuwei/desktop` 缓存，供 MCP 客户端直接启动。详见[画布写作指南](../viewer/README.md#在画布中写作)。
+### 标签阅读区
+
+在任意笔记卡片的标题栏点击「设为标签阅读区」。例如，把大纲留在左侧，用右侧的卡片阅读相关笔记。每个工作组同时只能设置一个阅读区。只要阅读区未最小化，从链接或搜索结果新打开的笔记就会出现在这张卡片的顶部标签栏中。若笔记已经打开，Wuwei 会定位到原卡片或标签页。
+
+- 点击标签页切换笔记，焦点在标签上时也可按左右方向键切换。点击「＋」可搜索并打开新标签页。
+- 点击「×」关闭标签页。有多个标签页时，点击标签上的分离按钮可将该笔记拆为独立卡片。
+- 「收拢其他卡片」将当前工作组中其他未固定、未最小化的笔记收为标签页。已固定或最小化的卡片保持原样。
+- 点击「取消标签阅读区」后，新打开的笔记不再自动进入这张卡片，已有标签页仍保留在一起。
+
+### 高级工作台模式
+
+默认界面专注阅读、写作、搜索与 MCP。在「设置 → 外观」开启「高级工作台模式」，即可使用[工作流和工作流设计器](#实体工作流)、Herdr 终端，在「机器与终端」中管理远端机器，并在[「设置 → Skill」](#设置--skill)中管理智能体技能。
+
+Wuwei 会在本机记住这个设置。即使关闭高级工作台模式，已有工作流的库仍会显示「工作流」入口，有终端在运行时也会保留「终端」入口。
+
+### 接入 AI 客户端
+
+打开知识库后，进入「设置 → MCP」，选择 Claude Code、Codex、Cursor 或 Claude Desktop，点击「一键写入配置」。若客户端已有配置文件，Wuwei 会先自动备份，备份文件名以 `.wuwei.bak` 结尾。如果当前版本只提供复制选项，可[复制命令或配置](#mcp)。桌面版可执行文件本身支持 `mcp` 子命令，并共享 `Wuwei/desktop` 缓存。
+
+### 构建桌面版
 
 从源码构建时，安装 [go.mod](../go.mod) 指定的 Go 版本、Node.js 24、Rust 和 [just](https://github.com/casey/just)，再从仓库根目录运行以下命令。`just setup` 会安装与 `go.mod` 版本一致的 MyGo 命令行工具。请确保 Go 的可执行文件安装目录（`GOBIN`，默认为 `GOPATH` 下的 `bin`）在 `PATH` 中。
 
@@ -46,7 +76,15 @@ just web examples/CS329Z
 
 ## 快速开始
 
-[Stanford CS329Z · Engineering AI Agents 示例库](../examples/CS329Z/README.md) 包含 15 篇 Markdown 笔记、176 张配图和 [6 个共享学习视图](../examples/CS329Z/.wuwei/views.yaml)。使用 [go.mod](../go.mod) 指定的 Go 版本，在仓库根目录运行以下命令，无需安装向量模型就能试用全文检索。
+[Stanford CS329Z · Engineering AI Agents 示例库](../examples/CS329Z/README.md) 包含 15 篇 Markdown 笔记、176 张配图和 [6 个共享学习视图](../examples/CS329Z/.wuwei/views.yaml)。在桌面版点击「体验 CS329Z 示例库」，等待索引完成。
+
+在桌面版或网页版按 `⌘K`（Windows/Linux 为 `Ctrl+K`）搜索 `CS329Z 学习首页`，打开首页并点击 [01 · Agent Architecture](../examples/CS329Z/lectures/01.Agent-Architecture.md)。在第 01 讲的卡片中选择「关联笔记 → 直连 → 反向链接」，打开 [04 · 工具调用与 MCP](../examples/CS329Z/lectures/04.Tool-Use-and-MCP.md)。第 04 讲在 `depends_on` 中列出了前置课程第 01 讲。按 `0` 可同时查看三张卡片。
+
+在新建的示例库中打开「快捷视图 → 待开始讲次」，可以看到全部 11 讲，初始进度均为 0%。在第 01 讲的「属性」里将 `study_status` 改为 `in_progress`，再切换到「正在学习」查看该讲。勾选 `needs_review` 后，它也会出现在「待复习与薄弱点」中。可在[学习进度看板](../examples/CS329Z/learning/Progress.md)记录下次续读的位置。
+
+### 试用 HTTP API（可选）
+
+要通过 HTTP API 试用全文检索，请使用 [go.mod](../go.mod) 指定的 Go 版本，在仓库根目录运行以下命令，无需安装向量模型。
 
 ```sh
 CGO_ENABLED=0 go build -o bin/wuwei .
@@ -65,9 +103,7 @@ curl -s http://127.0.0.1:4317/api/query \
   -d '{"mode":"keyword","q":"CS329Z 学习首页"}'
 ```
 
-第一条结果是课程首页 [README.md](../examples/CS329Z/README.md)。在 Viewer 中按 `⌘ K`（Windows/Linux 为 `Ctrl K`）搜索同一关键词，打开首页并点击 [01 · Agent Architecture](../examples/CS329Z/lectures/01.Agent-Architecture.md)。在第 01 讲的卡片中选择「关联笔记 → 直连 → 反向链接」，打开 [04 · 工具调用与 MCP](../examples/CS329Z/lectures/04.Tool-Use-and-MCP.md)。第 04 讲在 `depends_on` 中列出了前置课程第 01 讲。按 `0` 可同时查看三张卡片。
-
-打开「快捷视图 → 待开始讲次」，可以看到全部 11 讲，初始进度均为 0%。在第 01 讲的「属性」里将 `study_status` 改为 `in_progress`，再切换到「正在学习」查看该讲。勾选 `needs_review` 后，它也会出现在「待复习与薄弱点」中。可在[学习进度看板](../examples/CS329Z/learning/Progress.md)记录下次续读的位置。
+第一条结果是课程首页 [README.md](../examples/CS329Z/README.md)。
 
 单独启动[网页版](#网页版)和 HTTP API 时，给服务命令加上 `-viewer-origin http://127.0.0.1:5173`，允许来自 Viewer 的浏览器请求。
 
@@ -82,14 +118,19 @@ Wuwei 用库内相对路径标识笔记，标题取第一个一级标题，缺�
 | 入口 | 显示范围 |
 | --- | --- |
 | 侧栏「快捷视图」 | 默认「全部」。可切换到「近 3 天」或「近 7 天」，按本地自然日计算。 |
-| `⌘ K` 搜索 | 选中共享视图后可继续调整查询条件。 |
+| 搜索（`⌘K` 或 `Ctrl+K`） | 选中共享视图后可继续调整查询条件。 |
 | MCP `query_vault` 和 HTTP `POST /api/query` | 使用库内保存的条件和本次请求的范围。即使侧栏选了「近 3 天」，[按项目查询](#按项目查询共享视图)仍会匹配更早的任务。 |
 
 如果库根目录是 Git 仓库，Wuwei 根据本地提交记录判断已提交笔记的更新时间。仅移动或改名且内容相同的笔记保留原来的更新时间。对于未提交的改动和未跟踪的文件，Wuwei 使用文件修改时间。无法读取 Git 历史时也使用文件修改时间。
 
 ### 保存和共享
 
-按 `⌘ K` 设置查询条件并输入视图名。「保存到本机」将查询保存在当前客户端。要让其他设备和 AI 使用同一组条件，选择「全文」或清空搜索词，点「复制共享视图」，将 YAML 写入库根目录的 [`.wuwei/views.yaml`](../examples/Workspace/.wuwei/views.yaml)。文件已有 `views:` 时只追加列表项。旧版配置可将 `schema.yaml` 中的整个 `views:` 段移到这个文件。
+1. 按 `⌘K`（Windows/Linux 为 `Ctrl+K`）打开搜索。在「实体检索」中展开「条件」，或切换到「关联检索」，设置筛选条件。若输入了搜索词，请选择「全文」才能共享。
+2. 输入「视图名称」，点击「保存为共享视图」。Wuwei 会直接将查询写入库根目录的 [`.wuwei/views.yaml`](../examples/Workspace/.wuwei/views.yaml)。「保存到本机」则仅在当前客户端保留查询。
+3. 要修改视图，在搜索中选中已有视图，调整条件后点击「更新共享视图」。若要保留原视图，换个名称再保存。
+4. 要删除视图，打开「设置 → 知识库 → 知识库结构（Schema）→ 快捷视图」，点击视图名旁的垃圾桶图标，再点击「确认删除」。匹配的笔记仍保留在库中。
+
+`.wuwei/views.yaml` 是普通 YAML 文件，可以纳入 Git 版本控制、随库共享或手动编辑。若文件中已有 `views:`，只需追加列表项。旧版配置可将 `schema.yaml` 中的整个 `views:` 段移到这个文件。
 
 例如，使用下方[任务规则](#schemayaml-配置参考)的库可以添加一个待办视图。
 
@@ -627,14 +668,21 @@ Wuwei 在准备临时文件前和替换前均校验磁盘内容的哈希。共�
 
 ## MCP
 
-桌面版打开知识库后，在「设置 → MCP」选择 Claude Code、Codex、Cursor 或「通用 JSON」，一键复制接入命令或配置。按下方两步说明完成接入。「高级选项」可更改可执行文件路径，也可在动态 HTTP MCP 可用时复制全库配置和远端 SSH 反向隧道命令。
+在桌面版「设置 → MCP」中选择 Claude Code、Codex、Cursor 或 Claude Desktop。点击「一键写入配置」，将当前知识库的 `wuwei` 条目写入客户端的用户配置。若配置文件已存在，Wuwei 会先在同一目录下自动备份，例如 `config.toml.wuwei.bak`。写入成功后，面板会显示配置文件路径和本次生成的备份路径。
 
-使用命令行时，在仓库根目录运行第一行构建 Wuwei，再运行 Claude Code 或 Codex 对应的命令。可将 `$PWD/examples/CS329Z` 换成自己的知识库绝对路径。
+也可以复制当前知识库的接入命令或配置。
+
+- **Claude Code 或 Codex**　点击「复制一键命令」，在终端中运行。
+- **Cursor 或 Claude Desktop**　点击「复制配置」，将 JSON 合并到客户端配置中。随后在 Cursor 的「Settings → MCP」中刷新，或完全退出并重新打开 Claude Desktop。
+- **通用 JSON**　适用于其他支持 `mcpServers` 的客户端。如果列表中没有 Claude Desktop，也可选用此项，将配置合并到 `claude_desktop_config.json` 中。
+
+「高级选项」可更改可执行文件路径，也可在动态 HTTP MCP 可用时复制全库配置和远端 SSH 反向隧道命令。
+
+桌面版已内置 MCP 服务。使用命令行时，将下方的可执行文件和知识库路径替换为实际绝对路径，再运行对应客户端的命令。macOS 版的可执行文件位于 `Wuwei.app/Contents/MacOS/Wuwei`。
 
 ```sh
-CGO_ENABLED=0 go build -o bin/wuwei .
-claude mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
-codex mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
+claude mcp add wuwei -- "/path/to/wuwei" mcp -root "/path/to/notes"
+codex mcp add wuwei -- "/path/to/wuwei" mcp -root "/path/to/notes"
 ```
 
 也可以手动配置 stdio MCP。将以下示例中的可执行文件和知识库路径替换为实际绝对路径。`wuwei mcp` 同样接受 `-data`、`-model` 和 `-auto-vectors`。
@@ -660,7 +708,7 @@ args = ["mcp", "-root", "/path/to/notes"]
 }
 ```
 
-新开会话，发送「设置 → MCP」中复制的验证提示词，或让 AI 先调用 `describe_schema` 读取知识库规则，再调用 `query_vault`（`{"mode":"graph_only","limit":5}`）列出笔记标题和路径。
+在「设置 → MCP」中点击「复制验证提示词」，新开会话并发送。也可以让 AI 先调用 `describe_schema` 读取知识库规则，再调用 `query_vault`（`{"mode":"graph_only","limit":5}`）列出笔记标题和路径。
 
 | 工具 | 用途 |
 | --- | --- |

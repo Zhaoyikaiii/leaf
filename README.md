@@ -1,41 +1,47 @@
 # Wuwei
 
-Wuwei is a workbench for reading large local Markdown libraries with AI on an infinite canvas.
+[简体中文](README.zh-CN.md) · [Reference](docs/reference.md)
+
+Wuwei opens any Markdown folder or Obsidian vault on an infinite canvas. Read linked notes side by side and edit them in place.
+
+**100% local Markdown, zero lock-in.** Your notes stay in their original folder, ready to open in Obsidian or any text editor. Wuwei keeps the search index outside the vault and can always rebuild it from your files.
+
+## Quick Start
+
+[**Download the desktop app**](https://github.com/Zhaoyikaiii/wuwei/releases) from GitHub Releases. Open your first vault in about 60 seconds, with no build tools required.
+
+1. **Open Wuwei.** Download the archive for your system, extract it in full and launch the app.
+
+   | System | Download | Open |
+   | --- | --- | --- |
+   | Windows x64 | `wuwei-desktop-windows-x86_64.zip` | `windows-amd64/Wuwei.exe` |
+   | macOS on Apple silicon | `wuwei-desktop-darwin-arm64.tar.gz` | `Wuwei.app` |
+   | Linux x64 | `wuwei-desktop-linux-x86_64.tar.gz` | `linux-amd64/wuwei` |
+
+2. **Choose a vault** on the welcome screen. Select **Open a Markdown or Obsidian folder…**, create a **New vault** from one of four templates, or choose **Try the CS329Z demo**.
+3. **Connect your AI client (optional).** Open **Settings → MCP**, select your client and click **One-click setup**. If the button is missing, [copy the setup command or configuration](docs/reference.md#mcp).
+
+In the demo, choose **Quick views → 待开始讲次** (lectures to start). Open **Agent Architecture** and **History of Agents**, then press `⌥T` on macOS or `Alt+T` on Windows or Linux to tile them side by side.
 
 ![The CS329Z course outline and an illustrated lecture tiled side by side on Wuwei’s dark canvas](docs/images/wuwei-canvas-dark.jpg)
 
-- **Read side by side.** Follow links and backlinks, then tile notes and slides on a WebGL2 canvas with `⌥ T` or `Alt+T`.
-- **Define a schema.** Set note types, required properties and relationships in `schema.yaml`. AI assistants can read the rules and validate edits through MCP.
-- **Use hybrid search.** Combine full-text and local semantic search with filters for properties, folders and graph distance.
-- **Share views with AI.** Run the same saved query from the sidebar or through MCP to find lectures in progress or marked for review.
+## Working with your notes
+
+- **Infinite canvas and tabs.** Follow links and backlinks to tile notes side by side. Choose **Set as tab reading area** on any note card, such as the one to the right of your outline. New notes open as tabs in that card. Switch tabs at the top or [detach one](docs/reference.md#tabbed-reading-container) to read it separately.
+- **Four starter vaults.** Choose [Personal notes](examples/Personal/README.md), [Projects and tasks](examples/Workspace/README.md), [Research and experiments](examples/research) or [CS329Z course](examples/CS329Z/README.md). Existing folders need no setup.
+- **Shared views and schema rules.** In search, choose **[Save as shared view](docs/reference.md#save-and-share-a-view)** to save filters in `.wuwei/views.yaml` without editing YAML. AI clients can run the same query and validate edits against `schema.yaml` through MCP.
+- **Advanced workbench mode.** The default view focuses on reading, writing, search and MCP. Enable this mode in **Settings → Appearance** to show the Workflow Designer, Herdr terminals and remote machine controls.
+- **One-click AI setup (MCP).** Register the current vault with Claude Code, Codex, Cursor or Claude Desktop from **Settings → MCP**. Wuwei automatically backs up existing client configurations. [Command-line setup](docs/reference.md#mcp) is also available.
 
 ![Quick views and the schema properties for lecture progress, mastery and review in light mode](docs/images/wuwei-schema-light.jpg)
 
-## Quick start
+## Build from Source & Development
 
-Install Go, Node.js 24, Rust and `just`, then run these commands from the repository root.
+Install the Go version in [go.mod](go.mod), Node.js 24, Rust and [just](https://github.com/casey/just). From the repository root, run the following commands to start the demo in the [web viewer](http://127.0.0.1:5173/).
 
 ```sh
 just setup
 just web examples/CS329Z
 ```
 
-Open [Wuwei](http://127.0.0.1:5173/) and choose **Quick views → 待开始讲次** (not started). The [Stanford CS329Z demo](examples/CS329Z/README.md) includes 15 notes. All 11 lectures start at 0%. [`schema.yaml`](examples/CS329Z/schema.yaml) defines progress fields and [`.wuwei/views.yaml`](examples/CS329Z/.wuwei/views.yaml) defines six quick views.
-
-## Connect AI (MCP)
-
-On desktop, open **Settings → MCP** and choose a client to copy the setup command or configuration for the current vault.
-
-From the repository root, run the first line to build Wuwei, then run the command for your client. Replace `$PWD/examples/CS329Z` with the absolute path to any local folder.
-
-```sh
-CGO_ENABLED=0 go build -o bin/wuwei .
-claude mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
-codex mcp add wuwei -- "$PWD/bin/wuwei" mcp -root "$PWD/examples/CS329Z"
-```
-
-In a new session, ask the assistant to read the rules with `describe_schema` and list a few notes with `query_vault` to verify the connection. See the [MCP configuration and tool reference](docs/reference.md#mcp).
-
-[Reference](docs/reference.md) · [简体中文](README.zh-CN.md)
-
-Format with `just fmt`, check with `just lint` and run tests with `just test`.
+Run `just fmt` to format Go code, `just lint` for static checks and `just test` for tests. See the [desktop build instructions](docs/reference.md#build-the-desktop-app) for native development.
