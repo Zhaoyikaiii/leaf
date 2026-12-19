@@ -298,6 +298,7 @@ export function tileVisibleNotes(plot: Element, walk: Walk) {
 }
 
 export const WalkBar = memo(function WalkBar({board}: {board: Board}) {
+  const leaderKey = useView(s => s.leaderKey)
   const keybindings = useView(s => s.keybindings)
   const {walk, terminals} = board, {visible, history, index} = walk
   const tileCount = canvasLayout(walk).sheets.length
@@ -307,24 +308,24 @@ export const WalkBar = memo(function WalkBar({board}: {board: Board}) {
   const backCombo = resolveShortcut('canvas.back', keybindings)
   const forwardCombo = resolveShortcut('canvas.forward', keybindings)
   const dockCombo = resolveShortcut('canvas.dockAll', keybindings)
-  const tileText = formatCombo(tileCombo)
+  const tileText = formatCombo(tileCombo, leaderKey)
   return (
     <div className="walk-controls">
       {history.length > 1 && (
         <div className="walk-history" role="group" aria-label={tr('访问历史')}>
-          <button className="icon-button" aria-label={tr('上一个访问的笔记')} aria-keyshortcuts={toAriaKeyShortcuts(backCombo)} title={withShortcutHint(tr('后退'), backCombo)} disabled={index <= 0} onClick={() => walk.step(-1)}><Icon name="left" /></button>
-          <button className="icon-button" aria-label={tr('下一个访问的笔记')} aria-keyshortcuts={toAriaKeyShortcuts(forwardCombo)} title={withShortcutHint(tr('前进'), forwardCombo)} disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
+          <button className="icon-button" aria-label={tr('上一个访问的笔记')} aria-keyshortcuts={toAriaKeyShortcuts(backCombo, leaderKey)} title={withShortcutHint(tr('后退'), backCombo, leaderKey)} disabled={index <= 0} onClick={() => walk.step(-1)}><Icon name="left" /></button>
+          <button className="icon-button" aria-label={tr('下一个访问的笔记')} aria-keyshortcuts={toAriaKeyShortcuts(forwardCombo, leaderKey)} title={withShortcutHint(tr('前进'), forwardCombo, leaderKey)} disabled={index >= history.length - 1} onClick={() => walk.step(1)}><Icon name="right" /></button>
         </div>
       )}
       {tileCount > 0 && (
-        <button className="icon-button tile-all" aria-label={tr('平铺笔记卡片')} aria-keyshortcuts={toAriaKeyShortcuts(tileCombo)}
+        <button className="icon-button tile-all" aria-label={tr('平铺笔记卡片')} aria-keyshortcuts={toAriaKeyShortcuts(tileCombo, leaderKey)}
           title={tileText ? tr('平铺 {0} 张笔记卡片 ({1})', tileCount, tileText) : tr('平铺笔记卡片')}
           aria-description={tileText ? tr('平铺 {0} 张笔记卡片 ({1})', tileCount, tileText) : tr('平铺笔记卡片')}
           onClick={(e) => tileVisibleNotes(e.currentTarget.closest('.global-plot')!, walk)}>
           <Icon name="layoutGrid" />
         </button>
       )}
-      {visibleCount > 0 && <button className="icon-button dock-all" aria-keyshortcuts={toAriaKeyShortcuts(dockCombo)} title={withShortcutHint(tr('将 {0} 张卡片收进 Dock', visibleCount), dockCombo)} aria-label={tr('全部收起到 Dock')}
+      {visibleCount > 0 && <button className="icon-button dock-all" aria-keyshortcuts={toAriaKeyShortcuts(dockCombo, leaderKey)} title={withShortcutHint(tr('将 {0} 张卡片收进 Dock', visibleCount), dockCombo, leaderKey)} aria-label={tr('全部收起到 Dock')}
         onClick={() => { walk.minimizeAll(); terminals?.minimizeAll() }}><Icon name="dock" /></button>}
     </div>
   )
@@ -332,6 +333,7 @@ export const WalkBar = memo(function WalkBar({board}: {board: Board}) {
 
 export function WalkDock({board}: {board: Board}) {
   const {walk, cards, terminals} = board, collapsed = walk.group.dockCollapsed
+  const leaderKey = useView(s => s.leaderKey)
   const keybindings = useView(s => s.keybindings)
   const restoreCombo = resolveShortcut('canvas.restoreAll', keybindings)
   const dockedTerminals = terminals?.docked || []
@@ -365,7 +367,7 @@ export function WalkDock({board}: {board: Board}) {
           )
         })}
       </div>
-      {!collapsed && count > 1 && <button className="dock-restore" aria-label={tr('全部展开')} aria-keyshortcuts={toAriaKeyShortcuts(restoreCombo)} title={withShortcutHint(tr('全部展开并查看所有卡片'), restoreCombo)}
+      {!collapsed && count > 1 && <button className="dock-restore" aria-label={tr('全部展开')} aria-keyshortcuts={toAriaKeyShortcuts(restoreCombo, leaderKey)} title={withShortcutHint(tr('全部展开并查看所有卡片'), restoreCombo, leaderKey)}
         onClick={() => { walk.restoreAll(); terminals?.restoreAll() }}><Icon name="expand" /><span>{tr('全部展开')}</span></button>}
     </nav>
   )

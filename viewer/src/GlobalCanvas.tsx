@@ -7,12 +7,11 @@ import {geometry, initial, project, hit, pixelRatio, drawMini, miniFrame, readPa
 import {graphRenderer} from './graphGL.ts'
 import type {GlobalData} from './globalTypes'
 import {Icon} from './Icon'
-import {WalkLayer, WalkBar, WalkDock, tileVisibleNotes, type Board} from './WalkLayer'
+import {WalkLayer, WalkBar, WalkDock, type Board} from './WalkLayer'
 import {OutlineHost} from './NoteOutline'
 import {canvasPoint, canvasViewport} from './boardGeometry.ts'
 import {walkCamera, type CardAction} from './boardViewport.ts'
 import {stepCameraZoom, wheelZoom, zoomAround} from './cameraZoom'
-import {matchesCombo, resolveShortcut} from './commands'
 import {useView} from './store'
 
 interface Props extends GlobalData {
@@ -398,18 +397,8 @@ export default function GlobalCanvas(props: Props) {
       if (e.type === 'keyup') { if (e.code === 'Space') { space = false; delete plot.dataset.space; cursor() } return }
       const inField = !!(document.querySelector('dialog[open], .popover') || (e.target instanceof HTMLElement && e.target.closest('input,select,textarea,[contenteditable],.herdr-screen[data-control=true]')))
       if (inField || e.isComposing || e.defaultPrevented) return
-      const kb = useView.getState().keybindings
-      if (sheets().length > 0 && matchesCombo(e, resolveShortcut('canvas.tile', kb))) {
-        e.preventDefault()
-        if (!e.repeat) tileVisibleNotes(plot, live.current.board.walk)
-        return
-      }
-      if (matchesCombo(e, resolveShortcut('canvas.back', kb))) { e.preventDefault(); live.current.board.walk.step(-1); return }
-      if (matchesCombo(e, resolveShortcut('canvas.forward', kb))) { e.preventDefault(); live.current.board.walk.step(1); return }
-      if (matchesCombo(e, resolveShortcut('canvas.dockAll', kb))) { e.preventDefault(); live.current.board.walk.minimizeAll(); live.current.board.terminals?.minimizeAll(); return }
-      if (matchesCombo(e, resolveShortcut('canvas.restoreAll', kb))) { e.preventDefault(); live.current.board.walk.restoreAll(); live.current.board.terminals?.restoreAll(); return }
       if (e.altKey || e.ctrlKey || e.metaKey) return
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && useView.getState().leaderKey !== 'Space') {
         if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return
         e.preventDefault(); space = true; plot.dataset.space = 'true'; hover = -1; cursor(); draw()
       } else if (e.key === '=' || e.key === '+') action('in')

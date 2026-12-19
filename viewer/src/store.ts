@@ -1,5 +1,9 @@
 import {create} from 'zustand'
-import {KEYBINDINGS_STORAGE_KEY, normalizeCombo, parseStoredKeybindings, resolveShortcut, COMMAND_DEFS, type CommandId, type KeybindingOverrides} from './commands.ts'
+import {
+  COMMAND_DEFS, DEFAULT_LEADER_KEY, KEYBINDINGS_STORAGE_KEY, LEADER_STORAGE_KEY,
+  findShortcutConflict, normalizeSequence, parseLeaderKey, parseStoredKeybindings,
+  type CommandId, type KeybindingOverrides, type LeaderKey,
+} from './commands.ts'
 import {parsePalette, type Palette, type Theme} from './palettes.ts'
 
 export type Sidebar = 'views' | 'workflows' | 'terminal' | 'settings'
@@ -18,6 +22,8 @@ interface ViewState extends Record<CanvasOption, boolean> {
   setTheme: (theme: Theme) => void
   palette: Palette
   setPalette: (palette: Palette) => void
+  leaderKey: LeaderKey
+  setLeaderKey: (leader: LeaderKey) => void
   keybindings: KeybindingOverrides
   setKeybinding: (id: CommandId, combo: string) => void
   resetKeybinding: (id: CommandId) => void
@@ -29,6 +35,14 @@ const {theme, palette} = typeof document !== 'undefined' ? document.documentElem
 
 function canvasOption(key: CanvasOption) {
   try { return localStorage.getItem('wuwei.canvas.' + key) !== 'false' } catch { return true }
+}
+
+function readLeaderKey(): LeaderKey {
+  try { return parseLeaderKey(localStorage.getItem(LEADER_STORAGE_KEY)) } catch { return DEFAULT_LEADER_KEY }
+}
+
+function saveLeaderKey(leader: LeaderKey) {
+  try { localStorage.setItem(LEADER_STORAGE_KEY, leader) } catch {}
 }
 
 function readKeybindings(): KeybindingOverrides {
@@ -57,21 +71,26 @@ export const useView = create<ViewState>(set => ({
   setTheme: theme => set({theme}),
   palette: parsePalette(palette),
   setPalette: palette => set({palette}),
+  leaderKey: readLeaderKey(),
+  setLeaderKey: leaderKey => set(() => {
+    saveLeaderKey(leaderKey)
+    return {leaderKey}
+  }),
   keybindings: readKeybindings(),
-  setKeybinding: (id, rawCombo) => set(state => {
-    const combo = normalizeCombo(rawCombo)
+  setKeybinding: (id, rawSeq) => set(state => {
+    const seq = normalizeSequence(rawSeq)
     const def = COMMAND_DEFS.find(d => d.id === id)
     const next: KeybindingOverrides = {...state.keybindings}
-    // Clear any conflicting command bound to the exact same combo so one key maps cleanly to one command.
-    if (combo) {
-      for (const other of COMMAND_DEFS) {
-        if (other.id !== id && resolveShortcut(other.id, next) === combo) {
-          next[other.id] = ''
-        }
+    // Clear any conflicting command sharing a prefix with this sequence.
+    if (seq) {
+      let conflict = findShortcutConflict(seq, id, next, state.leaderKey)
+      while (conflict) {
+        next[conflict] = ''
+        conflict = findShortcutConflict(seq, id, next, state.leaderKey)
       }
     }
-    if (def && combo === def.defaultShortcut) delete next[id]
-    else next[id] = combo
+    if (def && seq === def.defaultShortcut) delete next[id]
+    else next[id] = seq
     saveKeybindings(next)
     return {keybindings: next}
   }),

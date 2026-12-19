@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
-import {toAriaKeyShortcuts, withShortcutHint} from './commands'
+import {toAriaKeyShortcuts, withShortcutHint, type LeaderKey} from './commands'
 import {Icon} from './Icon'
 import {LauncherBadge} from './LauncherBadge'
 import {useLanguage} from './Language'
@@ -34,6 +34,7 @@ type Props = {
   toggle: () => void
   onOpenDesigner: (target?: OpenDesignerTarget) => void
   shortcutCombo?: string
+  leaderKey?: LeaderKey
   onSnapshot?: (snap: WorkflowLiveSnapshot) => void
 }
 
@@ -44,7 +45,7 @@ function formatRunTime(iso?: string): string {
   return d.toLocaleString([], {month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false})
 }
 
-export function WorkflowStatusMenu({root, revision, panel, toggle, onOpenDesigner, shortcutCombo = '', onSnapshot}: Props) {
+export function WorkflowStatusMenu({root, revision, panel, toggle, onOpenDesigner, shortcutCombo = '', leaderKey, onSnapshot}: Props) {
   const open = !!panel
   const {locale} = useLanguage()
   const {view, setView, refresh, error, setError, loadError, runningId, requestRun, runDialog} = useWorkflowJobs(root, open)
@@ -172,7 +173,7 @@ export function WorkflowStatusMenu({root, revision, panel, toggle, onOpenDesigne
     })
   }, [onSnapshot, view?.workflows, scheduled, liveRecords, latestRecordByWorkflow, summary, tone, nextArmed, nowDate])
 
-  const title = withShortcutHint(tr('工作流状态与记录') + ' · ' + summary, shortcutCombo)
+  const title = withShortcutHint(tr('工作流状态与记录') + ' · ' + summary, shortcutCombo, leaderKey)
   const highlighted = useMemo(() => open && !loadError
     ? [...liveRecords, ...failures].map(record => ({record, outcome: extractTraceOutcome(record)}))
     : [], [open, loadError, liveRecords, failures, locale])
@@ -186,7 +187,7 @@ export function WorkflowStatusMenu({root, revision, panel, toggle, onOpenDesigne
     <>
       <button type="button" className="icon-button wf-launch" disabled={!root} aria-label={tr('工作流')}
         aria-pressed={open} aria-description={summary} aria-controls={panel?.id}
-        aria-keyshortcuts={toAriaKeyShortcuts(shortcutCombo)} title={title} onClick={toggle}>
+        aria-keyshortcuts={toAriaKeyShortcuts(shortcutCombo, leaderKey)} title={title} onClick={toggle}>
         <Icon name="workflow" />
         <LauncherBadge summary={summary} running={loadError ? 0 : runningCount}
           pending={!loadError && approvalCount > 0} failed={!loadError && failures.length > 0} />

@@ -6,7 +6,11 @@ import {LauncherBadge} from './LauncherBadge'
 import {LanguageSelect, useLanguage} from './Language'
 import {Appearance} from './Appearance'
 import {tr} from './i18n.ts'
-import {COMMAND_DEFS, formatCombo, matchesCombo, resolveShortcut, toAriaKeyShortcuts, withShortcutHint, type CommandId, type CommandItem} from './commands'
+import {
+  COMMAND_DEFS, buildWhichKeyHints, eventToStroke, expandSequence, formatCombo,
+  isModifiedStroke, matchesCombo, resolveShortcut, stepSequence, toAriaKeyShortcuts,
+  withShortcutHint, type BoundSequence, type CommandId, type CommandItem,
+} from './commands'
 import {useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
 import GlobalCanvas from './GlobalCanvas'
 import {tileVisibleNotes} from './WalkLayer'
@@ -74,8 +78,16 @@ export default function App() {
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
   const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
   const workflowGuard = useMemo(() => createWorkflowGuard(), [])
-  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, setTheme, palette, graph, labels, grid, minimap, setCanvasOption, keybindings} =
+  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, setTheme, palette, graph, labels, grid, minimap, setCanvasOption, leaderKey, keybindings} =
     useView(useShallow(({sidebarWidth, ...view}) => view))
+  const [pendingStrokes, setPendingStrokes] = useState<string[]>([])
+  const seqTimer = useRef<number | undefined>(undefined)
+  const clearPendingSeq = useCallback(() => {
+    window.clearTimeout(seqTimer.current)
+    seqTimer.current = undefined
+    setPendingStrokes([])
+  }, [])
+  useEffect(() => clearPendingSeq, [clearPendingSeq])
   const [motion, setMotion] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const filterInput = useRef<HTMLInputElement>(null)
 
@@ -279,6 +291,14 @@ export default function App() {
     if (plot) tileVisibleNotes(plot, walk)
   }, [walk])
 
+  const cycleGroup = useCallback((delta: number) => {
+    if (groups.length < 2) return
+    const idx = groups.findIndex(g => g.id === group.id)
+    if (idx < 0) return
+    const next = groups[(idx + delta + groups.length) % groups.length]
+    if (next) selectGroup(next.id)
+  }, [groups, group.id, selectGroup])
+
   const welcome = !!status && !status.root
   const {data: recent = [], error: recentError, refetch: refreshRecent} = useQuery({
     queryKey: ['recent-vaults', desk.root],
@@ -286,50 +306,68 @@ export default function App() {
     queryFn: async () => (await Desktop.preferences()).recent || [],
     gcTime: 0,
   })
+  const boundSequencesRef = useRef<BoundSequence[]>([])
+  const runByIdRef = useRef<Map<string, () => void>>(new Map())
+
   const handleGlobalKey = useEffectEvent((e: KeyboardEvent) => {
     if (e.isComposing || e.defaultPrevented || groupAction || desk.job) return
     if (e.key === 'Escape' && sidebar === 'settings' && document.querySelector<HTMLElement>('.settings-sidebar .agent-model-menu')?.offsetHeight) return
     if (e.target instanceof HTMLElement && e.target.closest('.herdr-screen[data-control=true]')) return
     const inInput = !!(e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]'))
-    const match = (id: CommandId) => matchesCombo(e, resolveShortcut(id, keybindings))
 
-    if (match('palette.open') && (!dialog || dialog === 'search') && !schemaModal) {
-      e.preventDefault(); dialog === 'search' && searchMode === 'search' ? setDialog(null) : search('', false, 'search'); return
-    }
-    if (match('palette.commands') && (!dialog || dialog === 'search') && !schemaModal) {
-      e.preventDefault(); dialog === 'search' && searchMode === 'commands' ? setDialog(null) : search('', false, 'commands'); return
-    }
-    if (schemaModal || dialog) return
-    if (e.key === 'Escape') { if (menu) setMenu(null); else if (sidebar) setSidebar(null); else if (hoverPeek) { clearPeekTimer(); setHoverPeek(false) } else if (center) back(); return }
-
-    if (desk.root && match('sidebar.terminal')) { e.preventDefault(); setMenu(null); agents.togglePanel(false); return }
-    if (desk.root && (e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyJ') { e.preventDefault(); setMenu(null); agents.togglePanel(true); return }
-    if (desk.root && match('note.create')) { e.preventDefault(); setMenu(null); desk.file('create', folder); return }
-    if (desk.root && native && match('folder.create')) { e.preventDefault(); setMenu(null); desk.file('mkdir', folder); return }
-    if (desk.root && match('sidebar.views')) { e.preventDefault(); selectSidebar('views'); return }
-    if (desk.root && match('sidebar.schema')) { e.preventDefault(); setMenu(null); setSchemaModal(cur => (cur ? null : {})); return }
-    if (desk.root && match('sidebar.workflows')) { e.preventDefault(); selectSidebar('workflows'); return }
-    if (desk.root && match('workflow.designer')) { e.preventDefault(); openWorkflowDesigner(); return }
-    if (match('sidebar.settings')) { e.preventDefault(); selectSidebar('settings'); return }
-    if (desk.root && match('canvas.graph')) { e.preventDefault(); setCanvasOption('graph', !graph); return }
-    if (desk.root && native && match('canvas.searchReplace')) { e.preventDefault(); setMenu(null); desk.file('replace', ''); return }
-    if (match('vault.switch')) { e.preventDefault(); showLibrary(); return }
-    if (match('theme.toggle')) { e.preventDefault(); toggleThemeMode(); return }
-
-    if (inInput) return
-    if (desk.root && match('group.new')) { e.preventDefault(); setMenu(null); setGroupAction({type: 'new'}); return }
-    if (desk.root && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-      const target = groups[Number(e.code.slice(-1)) - 1]
-      if (target) { e.preventDefault(); setMenu(null); selectGroup(target.id) }
+    // Global chords (e.g. Ctrl+K / Ctrl+Shift+P / Ctrl+J / Ctrl+N) always work even from inputs.
+    if (matchesCombo(e, 'Mod+KeyK') && (!dialog || dialog === 'search') && !schemaModal) {
+      e.preventDefault(); clearPendingSeq()
+      dialog === 'search' && searchMode === 'search' ? setDialog(null) : search('', false, 'search')
       return
     }
-    if (desk.root && match('canvas.filter')) { e.preventDefault(); setMenu('filter'); filterInput.current?.focus(); return }
-    if (match('help.shortcuts')) { e.preventDefault(); setMenu(null); setDialog('help'); return }
+    if (matchesCombo(e, 'Mod+Shift+KeyP') && (!dialog || dialog === 'search') && !schemaModal) {
+      e.preventDefault(); clearPendingSeq()
+      dialog === 'search' && searchMode === 'commands' ? setDialog(null) : search('', false, 'commands')
+      return
+    }
+    if (schemaModal || dialog) return
+    if (e.key === 'Escape') {
+      if (pendingStrokes.length) { e.preventDefault(); clearPendingSeq(); return }
+      if (menu) setMenu(null); else if (sidebar) setSidebar(null); else if (hoverPeek) { clearPeekTimer(); setHoverPeek(false) } else if (center) back()
+      return
+    }
+
+    if (desk.root && matchesCombo(e, 'Mod+KeyJ')) { e.preventDefault(); clearPendingSeq(); setMenu(null); agents.togglePanel(false); return }
+    if (desk.root && matchesCombo(e, 'Mod+Shift+KeyJ')) { e.preventDefault(); clearPendingSeq(); setMenu(null); agents.togglePanel(true); return }
+    if (desk.root && matchesCombo(e, 'Mod+KeyN')) { e.preventDefault(); clearPendingSeq(); setMenu(null); desk.file('create', folder); return }
+
+    const stroke = eventToStroke(e)
+    if (!stroke) return
+    if (inInput && !isModifiedStroke(stroke)) return
+
+    const res = stepSequence(pendingStrokes, stroke, boundSequencesRef.current)
+    if (res.status === 'match') {
+      e.preventDefault()
+      clearPendingSeq()
+      runByIdRef.current.get(res.id)?.()
+      return
+    }
+    if (res.status === 'pending') {
+      e.preventDefault()
+      setPendingStrokes(res.strokes)
+      window.clearTimeout(seqTimer.current)
+      seqTimer.current = window.setTimeout(() => setPendingStrokes([]), 2400)
+      return
+    }
+    if (pendingStrokes.length) {
+      clearPendingSeq()
+    }
   })
   useEffect(() => {
+    const onBlur = () => clearPendingSeq()
     window.addEventListener('keydown', handleGlobalKey)
-    return () => window.removeEventListener('keydown', handleGlobalKey)
-  }, [])
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKey)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [clearPendingSeq])
 
   async function submitIndex(action: 'reindex' | 'vectors') {
     if (actionReq.current || switching.current) return
@@ -454,6 +492,8 @@ export default function App() {
       }
     }
     const items: CommandItem[] = [
+      make('palette.open', () => search('', false, 'search')),
+      make('palette.commands', () => search('', false, 'commands')),
       make('sidebar.workflows', () => selectSidebar('workflows'), {
         disabled: !desk.root,
         badge: workflowSnap?.summary,
@@ -476,6 +516,8 @@ export default function App() {
       make('canvas.forward', () => walk.step(1), {disabled: !desk.root || walk.index >= walk.history.length - 1}),
       make('canvas.searchReplace', () => desk.file('replace', ''), {disabled: !desk.root || !native}),
       make('group.new', () => setGroupAction({type: 'new'}), {disabled: !desk.root}),
+      make('group.prev', () => cycleGroup(-1), {disabled: !desk.root || groups.length < 2}),
+      make('group.next', () => cycleGroup(1), {disabled: !desk.root || groups.length < 2}),
       make('vault.switch', showLibrary),
       make('vault.reindex', () => void submitIndex('reindex'), {disabled: !desk.root || submitting}),
       make('settings.keybindings', () => openSettings('shortcuts')),
@@ -495,7 +537,7 @@ export default function App() {
           description: tr('{0} 张卡片', g.walk.items.length),
           keywords: ['group', 'workspace', 'switch', '工作组', '工作区', '切换', label],
           icon: 'groups',
-          shortcut: idx < 9 ? `Alt+Digit${idx + 1}` : undefined,
+          shortcut: idx < 9 ? `<Leader> Digit${idx + 1}` : undefined,
           badge: current ? tr('当前') : undefined,
           badgeTone: current ? 'accent' : 'neutral',
           run: () => selectGroup(g.id),
@@ -552,14 +594,36 @@ export default function App() {
   }, [
     keybindings, desk, workflowSnap, terminals.summary, terminals.running, terminals.pending,
     runTileCommand, walk, canvasTerminals, graph, folder, submitting, theme, toggleThemeMode,
-    groups, group.id, selectGroup, recent, openWorkflowDesigner, openSettings, setCanvasOption, locale,
+    groups, group.id, selectGroup, cycleGroup, recent, openWorkflowDesigner, openSettings, setCanvasOption, search, locale,
   ])
+
+  const boundSequences = useMemo<BoundSequence[]>(() => {
+    const list: BoundSequence[] = []
+    for (const cmd of paletteCommands) {
+      if (cmd.disabled || !cmd.shortcut) continue
+      const strokes = expandSequence(cmd.shortcut, leaderKey)
+      if (strokes.length) list.push({id: cmd.id, strokes, label: cmd.title})
+    }
+    return list
+  }, [paletteCommands, leaderKey])
+
+  boundSequencesRef.current = boundSequences
+  runByIdRef.current = useMemo(() => new Map(paletteCommands.map(c => [c.id, c.run])), [paletteCommands])
+
+  const whichKeyHints = useMemo(
+    () => buildWhichKeyHints(pendingStrokes, boundSequences, leaderKey),
+    [pendingStrokes, boundSequences, leaderKey],
+  )
+  const searchCommands = useMemo(
+    () => paletteCommands.filter(c => c.id !== 'palette.open' && c.id !== 'palette.commands'),
+    [paletteCommands],
+  )
 
   const filterControls = (
     <>
       <button className="icon-button filter-button" aria-label={tr('筛选')} aria-expanded={menu === 'filter'} data-active={hasFilter}
-        aria-keyshortcuts={toAriaKeyShortcuts(filterCombo)}
-        title={withShortcutHint(tr('筛选'), filterCombo)} onClick={() => setMenu(menu === 'filter' ? null : 'filter')}><Icon name="funnel" /></button>
+        aria-keyshortcuts={toAriaKeyShortcuts(filterCombo, leaderKey)}
+        title={withShortcutHint(tr('筛选'), filterCombo, leaderKey)} onClick={() => setMenu(menu === 'filter' ? null : 'filter')}><Icon name="funnel" /></button>
       {menu === 'filter' && (
         <div className="popover filters" role="group" aria-label={tr('筛选笔记')}>
           <header><strong>{tr('筛选笔记')}</strong><button className="text-button" disabled={!hasFilter} onClick={clear}>{tr('重置')}</button></header>
@@ -587,35 +651,36 @@ export default function App() {
             <div className="workspace-body">
               <nav className="canvas-actions" aria-label={tr('画布导航')} onPointerEnter={keepPeek}>
                 <button className="icon-button quick-routes" disabled={!desk.root} aria-label={tr('快捷视图')} aria-pressed={sidebar === 'views'}
-                  aria-keyshortcuts={toAriaKeyShortcuts(viewsCombo)}
-                  title={withShortcutHint(tr('快捷视图'), viewsCombo)} onClick={() => selectSidebar('views')}><Icon name="groups" /></button>
+                  aria-keyshortcuts={toAriaKeyShortcuts(viewsCombo, leaderKey)}
+                  title={withShortcutHint(tr('快捷视图'), viewsCombo, leaderKey)} onClick={() => selectSidebar('views')}><Icon name="groups" /></button>
                 <button className="icon-button schema-launch" disabled={!desk.root} aria-label={tr('知识库结构')} aria-pressed={!!schemaModal}
-                  aria-keyshortcuts={toAriaKeyShortcuts(schemaCombo)}
-                  title={withShortcutHint(tr('知识库结构（Schema）'), schemaCombo)} onClick={() => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }}><Icon name="layers" /></button>
+                  aria-keyshortcuts={toAriaKeyShortcuts(schemaCombo, leaderKey)}
+                  title={withShortcutHint(tr('知识库结构（Schema）'), schemaCombo, leaderKey)} onClick={() => { setMenu(null); setSchemaModal(cur => (cur ? null : {})) }}><Icon name="layers" /></button>
                 <WorkflowStatusMenu key={desk.root} root={desk.root} revision={revision}
                   panel={workflowPanel} toggle={() => selectSidebar('workflows')} onOpenDesigner={openWorkflowDesigner}
-                  shortcutCombo={wfCombo} onSnapshot={setWorkflowSnap} />
+                  shortcutCombo={wfCombo} leaderKey={leaderKey} onSnapshot={setWorkflowSnap} />
                 <button className="icon-button herdr-launch" disabled={!desk.root} aria-pressed={agents.panelOpen} aria-label={tr('终端')}
                   aria-controls={agents.panelOpen ? 'agent-panel' : undefined} aria-description={terminals.summary || undefined}
-                  aria-keyshortcuts={toAriaKeyShortcuts(termCombo)}
-                  title={withShortcutHint([tr('终端'), terminals.summary, herdrSummary(agents.herdr)].filter(Boolean).join(' · '), termCombo)}
+                  aria-keyshortcuts={toAriaKeyShortcuts(termCombo, leaderKey)}
+                  title={withShortcutHint([tr('终端'), terminals.summary, herdrSummary(agents.herdr)].filter(Boolean).join(' · '), termCombo, leaderKey)}
                   onClick={() => selectSidebar('terminal')}>
                   <Icon name="terminal" />
                   <LauncherBadge summary={terminals.summary} running={terminals.running} pending={terminals.pending > 0} />
                 </button>
                 <button className="icon-button settings-launch" aria-pressed={sidebar === 'settings'}
                   aria-controls={sidebar === 'settings' ? 'settings-panel' : undefined} data-index={indexIssue ? 'error' : indexBusy ? 'busy' : 'ok'}
-                  aria-keyshortcuts={toAriaKeyShortcuts(settingsCombo)}
-                  title={withShortcutHint(indexIssue || tr('应用设置'), settingsCombo)} aria-label={tr('设置')} onClick={() => selectSidebar('settings')}><Icon name="settings" /></button>
+                  aria-keyshortcuts={toAriaKeyShortcuts(settingsCombo, leaderKey)}
+                  title={withShortcutHint(indexIssue || tr('应用设置'), settingsCombo, leaderKey)} aria-label={tr('设置')} onClick={() => selectSidebar('settings')}><Icon name="settings" /></button>
                 <i className="divider" aria-hidden="true" />
                 <button type="button" className="icon-button graph-toggle" disabled={!desk.root} aria-pressed={graph}
                   aria-label={graph ? tr('关闭脑图') : tr('开启脑图')}
-                  aria-keyshortcuts={toAriaKeyShortcuts(graphCombo)}
-                  title={withShortcutHint(graph ? tr('关闭脑图') : tr('开启脑图'), graphCombo)}
+                  aria-keyshortcuts={toAriaKeyShortcuts(graphCombo, leaderKey)}
+                  title={withShortcutHint(graph ? tr('关闭脑图') : tr('开启脑图'), graphCombo, leaderKey)}
                   onClick={() => setCanvasOption('graph', !graph)}><Icon name="network" /></button>
               </nav>
               <MapArea aria-label={tr('无限画布')} data-grid={grid}
                 onPointerDownCapture={(e) => {
+                  if (pendingStrokes.length && !(e.target as HTMLElement).closest('.which-key-hud')) clearPendingSeq()
                   if (workflowsOpen && !(e.target as HTMLElement).closest('.wf-window,.wf-minimized,.canvas-toolbar')) setWorkflowsFocused(false)
                 }}>
                 {showSidebar && !isPeeking && <button aria-label={tr('收起侧栏')} className="side-scrim" onClick={() => setSidebar(null)} />}
@@ -626,8 +691,8 @@ export default function App() {
                 <div className="library" data-open={showSidebar} data-peek={isPeeking} aria-hidden={!showSidebar}
                   onPointerEnter={keepPeek} onPointerLeave={leavePeek}>
                   {desk.root && effectiveSidebar === 'views' && <>
-                    <button className="open-search" aria-keyshortcuts={toAriaKeyShortcuts(paletteCombo)} title={withShortcutHint(tr('搜索笔记或执行命令'), paletteCombo)} onClick={() => search()}>
-                      <Icon name="search" /><span>{tr('搜索与命令')}</span>{paletteCombo && <kbd>{formatCombo(paletteCombo)}</kbd>}
+                    <button className="open-search" aria-keyshortcuts={toAriaKeyShortcuts(paletteCombo, leaderKey)} title={withShortcutHint(tr('搜索笔记或执行命令'), paletteCombo, leaderKey)} onClick={() => search()}>
+                      <Icon name="search" /><span>{tr('搜索与命令')}</span>{paletteCombo && <kbd>{formatCombo(paletteCombo, leaderKey)}</kbd>}
                     </button>
                     <Library key={JSON.stringify([walk.root, group.id])} data={data} active={walk.active}
                       openNote={addCard} focus={local} view={sidebarView ?? undefined} viewDays={viewDays} setViewDays={setViewDays} selectView={selectView}
@@ -702,6 +767,38 @@ export default function App() {
                     filterFolder={f => { if (sidebar === 'settings') setSidebar(null); chooseFolder(f) }}
                     runView={view => { if (sidebar === 'settings') setSidebar(null); openView(view) }} />
                 )}
+                {whichKeyHints.length > 0 && (
+                  <aside className="which-key-hud" aria-label={tr('按键序列提示')}>
+                    <header className="which-key-head">
+                      <kbd>{formatCombo(pendingStrokes.map(s => (s === leaderKey ? '<Leader>' : s)).join(' '), leaderKey)}</kbd>
+                      <span>{tr('继续按键或按 Esc 取消')}</span>
+                    </header>
+                    <div className="which-key-grid">
+                      {whichKeyHints.map(item => (
+                        <button
+                          key={item.stroke}
+                          type="button"
+                          className="which-key-item"
+                          data-group={item.isGroup || undefined}
+                          onClick={() => {
+                            const res = stepSequence(pendingStrokes, item.stroke, boundSequences)
+                            if (res.status === 'match') {
+                              clearPendingSeq()
+                              runByIdRef.current.get(res.id)?.()
+                            } else if (res.status === 'pending') {
+                              setPendingStrokes(res.strokes)
+                              window.clearTimeout(seqTimer.current)
+                              seqTimer.current = window.setTimeout(() => setPendingStrokes([]), 2400)
+                            }
+                          }}
+                        >
+                          <kbd>{item.keyLabel}</kbd>
+                          <span>{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </aside>
+                )}
               </MapArea>
             </div>
           </main>
@@ -711,7 +808,7 @@ export default function App() {
         {dialog === 'search' && (
           <Search key={searchView ? 'view:' + searchView.name : `tag:${searchTag}:${searchExpand}:${searchMode}`}
             initialTag={searchTag} initialView={searchView} initialExpanded={searchExpand} initialMode={searchMode}
-            activeNote={walk.active || center || ''} commands={paletteCommands} workflowBanner={workflowBanner}
+            activeNote={walk.active || center || ''} commands={searchCommands} workflowBanner={workflowBanner}
             close={() => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search') }}
             choose={(p) => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search'); addCard(p) }}
             vectors={vectors} nodes={data.nodes} nodeTypes={nodeTypes} revision={revision} openIndex={() => setDialog('index')} />

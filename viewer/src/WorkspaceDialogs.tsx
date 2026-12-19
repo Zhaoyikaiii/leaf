@@ -5,8 +5,9 @@ import {herdrSummary, providerName} from './agentLabels'
 import {useView, type SettingsTab} from './store'
 import {tr} from './i18n.ts'
 import {
-  COMMAND_DEFS, categoryLabel, eventToCombo, findShortcutConflict, formatCombo,
-  fuzzyScoreText, resolveShortcut, type CommandCategory, type CommandId,
+  COMMAND_DEFS, LEADER_OPTIONS, LEADER_TOKEN, categoryLabel, eventToStroke,
+  findShortcutConflict, formatCombo, fuzzyScoreText, isModifiedStroke,
+  resolveShortcut, type CommandCategory, type CommandId, type LeaderKey,
 } from './commands'
 import {buildMcpGuide, mcpClients, mcpVerificationPrompt, type McpPreset} from './mcpGuide'
 import {shortcutKeys} from './shortcuts'
@@ -706,14 +707,33 @@ export function IndexModal({close, ...index}: IndexProps & {close: () => void}) 
 const CATEGORY_ORDER: readonly CommandCategory[] = ['ui', 'canvas', 'workspace', 'workflow', 'settings']
 
 function ShortcutsSettings() {
+  const leaderKey = useView(s => s.leaderKey)
+  const setLeaderKey = useView(s => s.setLeaderKey)
   const keybindings = useView(s => s.keybindings)
   const setKeybinding = useView(s => s.setKeybinding)
   const resetKeybinding = useView(s => s.resetKeybinding)
   const resetAllKeybindings = useView(s => s.resetAllKeybindings)
   const [query, setQuery] = useState('')
   const [recording, setRecording] = useState<CommandId | null>(null)
+  const [draft, setDraft] = useState<string[]>([])
   const [notice, setNotice] = useState('')
   const hasCustom = Object.keys(keybindings).length > 0
+
+  const commitSequence = useCallback((id: CommandId, strokes: string[]) => {
+    const seq = strokes.join(' ')
+    const conflictId = findShortcutConflict(seq, id, keybindings, leaderKey)
+    setKeybinding(id, seq)
+    if (!seq) {
+      setNotice(tr('已清空快捷键'))
+    } else if (conflictId) {
+      const other = COMMAND_DEFS.find(d => d.id === conflictId)
+      setNotice(tr('已绑定 {0}（原「{1}」的快捷键已清空）', formatCombo(seq, leaderKey), other ? other.title() : conflictId))
+    } else {
+      setNotice(tr('已绑定 {0}', formatCombo(seq, leaderKey)))
+    }
+    setRecording(null)
+    setDraft([])
+  }, [keybindings, leaderKey, setKeybinding])
 
   useEffect(() => {
     if (!recording) return
@@ -722,29 +742,35 @@ function ShortcutsSettings() {
       e.stopPropagation()
       if (e.key === 'Escape') {
         setRecording(null)
+        setDraft([])
+        return
+      }
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (draft.length > 0) commitSequence(recording, draft)
         return
       }
       if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-        setKeybinding(recording, '')
-        setNotice(tr('已清空快捷键'))
-        setRecording(null)
+        if (draft.length > 0) setDraft(prev => prev.slice(0, -1))
+        else commitSequence(recording, [])
         return
       }
-      const combo = eventToCombo(e)
-      if (!combo) return
-      const conflictId = findShortcutConflict(combo, recording, keybindings)
-      setKeybinding(recording, combo)
-      if (conflictId) {
-        const other = COMMAND_DEFS.find(d => d.id === conflictId)
-        setNotice(tr('已绑定 {0}（原「{1}」的快捷键已清空）', formatCombo(combo), other ? other.title() : conflictId))
-      } else {
-        setNotice(tr('已绑定 {0}', formatCombo(combo)))
+      const rawStroke = eventToStroke(e)
+      if (!rawStroke) return
+      const stroke = draft.length === 0 && rawStroke === leaderKey ? LEADER_TOKEN : rawStroke
+      if (draft.length === 0 && isModifiedStroke(stroke)) {
+        commitSequence(recording, [stroke])
+        return
       }
-      setRecording(null)
+      const next = [...draft, stroke]
+      if (next.length >= 3) {
+        commitSequence(recording, next)
+      } else {
+        setDraft(next)
+      }
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [recording, keybindings, setKeybinding])
+  }, [recording, draft, leaderKey, commitSequence])
 
   const grouped = useMemo(() => {
     const q = query.trim()
@@ -752,13 +778,13 @@ function ShortcutsSettings() {
       const items = COMMAND_DEFS.filter(def => {
         if (def.category !== cat) return false
         if (!q) return true
-        const current = formatCombo(resolveShortcut(def.id, keybindings))
+        const current = formatCombo(resolveShortcut(def.id, keybindings), leaderKey)
         return [def.title(), def.description?.() || '', current, def.id, ...def.keywords]
           .some(field => fuzzyScoreText(field, q) !== null)
       })
       return {category: cat, items}
     }).filter(g => g.items.length > 0)
-  }, [query, keybindings])
+  }, [query, keybindings, leaderKey])
 
   return (
     <div id="settings-content" className="settings-pane" role="tabpanel" aria-label={tr('快捷键')}>
@@ -769,7 +795,22 @@ function ShortcutsSettings() {
             {tr('恢复全部默认')}
           </button>
         </div>
-        <p className="kb-hint">{tr('点击任意命令右侧的快捷键即可录制新按键；按 Backspace 清空，按 Esc 取消。悬停在操作按钮上会自动显示最新快捷键。')}</p>
+        <p className="kb-hint">{tr('采用 Neovim Leader / Motion 组织方式。点击命令右侧即可录制 1–3 键序列，按 Enter 保存、Backspace 回退或清空、Esc 取消；悬停操作按钮自动提示当前快捷键。')}</p>
+        <div className="kb-leader-row" role="group" aria-label={tr('Leader 引导键')}>
+          <span>{tr('Leader 键')}</span>
+          <div className="kb-leader-pills">
+            {LEADER_OPTIONS.map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={leaderKey === opt.id}
+                onClick={() => setLeaderKey(opt.id as LeaderKey)}
+              >
+                <code>{opt.label}</code>
+              </button>
+            ))}
+          </div>
+        </div>
         <input
           className="kb-filter"
           type="search"
@@ -789,10 +830,11 @@ function ShortcutsSettings() {
             <h4>{categoryLabel(category)}</h4>
             <div className="kb-list">
               {items.map(def => {
-                const combo = resolveShortcut(def.id, keybindings)
-                const formatted = formatCombo(combo)
+                const seq = resolveShortcut(def.id, keybindings)
+                const formatted = formatCombo(seq, leaderKey)
                 const isCustom = Object.prototype.hasOwnProperty.call(keybindings, def.id)
                 const isRec = recording === def.id
+                const draftText = isRec && draft.length > 0 ? formatCombo(draft.join(' '), leaderKey) : ''
                 return (
                   <div className="kb-row" key={def.id} data-recording={isRec || undefined}>
                     <div className="kb-info">
@@ -805,18 +847,33 @@ function ShortcutsSettings() {
                         className="kb-bind-btn"
                         data-recording={isRec || undefined}
                         aria-pressed={isRec}
-                        onClick={() => { setNotice(''); setRecording(isRec ? null : def.id) }}
-                        title={isRec ? tr('请按下新的快捷键，Esc 取消') : tr('点击重新录制快捷键')}
+                        onClick={() => {
+                          setNotice('')
+                          if (isRec) { setRecording(null); setDraft([]) }
+                          else { setRecording(def.id); setDraft([]) }
+                        }}
+                        title={isRec ? tr('按 1–3 键序列，Enter 确认，Esc 取消') : tr('点击重新录制快捷键')}
                       >
-                        {isRec ? tr('请按键…') : formatted ? <kbd>{formatted}</kbd> : <span className="kb-unset">{tr('未设置')}</span>}
+                        {isRec ? (draftText ? <kbd>{draftText} …</kbd> : tr('请按键…')) : formatted ? <kbd>{formatted}</kbd> : <span className="kb-unset">{tr('未设置')}</span>}
                       </button>
-                      {isCustom && (
+                      {isRec && draft.length > 0 && (
+                        <button
+                          type="button"
+                          className="icon-button kb-reset-btn"
+                          title={tr('确认保存')}
+                          aria-label={tr('确认保存')}
+                          onClick={() => commitSequence(def.id, draft)}
+                        >
+                          <Icon name="check" />
+                        </button>
+                      )}
+                      {!isRec && isCustom && (
                         <button
                           type="button"
                           className="icon-button kb-reset-btn"
                           title={tr('恢复默认快捷键')}
                           aria-label={tr('恢复「{0}」的默认快捷键', def.title())}
-                          onClick={() => { resetKeybinding(def.id); setRecording(null); setNotice('') }}
+                          onClick={() => { resetKeybinding(def.id); setRecording(null); setDraft([]); setNotice('') }}
                         >
                           <Icon name="refresh" />
                         </button>
@@ -834,16 +891,19 @@ function ShortcutsSettings() {
 }
 
 export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?: () => void}) {
+  const leaderKey = useView(s => s.leaderKey)
   const keybindings = useView(s => s.keybindings)
-  const {alt} = shortcutKeys()
-  const keyOf = (id: CommandId) => formatCombo(resolveShortcut(id, keybindings)) || tr('未设置')
+  const {command} = shortcutKeys()
+  const keyOf = (id: CommandId) => formatCombo(resolveShortcut(id, keybindings), leaderKey) || tr('未设置')
+  const leaderLabel = LEADER_OPTIONS.find(o => o.id === leaderKey)?.short ?? 'SPC'
   const shortcuts = [
-    [tr('打开搜索与命令面板'), keyOf('palette.open')],
+    [tr('打开搜索与命令面板'), `${keyOf('palette.open')} / ${command.trim()}+K`],
     [tr('打开快捷命令面板'), keyOf('palette.commands')],
     [tr('切换快捷视图侧栏'), keyOf('sidebar.views')],
     [tr('知识库结构（Schema）'), keyOf('sidebar.schema')],
     [tr('查看工作流实时状态'), keyOf('sidebar.workflows')],
     [tr('打开工作流可视化设计器'), keyOf('workflow.designer')],
+    [tr('查看工作流执行历史'), keyOf('workflow.runs')],
     [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
     [tr('显示 / 隐藏背景脑图'), keyOf('canvas.graph')],
     [tr('筛选画布笔记'), keyOf('canvas.filter')],
@@ -853,7 +913,7 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
     [tr('全部卡片收起到 Dock'), keyOf('canvas.dockAll')],
     [tr('展开 Dock 中所有卡片'), keyOf('canvas.restoreAll')],
     [tr('沿链接展开 / 后退前进'), tr('点正文双链 / {0} · {1}', keyOf('canvas.back'), keyOf('canvas.forward'))],
-    [tr('切换工作组'), alt + '1–9'],
+    [tr('切换工作组'), `${leaderLabel} 1–9 / ${keyOf('group.prev')} · ${keyOf('group.next')}`],
     [tr('新建工作组'), keyOf('group.new')],
     [tr('切换或新建知识库'), keyOf('vault.switch')],
     [tr('切换深色 / 浅色外观'), keyOf('theme.toggle')],

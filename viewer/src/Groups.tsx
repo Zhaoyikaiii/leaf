@@ -1,6 +1,7 @@
 import {groupLabel} from './groupState'
 import {tr} from './i18n.ts'
-import {shortcutKeys} from './shortcuts'
+import {formatCombo} from './commands'
+import {useView} from './store'
 import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from 'react'
 import {Icon} from './Icon'
 import {Modal} from './Search'
@@ -63,7 +64,7 @@ export function GroupBar({walk, cards, show, expanded, setExpanded}: GroupProps 
   const {groups, group} = walk, list = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null)
   const [overflow, setOverflow] = useState(false)
   const settingsHint = tr('右键打开工作组设置')
-  const {alt} = shortcutKeys()
+  const leaderKey = useView(s => s.leaderKey)
   const selectGroup = (id: string) => { setExpanded(false); walk.selectGroup(id) }
   const closeNotes = () => { setExpanded(false); trigger.current?.focus({preventScroll: true}) }
 
@@ -105,7 +106,7 @@ export function GroupBar({walk, cards, show, expanded, setExpanded}: GroupProps 
               <button className="group-select" ref={current ? trigger : undefined}
                 aria-label={current ? tr('查看「{0}」组内笔记', groupLabel(item)) : tr('切换到工作组「{0}」', groupLabel(item))}
                 aria-current={current} aria-expanded={current ? expanded : undefined} aria-controls={current && expanded ? 'group-notes' : undefined}
-                title={tr('{0} · {1} 张卡片{2}', groupLabel(item), total, (current ? tr(' · 查看组内笔记') : i < 9 ? '   ' + alt + (i + 1) : '')) + '\n' + settingsHint}
+                title={tr('{0} · {1} 张卡片{2}', groupLabel(item), total, (current ? tr(' · 查看组内笔记') : i < 9 ? ' · ' + formatCombo(`<Leader> Digit${i + 1}`, leaderKey) : '')) + '\n' + settingsHint}
                 aria-description={settingsHint} aria-keyshortcuts="Shift+F10"
                 onContextMenu={e => { e.preventDefault(); edit() }}
                 onKeyDown={e => {

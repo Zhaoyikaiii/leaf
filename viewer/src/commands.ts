@@ -1,6 +1,19 @@
 import {tr} from './i18n.ts'
 
 export type CommandCategory = 'ui' | 'canvas' | 'workspace' | 'workflow' | 'settings'
+export type LeaderKey = 'Space' | 'Comma' | 'Backslash' | 'Semicolon'
+
+export const DEFAULT_LEADER_KEY: LeaderKey = 'Space'
+export const LEADER_TOKEN = '<Leader>'
+export const KEYBINDINGS_STORAGE_KEY = 'wuwei.keybindings.v2'
+export const LEADER_STORAGE_KEY = 'wuwei.leader.v1'
+
+export const LEADER_OPTIONS: readonly {id: LeaderKey; label: string; short: string}[] = [
+  {id: 'Space', label: 'Space (SPC)', short: 'SPC'},
+  {id: 'Comma', label: ', (Comma)', short: ','},
+  {id: 'Backslash', label: '\\ (Backslash)', short: '\\'},
+  {id: 'Semicolon', label: '; (Semicolon)', short: ';'},
+]
 
 export type CommandId =
   | 'palette.open'
@@ -21,6 +34,8 @@ export type CommandId =
   | 'canvas.forward'
   | 'canvas.searchReplace'
   | 'group.new'
+  | 'group.prev'
+  | 'group.next'
   | 'vault.switch'
   | 'vault.reindex'
   | 'workflow.designer'
@@ -33,6 +48,8 @@ export interface CommandDefinition {
   id: CommandId
   category: CommandCategory
   defaultShortcut: string
+  /** Optional single-stroke global chord (e.g. Ctrl+K) that also triggers even inside inputs. */
+  globalChord?: string
   icon: string
   keywords: string[]
   title: () => string
@@ -56,56 +73,56 @@ export interface CommandItem {
 
 export type KeybindingOverrides = Partial<Record<CommandId, string>>
 
-export const KEYBINDINGS_STORAGE_KEY = 'wuwei.keybindings.v1'
-
 export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'palette.open',
     category: 'ui',
-    defaultShortcut: 'Mod+KeyK',
+    defaultShortcut: '<Leader> KeyF KeyF',
+    globalChord: 'Mod+KeyK',
     icon: 'search',
-    keywords: ['search', 'command', 'palette', 'find', 'quick open', 'sousuo', 'mingling', '搜索', '命令'],
+    keywords: ['search', 'command', 'palette', 'find', 'files', 'ff', 'sousuo', 'mingling', '搜索', '命令'],
     title: () => tr('打开搜索与命令面板'),
     description: () => tr('搜索笔记、关联关系或模糊执行快捷命令'),
   },
   {
     id: 'palette.commands',
     category: 'ui',
-    defaultShortcut: 'Mod+Shift+KeyP',
+    defaultShortcut: '<Leader> Shift+Semicolon',
+    globalChord: 'Mod+Shift+KeyP',
     icon: 'bolt',
-    keywords: ['command', 'palette', 'action', 'shortcut', 'mingling', '命令面板', '快捷命令'],
+    keywords: ['command', 'palette', 'action', 'colon', 'mingling', '命令面板', '快捷命令'],
     title: () => tr('打开快捷命令面板'),
     description: () => tr('直接浏览并执行所有主界面、工作区与工作流命令'),
   },
   {
     id: 'sidebar.views',
     category: 'ui',
-    defaultShortcut: 'Mod+Backslash',
+    defaultShortcut: '<Leader> KeyE',
     icon: 'groups',
-    keywords: ['sidebar', 'views', 'folders', 'quick views', 'celan', '快捷视图', '目录', '侧栏'],
+    keywords: ['explorer', 'sidebar', 'views', 'folders', 'quick views', 'celan', '快捷视图', '目录', '侧栏'],
     title: () => tr('切换快捷视图侧栏'),
   },
   {
     id: 'sidebar.schema',
     category: 'ui',
-    defaultShortcut: 'Mod+Shift+KeyS',
+    defaultShortcut: '<Leader> KeyS KeyM',
     icon: 'layers',
-    keywords: ['schema', 'entity', 'structure', 'er', 'graph', 'jiegou', '结构', '实体', '关系图'],
+    keywords: ['schema', 'entity', 'structure', 'map', 'er', 'graph', 'jiegou', '结构', '实体', '关系图'],
     title: () => tr('打开 / 关闭知识库结构（Schema）'),
   },
   {
     id: 'sidebar.workflows',
     category: 'workflow',
-    defaultShortcut: 'Mod+Shift+KeyW',
+    defaultShortcut: '<Leader> KeyA KeyS',
     icon: 'workflow',
-    keywords: ['workflow', 'status', 'schedule', 'run', 'gzl', 'gongzuoliu', '工作流', '状态', '巡检'],
+    keywords: ['workflow', 'automation', 'status', 'schedule', 'run', 'gzl', 'gongzuoliu', '工作流', '状态', '巡检'],
     title: () => tr('查看工作流实时状态'),
     description: () => tr('展开工作流侧栏查看运行中、待审批、定时计划与最近记录'),
   },
   {
     id: 'workflow.designer',
     category: 'workflow',
-    defaultShortcut: 'Mod+Shift+KeyD',
+    defaultShortcut: '<Leader> KeyA KeyD',
     icon: 'workflow',
     keywords: ['workflow', 'designer', 'editor', 'automation', 'shejiqi', '工作流设计器', '编排'],
     title: () => tr('打开工作流可视化设计器'),
@@ -113,7 +130,7 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'workflow.runs',
     category: 'workflow',
-    defaultShortcut: '',
+    defaultShortcut: '<Leader> KeyA KeyR',
     icon: 'clock',
     keywords: ['workflow', 'runs', 'history', 'trace', 'log', 'jilu', '运行记录', '历史'],
     title: () => tr('查看工作流执行历史'),
@@ -121,7 +138,8 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'sidebar.terminal',
     category: 'ui',
-    defaultShortcut: 'Mod+KeyJ',
+    defaultShortcut: '<Leader> KeyT KeyT',
+    globalChord: 'Mod+KeyJ',
     icon: 'terminal',
     keywords: ['terminal', 'agent', 'ai', 'shell', 'herdr', 'zhongduan', '终端', '智能体'],
     title: () => tr('切换终端与 AI 面板'),
@@ -129,7 +147,7 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'sidebar.settings',
     category: 'settings',
-    defaultShortcut: 'Mod+Comma',
+    defaultShortcut: '<Leader> Comma',
     icon: 'settings',
     keywords: ['settings', 'preferences', 'config', 'shezhi', '设置', '偏好'],
     title: () => tr('打开应用设置'),
@@ -137,18 +155,18 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'settings.keybindings',
     category: 'settings',
-    defaultShortcut: '',
+    defaultShortcut: '<Leader> KeyU KeyK',
     icon: 'code',
-    keywords: ['shortcut', 'hotkey', 'keybinding', 'keyboard', 'kuaijiejian', '快捷键', '按键配置'],
+    keywords: ['shortcut', 'hotkey', 'keybinding', 'keymap', 'leader', 'nvim', 'kuaijiejian', '快捷键', '按键配置'],
     title: () => tr('自定义快捷键配置'),
-    description: () => tr('查看、修改或重置任意命令的快捷键'),
+    description: () => tr('查看、修改或重置任意命令的快捷键与 Leader 键'),
   },
   {
     id: 'canvas.graph',
     category: 'ui',
-    defaultShortcut: 'Mod+Shift+KeyG',
+    defaultShortcut: '<Leader> KeyU KeyG',
     icon: 'network',
-    keywords: ['graph', 'mindmap', 'canvas', 'naotu', '脑图', '图谱'],
+    keywords: ['graph', 'mindmap', 'canvas', 'toggle', 'naotu', '脑图', '图谱'],
     title: () => tr('显示 / 隐藏背景脑图'),
   },
   {
@@ -156,13 +174,14 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     category: 'canvas',
     defaultShortcut: 'Slash',
     icon: 'funnel',
-    keywords: ['filter', 'canvas', 'shaixuan', '筛选', '过滤'],
+    keywords: ['filter', 'canvas', 'search', 'shaixuan', '筛选', '过滤'],
     title: () => tr('筛选画布笔记'),
   },
   {
     id: 'note.create',
     category: 'canvas',
-    defaultShortcut: 'Mod+KeyN',
+    defaultShortcut: '<Leader> KeyN KeyN',
+    globalChord: 'Mod+KeyN',
     icon: 'plus',
     keywords: ['new', 'note', 'create', 'xinjian', '新建笔记'],
     title: () => tr('新建笔记'),
@@ -170,7 +189,7 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'folder.create',
     category: 'canvas',
-    defaultShortcut: 'Mod+Shift+KeyN',
+    defaultShortcut: '<Leader> KeyN KeyD',
     icon: 'folder',
     keywords: ['new', 'folder', 'mkdir', 'directory', 'wenjianjia', '新建文件夹'],
     title: () => tr('新建文件夹'),
@@ -178,63 +197,79 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'canvas.tile',
     category: 'canvas',
-    defaultShortcut: 'Alt+KeyT',
+    defaultShortcut: '<Leader> KeyC KeyT',
     icon: 'layoutGrid',
-    keywords: ['tile', 'arrange', 'grid', 'layout', 'pingpu', '平铺', '整理卡片'],
+    keywords: ['tile', 'arrange', 'grid', 'layout', 'canvas', 'pingpu', '平铺', '整理卡片'],
     title: () => tr('平铺画布上的笔记卡片'),
   },
   {
     id: 'canvas.dockAll',
     category: 'canvas',
-    defaultShortcut: 'Alt+KeyM',
+    defaultShortcut: '<Leader> KeyC KeyM',
     icon: 'dock',
-    keywords: ['dock', 'minimize', 'hide', 'shouqi', '收起', '全部收起'],
+    keywords: ['dock', 'minimize', 'hide', 'canvas', 'shouqi', '收起', '全部收起'],
     title: () => tr('全部卡片收起到 Dock'),
   },
   {
     id: 'canvas.restoreAll',
     category: 'canvas',
-    defaultShortcut: 'Alt+Shift+KeyM',
+    defaultShortcut: '<Leader> KeyC KeyR',
     icon: 'expand',
-    keywords: ['restore', 'expand', 'dock', 'zhankai', '展开', '全部展开'],
+    keywords: ['restore', 'expand', 'dock', 'canvas', 'zhankai', '展开', '全部展开'],
     title: () => tr('展开 Dock 中所有卡片'),
   },
   {
     id: 'canvas.back',
     category: 'canvas',
-    defaultShortcut: 'Alt+ArrowLeft',
+    defaultShortcut: 'BracketLeft KeyH',
     icon: 'left',
-    keywords: ['back', 'history', 'prev', 'houtui', '后退', '上一篇'],
+    keywords: ['back', 'history', 'prev', 'motion', 'houtui', '后退', '上一篇'],
     title: () => tr('访问历史：后退'),
   },
   {
     id: 'canvas.forward',
     category: 'canvas',
-    defaultShortcut: 'Alt+ArrowRight',
+    defaultShortcut: 'BracketRight KeyH',
     icon: 'right',
-    keywords: ['forward', 'history', 'next', 'qianjin', '前进', '下一篇'],
+    keywords: ['forward', 'history', 'next', 'motion', 'qianjin', '前进', '下一篇'],
     title: () => tr('访问历史：前进'),
   },
   {
     id: 'canvas.searchReplace',
     category: 'canvas',
-    defaultShortcut: 'Mod+Shift+KeyH',
+    defaultShortcut: '<Leader> KeyS KeyR',
     icon: 'edit',
-    keywords: ['replace', 'find', 'search', 'tihuan', '全库替换', '查找替换'],
+    keywords: ['replace', 'find', 'search', 'substitute', 'tihuan', '全库替换', '查找替换'],
     title: () => tr('全库查找与替换'),
   },
   {
     id: 'group.new',
     category: 'workspace',
-    defaultShortcut: 'Alt+Digit0',
+    defaultShortcut: '<Leader> KeyW KeyN',
     icon: 'plus',
-    keywords: ['group', 'workspace', 'tab', 'gongzuozu', '新建工作组', '工作区'],
+    keywords: ['group', 'workspace', 'tab', 'new', 'gongzuozu', '新建工作组', '工作区'],
     title: () => tr('新建工作组'),
+  },
+  {
+    id: 'group.prev',
+    category: 'workspace',
+    defaultShortcut: 'BracketLeft KeyB',
+    icon: 'left',
+    keywords: ['group', 'workspace', 'prev', 'buffer', 'motion', '上一个工作组', '切换工作组'],
+    title: () => tr('切换到上一个工作组'),
+  },
+  {
+    id: 'group.next',
+    category: 'workspace',
+    defaultShortcut: 'BracketRight KeyB',
+    icon: 'right',
+    keywords: ['group', 'workspace', 'next', 'buffer', 'motion', '下一个工作组', '切换工作组'],
+    title: () => tr('切换到下一个工作组'),
   },
   {
     id: 'vault.switch',
     category: 'workspace',
-    defaultShortcut: 'Mod+KeyO',
+    defaultShortcut: '<Leader> KeyW KeyV',
     icon: 'folderOpen',
     keywords: ['vault', 'library', 'workspace', 'switch', 'open', 'zhishiku', '切换知识库', '工作区'],
     title: () => tr('切换或新建知识库'),
@@ -242,7 +277,7 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'vault.reindex',
     category: 'workspace',
-    defaultShortcut: '',
+    defaultShortcut: '<Leader> KeyW KeyR',
     icon: 'refresh',
     keywords: ['reindex', 'refresh', 'sync', 'index', 'suoyin', '重新索引'],
     title: () => tr('重新索引当前知识库'),
@@ -250,17 +285,17 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'theme.toggle',
     category: 'settings',
-    defaultShortcut: 'Mod+Shift+KeyL',
+    defaultShortcut: '<Leader> KeyU KeyT',
     icon: 'moon',
-    keywords: ['theme', 'dark', 'light', 'appearance', 'zhuti', '深色', '浅色', '外观'],
+    keywords: ['theme', 'dark', 'light', 'appearance', 'ui', 'zhuti', '深色', '浅色', '外观'],
     title: () => tr('切换深色 / 浅色外观'),
   },
   {
     id: 'help.shortcuts',
     category: 'settings',
-    defaultShortcut: 'Shift+Slash',
+    defaultShortcut: 'KeyG Shift+Slash',
     icon: 'help',
-    keywords: ['help', 'shortcuts', 'cheatsheet', 'bangzhu', '帮助', '快捷键说明'],
+    keywords: ['help', 'shortcuts', 'cheatsheet', 'keymap', 'bangzhu', '帮助', '快捷键说明'],
     title: () => tr('查看快捷键与帮助'),
   },
 ] as const
@@ -284,6 +319,11 @@ export function isApplePlatform(
   return platform === 'darwin' || (platform !== 'windows' && platform !== 'linux' && /Mac|iPhone|iPad/.test(browserPlatform))
 }
 
+export function parseLeaderKey(raw: string | null): LeaderKey {
+  if (raw === 'Space' || raw === 'Comma' || raw === 'Backslash' || raw === 'Semicolon') return raw
+  return DEFAULT_LEADER_KEY
+}
+
 const SPECIAL_KEY_LABELS: Record<string, string> = {
   ArrowLeft: '←',
   ArrowRight: '→',
@@ -300,12 +340,26 @@ const SPECIAL_KEY_LABELS: Record<string, string> = {
   Minus: '-',
   Equal: '=',
   Backquote: '`',
-  Space: 'Space',
-  Enter: 'Enter',
-  Backspace: '⌫',
+  Space: 'SPC',
+  Enter: 'CR',
+  Backspace: 'BS',
   Delete: 'Del',
   Tab: 'Tab',
   Escape: 'Esc',
+}
+
+const SHIFTED_SYMBOLS: Record<string, string> = {
+  Semicolon: ':',
+  Slash: '?',
+  Comma: '<',
+  Period: '>',
+  BracketLeft: '{',
+  BracketRight: '}',
+  Minus: '_',
+  Equal: '+',
+  Backslash: '|',
+  Quote: '"',
+  Backquote: '~',
 }
 
 const ARIA_KEY_NAMES: Record<string, string> = {
@@ -334,9 +388,10 @@ const ARIA_KEY_NAMES: Record<string, string> = {
 
 const VALID_CODE = /^(Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Arrow(?:Left|Right|Up|Down)|Backslash|Slash|Comma|Period|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|Space|Enter|Backspace|Delete|Tab)$/
 
-export function normalizeCombo(raw: string): string {
+export function normalizeStroke(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed) return ''
+  if (trimmed.toLowerCase() === '<leader>' || trimmed.toLowerCase() === 'leader') return LEADER_TOKEN
   const parts = trimmed.split('+').map(p => p.trim()).filter(Boolean)
   let mod = false, alt = false, shift = false, code = ''
   for (const p of parts) {
@@ -345,12 +400,18 @@ export function normalizeCombo(raw: string): string {
     else if (lower === 'alt' || lower === 'option' || lower === 'opt') alt = true
     else if (lower === 'shift') shift = true
     else if (VALID_CODE.test(p)) code = p
-    else if (/^[a-z]$/i.test(p)) code = 'Key' + p.toUpperCase()
+    else if (/^[a-z]$/.test(p)) code = 'Key' + p.toUpperCase()
+    else if (/^[A-Z]$/.test(p)) { shift = true; code = 'Key' + p }
     else if (/^[0-9]$/.test(p)) code = 'Digit' + p
     else if (p === '\\') code = 'Backslash'
     else if (p === '/') code = 'Slash'
+    else if (p === '?') { shift = true; code = 'Slash' }
     else if (p === ',') code = 'Comma'
     else if (p === '.') code = 'Period'
+    else if (p === ';') code = 'Semicolon'
+    else if (p === ':') { shift = true; code = 'Semicolon' }
+    else if (p === '[') code = 'BracketLeft'
+    else if (p === ']') code = 'BracketRight'
   }
   if (!code) return ''
   const out: string[] = []
@@ -361,7 +422,17 @@ export function normalizeCombo(raw: string): string {
   return out.join('+')
 }
 
-export function eventToCombo(
+export function normalizeSequence(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const tokens = trimmed.split(/\s+/).slice(0, 3).map(normalizeStroke)
+  if (!tokens.length || tokens.some(t => !t)) return ''
+  return tokens.join(' ')
+}
+
+export const normalizeCombo = normalizeSequence
+
+export function eventToStroke(
   e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
   platform?: string,
   browserPlatform?: string,
@@ -377,87 +448,143 @@ export function eventToCombo(
   return parts.join('+')
 }
 
+export const eventToCombo = eventToStroke
+
+export function isModifiedStroke(stroke: string): boolean {
+  return stroke.includes('Mod+') || stroke.includes('Alt+')
+}
+
+export function expandSequence(seq: string, leaderKey: LeaderKey = DEFAULT_LEADER_KEY): string[] {
+  const norm = normalizeSequence(seq)
+  if (!norm) return []
+  return norm.split(' ').map(s => (s === LEADER_TOKEN ? leaderKey : s))
+}
+
 export function matchesCombo(
   e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
   combo: string,
   platform?: string,
   browserPlatform?: string,
 ): boolean {
-  const norm = normalizeCombo(combo)
-  if (!norm) return false
-  const parts = norm.split('+')
-  const code = parts[parts.length - 1]
-  if (e.code !== code) return false
-  const wantMod = parts.includes('Mod')
-  const wantAlt = parts.includes('Alt')
-  const wantShift = parts.includes('Shift')
-  const apple = isApplePlatform(platform, browserPlatform)
-  const hasMod = apple ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey)
-  if (wantMod !== hasMod) return false
-  if (!wantMod && (e.ctrlKey || e.metaKey)) return false
-  return e.altKey === wantAlt && e.shiftKey === wantShift
+  const stroke = eventToStroke(e, platform, browserPlatform)
+  if (!stroke) return false
+  const norm = normalizeStroke(combo)
+  return !!norm && stroke === norm
 }
 
-export function formatCombo(combo: string, platform?: string, browserPlatform?: string): string {
-  const norm = normalizeCombo(combo)
+export function formatStroke(
+  stroke: string,
+  leaderKey: LeaderKey = DEFAULT_LEADER_KEY,
+  platform?: string,
+  browserPlatform?: string,
+): string {
+  const norm = normalizeStroke(stroke)
   if (!norm) return ''
-  if (norm === 'Shift+Slash') return '?'
+  if (norm === LEADER_TOKEN) {
+    return LEADER_OPTIONS.find(o => o.id === leaderKey)?.short ?? 'SPC'
+  }
   const apple = isApplePlatform(platform, browserPlatform)
   const parts = norm.split('+')
   const code = parts.pop()!
+  const hasMod = parts.includes('Mod')
+  const hasAlt = parts.includes('Alt')
+  const hasShift = parts.includes('Shift')
+
+  if (!hasMod && !hasAlt) {
+    if (hasShift && SHIFTED_SYMBOLS[code]) return SHIFTED_SYMBOLS[code]
+    if (code.startsWith('Key')) {
+      const ch = code.slice(3)
+      return hasShift ? ch.toUpperCase() : ch.toLowerCase()
+    }
+    if (code.startsWith('Digit') && !hasShift) return code.slice(5)
+    if (!hasShift && SPECIAL_KEY_LABELS[code]) return SPECIAL_KEY_LABELS[code]
+  }
+
   const keyText = code.startsWith('Key')
     ? code.slice(3)
     : code.startsWith('Digit')
       ? code.slice(5)
       : (SPECIAL_KEY_LABELS[code] ?? code)
   const mods: string[] = []
-  if (parts.includes('Mod')) mods.push(apple ? '⌘' : 'Ctrl')
-  if (parts.includes('Alt')) mods.push(apple ? '⌥' : 'Alt')
-  if (parts.includes('Shift')) mods.push(apple ? '⇧' : 'Shift')
+  if (hasMod) mods.push(apple ? '⌘' : 'Ctrl')
+  if (hasAlt) mods.push(apple ? '⌥' : 'Alt')
+  if (hasShift) mods.push(apple ? '⇧' : 'Shift')
   if (apple) return mods.join('') + keyText
   return [...mods, keyText].join('+')
 }
 
-export function toAriaKeyShortcuts(combo: string, platform?: string, browserPlatform?: string): string | undefined {
-  const norm = normalizeCombo(combo)
-  if (!norm) return undefined
+export function formatCombo(
+  sequence: string,
+  leaderKey: LeaderKey = DEFAULT_LEADER_KEY,
+  platform?: string,
+  browserPlatform?: string,
+): string {
+  const norm = normalizeSequence(sequence)
+  if (!norm) return ''
+  return norm.split(' ').map(s => formatStroke(s, leaderKey, platform, browserPlatform)).join(' ')
+}
+
+export function toAriaKeyShortcuts(
+  sequence: string,
+  leaderKey: LeaderKey = DEFAULT_LEADER_KEY,
+  platform?: string,
+  browserPlatform?: string,
+): string | undefined {
+  const strokes = expandSequence(sequence, leaderKey)
+  if (!strokes.length) return undefined
   const apple = isApplePlatform(platform, browserPlatform)
-  const parts = norm.split('+')
-  const code = parts.pop()!
-  const keyText = code.startsWith('Key')
-    ? code.slice(3)
-    : code.startsWith('Digit')
-      ? code.slice(5)
-      : (ARIA_KEY_NAMES[code] ?? code)
-  const mods: string[] = []
-  if (parts.includes('Mod')) mods.push(apple ? 'Meta' : 'Control')
-  if (parts.includes('Alt')) mods.push('Alt')
-  if (parts.includes('Shift')) mods.push('Shift')
-  return [...mods, keyText].join('+')
+  return strokes.map(s => {
+    const parts = s.split('+')
+    const code = parts.pop()!
+    const keyText = code.startsWith('Key')
+      ? code.slice(3)
+      : code.startsWith('Digit')
+        ? code.slice(5)
+        : (ARIA_KEY_NAMES[code] ?? code)
+    const mods: string[] = []
+    if (parts.includes('Mod')) mods.push(apple ? 'Meta' : 'Control')
+    if (parts.includes('Alt')) mods.push('Alt')
+    if (parts.includes('Shift')) mods.push('Shift')
+    return [...mods, keyText].join('+')
+  }).join(' ')
 }
 
 export function resolveShortcut(id: CommandId, overrides: KeybindingOverrides): string {
   if (Object.prototype.hasOwnProperty.call(overrides, id)) {
-    return normalizeCombo(overrides[id] ?? '')
+    return normalizeSequence(overrides[id] ?? '')
   }
   return DEF_BY_ID.get(id)?.defaultShortcut ?? ''
 }
 
-export function withShortcutHint(label: string, combo: string, platform?: string, browserPlatform?: string): string {
-  const formatted = formatCombo(combo, platform, browserPlatform)
+export function withShortcutHint(
+  label: string,
+  sequence: string,
+  leaderKey: LeaderKey = DEFAULT_LEADER_KEY,
+  platform?: string,
+  browserPlatform?: string,
+): string {
+  const formatted = formatCombo(sequence, leaderKey, platform, browserPlatform)
   return formatted ? `${label} (${formatted})` : label
 }
 
 export function findShortcutConflict(
-  combo: string,
+  sequence: string,
   targetId: CommandId,
   overrides: KeybindingOverrides,
+  leaderKey: LeaderKey = DEFAULT_LEADER_KEY,
 ): CommandId | null {
-  const norm = normalizeCombo(combo)
-  if (!norm) return null
+  const candidate = expandSequence(sequence, leaderKey)
+  if (!candidate.length) return null
   for (const def of COMMAND_DEFS) {
     if (def.id === targetId) continue
-    if (resolveShortcut(def.id, overrides) === norm) return def.id
+    const other = expandSequence(resolveShortcut(def.id, overrides), leaderKey)
+    if (!other.length) continue
+    const minLen = Math.min(candidate.length, other.length)
+    let samePrefix = true
+    for (let i = 0; i < minLen; i++) {
+      if (candidate[i] !== other[i]) { samePrefix = false; break }
+    }
+    if (samePrefix) return def.id
   }
   return null
 }
@@ -472,7 +599,7 @@ export function parseStoredKeybindings(raw: string | null): KeybindingOverrides 
       if (Object.prototype.hasOwnProperty.call(parsed, def.id)) {
         const val = parsed[def.id]
         if (typeof val === 'string') {
-          const norm = normalizeCombo(val)
+          const norm = normalizeSequence(val)
           if (norm !== def.defaultShortcut) out[def.id] = norm
         }
       }
@@ -481,6 +608,104 @@ export function parseStoredKeybindings(raw: string | null): KeybindingOverrides 
   } catch {
     return {}
   }
+}
+
+export interface BoundSequence {
+  id: string
+  strokes: string[]
+  label: string
+}
+
+export type SequenceStepResult =
+  | {status: 'match'; id: string}
+  | {status: 'pending'; strokes: string[]}
+  | {status: 'none'}
+
+export function stepSequence(
+  pending: readonly string[],
+  stroke: string,
+  bindings: readonly BoundSequence[],
+): SequenceStepResult {
+  const next = [...pending, stroke]
+  let exact: string | null = null
+  let hasLonger = false
+  for (const b of bindings) {
+    if (b.strokes.length < next.length) continue
+    let ok = true
+    for (let i = 0; i < next.length; i++) {
+      if (b.strokes[i] !== next[i]) { ok = false; break }
+    }
+    if (!ok) continue
+    if (b.strokes.length === next.length) exact = b.id
+    else hasLonger = true
+  }
+  if (exact && !hasLonger) return {status: 'match', id: exact}
+  if (hasLonger) return {status: 'pending', strokes: next}
+  return {status: 'none'}
+}
+
+export interface WhichKeyHint {
+  stroke: string
+  keyLabel: string
+  label: string
+  isGroup: boolean
+}
+
+function prefixGroupLabel(prefix: readonly string[], nextStroke: string, leaderKey: LeaderKey): string {
+  if (prefix.length === 1 && prefix[0] === leaderKey) {
+    switch (nextStroke) {
+      case 'KeyF': return tr('+查找与命令')
+      case 'KeyA': return tr('+工作流')
+      case 'KeyC': return tr('+画布')
+      case 'KeyW': return tr('+工作区')
+      case 'KeyN': return tr('+新建')
+      case 'KeyU': return tr('+界面与外观')
+      case 'KeyS': return tr('+结构与替换')
+      case 'KeyT': return tr('+终端')
+    }
+  }
+  if (prefix.length === 0) {
+    if (nextStroke === 'BracketLeft') return tr('+上一个 (Motion)')
+    if (nextStroke === 'BracketRight') return tr('+下一个 (Motion)')
+    if (nextStroke === 'KeyG') return tr('+跳转与帮助')
+  }
+  return tr('+分组')
+}
+
+export function buildWhichKeyHints(
+  pending: readonly string[],
+  bindings: readonly BoundSequence[],
+  leaderKey: LeaderKey = DEFAULT_LEADER_KEY,
+): WhichKeyHint[] {
+  if (!pending.length) return []
+  const direct = new Map<string, string>()
+  const groups = new Map<string, number>()
+  for (const b of bindings) {
+    if (b.strokes.length <= pending.length) continue
+    let ok = true
+    for (let i = 0; i < pending.length; i++) {
+      if (b.strokes[i] !== pending[i]) { ok = false; break }
+    }
+    if (!ok) continue
+    const next = b.strokes[pending.length]
+    if (b.strokes.length === pending.length + 1) {
+      if (!direct.has(next)) direct.set(next, b.label)
+    } else {
+      groups.set(next, (groups.get(next) || 0) + 1)
+    }
+  }
+  const out: WhichKeyHint[] = []
+  const seen = new Set<string>()
+  for (const [stroke, label] of direct) {
+    seen.add(stroke)
+    out.push({stroke, keyLabel: formatStroke(stroke, leaderKey), label, isGroup: false})
+  }
+  for (const [stroke] of groups) {
+    if (seen.has(stroke)) continue
+    out.push({stroke, keyLabel: formatStroke(stroke, leaderKey), label: prefixGroupLabel(pending, stroke, leaderKey), isGroup: true})
+  }
+  out.sort((a, b) => Number(a.isGroup) - Number(b.isGroup) || a.keyLabel.localeCompare(b.keyLabel))
+  return out
 }
 
 export function fuzzyScoreText(text: string, token: string): number | null {

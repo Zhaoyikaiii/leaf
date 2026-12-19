@@ -4,6 +4,7 @@ import {useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Re
 import {useMutation} from '@tanstack/react-query'
 import {errorText, native, post, readStorage, saveSharedView, type SearchItem, type Status} from './api'
 import {categoryLabel, filterCommands, formatCombo, type CommandItem} from './commands'
+import {useView} from './store'
 import {quickOpen} from './quickOpen'
 import {format, nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {Icon} from './Icon'
@@ -238,6 +239,7 @@ export function Search({
   close: () => void; choose: (p: string) => void; openIndex: () => void; nodeTypes: string[]; revision: number
 }) {
   const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), listId = useId(), desk = useDesk()
+  const leaderKey = useView(s => s.leaderKey)
   const storageKey = 'wuwei.filters.' + desk.root, legacyStorageKey = 'leaf.filters.' + desk.root
   const [paletteMode, setPaletteMode] = useState<'search' | 'commands'>(initialMode)
   const [activeSchemaView, setActiveSchemaView] = useState(initialView?.name || '')
@@ -461,7 +463,7 @@ export function Search({
               {entries.map((entry, i) => {
                 if (entry.type === 'command') {
                   const {cmd} = entry
-                  const keyLabel = cmd.shortcut ? formatCombo(cmd.shortcut) : ''
+                  const keyLabel = cmd.shortcut ? formatCombo(cmd.shortcut, leaderKey) : ''
                   return (
                     <button className="search-result command-result" key={entry.key} id={listId + '-' + i} type="button" tabIndex={-1} role="option" aria-selected={i === active}
                       onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => runEntry(entry)}>
