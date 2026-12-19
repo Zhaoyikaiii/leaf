@@ -197,7 +197,9 @@ const GroupSheets = memo(
   (prev, next) => prev.board === next.board || (prev.group === next.group && prev.board.walk.group.id !== prev.group.id && next.board.walk.group.id !== next.group.id)
 )
 
-export const WalkLayer = memo(function WalkLayer({board, plane, overview = false}: {board: Board; plane: RefObject<HTMLDivElement | null>; overview?: boolean}) {
+export const WalkLayer = memo(function WalkLayer({board, plane, overview = false, onCardInteract}: {
+  board: Board; plane: RefObject<HTMLDivElement | null>; overview?: boolean; onCardInteract?: (active: boolean) => void
+}) {
   const {groups, visible, canvasHops, active} = board.walk
   const visibleRef = useRef(visible)
   const liveTerminals = useMemo(() => new Map((board.agents?.herdr?.terminals || []).map((t) => [t.address, t])), [board.agents?.herdr?.terminals])
@@ -213,9 +215,12 @@ export const WalkLayer = memo(function WalkLayer({board, plane, overview = false
     }
   }, [])
   const onLive = useCallback((path: string, rect: Rect | null) => {
+    const wasActive = liveRects.current.size > 0
     if (rect) liveRects.current.set(path, rect); else liveRects.current.delete(path)
+    const isActive = liveRects.current.size > 0
+    if (isActive !== wasActive || isActive) onCardInteract?.(isActive)
     route()
-  }, [route])
+  }, [route, onCardInteract])
   const wires = useMemo(() => {
     const edges = new Map<string, {from: string; to: string; both: boolean}>()
     for (const {from, to} of canvasHops) {

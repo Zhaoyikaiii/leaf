@@ -62,9 +62,36 @@ export default function GlobalCanvas(props: Props) {
   const [error, setError] = useState('')
   const [mode, setMode] = useState<'cursor' | 'hand'>('cursor')
   const [overview, setOverview] = useState(false)
+  const [minimapActive, setMinimapActive] = useState(false)
+  const [navSignal, setNavSignal] = useState(0)
+  const minimapTimer = useRef<number | undefined>(undefined)
+  const minimapHover = useRef(false)
+  const cardDragging = useRef(false)
   const live = useRef({...props, mode, grid, showGraph, hasVisibleCards})
   const controller = useRef<{update: () => void; action: (a: Action) => void} | null>(null)
   const locate = useCallback(() => controller.current?.action('locate'), [])
+
+  const revealMinimap = useCallback((hold = false) => {
+    setMinimapActive(true)
+    window.clearTimeout(minimapTimer.current)
+    if (!hold && !minimapHover.current && !cardDragging.current) {
+      minimapTimer.current = window.setTimeout(() => setMinimapActive(false), 1100)
+    }
+  }, [])
+  const notifyNavigation = useCallback((hold = false) => {
+    revealMinimap(hold)
+    setNavSignal(n => n + 1)
+  }, [revealMinimap])
+  const onCardInteract = useCallback((active: boolean) => {
+    cardDragging.current = active
+    if (active) {
+      notifyNavigation(true)
+      controller.current?.update()
+    } else {
+      revealMinimap(false)
+    }
+  }, [notifyNavigation, revealMinimap])
+  useEffect(() => () => window.clearTimeout(minimapTimer.current), [])
 
   const syncZoomUI = (z: number) => {
     const pct = Math.round(z * 100), previous = zoomPct.current
@@ -286,6 +313,7 @@ export default function GlobalCanvas(props: Props) {
     const queueResize = () => { resizeFrame ??= requestAnimationFrame(() => resize()) }
     function action(a: Action) {
       hover = -1
+      notifyNavigation(false)
       if (sheets().length && a !== 'in' && a !== 'out') return frameCards(a)
       if (a === 'fit' || a === 'reset') {
         if (a === 'reset') { moved.clear(); p = project(result, p.width, p.height) }
@@ -323,6 +351,7 @@ export default function GlobalCanvas(props: Props) {
       const dx = pos.x - prev.x, dy = pos.y - prev.y
       if (!drag.moved && Math.hypot(pos.x - drag.start.x, pos.y - drag.start.y) < 4) return
       drag.moved = true; points.set(e.pointerId, pos)
+      notifyNavigation(true)
       if (points.size > 1) {
         const other = [...points.values()].find((q) => q !== pos)!
         const before = Math.hypot(other.x - prev.x, other.y - prev.y), after = Math.hypot(other.x - pos.x, other.y - pos.y)
@@ -338,6 +367,7 @@ export default function GlobalCanvas(props: Props) {
       if (!points.delete(e.pointerId) || points.size || !drag) return
       const {id: nodeId, moved: wasMoved} = drag
       drag = null; hover = -1; cursor(); draw()
+      if (wasMoved) revealMinimap(false)
       if (!wasMoved && e.type === 'pointerup' && !space && live.current.mode === 'cursor' && e.button === 0 && live.current.showGraph && nodeId >= 0)
         live.current.board.walk.open(graph.nodes[nodeId].path, undefined, {x: p.x[nodeId], y: p.y[nodeId]})
     }
@@ -347,7 +377,7 @@ export default function GlobalCanvas(props: Props) {
     el.addEventListener('pointercancel', up, opt)
     plot.addEventListener('wheel', (e) => {
       if (e.target !== el && !e.ctrlKey && !e.metaKey) return
-      e.preventDefault(); hover = -1; cursor()
+      e.preventDefault(); hover = -1; cursor(); notifyNavigation(false)
       if (!e.ctrlKey && !e.metaKey && (e.deltaX || e.shiftKey)) return move({...cam, x: cam.x - (e.deltaX || e.deltaY), y: cam.y - (e.deltaX ? e.deltaY : 0)}, false)
       const {factor, smooth} = wheelZoom(e)
       if (factor === 1) return
@@ -358,6 +388,7 @@ export default function GlobalCanvas(props: Props) {
       const g = ev as MouseEvent & {scale: number}
       if (!(g.scale > 0)) return
       ev.preventDefault()
+      notifyNavigation(false)
       if (ev.type === 'gesturestart') { hover = -1; cursor(); draw() }
       if (ev.type === 'gesturechange') scale(g.scale / pinchScale, local(g))
       pinchScale = g.scale
@@ -389,13 +420,16 @@ export default function GlobalCanvas(props: Props) {
     window.addEventListener('blur', () => { space = false; delete plot.dataset.space; points.clear(); drag = null; leave() }, opt)
     window.addEventListener('pagehide', persist, opt)
     const navMini = (e: PointerEvent) => {
-      if (e.type === 'pointerdown') overviewCanvas.setPointerCapture(e.pointerId)
+      if (e.type === 'pointerdown') { overviewCanvas.setPointerCapture(e.pointerId); notifyNavigation(true) }
+      else if (e.type === 'pointerup' || e.type === 'pointercancel') { revealMinimap(false); return }
       else if (!overviewCanvas.hasPointerCapture(e.pointerId)) return
       const {left, top, width, height} = miniBox, {unit, cx, cy} = miniFrame(p, width, height, sheets())
       move({zoom: cam.zoom, x: (-(e.clientX - left - width / 2) / unit - cx) * cam.zoom, y: (-(e.clientY - top - height / 2) / unit - cy) * cam.zoom}, false)
     }
     overviewCanvas.addEventListener('pointerdown', navMini, opt)
     overviewCanvas.addEventListener('pointermove', navMini, opt)
+    overviewCanvas.addEventListener('pointerup', navMini, opt)
+    overviewCanvas.addEventListener('pointercancel', navMini, opt)
     const ro = new ResizeObserver(queueResize); ro.observe(el); ro.observe(overviewCanvas)
     window.addEventListener('resize', queueResize, opt)
     const theme = new MutationObserver(refreshTheme); theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'data-palette']})
@@ -420,8 +454,8 @@ export default function GlobalCanvas(props: Props) {
     <div className="global-plot" data-graph={showGraph} data-reading={hasVisibleCards} data-overview={overview} data-mode={mode} data-busy={busy} aria-busy={busy}>
       <canvas className="global-gl" ref={surface} aria-hidden="true" />
       <canvas className="global-stage" width={0} tabIndex={-1} ref={canvas} role="img" aria-label={showGraph ? tr('{0} 个节点、{1} 条关系的图谱', nodes.length, edges.length) : tr('无限画布')} />
-      <OutlineHost locate={locate} card={walk.visible.find((c) => c.path === walk.active)}>
-        <WalkLayer board={props.board} plane={plane} overview={overview} />
+      <OutlineHost locate={locate} card={walk.visible.find((c) => c.path === walk.active)} navSignal={navSignal} overview={overview}>
+        <WalkLayer board={props.board} plane={plane} overview={overview} onCardInteract={onCardInteract} />
       </OutlineHost>
       {busy && <div className="global-progress" role={error ? 'alert' : 'status'}>{error || tr('正在布局…')}</div>}
       <div className="canvas-toolbar">
@@ -442,7 +476,9 @@ export default function GlobalCanvas(props: Props) {
         </div>
         {hasDockedCards && <WalkDock board={props.board} />}
       </div>
-      <div className="minimap" hidden={!minimap || busy}>
+      <div className="minimap" hidden={!minimap || busy} data-visible={minimapActive}
+        onPointerEnter={() => { minimapHover.current = true; window.clearTimeout(minimapTimer.current) }}
+        onPointerLeave={() => { minimapHover.current = false; revealMinimap(false) }}>
         <canvas ref={mini} aria-label={tr('图谱导航缩略图')} title={tr('点击或拖动，快速定位')} />
       </div>
     </div>

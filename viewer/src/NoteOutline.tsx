@@ -5,11 +5,21 @@ import {headingTargets, measureSections, sectionAt, type Headings, type Section}
 import {Icon} from './Icon'
 import type {Card} from './walkState'
 
-interface Host { target: HTMLDivElement | null; compact: boolean; expanded: boolean; setExpanded: (open: boolean) => void; locate: () => void }
+interface Host {
+  target: HTMLDivElement | null
+  compact: boolean
+  expanded: boolean
+  setExpanded: (open: boolean) => void
+  locate: () => void
+  navSignal: number
+  overview: boolean
+}
 const OutlineContext = createContext<Host | null>(null)
 export const ActiveReader = createContext<(() => void) | null>(null)
 
-export function OutlineHost({children, locate, card}: {children: ReactNode; locate: () => void; card: Card | undefined}) {
+export function OutlineHost({children, locate, card, navSignal = 0, overview = false}: {
+  children: ReactNode; locate: () => void; card: Card | undefined; navSignal?: number; overview?: boolean
+}) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null)
   const [narrow, setNarrow] = useState(false)
   const cardWidth = card?.w ?? 0, compact = !!card?.originalSize || narrow
@@ -24,7 +34,10 @@ export function OutlineHost({children, locate, card}: {children: ReactNode; loca
     return () => ro.disconnect()
   }, [target, cardWidth])
   const expanded = compact ? compactOpen : wideOpen, setExpanded = compact ? setCompactOpen : setWideOpen
-  const value = useMemo(() => ({target, compact, expanded, setExpanded, locate}), [target, compact, expanded, setExpanded, locate])
+  const value = useMemo(
+    () => ({target, compact, expanded, setExpanded, locate, navSignal, overview}),
+    [target, compact, expanded, setExpanded, locate, navSignal, overview],
+  )
   return <OutlineContext value={value}>{children}<div ref={setTarget} /></OutlineContext>
 }
 
@@ -37,10 +50,24 @@ export function NoteOutline(props: Props) {
 
 function OutlinePanel({article, headings, title, showDocument, jumpTo}: Props & {showDocument: () => void}) {
   const host = useContext(OutlineContext), list = useRef<HTMLOListElement>(null), toggle = useRef<HTMLButtonElement>(null)
-  const [current, setCurrent] = useState(0), expanded = host?.expanded
+  const [current, setCurrent] = useState(0), [reading, setReading] = useState(false)
+  const expanded = host?.expanded, navSignal = host?.navSignal ?? 0, overview = !!host?.overview
+
+  // Exit reading mode when switching notes, zooming out to overview, or dragging/zooming canvas.
+  useEffect(() => { setReading(false) }, [article, title, navSignal, overview])
+
+  // Enter reading mode once the user scrolls inside the focused note's scroll container.
   useEffect(() => {
     const body = article.current, viewport = body?.closest<HTMLElement>('.card-body-scroll')
-    if (!expanded || !body || !viewport) return
+    if (!viewport || overview) return
+    const onScroll = () => setReading(true)
+    viewport.addEventListener('scroll', onScroll, {passive: true})
+    return () => viewport.removeEventListener('scroll', onScroll)
+  }, [article, headings, title, overview])
+
+  useEffect(() => {
+    const body = article.current, viewport = body?.closest<HTMLElement>('.card-body-scroll')
+    if (!reading || !expanded || !body || !viewport) return
     const targets = headingTargets(body, headings)
     let sections: Section[] = [], jumpOffset: number | undefined, timer: number
     const update = () => {
@@ -63,10 +90,10 @@ function OutlinePanel({article, headings, title, showDocument, jumpTo}: Props & 
       clearTimeout(timer); ro.disconnect()
       viewport.removeEventListener('scroll', update); body.removeEventListener('focusin', focus)
     }
-  }, [article, headings, expanded])
+  }, [article, headings, expanded, reading])
 
-  useLayoutEffect(() => { if (expanded) list.current?.querySelector('[aria-current]')?.scrollIntoView({block: 'nearest'}) }, [current, expanded, host?.target])
-  if (!host?.target) return null
+  useLayoutEffect(() => { if (reading && expanded) list.current?.querySelector('[aria-current]')?.scrollIntoView({block: 'nearest'}) }, [current, expanded, reading, host?.target])
+  if (!host?.target || !reading || overview) return null
   const {target, compact, setExpanded, locate} = host
   const choose = (index: number) => {
     if (!article.current?.offsetHeight) flushSync(showDocument)
