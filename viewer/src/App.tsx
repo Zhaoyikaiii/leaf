@@ -21,7 +21,10 @@ import {nodeTypeLabel, normalizeGraph, type GlobalData} from './globalTypes'
 import {agentApi, api, consumeWorkspaceActions, errorText, native, onIndexEvent, onMenuCommand, onWorkspaceAction, post, type Status, type WorkspaceGroupEvent} from './api'
 import {Library, SidebarResize} from './Library'
 import {Icon} from './Icon'
-import {Search, type WorkflowBanner} from './Search'
+import {Search, type PaletteMode, type WorkflowBanner} from './Search'
+import {RelationPicker} from './RelationPicker'
+import {pickSpatialCard, type SpatialDirection} from './cardSpatial'
+import {tabPeers} from './walkState'
 import type {TextMode} from './queryBuilder'
 import {WorkflowDesigner} from './WorkflowDesigner'
 import {createWorkflowGuard} from './workflowGuard'
@@ -71,7 +74,7 @@ export default function App() {
   const hasFilter = !!(query || kind || relation || connected)
   const clear = useCallback(() => setScope(resetFilters), [setScope]), setKind = useCallback((k: string) => setScope({kind: k}), [setScope])
 
-  const [dialog, setDialog] = useState<'search' | 'index' | 'help' | null>(null)
+  const [dialog, setDialog] = useState<'search' | 'index' | 'help' | 'relations' | null>(null)
   const [workflowPanel, setWorkflowPanel] = useState<HTMLElement | null>(null)
   const [workflowSnap, setWorkflowSnap] = useState<WorkflowLiveSnapshot | null>(null)
   const [workflowsOpen, setWorkflowsOpen] = useState(false)
@@ -192,7 +195,7 @@ export default function App() {
   }, [data, cards, links, center, folder, text, kind, connected, relation])
 
   const [searchTag, setSearchTag] = useState(''), [searchView, setSearchView] = useState<SchemaView | null>(null), [searchExpand, setSearchExpand] = useState(false)
-  const [searchMode, setSearchMode] = useState<'search' | 'commands'>('search')
+  const [searchMode, setSearchMode] = useState<PaletteMode>('search')
   const [searchTextMode, setSearchTextMode] = useState<TextMode | undefined>()
   const [sidebarView, setSidebarView] = useState<{name: string; activeNote: string} | null>(), [viewDays, setViewDays] = useState(0)
   useEffect(() => setViewDays(0), [walk.root])
@@ -223,7 +226,7 @@ export default function App() {
     if (sidebar === 'settings') setSidebar(null)
     setSchemaModal({explainPath})
   }, [sidebar, setSidebar])
-  const search = useCallback((tag = '', expand = false, mode: 'search' | 'commands' = 'search', textMode?: TextMode) => {
+  const search = useCallback((tag = '', expand = false, mode: PaletteMode = 'search', textMode?: TextMode) => {
     setSearchTag(tag); setSearchView(null); setSearchExpand(expand); setSearchMode(mode); setSearchTextMode(textMode); setMenu(null); setDialog('search')
   }, [])
   const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setSearchExpand(false); setSearchMode('search'); setSearchTextMode(undefined); setMenu(null); setDialog('search'); closeDrawer() }
@@ -495,17 +498,48 @@ export default function App() {
       }
     }
     const activeOpenNote = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path || ''
-    const orderedVisible = [...walk.visible].sort((a, b) => a.x - b.x || a.y - b.y)
-    const cycleCard = (delta: number) => {
-      if (orderedVisible.length < 2) return
-      const idx = Math.max(0, orderedVisible.findIndex(c => c.path === activeOpenNote))
-      const next = orderedVisible[(idx + delta + orderedVisible.length) % orderedVisible.length]
-      if (next) walk.locate(next.path)
+    const relationAnchor = activeOpenNote || center || ''
+    const focusDirection = (dir: SpatialDirection) => {
+      if (walk.visible.length === 1 && (dir === 'left' || dir === 'right')) {
+        const only = walk.visible[0]
+        const peers = tabPeers(walk.items, only)
+        if (peers.length > 1) {
+          const curIdx = Math.max(0, peers.findIndex(p => p.path === activeOpenNote))
+          const nextTab = peers[(curIdx + (dir === 'right' ? 1 : -1) + peers.length) % peers.length]
+          if (nextTab) walk.switchTab(nextTab.path)
+          return
+        }
+      }
+      const target = pickSpatialCard(walk.visible, activeOpenNote, dir)
+      if (target) walk.locate(target)
+    }
+    const openTarget = () => {
+      const hovered = [...document.querySelectorAll<HTMLElement>('[data-note-path]:hover')].at(-1)?.dataset.notePath
+      const focused = (document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('[data-note-path]') : null)?.dataset.notePath
+      const linkedPath = focused || hovered
+      if (linkedPath) {
+        walk.open(linkedPath, activeOpenNote || undefined)
+        return
+      }
+      if (activeOpenNote) {
+        const plot = document.querySelector<HTMLElement>('.global-plot')
+        if (plot) walk.toggleSize(activeOpenNote, plot.clientWidth, plot.clientHeight)
+        else walk.locate(activeOpenNote)
+        return
+      }
+      if (walk.docked.length > 0) {
+        walk.locate(walk.docked[0].path)
+        return
+      }
+      if (desk.root) search('', false, 'files')
     }
     const items: CommandItem[] = [
       make('palette.open', () => search('', false, 'search')),
       make('palette.commands', () => search('', false, 'commands')),
+      make('vault.findByName', () => search('', false, 'files'), {disabled: !desk.root}),
       make('vault.grep', () => search('', false, 'search', 'grep'), {disabled: !desk.root}),
+      make('note.relations', () => { setMenu(null); setDialog('relations') }, {disabled: !desk.root || !relationAnchor}),
+      make('note.openTarget', openTarget, {disabled: !desk.root}),
       make('note.findForward', () => {
         if (activeOpenNote) { setMenu(null); openNoteFind(activeOpenNote, 'forward') }
         else { setMenu('filter'); window.setTimeout(() => filterInput.current?.focus(), 0) }
@@ -524,8 +558,12 @@ export default function App() {
       make('note.prevHeading', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'prevHeading'), {disabled: !activeOpenNote}),
       make('note.nextHeading', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'nextHeading'), {disabled: !activeOpenNote}),
       make('note.toggleSource', () => activeOpenNote && dispatchNoteMotion(activeOpenNote, 'toggleSource'), {disabled: !activeOpenNote}),
-      make('card.prev', () => cycleCard(-1), {disabled: orderedVisible.length < 2}),
-      make('card.next', () => cycleCard(1), {disabled: orderedVisible.length < 2}),
+      make('card.left', () => focusDirection('left'), {disabled: walk.visible.length < 1}),
+      make('card.right', () => focusDirection('right'), {disabled: walk.visible.length < 1}),
+      make('card.up', () => focusDirection('up'), {disabled: walk.visible.length < 2}),
+      make('card.down', () => focusDirection('down'), {disabled: walk.visible.length < 2}),
+      make('card.prev', () => focusDirection('left'), {disabled: walk.visible.length < 2}),
+      make('card.next', () => focusDirection('right'), {disabled: walk.visible.length < 2}),
       make('card.center', () => activeOpenNote && walk.locate(activeOpenNote), {disabled: !activeOpenNote}),
       make('card.minimize', () => activeOpenNote && walk.minimize(activeOpenNote), {disabled: !activeOpenNote}),
       make('card.close', () => activeOpenNote && walk.close(activeOpenNote), {disabled: !activeOpenNote}),
@@ -854,10 +892,21 @@ export default function App() {
         </div>
         {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
         {dialog === 'help' && <HelpModal close={() => setDialog(null)} onCustomize={() => openSettings('shortcuts')} />}
+        {dialog === 'relations' && (walk.active || walk.visible[0]?.path || center) && (
+          <RelationPicker
+            initialPath={walk.active || walk.visible[0]?.path || center || ''}
+            nodes={cards}
+            edges={data.edges}
+            openPaths={new Set(walk.items.filter(c => !c.minimized).map(c => c.path))}
+            onOpen={(target, from) => { setMenu(null); setWorkflowsFocused(false); walk.open(target, from); closeDrawer() }}
+            close={() => setDialog(null)}
+          />
+        )}
         {dialog === 'search' && (
           <Search key={searchView ? 'view:' + searchView.name : `tag:${searchTag}:${searchExpand}:${searchMode}:${searchTextMode || ''}`}
             initialTag={searchTag} initialView={searchView} initialExpanded={searchExpand} initialMode={searchMode} initialTextMode={searchTextMode}
-            activeNote={walk.active || center || ''} commands={searchCommands} workflowBanner={workflowBanner}
+            activeNote={walk.active || center || ''} openPaths={new Set(walk.items.filter(c => !c.minimized).map(c => c.path))}
+            commands={searchCommands} workflowBanner={workflowBanner}
             close={() => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search'); setSearchTextMode(undefined) }}
             choose={(p) => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search'); setSearchTextMode(undefined); addCard(p) }}
             vectors={vectors} nodes={data.nodes} nodeTypes={nodeTypes} revision={revision} openIndex={() => setDialog('index')} />

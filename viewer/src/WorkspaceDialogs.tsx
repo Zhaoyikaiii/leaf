@@ -949,13 +949,16 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
       if (matchesAny(seq, ['note.scrollDown', 'note.scrollUp', 'note.halfPageDown', 'note.halfPageUp', 'note.scrollTop', 'note.scrollBottom'])) {
         markDone('scroll')
       }
-      if (matchesAny(seq, ['note.prevHeading', 'note.nextHeading', 'card.prev', 'card.next'])) {
+      if (matchesAny(seq, ['note.prevHeading', 'note.nextHeading', 'card.left', 'card.right', 'card.up', 'card.down', 'card.prev', 'card.next'])) {
         markDone('motion')
+      }
+      if (matchesAny(seq, ['note.relations', 'note.openTarget'])) {
+        markDone('relation-tree')
       }
       if (matchesAny(seq, ['note.findForward', 'note.findBackward', 'note.findNext', 'note.findPrev'])) {
         markDone('local-find')
       }
-      if (stroke === 'Mod+KeyK' || matchesAny(seq, ['vault.grep', 'palette.open', 'palette.commands'])) {
+      if (stroke === 'Mod+KeyK' || matchesAny(seq, ['vault.findByName', 'vault.grep', 'palette.open', 'palette.commands'])) {
         markDone('global-grep')
       }
       if (matchesAny(seq, ['canvas.tile', 'sidebar.workflows'])) {
@@ -981,9 +984,15 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
     },
     {
       id: 'motion',
-      keys: `${keyOf('note.prevHeading')} / ${keyOf('note.nextHeading')} · ${keyOf('card.prev')} / ${keyOf('card.next')}`,
-      title: tr('在标题与多张卡片之间切换'),
-      desc: tr('按段落标题跳跃，或像 Neovim 分屏一样在左右笔记卡片间切换焦点。'),
+      keys: `${keyOf('card.left')} / ${keyOf('card.right')} · ${keyOf('card.prev')}/${keyOf('card.down')}/${keyOf('card.up')}/${keyOf('card.next')}`,
+      title: tr('用 hjkl 在卡片与标签间快捷切换'),
+      desc: tr('小写 h/l 切左右卡片或标签，大写 H/J/K/L 沿上下左右四个方向跨卡片跳转。'),
+    },
+    {
+      id: 'relation-tree',
+      keys: `${keyOf('note.relations')} · ${keyOf('note.openTarget')}`,
+      title: tr('关系树浮窗（gr）与 Zed 式直达打开（g SPC）'),
+      desc: tr('按 {0} 以 Treesitter 树形浮窗浏览出入链与预览，支持 l 下钻、h 返回，按 {1} 直接打开笔记。', keyOf('note.relations'), keyOf('note.openTarget')),
     },
     {
       id: 'local-find',
@@ -993,9 +1002,9 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
     },
     {
       id: 'global-grep',
-      keys: `${keyOf('vault.grep')} · ${command.trim()}+K`,
-      title: tr('全局全文搜索与模糊命令面板'),
-      desc: tr('跨全库逐行检索正文，或按 {0}+K 模糊输入中英文关键词直接回车执行命令。', command.trim()),
+      keys: `${keyOf('vault.findByName')} · ${keyOf('vault.grep')} · ${command.trim()}+K`,
+      title: tr('按名称快搜（SPC SPC）、全局搜索与命令面板'),
+      desc: tr('按 {0} 瞬间按名称模糊找笔记，{1} 全库逐行搜索正文，{2}+K 模糊执行命令。', keyOf('vault.findByName'), keyOf('vault.grep'), command.trim()),
     },
     {
       id: 'workflow-tile',
@@ -1009,9 +1018,12 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
     {
       title: tr('查找与命令'),
       rows: [
+        [tr('按名称查找笔记'), keyOf('vault.findByName')],
         [tr('打开搜索与命令面板'), `${keyOf('palette.open')} / ${command.trim()}+K`],
         [tr('打开快捷命令面板'), keyOf('palette.commands')],
         [tr('全局全文搜索'), keyOf('vault.grep')],
+        [tr('当前笔记关系树（Relation）'), keyOf('note.relations')],
+        [tr('快速打开目标笔记 / 链接'), keyOf('note.openTarget')],
         [tr('当前笔记内查找（正向 / 倒序）'), `${keyOf('note.findForward')} · ${keyOf('note.findBackward')}`],
         [tr('笔记内查找：下一个 / 上一个'), `${keyOf('note.findNext')} · ${keyOf('note.findPrev')}`],
         [tr('全库查找与替换'), keyOf('canvas.searchReplace')],
@@ -1032,7 +1044,8 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
     {
       title: tr('卡片与画布'),
       rows: [
-        [tr('聚焦上一张 / 下一张卡片'), `${keyOf('card.prev')} · ${keyOf('card.next')}`],
+        [tr('切换左右卡片 / 标签'), `${keyOf('card.left')} · ${keyOf('card.right')}`],
+        [tr('四方向切换卡片（左/下/上/右）'), `${keyOf('card.prev')} / ${keyOf('card.down')} / ${keyOf('card.up')} / ${keyOf('card.next')}`],
         [tr('居中当前卡片 / 收起当前卡片'), `${keyOf('card.center')} · ${keyOf('card.minimize')}`],
         [tr('关闭当前笔记卡片'), keyOf('card.close')],
         [tr('平铺笔记卡片'), keyOf('canvas.tile')],

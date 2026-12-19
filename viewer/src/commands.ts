@@ -18,7 +18,10 @@ export const LEADER_OPTIONS: readonly {id: LeaderKey; label: string; short: stri
 export type CommandId =
   | 'palette.open'
   | 'palette.commands'
+  | 'vault.findByName'
   | 'vault.grep'
+  | 'note.relations'
+  | 'note.openTarget'
   | 'note.findForward'
   | 'note.findBackward'
   | 'note.findNext'
@@ -32,6 +35,10 @@ export type CommandId =
   | 'note.prevHeading'
   | 'note.nextHeading'
   | 'note.toggleSource'
+  | 'card.left'
+  | 'card.right'
+  | 'card.up'
+  | 'card.down'
   | 'card.prev'
   | 'card.next'
   | 'card.center'
@@ -114,6 +121,15 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     description: () => tr('直接浏览并执行所有主界面、工作区与工作流命令'),
   },
   {
+    id: 'vault.findByName',
+    category: 'ui',
+    defaultShortcut: '<Leader> <Leader>',
+    icon: 'file',
+    keywords: ['find', 'file', 'name', 'title', 'quick open', 'fuzzy', 'space', 'mingcheng', '按名称查找笔记', '文件名'],
+    title: () => tr('按名称查找笔记'),
+    description: () => tr('按笔记标题或路径瞬间模糊查找并打开（LazyVim SPC SPC）'),
+  },
+  {
     id: 'vault.grep',
     category: 'ui',
     defaultShortcut: '<Leader> Slash',
@@ -121,6 +137,24 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     keywords: ['grep', 'live grep', 'global search', 'fulltext', 'quanwen', '全局搜索', '全文查找'],
     title: () => tr('全局全文搜索'),
     description: () => tr('在当前知识库所有笔记正文中进行逐行全局搜索'),
+  },
+  {
+    id: 'note.relations',
+    category: 'canvas',
+    defaultShortcut: 'KeyG KeyR',
+    icon: 'link',
+    keywords: ['relation', 'references', 'gr', 'tree', 'treesitter', 'links', 'backlinks', 'guanlian', '关系树', '关联笔记'],
+    title: () => tr('打开当前笔记关系树（Relation）'),
+    description: () => tr('类 Treesitter 分组浮窗浏览出入链与实时预览，支持 hjkl 下钻与 g SPC 打开'),
+  },
+  {
+    id: 'note.openTarget',
+    category: 'canvas',
+    defaultShortcut: 'KeyG Space',
+    icon: 'right',
+    keywords: ['open', 'goto', 'zed', 'g space', 'link', 'follow', 'dakai', '打开目标笔记', '直达'],
+    title: () => tr('快速打开目标笔记 / 链接'),
+    description: () => tr('借鉴 Zed g Space：打开当前指向的链接、脑图节点或展开当前笔记'),
   },
   {
     id: 'note.findForward',
@@ -229,6 +263,38 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     title: () => tr('切换当前笔记源码编辑模式'),
   },
   {
+    id: 'card.left',
+    category: 'canvas',
+    defaultShortcut: 'KeyH',
+    icon: 'left',
+    keywords: ['card', 'left', 'prev', 'hjkl', 'h', 'tab', '左侧卡片'],
+    title: () => tr('聚焦左侧卡片 / 上一标签'),
+  },
+  {
+    id: 'card.right',
+    category: 'canvas',
+    defaultShortcut: 'KeyL',
+    icon: 'right',
+    keywords: ['card', 'right', 'next', 'hjkl', 'l', 'tab', '右侧卡片'],
+    title: () => tr('聚焦右侧卡片 / 下一标签'),
+  },
+  {
+    id: 'card.up',
+    category: 'canvas',
+    defaultShortcut: 'Shift+KeyK',
+    icon: 'arrowUp',
+    keywords: ['card', 'up', 'above', 'spatial', 'hjkl', 'K', '上方卡片'],
+    title: () => tr('聚焦上方笔记卡片'),
+  },
+  {
+    id: 'card.down',
+    category: 'canvas',
+    defaultShortcut: 'Shift+KeyJ',
+    icon: 'down',
+    keywords: ['card', 'down', 'below', 'spatial', 'hjkl', 'J', '下方卡片'],
+    title: () => tr('聚焦下方笔记卡片'),
+  },
+  {
     id: 'card.prev',
     category: 'canvas',
     defaultShortcut: 'Shift+KeyH',
@@ -321,7 +387,7 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'sidebar.settings',
     category: 'settings',
-    defaultShortcut: '<Leader> Comma',
+    defaultShortcut: '<Leader> KeyU KeyS',
     icon: 'settings',
     keywords: ['settings', 'preferences', 'config', 'shezhi', '设置', '偏好'],
     title: () => tr('打开应用设置'),

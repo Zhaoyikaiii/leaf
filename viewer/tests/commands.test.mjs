@@ -112,7 +112,14 @@ test('all default Neovim COMMAND_DEFS have zero exact or prefix collisions acros
         assert.equal(overlap, false, `Collision for leader ${leader}: ${bindings[i].id} (${a.join(' ')}) vs ${bindings[j].id} (${b.join(' ')})`)
       }
     }
+    assert.deepEqual(stepSequence([leader], leader, bindings), {status: 'match', id: 'vault.findByName'})
+    assert.deepEqual(stepSequence(['KeyG'], 'KeyR', bindings), {status: 'match', id: 'note.relations'})
+    assert.deepEqual(stepSequence(['KeyG'], 'Space', bindings), {status: 'match', id: 'note.openTarget'})
     assert.deepEqual(stepSequence(['KeyG'], 'KeyG', bindings), {status: 'match', id: 'note.scrollTop'})
+    assert.deepEqual(stepSequence([], 'KeyH', bindings), {status: 'match', id: 'card.left'})
+    assert.deepEqual(stepSequence([], 'KeyL', bindings), {status: 'match', id: 'card.right'})
+    assert.deepEqual(stepSequence([], 'Shift+KeyJ', bindings), {status: 'match', id: 'card.down'})
+    assert.deepEqual(stepSequence([], 'Shift+KeyK', bindings), {status: 'match', id: 'card.up'})
     assert.deepEqual(stepSequence(['KeyG'], 'Shift+Slash', bindings), {status: 'match', id: 'help.shortcuts'})
     assert.deepEqual(stepSequence(['BracketLeft'], 'BracketLeft', bindings), {status: 'match', id: 'note.prevHeading'})
     assert.deepEqual(stepSequence(['BracketRight'], 'BracketRight', bindings), {status: 'match', id: 'note.nextHeading'})

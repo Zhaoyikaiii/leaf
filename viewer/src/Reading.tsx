@@ -163,7 +163,7 @@ export function Reading({doc, open, children, change, block, messageLink, ancest
         return <Embed key={ref.target + '#' + key} path={ref.target} line={ref.targetLine} open={open} ancestors={[...ancestors, doc.path]} />
       const path = ref.target, index = path === doc.path && ref.targetLine ? headings.findIndex((h) => h.line === ref.targetLine) : -1
       return (
-        <button className="reading-link" key={key} title={path + (ref.fragment ? '#' + ref.fragment : '')}
+        <button className="reading-link" key={key} data-note-path={index < 0 ? path : undefined} title={path + (ref.fragment ? '#' + ref.fragment : '')}
           aria-description={index >= 0 ? tr('跳至本文 · {0}', headings[index].text) : tr('在画布中打开 · {0}', path.split('/').pop())}
           onClick={() => (index >= 0 ? jumpTo(index) : open(path))}>{label}</button>
       )
