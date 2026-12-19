@@ -5,7 +5,8 @@ import {autocompletion, type CompletionContext} from '@codemirror/autocomplete'
 import {EditorView, keymap, lineNumbers, highlightActiveLine, type Command} from '@codemirror/view'
 import {Compartment, EditorState, Prec} from '@codemirror/state'
 import {defaultKeymap, history, historyKeymap, redo, undo} from '@codemirror/commands'
-import {searchKeymap} from '@codemirror/search'
+import {SearchQuery, search, searchKeymap, setSearchQuery} from '@codemirror/search'
+import {isCaseSensitiveQuery} from './noteFind'
 import {editorHighlight} from './editorHighlight.ts'
 import {markdown} from '@codemirror/lang-markdown'
 import {yamlFrontmatter} from '@codemirror/lang-yaml'
@@ -73,9 +74,16 @@ const encode = (file: File) => new Promise<string>((res, rej) => {
 
 export interface Edit extends BlockSpan { initial: Document; offset: number; append: boolean }
 
-export function CardEditor({session, open, edit, finish, changed, cursor, lintPanel}: {
+export interface SourceFindTarget {
+  query: string
+  start: number
+  end: number
+  seq: number
+}
+
+export function CardEditor({session, open, edit, finish, changed, cursor, lintPanel, find}: {
   session: CanvasDraft; open: (path: string) => void; edit?: Edit; finish?: () => void
-  changed?: (content: string) => void; cursor: RefObject<number>; lintPanel?: number
+  changed?: (content: string) => void; cursor: RefObject<number>; lintPanel?: number; find?: SourceFindTarget | null
 }) {
   const {locale} = useLanguage()
   const desk = useDesk(), mount = useRef<HTMLDivElement>(null), cm = useRef<EditorView | null>(null)
@@ -117,7 +125,7 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
         doc: raw, selection: {anchor: Math.min(edit?.offset ?? cursor.current, raw.length)},
         extensions: [
           EditorView.lineWrapping, history(),
-          edit ? markdown() : [lineNumbers(), highlightActiveLine(), yamlFrontmatter({content: markdown()}), lintGutter()],
+          edit ? markdown() : [lineNumbers(), highlightActiveLine(), yamlFrontmatter({content: markdown()}), lintGutter(), search()],
           editorLanguage.of([]),
           editorHighlight, completions(() => live.current.desk), formatting,
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, {key: 'Mod-s', run: () => { void session.save(); return true }}]),
@@ -190,6 +198,21 @@ export function CardEditor({session, open, edit, finish, changed, cursor, lintPa
   }, [issues, edit])
 
   useLayoutEffect(() => { if (!edit && lintPanel && cm.current) openLintPanel(cm.current) }, [lintPanel, edit])
+
+  useLayoutEffect(() => {
+    const view = cm.current
+    if (!view || edit) return
+    const q = find?.query || ''
+    const effects = [setSearchQuery.of(new SearchQuery({search: q, caseSensitive: isCaseSensitiveQuery(q)}))]
+    if (find && find.query && find.start >= 0 && find.end <= view.state.doc.length) {
+      view.dispatch({
+        effects: [...effects, EditorView.scrollIntoView(find.start, {y: 'center'})],
+        selection: {anchor: find.start, head: find.end},
+      })
+    } else {
+      view.dispatch({effects})
+    }
+  }, [find, edit])
 
   return (
     <>

@@ -4,11 +4,19 @@ import {
   findShortcutConflict, normalizeSequence, parseLeaderKey, parseStoredKeybindings,
   type CommandId, type KeybindingOverrides, type LeaderKey,
 } from './commands.ts'
+import type {FindDirection} from './noteFind.ts'
 import {parsePalette, type Palette, type Theme} from './palettes.ts'
 
 export type Sidebar = 'views' | 'workflows' | 'terminal' | 'settings'
 export type SettingsTab = 'vault' | 'writing' | 'appearance' | 'shortcuts' | 'machines' | 'mcp' | 'skill'
 type CanvasOption = 'graph' | 'labels' | 'grid' | 'minimap'
+
+export interface NoteFindState {
+  path: string
+  direction: FindDirection
+  seq: number
+  step?: {delta: 1 | -1; seq: number}
+}
 
 interface ViewState extends Record<CanvasOption, boolean> {
   setCanvasOption: (key: CanvasOption, enabled: boolean) => void
@@ -28,6 +36,10 @@ interface ViewState extends Record<CanvasOption, boolean> {
   setKeybinding: (id: CommandId, combo: string) => void
   resetKeybinding: (id: CommandId) => void
   resetAllKeybindings: () => void
+  noteFind: NoteFindState | null
+  openNoteFind: (path: string, direction: FindDirection) => void
+  stepNoteFind: (delta: 1 | -1) => void
+  closeNoteFind: () => void
 }
 
 const wideLayout = typeof matchMedia === 'function' ? matchMedia('(min-width:800px)') : {matches: true}
@@ -104,4 +116,15 @@ export const useView = create<ViewState>(set => ({
     saveKeybindings({})
     return {keybindings: {}}
   }),
+  noteFind: null,
+  openNoteFind: (path, direction) => set(state => ({
+    noteFind: {path, direction, seq: (state.noteFind?.seq || 0) + 1},
+  })),
+  stepNoteFind: delta => set(state => (state.noteFind ? {
+    noteFind: {
+      ...state.noteFind,
+      step: {delta, seq: (state.noteFind.step?.seq || 0) + 1},
+    },
+  } : state)),
+  closeNoteFind: () => set({noteFind: null}),
 }))

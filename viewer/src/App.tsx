@@ -22,6 +22,7 @@ import {agentApi, api, consumeWorkspaceActions, errorText, native, onIndexEvent,
 import {Library, SidebarResize} from './Library'
 import {Icon} from './Icon'
 import {Search, type WorkflowBanner} from './Search'
+import type {TextMode} from './queryBuilder'
 import {WorkflowDesigner} from './WorkflowDesigner'
 import {createWorkflowGuard} from './workflowGuard'
 import type {OpenDesignerTarget, WorkflowFocusRequest} from './workflows'
@@ -78,7 +79,7 @@ export default function App() {
   const [workflowsMinimized, setWorkflowsMinimized] = useState(false)
   const [workflowFocusReq, setWorkflowFocusReq] = useState<WorkflowFocusRequest>()
   const workflowGuard = useMemo(() => createWorkflowGuard(), [])
-  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, setTheme, palette, graph, labels, grid, minimap, setCanvasOption, leaderKey, keybindings} =
+  const {sidebar, setSidebar, toggleSidebar, closeDrawer, theme, setTheme, palette, graph, labels, grid, minimap, setCanvasOption, leaderKey, keybindings, noteFind, openNoteFind, stepNoteFind, closeNoteFind} =
     useView(useShallow(({sidebarWidth, ...view}) => view))
   const [pendingStrokes, setPendingStrokes] = useState<string[]>([])
   const seqTimer = useRef<number | undefined>(undefined)
@@ -192,6 +193,7 @@ export default function App() {
 
   const [searchTag, setSearchTag] = useState(''), [searchView, setSearchView] = useState<SchemaView | null>(null), [searchExpand, setSearchExpand] = useState(false)
   const [searchMode, setSearchMode] = useState<'search' | 'commands'>('search')
+  const [searchTextMode, setSearchTextMode] = useState<TextMode | undefined>()
   const [sidebarView, setSidebarView] = useState<{name: string; activeNote: string} | null>(), [viewDays, setViewDays] = useState(0)
   useEffect(() => setViewDays(0), [walk.root])
   const selectView = useCallback((name: string | null) => setSidebarView(name === null ? null : {name, activeNote: walk.active || center || ''}), [walk.active, center])
@@ -221,10 +223,10 @@ export default function App() {
     if (sidebar === 'settings') setSidebar(null)
     setSchemaModal({explainPath})
   }, [sidebar, setSidebar])
-  const search = useCallback((tag = '', expand = false, mode: 'search' | 'commands' = 'search') => {
-    setSearchTag(tag); setSearchView(null); setSearchExpand(expand); setSearchMode(mode); setMenu(null); setDialog('search')
+  const search = useCallback((tag = '', expand = false, mode: 'search' | 'commands' = 'search', textMode?: TextMode) => {
+    setSearchTag(tag); setSearchView(null); setSearchExpand(expand); setSearchMode(mode); setSearchTextMode(textMode); setMenu(null); setDialog('search')
   }, [])
-  const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setSearchExpand(false); setSearchMode('search'); setMenu(null); setDialog('search'); closeDrawer() }
+  const openView = (view: SchemaView) => { setSearchTag(''); setSearchView(view); setSearchExpand(false); setSearchMode('search'); setSearchTextMode(undefined); setMenu(null); setDialog('search'); closeDrawer() }
 
   const minimizeWorkflows = useCallback(() => { setWorkflowsMinimized(true); setWorkflowsFocused(false) }, [])
   const openSettings = useCallback((tab?: SettingsTab) => {
@@ -329,6 +331,7 @@ export default function App() {
     if (schemaModal || dialog) return
     if (e.key === 'Escape') {
       if (pendingStrokes.length) { e.preventDefault(); clearPendingSeq(); return }
+      if (noteFind) { e.preventDefault(); closeNoteFind(); return }
       if (menu) setMenu(null); else if (sidebar) setSidebar(null); else if (hoverPeek) { clearPeekTimer(); setHoverPeek(false) } else if (center) back()
       return
     }
@@ -491,9 +494,20 @@ export default function App() {
         ...extra,
       }
     }
+    const activeOpenNote = walk.visible.find(c => c.path === walk.active)?.path || walk.visible[0]?.path || ''
     const items: CommandItem[] = [
       make('palette.open', () => search('', false, 'search')),
       make('palette.commands', () => search('', false, 'commands')),
+      make('vault.grep', () => search('', false, 'search', 'grep'), {disabled: !desk.root}),
+      make('note.findForward', () => {
+        if (activeOpenNote) { setMenu(null); openNoteFind(activeOpenNote, 'forward') }
+        else { setMenu('filter'); window.setTimeout(() => filterInput.current?.focus(), 0) }
+      }, {disabled: !desk.root}),
+      make('note.findBackward', () => {
+        if (activeOpenNote) { setMenu(null); openNoteFind(activeOpenNote, 'backward') }
+      }, {disabled: !desk.root || !activeOpenNote}),
+      make('note.findNext', () => stepNoteFind(1), {disabled: !noteFind}),
+      make('note.findPrev', () => stepNoteFind(-1), {disabled: !noteFind}),
       make('sidebar.workflows', () => selectSidebar('workflows'), {
         disabled: !desk.root,
         badge: workflowSnap?.summary,
@@ -594,7 +608,8 @@ export default function App() {
   }, [
     keybindings, desk, workflowSnap, terminals.summary, terminals.running, terminals.pending,
     runTileCommand, walk, canvasTerminals, graph, folder, submitting, theme, toggleThemeMode,
-    groups, group.id, selectGroup, cycleGroup, recent, openWorkflowDesigner, openSettings, setCanvasOption, search, locale,
+    groups, group.id, selectGroup, cycleGroup, recent, openWorkflowDesigner, openSettings, setCanvasOption, search,
+    noteFind, openNoteFind, stepNoteFind, locale,
   ])
 
   const boundSequences = useMemo<BoundSequence[]>(() => {
@@ -814,11 +829,11 @@ export default function App() {
         {groupAction && <GroupDialog action={groupAction} walk={walk} cards={cards} close={() => setGroupAction(null)} />}
         {dialog === 'help' && <HelpModal close={() => setDialog(null)} onCustomize={() => openSettings('shortcuts')} />}
         {dialog === 'search' && (
-          <Search key={searchView ? 'view:' + searchView.name : `tag:${searchTag}:${searchExpand}:${searchMode}`}
-            initialTag={searchTag} initialView={searchView} initialExpanded={searchExpand} initialMode={searchMode}
+          <Search key={searchView ? 'view:' + searchView.name : `tag:${searchTag}:${searchExpand}:${searchMode}:${searchTextMode || ''}`}
+            initialTag={searchTag} initialView={searchView} initialExpanded={searchExpand} initialMode={searchMode} initialTextMode={searchTextMode}
             activeNote={walk.active || center || ''} commands={searchCommands} workflowBanner={workflowBanner}
-            close={() => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search') }}
-            choose={(p) => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search'); addCard(p) }}
+            close={() => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search'); setSearchTextMode(undefined) }}
+            choose={(p) => { setDialog(null); setSearchView(null); setSearchExpand(false); setSearchMode('search'); setSearchTextMode(undefined); addCard(p) }}
             vectors={vectors} nodes={data.nodes} nodeTypes={nodeTypes} revision={revision} openIndex={() => setDialog('index')} />
         )}
         {dialog === 'index' && <IndexModal {...indexProps} close={() => setDialog(null)} />}

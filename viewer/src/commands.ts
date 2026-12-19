@@ -18,6 +18,11 @@ export const LEADER_OPTIONS: readonly {id: LeaderKey; label: string; short: stri
 export type CommandId =
   | 'palette.open'
   | 'palette.commands'
+  | 'vault.grep'
+  | 'note.findForward'
+  | 'note.findBackward'
+  | 'note.findNext'
+  | 'note.findPrev'
   | 'sidebar.views'
   | 'sidebar.schema'
   | 'sidebar.workflows'
@@ -93,6 +98,49 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
     keywords: ['command', 'palette', 'action', 'colon', 'mingling', '命令面板', '快捷命令'],
     title: () => tr('打开快捷命令面板'),
     description: () => tr('直接浏览并执行所有主界面、工作区与工作流命令'),
+  },
+  {
+    id: 'vault.grep',
+    category: 'ui',
+    defaultShortcut: '<Leader> Slash',
+    icon: 'search',
+    keywords: ['grep', 'live grep', 'global search', 'fulltext', 'quanwen', '全局搜索', '全文查找'],
+    title: () => tr('全局全文搜索'),
+    description: () => tr('在当前知识库所有笔记正文中进行逐行全局搜索'),
+  },
+  {
+    id: 'note.findForward',
+    category: 'canvas',
+    defaultShortcut: 'Slash',
+    icon: 'search',
+    keywords: ['find', 'search', 'forward', 'in note', 'chazhao', '当前笔记查找', '正向查找'],
+    title: () => tr('当前笔记内查找（正向）'),
+    description: () => tr('在当前打开的笔记中高亮匹配并跳转到首个匹配行'),
+  },
+  {
+    id: 'note.findBackward',
+    category: 'canvas',
+    defaultShortcut: 'Shift+Slash',
+    icon: 'search',
+    keywords: ['find', 'search', 'backward', 'reverse', 'daoxu', '当前笔记倒序查找', '反向查找'],
+    title: () => tr('当前笔记内查找（倒序）'),
+    description: () => tr('在当前打开的笔记中倒序高亮查找并跳转到匹配行'),
+  },
+  {
+    id: 'note.findNext',
+    category: 'canvas',
+    defaultShortcut: 'KeyN',
+    icon: 'down',
+    keywords: ['find', 'next', 'match', 'motion', '下一个匹配'],
+    title: () => tr('笔记内查找：下一个匹配'),
+  },
+  {
+    id: 'note.findPrev',
+    category: 'canvas',
+    defaultShortcut: 'Shift+KeyN',
+    icon: 'arrowUp',
+    keywords: ['find', 'prev', 'previous', 'match', 'motion', '上一个匹配'],
+    title: () => tr('笔记内查找：上一个匹配'),
   },
   {
     id: 'sidebar.views',
@@ -172,10 +220,10 @@ export const COMMAND_DEFS: readonly CommandDefinition[] = [
   {
     id: 'canvas.filter',
     category: 'canvas',
-    defaultShortcut: 'Slash',
+    defaultShortcut: '<Leader> KeyF KeyG',
     icon: 'funnel',
-    keywords: ['filter', 'canvas', 'search', 'shaixuan', '筛选', '过滤'],
-    title: () => tr('筛选画布笔记'),
+    keywords: ['filter', 'graph', 'canvas', 'shaixuan', '筛选画布', '过滤脑图'],
+    title: () => tr('筛选画布脑图节点'),
   },
   {
     id: 'note.create',

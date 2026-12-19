@@ -5,7 +5,7 @@ import {useDesk} from './desk'
 import {copyText} from './api'
 import {format, nodeColor, nodeTypeLabel, type GlobalNode} from './globalTypes'
 import {Icon} from './Icon'
-import {CardEditor, type Edit} from './CardEditor'
+import {CardEditor, type Edit, type SourceFindTarget} from './CardEditor'
 import {CardRelationQuery} from './Search'
 import {projectTaskFolder} from './queryBuilder'
 import {Properties} from './Properties'
@@ -14,6 +14,11 @@ import type {BlockSpan} from './markdown'
 import {Reading} from './Reading'
 import {headingOffset} from './outline'
 import {ActiveReader} from './NoteOutline'
+import {
+  clearHighlightsInElement, findTextMatches, highlightMatchesInElement,
+  initialMatchIndex, stepMatchIndex, type DomHighlightMatch, type FindDirection,
+} from './noteFind'
+import {useView} from './store'
 
 export interface Connections { incoming: Map<string, string[]>; outgoing: Map<string, string[]> }
 interface NoteContentProps { note: GlobalNode; cards: Map<string, GlobalNode>; links: Connections; revision: number; open: (path: string) => void }
@@ -166,11 +171,11 @@ function RelatedNotes(props: LinkProps) {
 const tabs = ['document', 'properties', 'connections'] as const
 type Tab = (typeof tabs)[number]
 
-function Panel({id, visible, tab, children, source}: {id: string; visible: boolean; tab: Tab; children: ReactNode; source?: boolean}) {
+function Panel({id, visible, tab, children, source, panelRef}: {id: string; visible: boolean; tab: Tab; children: ReactNode; source?: boolean; panelRef?: RefObject<HTMLDivElement | null>}) {
   const [visited, setVisited] = useState(visible)
   useEffect(() => { if (visible) setVisited(true) }, [visible])
   return (
-    <div role="tabpanel" id={id} aria-labelledby={id + '-tab'} hidden={!visible}
+    <div ref={panelRef} role="tabpanel" id={id} aria-labelledby={id + '-tab'} hidden={!visible}
       className={tab === 'connections' ? 'card-links' : source ? 'card-source' : 'note-scroll card-body-scroll'} tabIndex={tab === 'document' ? 0 : undefined}>
       {(visible || visited) && children}
     </div>
@@ -186,6 +191,128 @@ function NotePanels({note, cards, links, revision, open, active}: NoteContentPro
   useEffect(() => { void session.load(revision) }, [session, revision])
   const cursor = useRef(0), [source, setSource] = useState(false), [lintPanel, setLintPanel] = useState(0)
   const [tab, setTab] = useState<Tab>('document'), [linkMode, setLinkMode] = useState<'direct' | 'query'>('direct')
+  const docPanelRef = useRef<HTMLDivElement>(null)
+  const findInputRef = useRef<HTMLInputElement>(null)
+  const noteFind = useView(s => s.noteFind)
+  const closeNoteFind = useView(s => s.closeNoteFind)
+  const findOpen = !!noteFind && noteFind.path === note.path
+  const [findDir, setFindDir] = useState<FindDirection>('forward')
+  const [findQuery, setFindQuery] = useState('')
+  const [findIndex, setFindIndex] = useState(-1)
+  const [findTotal, setFindTotal] = useState(0)
+  const [findLine, setFindLine] = useState<number | null>(null)
+  const [sourceFindTarget, setSourceFindTarget] = useState<SourceFindTarget | null>(null)
+  const domHitsRef = useRef<DomHighlightMatch[]>([])
+  const lastStepSeqRef = useRef(0)
+
+  useEffect(() => {
+    if (!findOpen || !noteFind) return
+    setTab('document')
+    setFindDir(noteFind.direction)
+    window.requestAnimationFrame(() => {
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    })
+  }, [findOpen, noteFind?.seq])
+
+  const normalizedContent = useMemo(() => (doc ? doc.content.replace(/\r\n/g, '\n') : ''), [doc])
+  const sourceMatches = useMemo(
+    () => (findOpen && source && findQuery ? findTextMatches(normalizedContent, findQuery) : []),
+    [findOpen, source, findQuery, normalizedContent],
+  )
+
+  const focusDomMatch = useCallback((idx: number) => {
+    const hits = domHitsRef.current
+    const viewport = docPanelRef.current
+    for (let i = 0; i < hits.length; i++) {
+      if (i === idx) hits[i].mark.dataset.current = 'true'
+      else delete hits[i].mark.dataset.current
+    }
+    if (idx < 0 || idx >= hits.length) {
+      setFindLine(null)
+      return
+    }
+    const target = hits[idx]
+    setFindLine(target.line)
+    if (viewport) {
+      const top = headingOffset(viewport, target.mark)
+      viewport.scrollTop = Math.max(0, top - Math.round(viewport.clientHeight * 0.34))
+    }
+  }, [])
+
+  // Highlight and jump to the first (or last, for reverse ?) match whenever query, direction, or mode changes.
+  useLayoutEffect(() => {
+    const viewport = docPanelRef.current
+    if (!findOpen || !findQuery) {
+      clearHighlightsInElement(viewport)
+      domHitsRef.current = []
+      setFindIndex(-1)
+      setFindTotal(0)
+      setFindLine(null)
+      setSourceFindTarget(null)
+      return
+    }
+    if (source) {
+      clearHighlightsInElement(viewport)
+      domHitsRef.current = []
+      const total = sourceMatches.length
+      setFindTotal(total)
+      if (!total) {
+        setFindIndex(-1)
+        setFindLine(null)
+        setSourceFindTarget({query: findQuery, start: -1, end: -1, seq: Date.now()})
+        return
+      }
+      const nextIdx = initialMatchIndex(sourceMatches.map(m => m.start), findDir, cursor.current || undefined)
+      setFindIndex(nextIdx)
+      const hit = sourceMatches[nextIdx]
+      setFindLine(hit.line)
+      setSourceFindTarget({query: findQuery, start: hit.start, end: hit.end, seq: Date.now()})
+      return
+    }
+    setSourceFindTarget(null)
+    const hits = highlightMatchesInElement(viewport, findQuery)
+    domHitsRef.current = hits
+    setFindTotal(hits.length)
+    if (!hits.length) {
+      setFindIndex(-1)
+      setFindLine(null)
+      return
+    }
+    const anchor = viewport && viewport.scrollTop > 0
+      ? (findDir === 'forward' ? viewport.scrollTop : viewport.scrollTop + viewport.clientHeight)
+      : undefined
+    const offsets = viewport ? hits.map(h => headingOffset(viewport, h.mark)) : hits.map((_, i) => i)
+    const nextIdx = initialMatchIndex(offsets, findDir, anchor)
+    setFindIndex(nextIdx)
+    focusDomMatch(nextIdx)
+    return () => { clearHighlightsInElement(viewport) }
+  }, [findOpen, findQuery, findDir, source, sourceMatches, doc?.content, focusDomMatch])
+
+  const stepMatch = useCallback((delta: 1 | -1) => {
+    if (!findOpen || !findQuery) return
+    if (source) {
+      const total = sourceMatches.length
+      if (!total) return
+      const nextIdx = stepMatchIndex(findIndex, total, findDir, delta)
+      setFindIndex(nextIdx)
+      const hit = sourceMatches[nextIdx]
+      setFindLine(hit.line)
+      setSourceFindTarget({query: findQuery, start: hit.start, end: hit.end, seq: Date.now()})
+      return
+    }
+    const total = domHitsRef.current.length
+    if (!total) return
+    const nextIdx = stepMatchIndex(findIndex, total, findDir, delta)
+    setFindIndex(nextIdx)
+    focusDomMatch(nextIdx)
+  }, [findOpen, findQuery, source, sourceMatches, findIndex, findDir, focusDomMatch])
+
+  useEffect(() => {
+    if (!findOpen || !noteFind?.step || noteFind.step.seq === lastStepSeqRef.current) return
+    lastStepSeqRef.current = noteFind.step.seq
+    stepMatch(noteFind.step.delta)
+  }, [findOpen, noteFind?.step, stepMatch])
 
   useEffect(() => { if (active && session.snapshot().issues) session.check() }, [active, session, revision])
   const fresh = active && desk.created === note.path && !!doc
@@ -224,9 +351,56 @@ function NotePanels({note, cards, links, revision, open, active}: NoteContentPro
         </div>
       </div>
       <DraftAlerts session={session} />
-      <Panel id={id + 'document'} tab="document" visible={tab === 'document'} source={source}>
+      {findOpen && (
+        <div className="note-find-bar" role="search" aria-label={tr('笔记内查找')}>
+          <button
+            type="button"
+            className="note-find-dir"
+            title={findDir === 'forward' ? tr('正向查找（点击切换为倒序 ?）') : tr('倒序查找（点击切换为正向 /）')}
+            onClick={() => setFindDir(d => (d === 'forward' ? 'backward' : 'forward'))}
+          >
+            {findDir === 'forward' ? '/' : '?'}
+          </button>
+          <input
+            ref={findInputRef}
+            type="text"
+            className="note-find-input"
+            aria-label={findDir === 'forward' ? tr('当前笔记正向查找') : tr('当前笔记倒序查找')}
+            placeholder={findDir === 'forward' ? tr('笔记内正向查找…') : tr('笔记内倒序查找…')}
+            value={findQuery}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={e => setFindQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Escape') {
+                e.preventDefault(); e.stopPropagation(); closeNoteFind()
+              } else if (e.key === 'Enter') {
+                e.preventDefault(); e.stopPropagation()
+                stepMatch(e.shiftKey ? -1 : 1)
+              }
+            }}
+          />
+          {findQuery && (
+            <span className="note-find-count" data-empty={findTotal === 0 || undefined} role="status">
+              {findTotal > 0 ? `${findIndex + 1}/${findTotal}` : '0/0'}
+              {findLine != null && <small>L{findLine}</small>}
+            </span>
+          )}
+          <button type="button" className="icon-button note-find-btn" disabled={!findTotal} title={tr('上一个匹配 (N)')} aria-label={tr('上一个匹配')} onClick={() => stepMatch(-1)}>
+            <Icon name="arrowUp" />
+          </button>
+          <button type="button" className="icon-button note-find-btn" disabled={!findTotal} title={tr('下一个匹配 (n)')} aria-label={tr('下一个匹配')} onClick={() => stepMatch(1)}>
+            <Icon name="down" />
+          </button>
+          <button type="button" className="icon-button note-find-btn" title={tr('关闭查找 (Esc)')} aria-label={tr('关闭查找')} onClick={closeNoteFind}>
+            <Icon name="close" />
+          </button>
+        </div>
+      )}
+      <Panel id={id + 'document'} tab="document" visible={tab === 'document'} source={source} panelRef={docPanelRef}>
         {!doc ? (!loadError && <p className="empty-inline" role="status">{tr('正在读取正文…')}</p>)
-          : source ? <CardEditor session={session} open={open} cursor={cursor} lintPanel={lintPanel} />
+          : source ? <CardEditor session={session} open={open} cursor={cursor} lintPanel={lintPanel} find={sourceFindTarget} />
           : (
             <ActiveReader value={active ? showDocument : null}>
               <CanvasReading session={session} open={open} cursor={cursor} fresh={fresh}>

@@ -899,6 +899,10 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
   const shortcuts = [
     [tr('打开搜索与命令面板'), `${keyOf('palette.open')} / ${command.trim()}+K`],
     [tr('打开快捷命令面板'), keyOf('palette.commands')],
+    [tr('全局全文搜索'), keyOf('vault.grep')],
+    [tr('当前笔记内查找（正向 / 倒序）'), `${keyOf('note.findForward')} · ${keyOf('note.findBackward')}`],
+    [tr('笔记内查找：下一个 / 上一个'), `${keyOf('note.findNext')} · ${keyOf('note.findPrev')}`],
+    [tr('筛选画布脑图节点'), keyOf('canvas.filter')],
     [tr('切换快捷视图侧栏'), keyOf('sidebar.views')],
     [tr('知识库结构（Schema）'), keyOf('sidebar.schema')],
     [tr('查看工作流实时状态'), keyOf('sidebar.workflows')],
@@ -906,7 +910,6 @@ export function HelpModal({close, onCustomize}: {close: () => void; onCustomize?
     [tr('查看工作流执行历史'), keyOf('workflow.runs')],
     [tr('切换终端与 AI 面板'), keyOf('sidebar.terminal')],
     [tr('显示 / 隐藏背景脑图'), keyOf('canvas.graph')],
-    [tr('筛选画布笔记'), keyOf('canvas.filter')],
     [tr('新建笔记'), tr('双击空白处 / {0}', keyOf('note.create'))],
     ...(native ? [[tr('新建文件夹'), keyOf('folder.create')]] : []),
     [tr('平铺笔记卡片'), keyOf('canvas.tile')],

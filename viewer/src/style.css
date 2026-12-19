@@ -717,6 +717,19 @@ button.folder-arrow:hover{color:var(--ink);background:var(--hover)}
 .which-key-sep{font-style:normal;font-size:11px;color:var(--faint);flex:none}
 .which-key-item span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .which-key-item[data-group=true] span{color:var(--ink);font-weight:500}
+.note-find-bar{flex:none;display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 10px;border-bottom:1px solid var(--line);background:var(--sidebar)}
+.note-find-dir{width:22px;height:22px;border-radius:var(--r-xs);background:var(--active);color:var(--accent);font:700 12.5px/1 var(--mono);display:grid;place-items:center;flex:none}
+.note-find-dir:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.note-find-input{flex:1;min-width:0;height:24px;border:0;background:transparent;color:var(--ink);font-size:12.5px;outline:none}
+.note-find-input::placeholder{color:var(--faint)}
+.note-find-count{display:inline-flex;align-items:center;gap:5px;flex:none;font:500 11px/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
+.note-find-count[data-empty=true]{color:var(--warn)}
+.note-find-count small{padding:1px 5px;border-radius:3px;background:var(--soft);color:var(--text);font:500 10.5px/1.3 var(--mono)}
+.note-find-btn{width:24px;height:24px;border-radius:var(--r-xs);color:var(--muted);flex:none}
+.note-find-btn .icon{width:13px;height:13px}
+.note-find-btn:enabled:hover{color:var(--ink);background:var(--hover)}
+mark.note-find-hit{background:color-mix(in srgb,var(--accent) 24%,transparent);color:inherit;border-radius:2px;padding:0 1px}
+mark.note-find-hit[data-current=true]{background:var(--accent);color:var(--paper);border-radius:2px;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 65%,transparent)}
 .search-footer{flex:none;flex-wrap:wrap;gap:8px;background:var(--sidebar);padding:7px 14px;font-size:11px;border-top:1px solid var(--line);color:var(--muted)}
 .search-footer>span:first-child{margin-right:auto}.search-footer kbd{padding:0 4px;border:1px solid var(--line);background:var(--paper);border-radius:4px;margin-right:2px}
 .search-footer .coverage{color:var(--accent);padding:1px 5px;border-radius:4px}

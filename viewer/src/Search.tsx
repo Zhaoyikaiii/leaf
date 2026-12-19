@@ -231,10 +231,10 @@ export interface WorkflowBanner {
 }
 
 export function Search({
-  initialTag, initialView = null, initialExpanded = false, initialMode = 'search', activeNote = '',
+  initialTag, initialView = null, initialExpanded = false, initialMode = 'search', initialTextMode, activeNote = '',
   vectors, nodes, commands = [], workflowBanner, close, choose, openIndex, nodeTypes, revision,
 }: {
-  initialTag: string; initialView?: SchemaView | null; initialExpanded?: boolean; initialMode?: 'search' | 'commands'
+  initialTag: string; initialView?: SchemaView | null; initialExpanded?: boolean; initialMode?: 'search' | 'commands'; initialTextMode?: TextMode
   activeNote?: string; vectors?: Status['vectors']; nodes: GlobalNode[]; commands?: CommandItem[]; workflowBanner?: WorkflowBanner
   close: () => void; choose: (p: string) => void; openIndex: () => void; nodeTypes: string[]; revision: number
 }) {
@@ -243,7 +243,10 @@ export function Search({
   const storageKey = 'wuwei.filters.' + desk.root, legacyStorageKey = 'leaf.filters.' + desk.root
   const [paletteMode, setPaletteMode] = useState<'search' | 'commands'>(initialMode)
   const [activeSchemaView, setActiveSchemaView] = useState(initialView?.name || '')
-  const [state, setState] = useState<QueryBuilderState>(() => initialView ? stateFromSchemaView(initialView, activeNote) : emptyQueryState(initialTag, 'entity', activeNote))
+  const [state, setState] = useState<QueryBuilderState>(() => {
+    const base = initialView ? stateFromSchemaView(initialView, activeNote) : emptyQueryState(initialTag, 'entity', activeNote)
+    return initialTextMode ? {...base, textMode: initialTextMode} : base
+  })
   const [expanded, setExpanded] = useState(() => initialExpanded || !!initialTag || (!!initialView && stateFromSchemaView(initialView, activeNote).kind === 'entity'))
   const [name, setName] = useState(initialView?.name || ''), [composing, setComposing] = useState(false), [active, setActive] = useState(0)
   const [saved, setSaved] = useState<SavedView[]>(() => {
